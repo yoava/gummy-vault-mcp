@@ -277,9 +277,13 @@ describe("ADR-003 AC-3: rule order never changes a decision (PRD-001.R61)", () =
     for (let round = 0; round < 200; round++) {
       const rules = Array.from({ length: 1 + Math.floor(next() * 8) }, (_, index) => {
         const effect = pick(["allow", "allow", "limit", "deny"]);
+        // An allow or deny that grants or removes nothing is refused at load (ADR-003 review F14).
         const entries = Object.fromEntries(
-          REFS.filter(() => next() < 0.5).map((ref) => [ref, ACTION_CHOICES.filter(() => next() < 0.3)]),
+          REFS.filter(() => next() < 0.5)
+            .map((ref) => [ref, ACTION_CHOICES.filter(() => next() < 0.3)] as const)
+            .filter(([, actions]) => effect === "limit" || actions.length > 0),
         );
+        if (effect !== "limit" && Object.keys(entries).length === 0) entries[pick(REFS)] = [pick(ACTION_CHOICES)];
         const files = pick(effect === "allow" ? ALLOW_SELECTORS : RESTRICT_SELECTORS);
         return { id: `r${String(index)}`, files, [effect]: entries };
       });
@@ -359,7 +363,7 @@ describe("ADR-003 AC-5: an unknown fact matches every limit and deny and no allo
   });
 
   it("PRD-001.R9: a rule using gitCrypt is reported, so start can require the probe", () => {
-    const result: RulesLoad = loadRules({ ...people, rules: [{ id: "c", files: { not: { gitCrypt: false } }, deny: {} }] });
+    const result: RulesLoad = loadRules({ ...people, rules: [{ id: "c", files: { not: { gitCrypt: false } }, deny: { alice: ["read"] } }] });
     expect(result.ok && result.usesGitCrypt).toBe(true);
   });
 });

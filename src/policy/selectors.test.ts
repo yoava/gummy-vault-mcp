@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { FileFacts, Tri } from "../contracts.js";
+import { contentFacts } from "./facts.js";
 import { and, not, or, type Selector, Selectors } from "./selectors.js";
 import { facts, props } from "./testing.js";
 
@@ -104,8 +105,9 @@ describe("PRD-001.R62: path and name selectors", () => {
 });
 
 describe("PRD-001.R62: extension, property, tag and gitCrypt selectors", () => {
-  it("PRD-001.R62: an extension matches case-folded, with or without the dot", () => {
-    expect(both({ extension: [".PDF"] }, facts("a/b.pdf"))).toEqual([true, true]);
+  it("PRD-001.R62: an extension matches with or without the dot; a restriction case-folded", () => {
+    expect(both({ extension: [".pdf"] }, facts("a/b.pdf"))).toEqual([true, true]);
+    expect(both({ extension: [".PDF"] }, facts("a/b.pdf"))).toEqual([false, true]);
     expect(both({ extension: ["md"] }, facts("a/b.pdf"))).toEqual([false, false]);
     expect(both({ extension: ["md"] }, facts("a/"))).toEqual([false, false]);
   });
@@ -220,5 +222,77 @@ describe("PRD-001.R9: malformed selectors are refused, naming every problem", ()
       'files.any[2]: unknown key "colour"',
       'files.any[3]: unknown selector "nope"',
     ]);
+  });
+});
+
+describe("ADR-003 review fixes: selectors", () => {
+  it("ADR-003 review F1 (PRD-001.R7): a property names every frontmatter key that folds as it does", () => {
+    const selector = compile({ property: { sensitive: true } });
+    const on = (values: Record<string, unknown>): Tri => selector.match(facts("a.md", { properties: props(values) }), true);
+    expect(on({ Sensitive: true })).toBe(true);
+    expect(on({ sensitive: false, SENSITIVE: true })).toBe(true);
+    expect(on({ sensitive: false, Sensitive: false })).toBe(false);
+    expect(on({ sensitive: false, Sensitive: "yes" })).toBeUndefined();
+    expect(on({ sensitive: "yes", Sensitive: true })).toBe(true);
+    expect(compile({ property: { Sensitive: true } }).match(facts("a.md", { properties: props({ sensitive: true }) }), true)).toBe(
+      true,
+    );
+    const note = contentFacts(new TextEncoder().encode("---\nSensitive: true\n---\nx\n"), true, 4096);
+    expect(selector.match(facts("n.md", { properties: note.properties }), true)).toBe(true);
+  });
+
+  it("ADR-003 review F2 (PRD-001.R46): folding is context-free, so a final sigma cannot escape a path limit", () => {
+    const selector = compile({ path: ["/ΟΔΟΣ*"] });
+    expect(selector.match(facts("ΟΔΟΣΑΚΙ.md"), true)).toBe(true);
+    expect(selector.match(facts("οδοσακι.md"), true)).toBe(true);
+    expect(selector.match(facts("οδος.md"), true)).toBe(true);
+    expect(compile({ name: ["οδος.md"] }).match(facts("ΟΔΟΣ.md"), true)).toBe(true);
+  });
+
+  it("ADR-003 review F4 (PRD-001.R7): a tag matches itself and every tag nested under it", () => {
+    const selector = compile({ tag: ["private"] });
+    const on = (...tags: string[]): Tri => selector.match(facts("a.md", { tags: new Set(tags) }), true);
+    expect(on("private/finance")).toBe(true);
+    expect(on("private/a/b")).toBe(true);
+    expect(on("private")).toBe(true);
+    expect(on("privatefinance")).toBe(false);
+    expect(on("other/private")).toBe(false);
+    expect(compile({ tag: ["private/finance"] }).match(facts("a.md", { tags: new Set(["private"]) }), true)).toBe(false);
+  });
+
+  it("ADR-003 review F8 (PRD-001.R62): an allow's extension must match exactly and folded, a restriction either", () => {
+    expect(both({ extension: ["md"] }, facts("X.MD"))).toEqual([false, true]);
+    expect(both({ extension: ["MD"] }, facts("x.md"))).toEqual([false, true]);
+    expect(both({ extension: ["MD"] }, facts("x.MD"))).toEqual([true, true]);
+    const negated = compile({ not: { extension: ["md"] } });
+    expect(negated.match(facts("x.MD"), true)).toBe(true);
+  });
+
+  it.each(["/", "./archive/", "archive/./x", "a/../b", "..", "/./"])(
+    "ADR-003 review F12 (PRD-001.R9): refuses the never-matching path pattern %j, suggesting **",
+    (pattern) => {
+      const { selector, problems } = parse({ path: [pattern] });
+      expect(selector).toBeUndefined();
+      expect(problems).toEqual([
+        `files.path[0]: ${JSON.stringify(pattern)} never matches: a path pattern must not be "/" or have a "." or ".." segment; use "**" for every path`,
+      ]);
+    },
+  );
+
+  it("ADR-003 review F12 (PRD-001.R9): dots inside a segment are fine", () => {
+    expect(parse({ path: ["a.b/", "/.../", "**/x.md"] }).problems).toEqual([]);
+  });
+
+  it.each(["##private", "a,b", "a b", "a.b", "a*", "#", "", "a\u200bb"])(
+    "ADR-003 review F13 (PRD-001.R9): refuses the tag item %j, which the facts would strip or split",
+    (item) => {
+      const { selector, problems } = parse({ tag: [item] });
+      expect(selector).toBeUndefined();
+      expect(problems).toHaveLength(1);
+    },
+  );
+
+  it("ADR-003 review F13 (PRD-001.R9): accepts every tag the facts can hold", () => {
+    expect(parse({ tag: ["#private", "work/project", "a_b-c", "café", "❤️", "2024", "Ünïcode"] }).problems).toEqual([]);
   });
 });

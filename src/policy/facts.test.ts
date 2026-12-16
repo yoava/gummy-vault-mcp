@@ -1,14 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import type { Tri } from "../contracts.js";
 import { contentFacts, FactStore, pathFacts, type FactsEntry, type FileStat } from "./facts.js";
 
 const BOUND = 4096;
 const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
-const note = (text: string) => contentFacts("n.md", utf8(text), BOUND);
+const note = (text: string) => contentFacts(utf8(text), true, BOUND);
 const props = (text: string) => {
   const { properties } = note(text);
   return properties === "unknown" ? "unknown" : Object.fromEntries(properties);
@@ -56,7 +57,7 @@ describe("ADR-003 AC-16: content facts", () => {
   });
 
   it("PRD-001.R62: non-Markdown files have known-empty properties and tags", () => {
-    const facts = contentFacts("a.txt", utf8("---\nsensitive: true\n---\n#tag\n"), BOUND);
+    const facts = contentFacts(utf8("---\nsensitive: true\n---\n#tag\n"), false, BOUND);
     expect(facts.properties).toEqual(new Map());
     expect(facts.tags).toEqual(new Set());
     expect(facts.encrypted).toBe(false);
@@ -75,23 +76,23 @@ describe("ADR-003 AC-16: content facts", () => {
   });
 
   it("ADR-003 AC-5: a note over the size bound has unknown properties and tags", () => {
-    const facts = contentFacts("n.md", utf8(`---\na: 1\n---\n${"x".repeat(BOUND)}`), BOUND);
+    const facts = contentFacts(utf8(`---\na: 1\n---\n${"x".repeat(BOUND)}`), true, BOUND);
     expect(facts.properties).toBe("unknown");
     expect(facts.tags).toBe("unknown");
     expect(facts.encrypted).toBe(false);
   });
 
   it("ADR-003 AC-5: invalid UTF-8 or unread bytes give unknown", () => {
-    expect(contentFacts("n.md", new Uint8Array([0x2d, 0xff, 0xfe]), BOUND).properties).toBe("unknown");
-    expect(contentFacts("n.md", undefined, BOUND)).toEqual({ properties: "unknown", tags: "unknown", encrypted: undefined });
-    expect(contentFacts("a.png", undefined, BOUND).encrypted).toBeUndefined();
+    expect(contentFacts(new Uint8Array([0x2d, 0xff, 0xfe]), true, BOUND).properties).toBe("unknown");
+    expect(contentFacts(undefined, true, BOUND)).toEqual({ properties: "unknown", tags: "unknown", encrypted: undefined });
+    expect(contentFacts(undefined, false, BOUND).encrypted).toBeUndefined();
   });
 
   it("PRD-001.R6: the git-crypt header marks ciphertext; a ciphertext note's content facts are unknown", () => {
     const header = new Uint8Array([0, 0x47, 0x49, 0x54, 0x43, 0x52, 0x59, 0x50, 0x54, 0, 1, 2, 3]);
-    expect(contentFacts("n.md", header, BOUND)).toEqual({ properties: "unknown", tags: "unknown", encrypted: true });
-    expect(contentFacts("a.pdf", header, BOUND).encrypted).toBe(true);
-    expect(contentFacts("n.md", header.subarray(0, 9), BOUND).encrypted).toBe(false);
+    expect(contentFacts(header, true, BOUND)).toEqual({ properties: "unknown", tags: "unknown", encrypted: true });
+    expect(contentFacts(header, false, BOUND).encrypted).toBe(true);
+    expect(contentFacts(header.subarray(0, 9), true, BOUND).encrypted).toBe(false);
   });
 
   it("PRD-001.R62: frontmatter tags as a string or a list, without '#', case-folded", () => {
@@ -111,6 +112,7 @@ describe("ADR-003 AC-16: content facts", () => {
       "a",
       "inline",
       "nested/tag",
+      "paren",
       "start",
     ]);
   });
@@ -119,31 +121,38 @@ describe("ADR-003 AC-16: content facts", () => {
     expect(tags("#Café #❤️\n")).toEqual(["café", "❤"]);
   });
 
-  it("PRD-001.R62: headings, numbers, mid-word hashes and code are not tags", () => {
+  it("PRD-001.R62: headings, numbers and mid-word hashes are not tags", () => {
+    expect(tags("# Heading\n## Sub\n#123 issue x#y\n#real\n")).toEqual(["real"]);
+  });
+
+  it("ADR-003 review F5 (PRD-001.R62): tags in code, emphasis and brackets count, so no rendering choice hides one", () => {
     const text = [
-      "# Heading",
-      "## Sub",
-      "#123 issue x#y",
-      "`#inline` and ``#double ` code`` but #real",
+      "`#inline` and ``#double ` code``",
       "```",
       "#fenced",
       "```",
       "~~~~ js",
       "#tilde",
-      "~~~",
-      "still #fencedtoo",
       "~~~~",
-      "#after",
+      "```a`b",
+      "#visible",
+      "\\` #escaped \\`",
+      "<div>",
+      "```",
+      "</div>",
+      "",
+      "#html",
+      "**#bold** and (#paren) *#star*",
+      "```",
+      "#unclosed",
     ].join("\n");
-    expect(tags(text)).toEqual(["after", "real"]);
+    expect(tags(text)).toEqual(
+      ["bold", "double", "escaped", "fenced", "html", "inline", "paren", "star", "tilde", "unclosed", "visible"].sort(),
+    );
   });
 
-  it("ADR-003 AC-5: an unclosed fence makes tags unknown, not hidden", () => {
-    expect(note("#before\n```\n#inside\n").tags).toBe("unknown");
-  });
-
-  it("PRD-001.R62: a backtick run whose info string holds a backtick opens no fence", () => {
-    expect(tags("```a`b\n#visible\n")).toEqual(["visible"]);
+  it("ADR-003 review F5 (PRD-001.R62): a hash after a letter, digit, _, /, # or & starts no tag", () => {
+    expect(tags("x#a 1#b _#c /#d ##e &#123; &#x41; # f _#under_\n")).toEqual([]);
   });
 
   it("PRD-001.R62: tags under any spelling of tags or tag are united", () => {
@@ -195,6 +204,13 @@ async function freshDir(name: string): Promise<string> {
   return dir;
 }
 
+const SECOND = 1_000_000_000n;
+
+/** A clock an hour past every file's timestamps, so no input is racy. */
+function later(): bigint {
+  return BigInt(Date.now()) * 1_000_000n + 3600n * SECOND;
+}
+
 function stat(overrides: Partial<FileStat> = {}): FileStat {
   return { dev: 1n, ino: 2n, size: 3n, mtimeNs: 4n, ctimeNs: 5n, ...overrides };
 }
@@ -216,12 +232,12 @@ describe("ADR-003 AC-19: fact cache", () => {
     async (field) => {
       const store = new FactStore({ root: await freshDir(`cache-${field}`), maxContentBytes: BOUND, git: scratch.git });
       const reader = counted("---\nk: v\n---\n");
-      const entry: FactsEntry = { kind: "file", rel: "a.md", stat: stat(), read: reader.read };
+      const entry: FactsEntry = { kind: "file", rel: "a.md", stat: stat({ size: 13n }), markdown: true, read: reader.read };
       await store.facts([entry]);
       const again = await store.facts([entry]);
       expect(reader.count()).toBe(1);
       expect(again.facts[0]?.properties).toEqual(new Map([["k", "v"]]));
-      await store.facts([{ ...entry, stat: stat({ [field]: 99n }) }]);
+      await store.facts([{ ...entry, stat: stat({ size: 13n, [field]: 99n }) }]);
       expect(reader.count()).toBe(2);
     },
   );
@@ -232,7 +248,8 @@ describe("ADR-003 AC-19: fact cache", () => {
     const entry = (i: number): FactsEntry => ({
       kind: "file",
       rel: `${String(i)}.md`,
-      stat: stat(),
+      stat: stat({ size: 1n }),
+      markdown: true,
       read: readers[i]?.read ?? (() => Promise.resolve(undefined)),
     });
     await store.facts([entry(0), entry(1)]);
@@ -250,6 +267,7 @@ describe("ADR-003 AC-19: fact cache", () => {
       kind: "file",
       rel: "a.md",
       stat: stat(),
+      markdown: true,
       read: () => {
         n += 1;
         return Promise.resolve(undefined);
@@ -372,18 +390,18 @@ describe("PRD-001.R6: git-crypt coverage", () => {
   });
 
   it("ADR-003 AC-19: one check-attr per batch, and cached coverage needs no probe", async () => {
-    const store = new FactStore({ root, maxContentBytes: BOUND, git: scratch.git, batchSize: 2 });
+    const store = new FactStore({ root, maxContentBytes: BOUND, git: scratch.git, batchSize: 2, now: later });
     const before = (await calls()).length;
     const rels = ["sub/1.md", "sub/2.md", "sub/3.md", "sub/4.md", "sub/5.md"];
     await store.coverage(rels);
-    expect((await calls()).slice(before)).toEqual(["rev-parse", "check-attr", "check-attr", "check-attr"]);
+    expect((await calls()).slice(before)).toEqual(["rev-parse", "config", "check-attr", "check-attr", "check-attr"]);
     await store.coverage(rels);
-    expect((await calls()).length - before).toBe(4);
+    expect((await calls()).length - before).toBe(5);
     expect(store.size.coverage).toBe(5);
   });
 
   it("ADR-003 AC-19: a changed .gitattributes under the root invalidates coverage", async () => {
-    const store = new FactStore({ root, maxContentBytes: BOUND, git: scratch.git });
+    const store = new FactStore({ root, maxContentBytes: BOUND, git: scratch.git, now: later });
     expect((await store.coverage(["sub/c.md"])).covered.get("sub/c.md")).toBe(false);
     await writeFile(join(root, "sub", ".gitattributes"), "c.md filter=git-crypt\n");
     expect((await store.coverage(["sub/c.md"])).covered.get("sub/c.md")).toBe(true);
@@ -392,7 +410,7 @@ describe("PRD-001.R6: git-crypt coverage", () => {
   });
 
   it("ADR-003 AC-19: a changed .gitattributes above the root invalidates coverage", async () => {
-    const store = new FactStore({ root, maxContentBytes: BOUND, git: scratch.git });
+    const store = new FactStore({ root, maxContentBytes: BOUND, git: scratch.git, now: later });
     expect((await store.coverage(["sub/d.md"])).covered.get("sub/d.md")).toBe(false);
     const original = await readFile(join(top, ".gitattributes"), "utf8");
     await writeFile(join(top, ".gitattributes"), `${original}vault/sub/d.md filter=git-crypt\n`);
@@ -404,7 +422,7 @@ describe("PRD-001.R6: git-crypt coverage", () => {
   });
 
   it("ADR-003 AC-19: a changed $GIT_DIR/info/attributes invalidates coverage", async () => {
-    const store = new FactStore({ root, maxContentBytes: BOUND, git: scratch.git });
+    const store = new FactStore({ root, maxContentBytes: BOUND, git: scratch.git, now: later });
     expect((await store.coverage(["sub/e.md"])).covered.get("sub/e.md")).toBe(false);
     await mkdir(join(top, ".git", "info"), { recursive: true });
     await writeFile(join(top, ".git", "info", "attributes"), "vault/sub/e.md filter=git-crypt\n");
@@ -418,7 +436,7 @@ describe("PRD-001.R6: git-crypt coverage", () => {
   it("PRD-001.R62: facts() combines path, content and coverage facts", async () => {
     const store = new FactStore({ root, maxContentBytes: BOUND, git: scratch.git });
     const { facts } = await store.facts([
-      { kind: "file", rel: "secret/Plan.MD", stat: stat(), read: counted("---\nsensitive: true\n---\n#Draft\n").read },
+      { kind: "file", rel: "secret/Plan.MD", stat: stat({ size: 31n }), markdown: true, read: counted("---\nsensitive: true\n---\n#Draft\n").read },
     ]);
     expect(facts[0]).toEqual({
       path: "secret/Plan.MD",
@@ -434,5 +452,145 @@ describe("PRD-001.R6: git-crypt coverage", () => {
   it("PRD-001.R62: coverage refuses a path the vault could never hold", async () => {
     const store = new FactStore({ root, maxContentBytes: BOUND, git: scratch.git });
     await expect(store.coverage(["../outside.md"])).rejects.toThrow(TypeError);
+  });
+});
+
+describe("ADR-003 review fixes: content facts in the store", () => {
+  it("ADR-003 review F6 (PRD-001.R62): Markdown is the caller's media type, not a fixed extension set", async () => {
+    const store = new FactStore({ root: await freshDir("markdown"), maxContentBytes: BOUND, git: scratch.git });
+    const text = "---\nsensitive: true\n---\n#private\n";
+    const reader = counted(text);
+    const entry = (rel: string, markdown: boolean): FactsEntry => ({
+      kind: "file",
+      rel,
+      stat: stat({ size: BigInt(utf8(text).length) }),
+      markdown,
+      read: reader.read,
+    });
+    const mdx = (await store.facts([entry("n.mdx", true)])).facts[0];
+    expect(mdx?.properties).toEqual(new Map([["sensitive", true]]));
+    expect(mdx?.tags).toEqual(new Set(["private"]));
+    const md = (await store.facts([entry("n.md", false)])).facts[0];
+    expect(md?.properties).toEqual(new Map());
+    expect(md?.tags).toEqual(new Set());
+    // A cached entry is reused only for the same media-type answer.
+    const flipped = (await store.facts([entry("n.md", true)])).facts[0];
+    expect(flipped?.tags).toEqual(new Set(["private"]));
+    expect(reader.count()).toBe(3);
+  });
+
+  it.each([
+    ["mtimeNs", 2],
+    ["ctimeNs", 2],
+    ["neither", 1],
+  ] as const)(
+    "ADR-003 review F9 (AC-19): content whose %s is under 2 s before the read is not cached",
+    async (recent, reads) => {
+      const now = 1_000_000n * SECOND;
+      const store = new FactStore({ root: await freshDir(`racy-${recent}`), maxContentBytes: BOUND, git: scratch.git, now: () => now });
+      const reader = counted("---\nk: v\n---\n");
+      const old = now - 3n * SECOND;
+      const fresh = now - SECOND;
+      const entry: FactsEntry = {
+        kind: "file",
+        rel: "a.md",
+        stat: stat({ size: 13n, mtimeNs: recent === "mtimeNs" ? fresh : old, ctimeNs: recent === "ctimeNs" ? fresh : old }),
+        markdown: true,
+        read: reader.read,
+      };
+      const first = await store.facts([entry]);
+      await store.facts([entry]);
+      expect(first.facts[0]?.properties).toEqual(new Map([["k", "v"]]));
+      expect(reader.count()).toBe(reads);
+    },
+  );
+
+  it("ADR-003 review F10 (AC-19): bytes shorter or longer than the stat size give unknown facts and are not cached", async () => {
+    const store = new FactStore({ root: await freshDir("short"), maxContentBytes: BOUND, git: scratch.git });
+    const prefix = `${"x".repeat(50)}\n`;
+    const reader = counted(prefix);
+    const entry: FactsEntry = { kind: "file", rel: "a.md", stat: stat({ size: 60n }), markdown: true, read: reader.read };
+    const first = (await store.facts([entry])).facts[0];
+    await store.facts([entry]);
+    expect(first?.properties).toBe("unknown");
+    expect(first?.tags).toBe("unknown");
+    expect(reader.count()).toBe(2);
+    const longer = await store.facts([{ ...entry, rel: "b.md", stat: stat({ size: 10n }) }]);
+    expect(longer.facts[0]?.tags).toBe("unknown");
+    // A file that is not Markdown has no properties or tags whatever its bytes.
+    const binary = await store.facts([{ ...entry, rel: "c.pdf", markdown: false }]);
+    expect(binary.facts[0]?.properties).toEqual(new Map());
+    expect(binary.facts[0]?.encrypted).toBe(false);
+  });
+});
+
+describe("ADR-003 review fixes: coverage", () => {
+  it("ADR-003 review F3 (AC-5): no repository but a .gitattributes under the root naming git-crypt leaves coverage unknown", async () => {
+    const dir = await freshDir("copy");
+    await mkdir(join(dir, "notes", "secret"), { recursive: true });
+    await writeFile(join(dir, "notes", ".gitattributes"), "secret/** filter=git-crypt diff=git-crypt\n");
+    const store = new FactStore({ root: dir, maxContentBytes: BOUND, git: scratch.git });
+    const result = await store.coverage(["notes/secret/a.md", "b.md"]);
+    expect(result.covered).toEqual(
+      new Map([
+        ["notes/secret/a.md", undefined],
+        ["b.md", undefined],
+      ]),
+    );
+    expect(result.probeError).toBe("no git repository found, but notes/.gitattributes mentions git-crypt: coverage is unknown");
+    expect(await store.probe()).toBe(result.probeError);
+  });
+
+  it("ADR-003 review F3 (AC-5): without a repository, a .gitattributes in a dot folder is skipped, as the resolver skips it", async () => {
+    const dir = await freshDir("copy-dot");
+    await mkdir(join(dir, ".obsidian"), { recursive: true });
+    await writeFile(join(dir, ".obsidian", ".gitattributes"), "* filter=git-crypt\n");
+    await writeFile(join(dir, ".gitattributes"), "*.bin filter=lfs\n");
+    const store = new FactStore({ root: dir, maxContentBytes: BOUND, git: scratch.git });
+    expect(await store.coverage(["a.md"])).toEqual({ covered: new Map([["a.md", false]]), probeError: undefined });
+    expect(await store.probe()).toBeUndefined();
+  });
+
+  it("ADR-003 review F9 (AC-19): coverage is not cached while an attribute file is under 2 s old", async () => {
+    const top = await freshDir("racy-attributes");
+    git(top, "init", "-q");
+    await writeFile(join(top, ".gitattributes"), "a.md filter=lfs\n");
+    const written = (await lstat(join(top, ".gitattributes"), { bigint: true })).mtimeNs;
+    const probes = async (now: bigint): Promise<number> => {
+      const store = new FactStore({ root: top, maxContentBytes: BOUND, git: scratch.git, now: () => now });
+      const before = (await calls()).filter((call) => call === "check-attr").length;
+      await store.coverage(["a.md"]);
+      await store.coverage(["a.md"]);
+      return (await calls()).filter((call) => call === "check-attr").length - before;
+    };
+    expect(await probes(written + SECOND)).toBe(2);
+    expect(await probes(written + 3600n * SECOND)).toBe(1);
+  });
+
+  it("ADR-003 review F11 (AC-19): a changed config or core.attributesFile invalidates coverage", async () => {
+    const top = await freshDir("attributes-file");
+    git(top, "init", "-q");
+    const store = new FactStore({ root: top, maxContentBytes: BOUND, git: scratch.git, now: later });
+    const covered = async (): Promise<Tri> => (await store.coverage(["a.md"])).covered.get("a.md");
+    expect(await covered()).toBe(false);
+    const attributes = join(scratch.dir, "local-attributes");
+    await writeFile(attributes, "a.md filter=git-crypt\n");
+    git(top, "config", "core.attributesFile", attributes);
+    expect(await covered()).toBe(true);
+    await writeFile(attributes, "a.md filter=lfs\n");
+    expect(await covered()).toBe(false);
+  });
+
+  it("ADR-003 review F11 (AC-19): a changed index invalidates coverage read from a .gitattributes only in the index", async () => {
+    const top = await freshDir("index");
+    git(top, "init", "-q");
+    await writeFile(join(top, ".gitattributes"), "a.md filter=git-crypt\n");
+    git(top, "add", ".gitattributes");
+    await rm(join(top, ".gitattributes"));
+    const store = new FactStore({ root: top, maxContentBytes: BOUND, git: scratch.git, now: later });
+    const covered = async (): Promise<Tri> => (await store.coverage(["a.md"])).covered.get("a.md");
+    expect(await covered()).toBe(true);
+    git(top, "rm", "--cached", "-q", ".gitattributes");
+    expect(await covered()).toBe(false);
   });
 });

@@ -125,9 +125,11 @@ describe("PRD-001.R9: load refuses an invalid configuration, naming every proble
       'rules[1].allow.erin: unknown principal or role "erin"',
       "rules[2]: needs exactly one of allow, limit or deny",
       'rules[2].files: unknown selector "nope"',
+      "rules[2].deny: must name at least one principal or role; an empty deny does nothing",
       "rules[3]: needs exactly one of allow, limit or deny",
       'rules[4]: unknown key "when"',
       "rules[4].id: must be a non-empty string",
+      "rules[4].allow: must name at least one principal or role; an empty allow does nothing",
       "rules[5].files: an allow may use only path, name and extension, without not; found not",
     ]);
   });
@@ -188,5 +190,53 @@ describe("ADR-003: load results", () => {
   it("PRD-001.R61: a valid configuration loads without warnings", () => {
     const result = loadRules({ ...base, rules: [{ id: "x", files: { path: ["**"] }, limit: { people: ["read"], bot: ["list"] } }] });
     expect(result.ok && result.warnings).toEqual([]);
+  });
+});
+
+describe("ADR-003 review fixes: rules", () => {
+  it("ADR-003 review F7 (PRD-001.R12): a limit or deny names an email in any case; an allow names it exactly", () => {
+    const rules = load(
+      [
+        { id: "all", files: { path: ["**"] }, allow: { "bob-sub": ["*"], alice: ["read"] } },
+        { id: "no-move", files: { path: ["**"] }, deny: { "bob-mail": ["move"] } },
+        { id: "ro", files: { path: ["/ro/"] }, limit: { "bob-mail": ["list"], "bob-sub": ["*"] } },
+      ],
+      {
+        principals: {
+          alice: { issuer: ISSUER, email: "alice@example.com" },
+          "bob-sub": { issuer: ISSUER, subject: "bob" },
+          "bob-mail": { issuer: ISSUER, email: "bob@example.com" },
+        },
+        roles: {},
+      },
+    );
+    const bob = { issuer: ISSUER, subject: "bob", email: "Bob@Example.COM" };
+    expect(rules.decide(bob, "move", facts("a.md"))).toEqual({ allowed: false, rules: ["no-move"], reason: "deny" });
+    expect(rules.decide(bob, "read", facts("ro/a.md"))).toEqual({ allowed: false, rules: ["ro"], reason: "limit" });
+    expect(rules.decide(bob, "read", facts("a.md")).allowed).toBe(true);
+    const shouting = { issuer: ISSUER, subject: "other", email: "ALICE@example.com" };
+    expect(rules.known(shouting)).toBe(false);
+    expect(rules.decide(shouting, "read", facts("a.md"))).toEqual({ allowed: false, rules: [], reason: "no-allow" });
+    expect(rules.decide({ issuer: ISSUER, subject: "BOB" }, "read", facts("a.md")).allowed).toBe(false);
+  });
+
+  it.each([
+    ["allow", {}, "rules[0].allow: must name at least one principal or role; an empty allow does nothing"],
+    ["deny", {}, "rules[0].deny: must name at least one principal or role; an empty deny does nothing"],
+    ["allow", { alice: [] }, "rules[0].allow.alice: must list at least one action; an empty list grants nothing"],
+    ["deny", { alice: [] }, "rules[0].deny.alice: must list at least one action; an empty list removes nothing"],
+  ])("ADR-003 review F14 (PRD-001.R9): refuses an %s that does nothing: %j", (effect, entries, problem) => {
+    expect(problems({ ...base, rules: [{ id: "x", files: { path: ["**"] }, [effect]: entries }] })).toEqual([problem]);
+  });
+
+  it("ADR-003 review F14 (PRD-001.R61): an empty limit or limit entry keeps its meaning: keep nothing", () => {
+    const rules = load([
+      { id: "all", files: { path: ["**"] }, allow: { alice: ["*"] } },
+      { id: "hidden", files: { path: ["/archive/"] }, limit: {} },
+      { id: "none", files: { path: ["/vault/"] }, limit: { alice: [] } },
+    ]);
+    expect(rules.decide(alice, "list", facts("archive/a.md")).allowed).toBe(false);
+    expect(rules.decide(alice, "list", facts("vault/a.md")).allowed).toBe(false);
+    expect(rules.decide(alice, "list", facts("a.md")).allowed).toBe(true);
   });
 });
