@@ -1,5 +1,10 @@
 # Gummy Vault MCP
 
+[![ci](https://github.com/yoava/gummy-vault-mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yoava/gummy-vault-mcp/actions/workflows/ci.yml)
+[![version](https://img.shields.io/github/v/tag/yoava/gummy-vault-mcp?sort=semver&label=version)](https://github.com/yoava/gummy-vault-mcp/tags)
+[![license](https://img.shields.io/github/license/yoava/gummy-vault-mcp)](LICENSE)
+![platform: Linux](https://img.shields.io/badge/platform-Linux-blue)
+
 A secure MCP server that lets AI agents read and use a folder of Markdown
 notes. Works with Obsidian vaults (unofficial; not affiliated with or endorsed
 by Obsidian).
