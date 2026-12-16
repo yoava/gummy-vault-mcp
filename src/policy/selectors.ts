@@ -1,0 +1,360 @@
+import ignore, { type Ignore } from "ignore";
+
+import type { FileFacts, Tri } from "../contracts.js";
+import { patternProblem } from "../view/grants.js";
+import { fold } from "../view/fold.js";
+
+/** What a selector may test (ADR-003); "not" marks a negation anywhere below. */
+export type SelectorKind = "path" | "name" | "extension" | "property" | "tag" | "gitCrypt" | "not";
+
+/** Selector kinds an allow may not use: content facts and negation (ADR-003). */
+export const ALLOW_FORBIDDEN: readonly SelectorKind[] = ["property", "tag", "gitCrypt", "not"];
+
+/**
+ * A compiled selector. `match` is three-valued: undefined when a fact it
+ * needs is unknown. `wide` is true for limits and denies, where a path or
+ * name matches when its exact or its case-folded form matches; false for
+ * allows, where both must match. `not` flips `wide` below it, so a negated
+ * path in a restriction is read narrowly and the restriction still matches
+ * every case variant.
+ */
+export interface Selector {
+  match(facts: FileFacts, wide: boolean): Tri;
+  /** Every kind used, through named selectors too. */
+  readonly uses: ReadonlySet<SelectorKind>;
+}
+
+const KEYS = ["path", "name", "extension", "property", "tag", "gitCrypt", "all", "any", "not"] as const;
+type Key = (typeof KEYS)[number];
+
+/** Kleene conjunction. */
+export function and(values: Iterable<Tri>): Tri {
+  let unknown = false;
+  for (const value of values) {
+    if (value === false) return false;
+    if (value === undefined) unknown = true;
+  }
+  return unknown ? undefined : true;
+}
+
+/** Kleene disjunction. */
+export function or(values: Iterable<Tri>): Tri {
+  let unknown = false;
+  for (const value of values) {
+    if (value === true) return true;
+    if (value === undefined) unknown = true;
+  }
+  return unknown ? undefined : false;
+}
+
+/** Kleene negation: not unknown is unknown. */
+export function not(value: Tri): Tri {
+  return value === undefined ? undefined : !value;
+}
+
+/** Renders a problem location: `a.b` for plain keys, `a["odd key"]` otherwise. */
+export function at(base: string, key: string | number): string {
+  if (typeof key === "number") return `${base}[${String(key)}]`;
+  return /^[A-Za-z0-9_-]+$/u.test(key) ? `${base}.${key}` : `${base}[${JSON.stringify(key)}]`;
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Named selectors and the parser for inline ones (ADR-003). A name may be
+ * used wherever a selector may, before or after its definition; an unknown
+ * name or a cycle among names is a problem. Problems are appended to the
+ * given list, each prefixed by its location; a selector with a problem
+ * parses to undefined.
+ */
+export class Selectors {
+  readonly #raw: ReadonlyMap<string, unknown>;
+  readonly #compiled = new Map<string, Selector | "resolving" | "failed">();
+  readonly #problems: string[];
+
+  constructor(named: unknown, problems: string[]) {
+    this.#problems = problems;
+    const raw = new Map<string, unknown>();
+    if (named !== undefined && !isRecord(named)) problems.push("selectors: must be a mapping of names to selectors");
+    else if (named !== undefined) for (const [name, value] of Object.entries(named)) raw.set(name, value);
+    this.#raw = raw;
+    for (const name of raw.keys()) this.#resolve(name, [], at("selectors", name));
+  }
+
+  /** Parses a rule's `files`: an inline selector or the name of one. */
+  parse(input: unknown, where: string): Selector | undefined {
+    return this.#parse(input, where, []);
+  }
+
+  #resolve(name: string, stack: readonly string[], where: string): Selector | undefined {
+    const state = this.#compiled.get(name);
+    if (state === "failed") return undefined;
+    if (state === "resolving") {
+      const cycle = [...stack.slice(stack.indexOf(name)), name].map((n) => JSON.stringify(n)).join(" -> ");
+      this.#problems.push(`${where}: named selectors form a cycle: ${cycle}`);
+      return undefined;
+    }
+    if (state !== undefined) return state;
+    if (!this.#raw.has(name)) {
+      this.#problems.push(`${where}: unknown selector ${JSON.stringify(name)}`);
+      return undefined;
+    }
+    this.#compiled.set(name, "resolving");
+    const selector = this.#parse(this.#raw.get(name), at("selectors", name), [...stack, name]);
+    this.#compiled.set(name, selector ?? "failed");
+    return selector;
+  }
+
+  #parse(input: unknown, where: string, stack: readonly string[]): Selector | undefined {
+    if (typeof input === "string") return this.#resolve(input, stack, where);
+    if (!isRecord(input)) {
+      this.#problems.push(`${where}: must be a selector or the name of one`);
+      return undefined;
+    }
+    const keys = Object.keys(input);
+    const unknown = keys.filter((key) => !(KEYS as readonly string[]).includes(key));
+    for (const key of unknown) this.#problems.push(`${where}: unknown key ${JSON.stringify(key)}`);
+    const known = keys.filter((key): key is Key => (KEYS as readonly string[]).includes(key));
+    if (known.length !== 1) {
+      if (unknown.length === 0 || known.length > 1) {
+        this.#problems.push(`${where}: must have exactly one of ${KEYS.join(", ")}`);
+      }
+      return undefined;
+    }
+    const [key] = known as [Key];
+    const value = input[key];
+    const inner = at(where, key);
+    const parsed = this.#parseKey(key, value, inner, stack);
+    return unknown.length === 0 ? parsed : undefined;
+  }
+
+  #parseKey(key: Key, value: unknown, where: string, stack: readonly string[]): Selector | undefined {
+    switch (key) {
+      case "path":
+        return globSelector("path", value, where, this.#problems);
+      case "name":
+        return globSelector("name", value, where, this.#problems);
+      case "extension":
+        return extensionSelector(value, where, this.#problems);
+      case "property":
+        return propertySelector(value, where, this.#problems);
+      case "tag":
+        return tagSelector(value, where, this.#problems);
+      case "gitCrypt":
+        return gitCryptSelector(value, where, this.#problems);
+      case "all":
+      case "any":
+        return this.#combine(key, value, where, stack);
+      case "not": {
+        const child = this.#parse(value, where, stack);
+        if (child === undefined) return undefined;
+        return {
+          match: (facts, wide) => not(child.match(facts, !wide)),
+          uses: new Set<SelectorKind>([...child.uses, "not"]),
+        };
+      }
+    }
+  }
+
+  #combine(key: "all" | "any", value: unknown, where: string, stack: readonly string[]): Selector | undefined {
+    if (!Array.isArray(value) || value.length === 0) {
+      this.#problems.push(`${where}: must be a non-empty list of selectors`);
+      return undefined;
+    }
+    const children = value.map((item, index) => this.#parse(item, at(where, index), stack));
+    if (children.some((child) => child === undefined)) return undefined;
+    const parts = children as Selector[];
+    const join = key === "all" ? and : or;
+    return {
+      match: (facts, wide) => join(parts.map((part) => part.match(facts, wide))),
+      uses: new Set(parts.flatMap((part) => [...part.uses])),
+    };
+  }
+}
+
+function strings(value: unknown, where: string, problems: string[]): readonly string[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) {
+    problems.push(`${where}: must be a non-empty list of strings`);
+    return undefined;
+  }
+  const before = problems.length;
+  value.forEach((item, index) => {
+    if (typeof item !== "string" || item === "") {
+      problems.push(`${at(where, index)}: must be a non-empty string`);
+    }
+  });
+  return problems.length > before ? undefined : (value as string[]);
+}
+
+interface Globs {
+  readonly exact: Ignore;
+  readonly folded: Ignore;
+}
+
+/**
+ * `path` globs are gitignore-style over the vault-relative path and match
+ * a path or any folder above it; `name` globs match the final segment.
+ * Negation is written with `not`, so a leading "!" is refused.
+ */
+function globSelector(kind: "path" | "name", value: unknown, where: string, problems: string[]): Selector | undefined {
+  const patterns = strings(value, where, problems);
+  if (patterns === undefined) return undefined;
+  const before = problems.length;
+  patterns.forEach((pattern, index) => {
+    const problem = globProblem(kind, pattern);
+    if (problem !== undefined) {
+      problems.push(`${at(where, index)}: ${JSON.stringify(pattern)} ${problem}`);
+    }
+  });
+  if (problems.length > before) return undefined;
+  const globs: Globs = {
+    exact: ignore({ ignorecase: false }).add(patterns.map(exactForm)),
+    folded: ignore({ ignorecase: false }).add(patterns.map(fold)),
+  };
+  const subject = kind === "path" ? pathSubject : nameSubject;
+  return {
+    match: (facts, wide) => {
+      const rel = subject(facts);
+      const exact = test(globs.exact, exactForm(rel));
+      const folded = test(globs.folded, fold(rel));
+      return wide ? or([exact, folded]) : and([exact, folded]);
+    },
+    uses: new Set([kind]),
+  };
+}
+
+/** NFC without U+FE0F, so an emoji matches with or without its variation selector (R62) in both modes. */
+function exactForm(text: string): string {
+  return text.normalize("NFC").replaceAll("\uFE0F", "");
+}
+
+function globProblem(kind: "path" | "name", pattern: string): string | undefined {
+  if (pattern.startsWith("!")) return 'must not start with "!"; use "not", or escape a literal one as "\\!"';
+  const problem = patternProblem(pattern);
+  if (problem !== undefined) return problem;
+  if (kind === "name" && pattern.includes("/")) return 'must not contain "/"; a name is the final segment';
+  return undefined;
+}
+
+/** A folder is tested with a trailing "/" so folder-only globs apply. */
+function pathSubject(facts: FileFacts): string {
+  return facts.kind === "folder" ? `${facts.path}/` : facts.path;
+}
+
+function nameSubject(facts: FileFacts): string {
+  return facts.path.slice(facts.path.lastIndexOf("/") + 1);
+}
+
+/** A matcher error (the root, an invalid path) is unknown: it matches restrictions, never an allow. */
+function test(globs: Ignore, rel: string): Tri {
+  try {
+    return globs.ignores(rel);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Extensions compare case-folded, written with or without the leading dot. */
+function extensionSelector(value: unknown, where: string, problems: string[]): Selector | undefined {
+  const items = strings(value, where, problems);
+  if (items === undefined) return undefined;
+  const wanted = new Set<string>();
+  const before = problems.length;
+  items.forEach((item, index) => {
+    const bare = item.startsWith(".") ? item.slice(1) : item;
+    if (bare === "" || bare.includes(".") || bare.includes("/")) {
+      problems.push(`${at(where, index)}: ${JSON.stringify(item)} must be one extension, like "md"`);
+    }
+    wanted.add(fold(bare));
+  });
+  if (problems.length > before) return undefined;
+  return {
+    match: (facts) => facts.extension !== undefined && wanted.has(fold(facts.extension)),
+    uses: new Set(["extension"]),
+  };
+}
+
+type Scalar = string | number | boolean | null;
+
+function typeOf(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  return typeof value;
+}
+
+/**
+ * Every listed frontmatter key must hold the listed value. Values compare
+ * typed: an absent key is false, a value of another type is unknown.
+ */
+function propertySelector(value: unknown, where: string, problems: string[]): Selector | undefined {
+  if (!isRecord(value) || Object.keys(value).length === 0) {
+    problems.push(`${where}: must be a non-empty mapping of frontmatter keys to values`);
+    return undefined;
+  }
+  const wanted: [string, Scalar][] = [];
+  const before = problems.length;
+  for (const [key, expected] of Object.entries(value)) {
+    if (!["string", "number", "boolean", "null"].includes(typeOf(expected))) {
+      problems.push(`${at(where, key)}: must be a string, number, boolean or null`);
+      continue;
+    }
+    wanted.push([key, expected as Scalar]);
+  }
+  if (problems.length > before) return undefined;
+  return {
+    match: (facts) => {
+      const properties = facts.properties;
+      if (properties === "unknown") return undefined;
+      return and(
+        wanted.map(([key, expected]): Tri => {
+          if (!properties.has(key)) return false;
+          const actual = properties.get(key);
+          if (typeOf(actual) !== typeOf(expected)) return undefined;
+          return actual === expected;
+        }),
+      );
+    },
+    uses: new Set(["property"]),
+  };
+}
+
+/** Any listed tag; written with or without "#", compared case-folded. */
+function tagSelector(value: unknown, where: string, problems: string[]): Selector | undefined {
+  const items = strings(value, where, problems);
+  if (items === undefined) return undefined;
+  const wanted = new Set<string>();
+  const before = problems.length;
+  items.forEach((item, index) => {
+    const bare = item.startsWith("#") ? item.slice(1) : item;
+    if (bare === "" || /\s/u.test(bare)) {
+      problems.push(`${at(where, index)}: ${JSON.stringify(item)} must be one tag, like "private"`);
+    }
+    wanted.add(fold(bare));
+  });
+  if (problems.length > before) return undefined;
+  return {
+    match: (facts) => {
+      const tags = facts.tags;
+      if (tags === "unknown") return undefined;
+      return [...wanted].some((tag) => tags.has(tag));
+    },
+    uses: new Set(["tag"]),
+  };
+}
+
+/** True when git-crypt covers the path by attribute or the content is git-crypt ciphertext. */
+function gitCryptSelector(value: unknown, where: string, problems: string[]): Selector | undefined {
+  if (typeof value !== "boolean") {
+    problems.push(`${where}: must be true or false`);
+    return undefined;
+  }
+  return {
+    match: (facts) => {
+      const crypt = or([facts.gitCryptCovered, facts.encrypted]);
+      return value ? crypt : not(crypt);
+    },
+    uses: new Set(["gitCrypt"]),
+  };
+}

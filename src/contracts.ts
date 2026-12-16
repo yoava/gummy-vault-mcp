@@ -280,7 +280,7 @@ export interface AccessDecision {
 
 /** Evaluates access rules for an identity (ADR-003). Pure: no I/O. */
 export interface AccessRules {
-  /** Whether any rule names the identity at all (the 403 check, R30). */
+  /** Whether any allow names the identity (the 403 check, R30); a caller no allow names can do nothing. */
   known(caller: Identity): boolean;
   decide(caller: Identity, action: ToolName, facts: FileFacts): AccessDecision;
   /** Ids of the limits and denies matching these facts (R63: a write may not shed one). */
