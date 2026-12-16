@@ -87,20 +87,20 @@ Use `.agentic/templates/task.md`; active tasks live in
 `docs/work/tasks/<rNN-slug>/TASK-NNN-slug.md`. Task numbers are monotonic
 repository-wide. Every numbered file starts with its ID: `ADR-`, `PRD-`,
 `DES-`, `TASK-`, `CHG-`. A task with a tracker issue links it in frontmatter
-`issue:`, and its commits cite it in a `Refs:` trailer.
-Planning slices a task too large for one review (L, several components, or
-over about 500 changed lines) into sub-tasks of its issue when the slices
-share one goal and ship together, else into independent tasks. A slice is one
-reviewable unit (branch or commit series, gates, review) landed on its own,
-its commits trailed `Task: NNN` and `Refs:` the sub-task key; the task lists
-its slices (key, scope, status) and closes with the last. An implementer that
-finds its task too big stops and reports a slicing proposal.
-Release work uses an `<rNN-slug>` branch and a pull request into protected
-`main`. A code-landing task is one commit containing implementation, tests,
-documentation, and bookkeeping, with a `Task: NNN` trailer. The owner decides
-each phase approval, tag and merge; an agent runs it after the owner's yes in
-chat for that item. A session that runs background agents or jobs unattended
-follows `docs/current/runbooks/orchestration.md`.
+`issue:`, and its commits cite it in a `Refs:` trailer. Planning slices a task
+too large for one review (L, several components, or over about 500 changed
+lines) into sub-tasks of its issue when the slices share one goal and ship
+together, else into independent tasks. A slice is one reviewable unit (branch
+or commit series, gates, review) landed on its own, its commits trailed `Task:
+NNN` and `Refs:` the sub-task key; the task lists its slices (key, scope,
+status) and closes with the last. An implementer that finds its task too big
+stops and reports a slicing proposal. Release work uses an `<rNN-slug>` branch
+and a pull request into protected `main`. A code-landing task is one commit
+containing implementation, tests, documentation, and bookkeeping, with a `Task:
+NNN` trailer. Unattended runs follow `docs/current/runbooks/orchestration.md`.
+The owner decides each phase approval, tag and merge. An agent runs one on his
+yes for that item, or alone when the decision process ran and all its reviewers
+agree, it is cheap to undo within a week, and the task records it.
 
 Commit messages follow Conventional Commits and drive SemVer:
 
@@ -135,8 +135,8 @@ Commit messages follow Conventional Commits and drive SemVer:
   block with absolute paths; a revert never shares a block with the action.
   A default comes first, marked recommended; the run proceeds on it and keeps
   the item open until answered. Each option's reply sits in its own fenced
-  block under it, never a pointer to an earlier message. Decisions go to the
-  owner as `.agentic/templates/review-note.md`.
+  block under it, never a pointer to an earlier message. A decision an agent
+  may not take alone goes to the owner as `.agentic/templates/review-note.md`.
 - Sub-agents get a brief from `.agentic/templates/brief.md`.
 
 ## 7. Build and development
