@@ -43,6 +43,17 @@ async function lines(): Promise<unknown[]> {
 }
 
 describe("PRD-001.R19: audit log", () => {
+  it("PRD-001.R19: refuses to start on a log whose last line is cut off, leaving it unchanged", async () => {
+    await writeFile(file, '{"time":"2026-01-01T00:00:00.000Z"}\n{"time":', { mode: 0o600 });
+    await expect(openFileAudit({ file, keyFile, root: ROOT })).rejects.toThrow("audit log does not end with a newline");
+    expect(await readFile(file, "utf8")).toBe('{"time":"2026-01-01T00:00:00.000Z"}\n{"time":');
+    await writeFile(file, '{"time":"2026-01-01T00:00:00.000Z"}\n', { mode: 0o600 });
+    const audit = await openFileAudit({ file, keyFile, root: ROOT });
+    await audit.append(record);
+    await audit.close();
+    expect(await lines()).toHaveLength(2);
+  });
+
   it("PRD-001.R19: appends one JSON line per record with the contract fields only", async () => {
     const audit = await openFileAudit({ file, keyFile, root: ROOT });
     const extra = { ...record, query: "secret words" } as AuditRecord;

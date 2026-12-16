@@ -28,7 +28,7 @@ export async function openFileAudit(options: FileAuditOptions): Promise<FileAudi
   const rootId = createHash("sha256").update(options.root).digest("hex");
   const log = await open(
     options.file,
-    constants.O_WRONLY |
+    constants.O_RDWR |
       constants.O_APPEND |
       constants.O_CREAT |
       constants.O_NOFOLLOW |
@@ -41,6 +41,7 @@ export async function openFileAudit(options: FileAuditOptions): Promise<FileAudi
     if (logStat.dev === keyStat.dev && logStat.ino === keyStat.ino) {
       throw new Error("audit log and audit key are the same file");
     }
+    await requireWholeLines(log, logStat.size);
   } catch (error) {
     await log.close();
     throw error;
@@ -152,6 +153,16 @@ async function readKey(keyFile: string): Promise<Key> {
     return { key: buffer.subarray(0, bytesRead), stat };
   } finally {
     await handle.close();
+  }
+}
+
+/** Refuses a non-empty log whose last byte is not a newline: a damaged tail a new line would merge into. */
+async function requireWholeLines(log: FileHandle, size: number): Promise<void> {
+  if (size === 0) return;
+  const last = Buffer.alloc(1);
+  const { bytesRead } = await log.read(last, 0, 1, size - 1);
+  if (bytesRead !== 1 || last[0] !== 0x0a) {
+    throw new Error("audit log does not end with a newline (damaged tail); repair or move it, then restart");
   }
 }
 
