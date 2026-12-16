@@ -584,7 +584,7 @@ describe.skipIf(!linux)("writer under attack on Linux", () => {
     expect(Object.keys(await tree(root)).filter((rel) => STAMP.test(rel))).toEqual([]);
   });
 
-  it.skip("ADR-002: a bind mount inside the vault is refused (skipped: unshare -rm is denied unprivileged on t14, apparmor_restrict_unprivileged_userns=1)", () => {
+  it.skip("ADR-002: a bind mount inside the vault is refused (skipped: unshare -rm is denied unprivileged on the Linux test host, apparmor_restrict_unprivileged_userns=1)", () => {
     // No unprivileged way to make a real bind mount on the test host; writer.test.ts covers the mnt_id check through the mountOf hook.
   });
 });
