@@ -104,7 +104,7 @@ describe("PRD-001.R22 start", () => {
         { ...cfg, http },
         {
           tools,
-          audit: { append: () => Promise.resolve(), hashPath: () => "h" },
+          audit: { append: () => Promise.resolve(), hashPath: () => "h", failed: false },
           authenticate: () => Promise.resolve({ ok: false, reason: "missing-assertion" }),
           log: () => undefined,
         },
@@ -134,6 +134,7 @@ describe("PRD-001.R22 walking skeleton over a Unix socket", () => {
           return Promise.resolve();
         },
         hashPath: () => "h",
+        failed: false,
       },
       authenticate: createAccessAuthenticator({
         teamDomain: TEAM,

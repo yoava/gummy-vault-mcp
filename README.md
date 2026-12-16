@@ -53,7 +53,7 @@ Cloudflare Access assertion. Deploy it behind Cloudflare Tunnel and Access:
 
 Off by default. With `writes: true` the server also offers `create`,
 `edit`, `move` and `delete`; it then needs GNU coreutils 9.5 or later (`mv
---update=none-fail`) and refuses to start without it.
+--update=none-fail --no-copy`) and refuses to start without it.
 
 - `read` returns a `revision`, the SHA-256 of the file's bytes. `edit`
   must cite it and is refused if the file changed since; it takes exactly
@@ -62,9 +62,12 @@ Off by default. With `writes: true` the server also offers `create`,
 - `create` writes a new text file and never overwrites. Its refusal reveals
   that something exists at the name the caller gave, even a file the caller
   cannot read.
-- `move` (also rename) never replaces an existing path. `delete` moves the
-  file or folder to `.trash/<UTC time>-<random>/<path>`; restore it by moving
-  it back. `.trash/` is hidden, so callers never see it.
+- `move` (also rename) never replaces an existing path, never copies
+  across file systems, and keeps a file's type: `a.md` cannot become
+  `a.txt`. `delete` moves the file or folder to
+  `.trash/<UTC time>-<random>/<path>`; restore it by moving it back.
+  `.trash/` is hidden, so callers never see it; the result and the audit
+  record both carry that `.trash` path, so the owner can undo the delete.
 - Writes keep the read rules: text types only for `create` and `edit`, no
   dot segment, the file size bound, no symlink, hard link, special file or
   other mount anywhere on the path. A folder moves or is deleted only when
@@ -73,9 +76,11 @@ Off by default. With `writes: true` the server also offers `create`,
   `create`, `edit`, `move`, `delete`, or `"*"` for all) and names its caller
   by token `subject` or by the `email` claim Cloudflare Access sets. One
   grant's paths must cover every path a call touches: both ends of a move,
-  and a folder with everything in it.
+  a folder with everything in it, and every folder the call would make.
 - A write that committed but could not be audited is reported with
-  `"auditFailed": true`.
+  `"auditFailed": true`; from then on every write is refused until the
+  server restarts. One whose cleanup (temporary file, sync) failed after it
+  committed is reported with `"cleanupFailed": true`.
 
 ## Documentation
 

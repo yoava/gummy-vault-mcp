@@ -51,6 +51,7 @@ describe("cli", () => {
         Promise.resolve({
           append: (record) => (record.event === "start" ? Promise.reject(new Error("disk full")) : Promise.resolve()),
           hashPath: () => "h",
+          failed: false,
           close: () => {
             closed.push("audit");
             return Promise.resolve();

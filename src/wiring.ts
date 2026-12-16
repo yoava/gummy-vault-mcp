@@ -3,7 +3,7 @@ import { openFileAudit } from "./audit/file-audit.js";
 import { createAccessAuthenticator, type Authenticate } from "./auth/access.js";
 import { loadConfig } from "./config/config.js";
 import { dryRun, type DryRunReport } from "./dryrun/dryrun.js";
-import { isTextPath, TypeVault } from "./policy/vault.js";
+import { isTextPath, mediaTypeOf, TypeVault } from "./policy/vault.js";
 import { LinuxResolver } from "./resolver/resolver.js";
 import { createTools } from "./view/tools.js";
 import { LinuxWriter } from "./write/writer.js";
@@ -37,6 +37,7 @@ export const wiring: Wiring = {
     };
     try {
       const textPath = (rel: string): boolean => isTextPath(config.types, rel);
+      const mediaType = (rel: string): string | undefined => mediaTypeOf(config.types, rel);
       if (config.writes) writer = await LinuxWriter.create(config.root);
       const tools = createTools({
         vault: new TypeVault(config, resolver),
@@ -44,7 +45,7 @@ export const wiring: Wiring = {
         grants: config.grants,
         bounds: config.bounds,
         searchable: textPath,
-        ...(writer === undefined ? {} : { writes: { writer, textPath } }),
+        ...(writer === undefined ? {} : { writes: { writer, textPath, mediaType } }),
       });
       return { tools, close };
     } catch (error) {

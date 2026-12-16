@@ -21,6 +21,7 @@ export const INTERNAL_ERROR = "internal error";
 export const SEARCH_LIMIT = "search limit reached; narrow the path";
 export const TIME_LIMIT = "time limit reached";
 export const RESPONSE_LIMIT = "response limit reached";
+export const WRITES_STOPPED = "writes are stopped: the audit log failed";
 
 const WRITE_TOOLS: ReadonlySet<ToolName> = new Set(["create", "edit", "move", "delete"]);
 
@@ -34,7 +35,11 @@ export interface ToolsOptions {
   /** Clock for audit timestamps. */
   readonly now?: () => Date;
   /** Enables the write tools (R33): the writer, and the text types create and edit may write. */
-  readonly writes?: { readonly writer: Writer; readonly textPath: (rel: string) => boolean };
+  readonly writes?: {
+    readonly writer: Writer;
+    readonly textPath: (rel: string) => boolean;
+    readonly mediaType: (rel: string) => string | undefined;
+  };
 }
 
 /** Audit identity: issuer and subject, joined by "#". */
@@ -65,8 +70,12 @@ export function createTools(options: ToolsOptions): Tools {
     handle: (scope: PathScope, signal: AbortSignal) => Promise<Handled<T>>,
   ): Promise<ToolResult<T>> {
     const decision = grants.decide(caller, tool);
+    // No change is made once its record could not be kept (ADR-002).
+    const stopped = WRITE_TOOLS.has(tool) && audit.failed;
     let handled: Handled<T>;
-    if (!decision.allowed) {
+    if (stopped) {
+      handled = { ok: false, outcome: "error", message: WRITES_STOPPED, trail: { reason: "audit-failed" } };
+    } else if (!decision.allowed) {
       handled = { ok: false, outcome: "forbidden", message: FORBIDDEN, trail: { reason: decision.reason } };
     } else {
       try {
@@ -95,6 +104,7 @@ export function createTools(options: ToolsOptions): Tools {
       );
     } catch {
       if (result.ok && WRITE_TOOLS.has(tool)) return { ...result, auditFailed: true };
+      if (stopped) return result;
       return { ok: false, outcome: "error", message: INTERNAL_ERROR };
     }
     return result;
@@ -103,11 +113,19 @@ export function createTools(options: ToolsOptions): Tools {
   let writes: WriteTools | undefined;
   if (options.writes !== undefined) {
     const writeView = new WriteView({ vault: options.vault, bounds, ...options.writes });
+    // A write and its audit record finish before the next write starts, so none commits after a failed record.
+    let queue: Promise<unknown> = Promise.resolve();
+    const serial = <T>(write: () => Promise<T>): Promise<T> => {
+      const result = queue.then(write);
+      queue = result.catch(() => undefined);
+      return result;
+    };
     writes = {
-      create: (caller, args) => run(caller, "create", (scope) => writeView.create(scope, args)),
-      edit: (caller, args) => run(caller, "edit", (scope) => writeView.edit(scope, args)),
-      move: (caller, args) => run(caller, "move", (scope, signal) => writeView.move(scope, args, signal)),
-      delete: (caller, args) => run(caller, "delete", (scope, signal) => writeView.delete(scope, args, signal)),
+      create: (caller, args) => serial(() => run(caller, "create", (scope) => writeView.create(scope, args))),
+      edit: (caller, args) => serial(() => run(caller, "edit", (scope) => writeView.edit(scope, args))),
+      move: (caller, args) => serial(() => run(caller, "move", (scope, signal) => writeView.move(scope, args, signal))),
+      delete: (caller, args) =>
+        serial(() => run(caller, "delete", (scope, signal) => writeView.delete(scope, args, signal))),
     };
   }
 

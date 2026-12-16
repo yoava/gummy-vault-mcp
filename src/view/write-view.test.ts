@@ -6,11 +6,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FakeAudit } from "../audit/testing.js";
 import { DEFAULT_BOUNDS, DEFAULT_TYPES } from "../config/config.js";
 import type { Grant, Identity, Tools, WriteTools } from "../contracts.js";
-import { isTextPath, TypeVault } from "../policy/vault.js";
+import { isTextPath, mediaTypeOf, TypeVault } from "../policy/vault.js";
 import { LinuxResolver } from "../resolver/resolver.js";
-import { LinuxWriter } from "../write/writer.js";
+import { LinuxWriter, type WriterOptions } from "../write/writer.js";
 import { createTools } from "./tools.js";
-import { EXISTS, FILE_LIMIT, OLD_ABSENT, OLD_SEVERAL, STALE } from "./write-view.js";
+import { WRITES_STOPPED } from "./tools.js";
+import { EXISTS, FILE_LIMIT, OLD_ABSENT, OLD_SEVERAL, STALE, TYPE_CHANGE } from "./write-view.js";
 
 const linux = process.platform === "linux";
 const ISSUER = "https://example.cloudflareaccess.com";
@@ -40,17 +41,18 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
 
   async function setup(
     grants: Grant[] = [ALL],
-    options: { writes?: boolean; fileBytes?: number } = {},
+    options: { writes?: boolean; fileBytes?: number; writer?: WriterOptions } = {},
   ): Promise<{ tools: Tools; writes: WriteTools; audit: FakeAudit }> {
     const resolver = await LinuxResolver.create(root);
     closers.push(() => resolver.close());
     const textPath = (rel: string): boolean => isTextPath(DEFAULT_TYPES, rel);
     const audit = new FakeAudit();
-    let writes: { writer: LinuxWriter; textPath: typeof textPath } | undefined;
+    const mediaType = (rel: string): string | undefined => mediaTypeOf(DEFAULT_TYPES, rel);
+    let writes: { writer: LinuxWriter; textPath: typeof textPath; mediaType: typeof mediaType } | undefined;
     if (options.writes !== false) {
-      const writer = await LinuxWriter.create(root);
+      const writer = await LinuxWriter.create(root, options.writer);
       closers.push(() => writer.close());
-      writes = { writer, textPath };
+      writes = { writer, textPath, mediaType };
     }
     const tools = createTools({
       vault: new TypeVault({ types: DEFAULT_TYPES }, resolver),
@@ -198,6 +200,9 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     expect(await writes.move(alice, { path: "notes/sub", to: "notes/sub2" })).toMatchObject({ ok: true });
     // A grant may name the token's email; "*" allows every action inside its paths only.
     const bob: Identity = { issuer: ISSUER, subject: "opaque", email: "bob@example.com" };
+    // notes/sub was moved away: making it again is outside "notes/sub/**", which covers only what is inside.
+    expect(await writes.create(bob, { path: "notes/sub/x.md", content: "x" })).toEqual(NOT_FOUND);
+    await mkdir(join(root, "notes", "sub"));
     expect(await writes.create(bob, { path: "notes/sub/x.md", content: "x" })).toMatchObject({ ok: true });
     expect(await writes.delete(bob, { path: "notes/sub/x.md" })).toMatchObject({ ok: true });
     expect(await writes.create(bob, { path: "notes/x.md", content: "x" })).toEqual(NOT_FOUND);
@@ -211,6 +216,7 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
       ["move", "unavailable", "outside-grant"],
       ["move", "unavailable", "outside-grant"],
       ["move", "ok", "ok"],
+      ["create", "unavailable", "outside-grant"],
       ["create", "ok", "ok"],
       ["delete", "ok", "ok"],
       ["create", "unavailable", "outside-grant"],
@@ -285,7 +291,72 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     expect(await writes.create(alice, { path: "c.md", content: "again" })).toEqual({
       ok: false,
       outcome: "error",
-      message: "internal error",
+      message: WRITES_STOPPED,
     });
+  });
+
+  it("ADR-002: once the audit log has failed, every write is refused before it changes anything; reads go on", async () => {
+    const { tools, writes, audit } = await setup();
+    audit.failing = true;
+    const [first, second] = await Promise.all([
+      writes.create(alice, { path: "c.md", content: "gamma" }),
+      writes.create(alice, { path: "d.md", content: "delta" }),
+    ]);
+    expect(first).toMatchObject({ ok: true, auditFailed: true });
+    expect(second).toEqual({ ok: false, outcome: "error", message: WRITES_STOPPED });
+    audit.failing = false;
+    const stopped = { ok: false, outcome: "error", message: WRITES_STOPPED };
+    expect(await writes.create(alice, { path: "e.md", content: "e" })).toEqual(stopped);
+    expect(await writes.edit(alice, { path: "notes/a.md", revision: sha("alpha\nbeta\n"), append: "!" })).toEqual(stopped);
+    expect(await writes.move(alice, { path: "notes/a.md", to: "m.md" })).toEqual(stopped);
+    expect(await writes.delete(alice, { path: "notes/a.md" })).toEqual(stopped);
+    expect((await readdir(root)).sort()).toEqual(["c.md", "notes"]);
+    expect(await read("notes/a.md")).toBe("alpha\nbeta\n");
+    expect(await tools.read(alice, { path: "notes/a.md" })).toMatchObject({ ok: true });
+    expect(audit.records.map((r) => [r.event, r.outcome, r.reason])).toEqual([
+      ["create", "error", "audit-failed"],
+      ["edit", "error", "audit-failed"],
+      ["move", "error", "audit-failed"],
+      ["delete", "error", "audit-failed"],
+      ["read", "ok", "ok"],
+    ]);
+  });
+
+  it("ADR-002: a committed write whose cleanup failed is reported done, flagged, and audited as such", async () => {
+    const { writes, audit } = await setup([ALL], { writer: { hooks: { afterCommit: () => Promise.reject(new Error("EIO")) } } });
+    expect(await writes.create(alice, { path: "c.md", content: "gamma" })).toMatchObject({
+      ok: true,
+      value: { path: "c.md", revision: sha("gamma"), cleanupFailed: true },
+    });
+    expect(await writes.move(alice, { path: "c.md", to: "d.md" })).toMatchObject({ ok: true, value: { cleanupFailed: true } });
+    expect(await read("d.md")).toBe("gamma");
+    expect(audit.records.map((r) => [r.event, r.outcome, r.reason])).toEqual([
+      ["create", "ok", "cleanup-failed"],
+      ["move", "ok", "cleanup-failed"],
+    ]);
+  });
+
+  it("PRD-001.R60: a folder a create or move would make must be inside the same grant; refused, nothing is made", async () => {
+    const { writes } = await setup([{ issuer: ISSUER, subject: "alice", tools: ["create", "move"], paths: ["*.md"] }]);
+    expect(await writes.create(alice, { path: "fresh/x.md", content: "x" })).toEqual(NOT_FOUND);
+    expect(await writes.move(alice, { path: "notes/a.md", to: "fresh/deep/a.md" })).toEqual(NOT_FOUND);
+    expect((await readdir(root)).sort()).toEqual(["notes"]);
+    expect(await writes.create(alice, { path: "notes/y.md", content: "y" })).toMatchObject({ ok: true });
+    expect(await writes.move(alice, { path: "notes/a.md", to: "notes/sub/a.md" })).toMatchObject({ ok: true });
+    const { writes: wide } = await setup([{ issuer: ISSUER, subject: "alice", tools: ["create", "move"], paths: ["**", "!fresh/deep/"] }]);
+    expect(await wide.create(alice, { path: "fresh/deep/x.md", content: "x" })).toEqual(NOT_FOUND);
+    expect(await wide.create(alice, { path: "fresh/x.md", content: "x" })).toMatchObject({ ok: true });
+  });
+
+  it("PRD-001.R58: a moved file keeps its media type; a folder move is unaffected", async () => {
+    await writeFile(join(root, "notes", "image.png"), "png");
+    const { writes } = await setup();
+    const changed = { ok: false, outcome: "invalid", message: TYPE_CHANGE };
+    expect(await writes.move(alice, { path: "notes/a.md", to: "notes/a.txt" })).toEqual(changed);
+    expect(await writes.move(alice, { path: "notes/image.png", to: "notes/image.md" })).toEqual(changed);
+    expect(await read("notes/a.md")).toBe("alpha\nbeta\n");
+    expect(await read("notes/image.png")).toBe("png");
+    expect(await writes.move(alice, { path: "notes/a.md", to: "notes/b.md" })).toMatchObject({ ok: true });
+    expect(await writes.move(alice, { path: "notes", to: "archive" })).toMatchObject({ ok: true });
   });
 });

@@ -10,6 +10,7 @@ export const STALE = "revision does not match the file; read it again";
 export const FILE_LIMIT = "file limit reached";
 export const OLD_ABSENT = "old text not found";
 export const OLD_SEVERAL = "old text occurs more than once";
+export const TYPE_CHANGE = "a moved file keeps its file type";
 
 const REVISION = /^[0-9a-f]{64}$/u;
 
@@ -19,6 +20,8 @@ export interface WriteViewOptions {
   readonly bounds: Bounds;
   /** True for a path of an allowlisted text type: the only files create and edit write. */
   readonly textPath: (rel: string) => boolean;
+  /** The allowlisted media type of a path, or undefined. */
+  readonly mediaType: (rel: string) => string | undefined;
 }
 
 /**
@@ -31,6 +34,7 @@ export class WriteView {
   readonly #writer: Writer;
   readonly #bounds: Bounds;
   readonly #textPath: (rel: string) => boolean;
+  readonly #mediaType: (rel: string) => string | undefined;
   #queue: Promise<unknown> = Promise.resolve();
 
   constructor(options: WriteViewOptions) {
@@ -38,6 +42,7 @@ export class WriteView {
     this.#writer = options.writer;
     this.#bounds = options.bounds;
     this.#textPath = options.textPath;
+    this.#mediaType = options.mediaType;
   }
 
   create(
@@ -50,12 +55,12 @@ export class WriteView {
       if (typeof args.content !== "string") return invalid({ hidden: rel, reason: "invalid-content" });
       const bytes = Buffer.from(args.content, "utf8");
       if (bytes.length > this.#bounds.fileBytes) return limit(rel);
-      const written = await this.#writer.create(rel, bytes);
+      const written = await this.#writer.create(rel, bytes, (made) => Promise.resolve(this.#approveFolders(scope, rel, made)));
       if (!written.ok) return refused(written, rel);
       return {
         ok: true,
-        value: { path: rel, revision: written.revision },
-        trail: { path: rel, bytes: bytes.length, reason: "ok" },
+        value: { path: rel, revision: written.revision, ...cleanup(written) },
+        trail: { path: rel, bytes: bytes.length, reason: reasonOf(written) },
       };
     });
   }
@@ -95,8 +100,8 @@ export class WriteView {
       if (!written.ok) return refused(written, rel);
       return {
         ok: true,
-        value: { path: rel, revision: written.revision },
-        trail: { path: rel, bytes: size, reason: "ok" },
+        value: { path: rel, revision: written.revision, ...cleanup(written) },
+        trail: { path: rel, bytes: size, reason: reasonOf(written) },
       };
     });
   }
@@ -115,7 +120,11 @@ export class WriteView {
         this.#approve(scope, touched, from, to, signal),
       );
       if (!written.ok) return refused(written, from, to);
-      return { ok: true, value: { path: from, to }, trail: { path: from, to, bytes: 0, reason: "ok" } };
+      return {
+        ok: true,
+        value: { path: from, to, ...cleanup(written) },
+        trail: { path: from, to, bytes: 0, reason: reasonOf(written) },
+      };
     });
   }
 
@@ -127,8 +136,8 @@ export class WriteView {
       if (!written.ok) return refused(written, rel);
       return {
         ok: true,
-        value: { path: rel, trash: written.trash },
-        trail: { path: rel, to: written.trash, bytes: 0, reason: "ok" },
+        value: { path: rel, trash: written.trash, ...cleanup(written) },
+        trail: { path: rel, to: written.trash, bytes: 0, reason: reasonOf(written) },
       };
     });
   }
@@ -144,10 +153,17 @@ export class WriteView {
     return rel;
   }
 
+  /** Allows the folders a create would make when each passes the folder rules and one grant covers them with the file. */
+  #approveFolders(scope: PathScope, rel: string, made: readonly string[]): string | undefined {
+    if (made.some((folder) => this.#vault.folderRule(folder) !== undefined)) return "denied";
+    return scope.coversAll([rel, ...made.map((folder) => `${folder}/`)]) ? undefined : "outside-grant";
+  }
+
   /**
    * Allows a move or delete when every touched path, at the source and at
-   * `to`, passes the path rules, one grant covers them all, and every
-   * source file is servable now.
+   * `to`, and every folder the move would make, passes the path rules, one
+   * grant covers them all, every source file is servable now, and a moved
+   * file keeps its media type.
    */
   async #approve(
     scope: PathScope,
@@ -167,11 +183,17 @@ export class WriteView {
         if (root === from && kind === "file") sourceFiles.push(rel);
       }
     }
+    for (const folder of touched.made) {
+      if (this.#vault.folderRule(folder) !== undefined) return "denied";
+      touchedPaths.push(`${folder}/`);
+    }
     if (!scope.coversAll(touchedPaths)) return "outside-grant";
     for (const rel of sourceFiles) {
       if (signal.aborted) throw new LimitError("time");
       if (!(await this.#vault.get(rel, this.#bounds.fileBytes)).servable) return "denied";
     }
+    // Checked last, so only a caller who may see both paths learns of it.
+    if (to !== undefined && touched.kind === "file" && this.#mediaType(from) !== this.#mediaType(to)) return "type-change";
     return undefined;
   }
 
@@ -207,6 +229,15 @@ function editOf(args: {
   return undefined;
 }
 
+/** Marks a committed write whose cleanup failed afterwards (ADR-002). */
+function cleanup(written: { readonly cleanupFailed?: true }): { cleanupFailed?: true } {
+  return written.cleanupFailed === true ? { cleanupFailed: true } : {};
+}
+
+function reasonOf(written: { readonly cleanupFailed?: true }): string {
+  return written.cleanupFailed === true ? "cleanup-failed" : "ok";
+}
+
 function limit(rel: string): Handled<WriteValue> {
   return { ok: false, outcome: "limit", message: FILE_LIMIT, trail: { hidden: rel, reason: "file-limit" } };
 }
@@ -225,6 +256,9 @@ function refused(written: Exclude<Written<object>, { ok: true }>, rel: string, t
       if (written.refusal === "absent") return { ok: false, outcome: "invalid", message: OLD_ABSENT, trail: trail("old-absent") };
       if (written.refusal === "several") {
         return { ok: false, outcome: "invalid", message: OLD_SEVERAL, trail: trail("old-several") };
+      }
+      if (written.refusal === "type-change") {
+        return { ok: false, outcome: "invalid", message: TYPE_CHANGE, trail: trail("type-change") };
       }
       return unavailable(trail(written.refusal));
     default:

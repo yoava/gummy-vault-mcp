@@ -5,10 +5,14 @@ export class FakeAudit implements Audit {
   readonly records: AuditRecord[] = [];
   attempts = 0;
   failing = false;
+  failed = false;
 
   append(record: AuditRecord): Promise<void> {
     this.attempts++;
-    if (this.failing) return Promise.reject(new Error("disk full"));
+    if (this.failing) {
+      this.failed = true;
+      return Promise.reject(new Error("disk full"));
+    }
     this.records.push(record);
     return Promise.resolve();
   }

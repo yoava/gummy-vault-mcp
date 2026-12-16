@@ -118,6 +118,8 @@ export interface Audit {
   append(record: AuditRecord): Promise<void>;
   /** HMAC-SHA256 of root id and rel with the installation key, hex. */
   hashPath(rel: string): string;
+  /** True once an append has failed; the log then refuses every later record. */
+  readonly failed: boolean;
 }
 
 /** R52; every value configurable. */
@@ -217,6 +219,8 @@ export interface WriteValue {
   readonly revision?: string;
   readonly to?: string;
   readonly trash?: string;
+  /** The change was made, but removing a temporary name or syncing afterwards failed (ADR-002). */
+  readonly cleanupFailed?: true;
 }
 
 /** Edit arguments: the revision read, and exactly one of content, old with new, or append (R35, R36, R57). */

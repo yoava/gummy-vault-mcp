@@ -64,6 +64,10 @@ export class JsonlAudit implements FileAudit {
     private readonly rootId: string,
   ) {}
 
+  get failed(): boolean {
+    return this.#broken;
+  }
+
   append(record: AuditRecord): Promise<void> {
     const line = Buffer.from(`${JSON.stringify(auditLine(record))}\n`, "utf8");
     const written = this.#tail.then(async () => {
