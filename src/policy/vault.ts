@@ -7,7 +7,7 @@ export function isTextType(mediaType: string): boolean {
 }
 
 /** Lowercase extension of the last segment, or undefined when it has none. */
-function extensionOf(name: string): string | undefined {
+export function extensionOf(name: string): string | undefined {
   const dot = name.lastIndexOf(".");
   return dot <= 0 || dot === name.length - 1 ? undefined : name.slice(dot + 1).toLowerCase();
 }
