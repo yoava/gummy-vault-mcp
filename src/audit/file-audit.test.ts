@@ -91,6 +91,17 @@ describe("PRD-001.R19: audit log", () => {
     expect((await stat(keyFile)).mode & 0o777).toBe(0o600);
   });
 
+  it("PRD-001.R19: refuses an existing log readable or writable by group or other", async () => {
+    await writeFile(file, "", { mode: 0o600 });
+    await chmod(file, 0o644);
+    await expect(openFileAudit({ file, keyFile, root: ROOT })).rejects.toThrow(/audit log.*mode 0600/);
+    await chmod(file, 0o620);
+    await expect(openFileAudit({ file, keyFile, root: ROOT })).rejects.toThrow(/audit log.*mode 0600/);
+    await chmod(file, 0o600);
+    const audit = await openFileAudit({ file, keyFile, root: ROOT });
+    await audit.close();
+  });
+
   it("PRD-001.R19: append rejects when the write fails", async () => {
     const audit = await openFileAudit({ file, keyFile, root: ROOT });
     await audit.close();

@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, type Stats } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 
 import type { Audit, AuditRecord } from "../contracts.js";
@@ -36,9 +36,7 @@ export async function openFileAudit(options: FileAuditOptions): Promise<FileAudi
     FILE_MODE,
   );
   try {
-    if (!(await log.stat()).isFile()) {
-      throw new Error("audit log is not a regular file");
-    }
+    requirePrivateFile(await log.stat(), "audit log");
   } catch (error) {
     await log.close();
     throw error;
@@ -124,11 +122,7 @@ async function readKey(keyFile: string): Promise<Buffer> {
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
   );
   try {
-    const stat = await handle.stat();
-    if (!stat.isFile()) throw new Error("audit key is not a regular file");
-    if ((stat.mode & GROUP_OTHER_BITS) !== 0) {
-      throw new Error("audit key is accessible to group or other; set mode 0600");
-    }
+    requirePrivateFile(await handle.stat(), "audit key");
     const buffer = Buffer.alloc(MAX_KEY_BYTES + 1);
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
     if (bytesRead < KEY_BYTES || bytesRead > MAX_KEY_BYTES) {
@@ -137,6 +131,17 @@ async function readKey(keyFile: string): Promise<Buffer> {
     return buffer.subarray(0, bytesRead);
   } finally {
     await handle.close();
+  }
+}
+
+/** A regular file owned by this process's user that group and other cannot reach. */
+function requirePrivateFile(stat: Stats, what: string): void {
+  if (!stat.isFile()) throw new Error(`${what} is not a regular file`);
+  if (stat.uid !== process.getuid?.()) {
+    throw new Error(`${what} is not owned by the server's user`);
+  }
+  if ((stat.mode & GROUP_OTHER_BITS) !== 0) {
+    throw new Error(`${what} is accessible to group or other; set mode 0600`);
   }
 }
 
