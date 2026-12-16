@@ -240,3 +240,49 @@ export interface WriteTools {
   move(caller: Identity, args: { readonly path: string; readonly to: string }): Promise<ToolResult<WriteValue>>;
   delete(caller: Identity, args: { readonly path: string }): Promise<ToolResult<WriteValue>>;
 }
+
+/** A fact about one file (ADR-003): true, false, or undefined when it cannot be evaluated. */
+export type Tri = boolean | undefined;
+
+/**
+ * What access rules may test about one file or folder (ADR-003, R62).
+ * `path` is vault-relative, "/"-separated, NFC-normalized, never with a
+ * leading "/". Content facts are "unknown" when the content could not be
+ * evaluated (unparseable frontmatter, duplicate key, size bound) and empty
+ * when known to be absent (no frontmatter, not Markdown, a folder).
+ */
+export interface FileFacts {
+  readonly path: string;
+  readonly kind: "file" | "folder";
+  /** Lowercase extension without the dot; undefined for none or a folder. */
+  readonly extension: string | undefined;
+  /** Frontmatter keys to parsed YAML values (typed: true is not "true"). */
+  readonly properties: ReadonlyMap<string, unknown> | "unknown";
+  /** Frontmatter `tags` and inline #tags, without "#", case-folded. */
+  readonly tags: ReadonlySet<string> | "unknown";
+  /** A filter=git-crypt or filter=git-crypt-<key> attribute covers the path. */
+  readonly gitCryptCovered: Tri;
+  /** The content starts with the git-crypt header (ciphertext on disk). */
+  readonly encrypted: Tri;
+}
+
+/** Who a rule may name: a principal or role id from the configuration. */
+export type PrincipalRef = string;
+
+/** One decision with the ids of the rules that decided it (G9). */
+export interface AccessDecision {
+  readonly allowed: boolean;
+  /** Matching allows that granted the action, or the restrictions that removed it. */
+  readonly rules: readonly string[];
+  /** Why a denial happened; undefined when allowed. */
+  readonly reason?: "builtin" | "no-allow" | "limit" | "deny";
+}
+
+/** Evaluates access rules for an identity (ADR-003). Pure: no I/O. */
+export interface AccessRules {
+  /** Whether any rule names the identity at all (the 403 check, R30). */
+  known(caller: Identity): boolean;
+  decide(caller: Identity, action: ToolName, facts: FileFacts): AccessDecision;
+  /** Ids of the limits and denies matching these facts (R63: a write may not shed one). */
+  restrictions(facts: FileFacts): readonly string[];
+}
