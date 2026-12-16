@@ -3,6 +3,7 @@ import type { Audit, Config, Tools } from "./contracts.js";
 import type { Authenticate } from "./auth/access.js";
 import { createHandler } from "./http/handler.js";
 import { listen, listenTarget } from "./http/listen.js";
+import { Grants } from "./view/grants.js";
 
 export interface RunningServer {
   readonly address: string;
@@ -30,10 +31,12 @@ export async function startServer(config: Config, options: ServeOptions): Promis
   if (!Array.isArray(origins) || !origins.every((o) => typeof o === "string")) {
     throw new Error("http.origins must be a list of strings");
   }
+  const grants = new Grants(config.grants);
   const handler = createHandler({
     origins,
     requestBytes,
     authenticate: options.authenticate,
+    granted: (caller) => grants.has(caller),
     audit: options.audit,
     tools: options.tools,
     log: options.log,

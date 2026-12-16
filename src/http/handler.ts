@@ -3,6 +3,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import type { Audit, Identity, Tools } from "../contracts.js";
 import type { Authenticate } from "../auth/access.js";
 import { createMcpServer } from "../mcp/tools.js";
+import { identityLabel } from "../view/tools.js";
 
 /** The one MCP endpoint path. */
 export const MCP_PATH = "/mcp";
@@ -11,6 +12,8 @@ export interface HandlerOptions {
   readonly origins: readonly string[];
   readonly requestBytes: number;
   readonly authenticate: Authenticate;
+  /** False for a caller with no grant at all, who is refused with 403 (R30). */
+  readonly granted: (caller: Identity) => boolean;
   readonly audit: Audit;
   readonly tools: Tools;
   /** Operational errors only; never request content or credentials. */
@@ -46,6 +49,11 @@ async function handle(
   if (!auth.ok) {
     await auditRefusal(options, "unauthenticated", auth.reason);
     sendJson(res, 401, { error: "unauthorized" }, true);
+    return;
+  }
+  if (!options.granted(auth.identity)) {
+    await auditRefusal(options, "forbidden", "no-grant", identityLabel(auth.identity));
+    sendJson(res, 403, { error: "forbidden" }, true);
     return;
   }
 
@@ -112,10 +120,12 @@ async function auditRefusal(
   options: HandlerOptions,
   outcome: "forbidden" | "unauthenticated",
   reason: string,
+  identity?: string,
 ): Promise<void> {
   try {
     await options.audit.append({
       time: new Date().toISOString(),
+      ...(identity === undefined ? {} : { identity }),
       event: "auth",
       bytes: 0,
       outcome,

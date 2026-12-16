@@ -89,7 +89,7 @@ function config(dir: string, overrides: Partial<Config["http"]> = {}): Config {
       ...overrides,
     },
     cloudflare: { teamDomain: TEAM, audience: AUD },
-    grants: [],
+    grants: [{ issuer: TEAM, subject: "user-1", tools: ["list", "search", "read"], paths: ["**"] }],
   };
 }
 
@@ -240,6 +240,20 @@ describe("PRD-001.R22 walking skeleton over a Unix socket", () => {
     expect(JSON.parse(reply.body)).toEqual({ error: "unauthorized" });
     expect(audit.slice(before)).toMatchObject([
       { event: "auth", outcome: "unauthenticated", reason: "missing-assertion" },
+    ]);
+  });
+
+  it("PRD-001.R30: answers 403 to a caller with no grant, and audits it", async () => {
+    const before = audit.length;
+    const token = await mint(key, { sub: "user-2" });
+    const reply = await send(socket, {
+      headers: [...MCP_HEADERS, ["cf-access-jwt-assertion", token]],
+      body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "ping" }),
+    });
+    expect(reply.status).toBe(403);
+    expect(JSON.parse(reply.body)).toEqual({ error: "forbidden" });
+    expect(audit.slice(before)).toEqual([
+      expect.objectContaining({ event: "auth", outcome: "forbidden", reason: "no-grant", identity: `${TEAM}#user-2` }),
     ]);
   });
 

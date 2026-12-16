@@ -43,10 +43,13 @@ export class Grants {
     }));
   }
 
+  /** True when the caller holds any grant; a caller without one is refused before any tool runs. */
+  has(caller: Identity): boolean {
+    return this.#own(caller).length > 0;
+  }
+
   decide(caller: Identity, tool: ToolName): GrantDecision {
-    const own = this.#compiled.filter(
-      ({ grant }) => grant.issuer === caller.issuer && grant.subject === caller.subject,
-    );
+    const own = this.#own(caller);
     if (own.length === 0) return { allowed: false, reason: "no-grant" };
     const withTool = own.filter(({ grant }) => grant.tools.includes(tool));
     if (withTool.length === 0) return { allowed: false, reason: "tool-not-granted" };
@@ -54,6 +57,12 @@ export class Grants {
       allowed: true,
       scope: { covers: (rel) => withTool.some((compiled) => covers(compiled, rel)) },
     };
+  }
+
+  #own(caller: Identity): readonly Compiled[] {
+    return this.#compiled.filter(
+      ({ grant }) => grant.issuer === caller.issuer && grant.subject === caller.subject,
+    );
   }
 }
 
