@@ -35,11 +35,13 @@ correct resource-server implementation.
 
 Each requirement carries a priority for release slicing:
 
-- **P1:** release 0.1: resolver, deny policy, read tools for Markdown,
+- **P1:** release 0.1: resolver, deny policy without name patterns or link
+  scrubbing, include and exclude patterns, read tools for Markdown,
   Streamable HTTP behind Cloudflare Access, authorization, audit, bounds,
   configuration.
-- **P2:** other files and ways in: attachments and canvas, stdio, generic
-  OIDC issuers, static tokens, rate limits.
+- **P2:** name patterns, link scrubbing, other files and ways in:
+  attachments and canvas, stdio, generic OIDC issuers, static tokens, rate
+  limits.
 - **P3:** completes v1: writes, built-in authorization server, admin UI,
   packaging.
 
@@ -79,7 +81,7 @@ the gummy-vault-mcp system.
 
 ### Deny policy
 
-- **PRD-001.R5** — Name rules. Priority: P1.
+- **PRD-001.R5** — Name rules. Priority: P2.
   - The server shall ship with no name patterns configured.
   - WHERE name patterns are configured, the server shall deny every file
     with a path segment that matches a pattern, comparing after NFC
@@ -105,7 +107,7 @@ the gummy-vault-mcp system.
     a Markdown note servable to that caller links to or embeds it.
   - The server shall apply the same scrubbing to canvas files as to
     Markdown files, before serving them.
-- **PRD-001.R8** — Link scrubbing. Priority: P1.
+- **PRD-001.R8** — Link scrubbing. Priority: P2.
   - WHEN the server returns or indexes a Markdown file, the server shall
     replace every Markdown link, wikilink and embed, alias included, whose
     target is unavailable to the caller with one fixed text, the same for
