@@ -1,0 +1,224 @@
+import { describe, expect, it } from "vitest";
+
+import type { FileFacts, Tri } from "../contracts.js";
+import { and, not, or, type Selector, Selectors } from "./selectors.js";
+import { facts, props } from "./testing.js";
+
+function parse(input: unknown, named?: unknown): { selector: Selector | undefined; problems: string[] } {
+  const problems: string[] = [];
+  const selector = new Selectors(named, problems).parse(input, "files");
+  return { selector, problems };
+}
+
+function compile(input: unknown, named?: unknown): Selector {
+  const { selector, problems } = parse(input, named);
+  expect(problems).toEqual([]);
+  if (selector === undefined) throw new Error("expected a selector");
+  return selector;
+}
+
+/** [allow mode, restriction mode] */
+function both(input: unknown, file: FileFacts): [Tri, Tri] {
+  const selector = compile(input);
+  return [selector.match(file, false), selector.match(file, true)];
+}
+
+describe("PRD-001.R62: three-valued logic", () => {
+  const values: Tri[] = [true, false, undefined];
+
+  it("PRD-001.R62: all and any follow Kleene logic; not unknown is unknown (ADR-003 AC-16)", () => {
+    for (const a of values) {
+      for (const b of values) {
+        const conj = a === false || b === false ? false : a === undefined || b === undefined ? undefined : true;
+        const disj = a === true || b === true ? true : a === undefined || b === undefined ? undefined : false;
+        expect(and([a, b])).toBe(conj);
+        expect(or([a, b])).toBe(disj);
+      }
+    }
+    expect(not(undefined)).toBeUndefined();
+    expect(not(true)).toBe(false);
+    expect(not(false)).toBe(true);
+  });
+
+  it("PRD-001.R62: a not over an unknown fact stays unknown (ADR-003 AC-16)", () => {
+    const selector = compile({ not: { property: { sensitive: true } } });
+    expect(selector.match(facts("a.md", { properties: "unknown" }), true)).toBeUndefined();
+  });
+
+  it("PRD-001.R62: all and any combine facts with unknowns", () => {
+    const unknownTag = facts("a.md", { tags: "unknown" });
+    expect(compile({ any: [{ path: ["a.md"] }, { tag: ["x"] }] }).match(unknownTag, true)).toBe(true);
+    expect(compile({ any: [{ path: ["b.md"] }, { tag: ["x"] }] }).match(unknownTag, true)).toBeUndefined();
+    expect(compile({ all: [{ path: ["b.md"] }, { tag: ["x"] }] }).match(unknownTag, true)).toBe(false);
+    expect(compile({ all: [{ path: ["a.md"] }, { tag: ["x"] }] }).match(unknownTag, true)).toBeUndefined();
+  });
+});
+
+describe("PRD-001.R62: path and name selectors", () => {
+  it.each([
+    [["**"], "a/b/c.md", true],
+    [["/archive/"], "archive/x.md", true],
+    [["/archive/"], "archive/", true],
+    [["/archive/"], "deep/archive/x.md", false],
+    [["archive/"], "deep/archive/x.md", true],
+    [["*.md"], "deep/x.md", true],
+    [["notes/"], "notesx/a.md", false],
+  ])("PRD-001.R62: path %j matches %s: %s", (path, rel, expected) => {
+    expect(both({ path }, facts(rel))).toEqual([expected, expected]);
+  });
+
+  it("PRD-001.R62: a restriction matches the exact or folded path, an allow needs both (ADR-003 AC-16)", () => {
+    expect(both({ path: ["/archive/"] }, facts("Archive/x.md"))).toEqual([false, true]);
+    expect(both({ path: ["/Archive/"] }, facts("archive/x.md"))).toEqual([false, true]);
+    expect(both({ name: ["*sensitive*"] }, facts("notes/My-Sensitive.md"))).toEqual([false, true]);
+  });
+
+  it("PRD-001.R62: paths and names compare after NFC", () => {
+    const decomposed = "Café/";
+    expect(both({ path: [decomposed] }, facts("Café/x.md"))).toEqual([true, true]);
+    expect(both({ name: ["café.md"] }, facts("n/café.md"))).toEqual([true, true]);
+  });
+
+  it("PRD-001.R62: an emoji matches with or without a variation selector, in both modes", () => {
+    expect(both({ path: ["❤️/"] }, facts("❤/x.md"))).toEqual([true, true]);
+    expect(both({ path: ["❤/"] }, facts("❤️/x.md"))).toEqual([true, true]);
+    expect(both({ name: ["*❤*"] }, facts("a/❤️.md"))).toEqual([true, true]);
+  });
+
+  it("PRD-001.R5: a name selector tests only the final segment", () => {
+    expect(both({ name: ["*sensitive*"] }, facts("sensitive/x.md"))).toEqual([false, false]);
+    expect(both({ name: ["*sensitive*"] }, facts("sensitive/"))).toEqual([true, true]);
+    expect(both({ name: ["x.md"] }, facts("a/b/x.md"))).toEqual([true, true]);
+  });
+
+  it("PRD-001.R62: the root folder is unknown to a path selector", () => {
+    expect(both({ path: ["**"] }, facts("/"))).toEqual([undefined, undefined]);
+  });
+
+  it("PRD-001.R62: a not inside a restriction reads its path narrowly, so a case variant stays restricted", () => {
+    const selector = compile({ not: { path: ["/public/"] } });
+    expect(selector.match(facts("public/x.md"), true)).toBe(false);
+    expect(selector.match(facts("Public/x.md"), true)).toBe(true);
+    expect(selector.match(facts("private/x.md"), true)).toBe(true);
+  });
+});
+
+describe("PRD-001.R62: extension, property, tag and gitCrypt selectors", () => {
+  it("PRD-001.R62: an extension matches case-folded, with or without the dot", () => {
+    expect(both({ extension: [".PDF"] }, facts("a/b.pdf"))).toEqual([true, true]);
+    expect(both({ extension: ["md"] }, facts("a/b.pdf"))).toEqual([false, false]);
+    expect(both({ extension: ["md"] }, facts("a/"))).toEqual([false, false]);
+  });
+
+  it("PRD-001.R7: properties compare typed; another type is unknown; an absent key is false", () => {
+    const selector = compile({ property: { sensitive: true } });
+    expect(selector.match(facts("a.md", { properties: props({ sensitive: true }) }), true)).toBe(true);
+    expect(selector.match(facts("a.md", { properties: props({ sensitive: false }) }), true)).toBe(false);
+    expect(selector.match(facts("a.md", { properties: props({ sensitive: "true" }) }), true)).toBeUndefined();
+    expect(selector.match(facts("a.md", { properties: props({ sensitive: [true] }) }), true)).toBeUndefined();
+    expect(selector.match(facts("a.md", { properties: props({ other: 1 }) }), true)).toBe(false);
+    expect(selector.match(facts("a.md"), true)).toBe(false);
+    expect(selector.match(facts("a.md", { properties: "unknown" }), true)).toBeUndefined();
+  });
+
+  it("PRD-001.R7: several keys in one property selector must all hold", () => {
+    const selector = compile({ property: { kind: "journal", level: 2 } });
+    expect(selector.match(facts("a.md", { properties: props({ kind: "journal", level: 2 }) }), true)).toBe(true);
+    expect(selector.match(facts("a.md", { properties: props({ kind: "journal", level: 3 }) }), true)).toBe(false);
+    expect(selector.match(facts("a.md", { properties: props({ kind: "journal", level: null }) }), true)).toBeUndefined();
+  });
+
+  it("PRD-001.R7: a tag matches case-folded, written with or without #; unknown tags are unknown", () => {
+    const selector = compile({ tag: ["#Private", "secret"] });
+    expect(selector.match(facts("a.md", { tags: new Set(["private"]) }), true)).toBe(true);
+    expect(selector.match(facts("a.md", { tags: new Set(["public"]) }), true)).toBe(false);
+    expect(selector.match(facts("a.md", { tags: "unknown" }), true)).toBeUndefined();
+  });
+
+  it("PRD-001.R6: gitCrypt is coverage by attribute or the ciphertext header", () => {
+    const crypt = compile({ gitCrypt: true });
+    const plain = compile({ gitCrypt: false });
+    const cases: [Tri, Tri, Tri][] = [
+      [true, false, true],
+      [false, true, true],
+      [false, false, false],
+      [undefined, false, undefined],
+      [undefined, true, true],
+    ];
+    for (const [covered, encrypted, expected] of cases) {
+      const file = facts("a.md", { gitCryptCovered: covered, encrypted });
+      expect(crypt.match(file, true)).toBe(expected);
+      expect(plain.match(file, true)).toBe(not(expected));
+    }
+  });
+
+  it("PRD-001.R62: uses lists every kind, through names and negation", () => {
+    const selector = compile({ any: ["s", { extension: ["md"] }] }, { s: { not: { tag: ["x"] } } });
+    expect([...selector.uses].sort()).toEqual(["extension", "not", "tag"]);
+  });
+});
+
+describe("PRD-001.R62: named selectors", () => {
+  it("PRD-001.R62: a rule names a selector, which may nest names in all, any and not, defined before or after", () => {
+    const named = {
+      outer: { any: ["inner", { not: "plain" }] },
+      inner: { all: ["plain", { name: ["*secret*"] }] },
+      plain: { path: ["notes/"] },
+    };
+    const selector = compile("outer", named);
+    expect(selector.match(facts("notes/secret.md"), true)).toBe(true);
+    expect(selector.match(facts("journal/a.md"), true)).toBe(true);
+    expect(selector.match(facts("notes/a.md"), true)).toBe(false);
+  });
+
+  it("PRD-001.R62: a cycle among named selectors is refused (ADR-003 AC-16)", () => {
+    const { problems } = parse("a", { a: { any: ["b"] }, b: { not: "a" }, c: "c" });
+    expect(problems).toEqual([
+      'selectors.b.not: named selectors form a cycle: "a" -> "b" -> "a"',
+      'selectors.c: named selectors form a cycle: "c" -> "c"',
+    ]);
+  });
+
+  it("PRD-001.R9: an unknown selector name is refused", () => {
+    expect(parse("missing").problems).toEqual(['files: unknown selector "missing"']);
+    expect(parse("a", { a: { any: ["missing"] } }).problems).toEqual(['selectors.a.any[0]: unknown selector "missing"']);
+  });
+});
+
+describe("PRD-001.R9: malformed selectors are refused, naming every problem", () => {
+  it.each([
+    [{}, "files: must have exactly one of path, name, extension, property, tag, gitCrypt, all, any, not"],
+    [{ path: ["a"], name: ["b"] }, "files: must have exactly one of"],
+    [{ glob: ["a"] }, 'files: unknown key "glob"'],
+    [{ path: [] }, "files.path: must be a non-empty list of strings"],
+    [{ path: "a" }, "files.path: must be a non-empty list of strings"],
+    [{ path: [""] }, "files.path[0]: must be a non-empty string"],
+    [{ path: ["!a"] }, 'files.path[0]: "!a" must not start with "!"'],
+    [{ path: ["a[b"] }, 'files.path[0]: "a[b" must not use a "[" character class'],
+    [{ path: ["#a"] }, 'files.path[0]: "#a" must not start with "#"'],
+    [{ name: ["a/b"] }, 'files.name[0]: "a/b" must not contain "/"'],
+    [{ extension: ["tar.gz"] }, 'files.extension[0]: "tar.gz" must be one extension'],
+    [{ property: {} }, "files.property: must be a non-empty mapping"],
+    [{ property: { a: { b: 1 } } }, "files.property.a: must be a string, number, boolean or null"],
+    [{ tag: ["#"] }, 'files.tag[0]: "#" must be one tag'],
+    [{ gitCrypt: "yes" }, "files.gitCrypt: must be true or false"],
+    [{ all: [] }, "files.all: must be a non-empty list of selectors"],
+    [{ not: [{ path: ["a"] }] }, "files.not: must be a selector or the name of one"],
+    [7, "files: must be a selector or the name of one"],
+  ])("PRD-001.R9: refuses %j", (input, problem) => {
+    const { selector, problems } = parse(input);
+    expect(selector).toBeUndefined();
+    expect(problems.some((each) => each.startsWith(problem))).toBe(true);
+  });
+
+  it("PRD-001.R9: reports every problem in one selector, not only the first", () => {
+    const { problems } = parse({ any: [{ path: ["!a", "b["] }, { tag: [""] }, { colour: 1 }, "nope"] });
+    expect(problems).toEqual([
+      'files.any[0].path[0]: "!a" must not start with "!"; use "not", or escape a literal one as "\\!"',
+      'files.any[0].path[1]: "b[" must not use a "[" character class; escape a literal one as "\\["',
+      "files.any[1].tag[0]: must be a non-empty string",
+      'files.any[2]: unknown key "colour"',
+      'files.any[3]: unknown selector "nope"',
+    ]);
+  });
+});
