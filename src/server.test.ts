@@ -100,7 +100,12 @@ describe("PRD-001.R22 start", () => {
     await expect(
       startServer(
         { ...cfg, http },
-        { tools, audit: { append: () => Promise.resolve(), hashPath: () => "h" }, log: () => undefined },
+        {
+          tools,
+          audit: { append: () => Promise.resolve(), hashPath: () => "h" },
+          authenticate: () => Promise.resolve({ ok: false, reason: "missing-assertion" }),
+          log: () => undefined,
+        },
       ),
     ).rejects.toThrow(/loopback/);
   });

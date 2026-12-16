@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { startServer, stubWiring, type Wiring } from "./server.js";
+import { startServer } from "./server.js";
+import { wiring, type Wiring } from "./wiring.js";
 import { packageVersion } from "./version.js";
 
 export interface Output {
@@ -22,7 +23,7 @@ export const USAGE =
 export async function run(
   args: readonly string[],
   io: Output,
-  deps: CliDeps = { wiring: stubWiring, untilStopped: untilSignal },
+  deps: CliDeps = { wiring, untilStopped: untilSignal },
 ): Promise<number> {
   if (args.length === 1 && args[0] === "--version") {
     io.out(packageVersion());
@@ -49,15 +50,28 @@ export async function run(
       return 0;
     }
     const audit = await deps.wiring.audit(config);
-    const tools = await deps.wiring.tools(config, audit);
-    const server = await startServer(config, { audit, tools, log: io.err });
-    const time = new Date().toISOString();
-    await audit.append({ time, event: "config", bytes: 0, outcome: "ok", reason: "loaded" });
-    await audit.append({ time, event: "start", bytes: 0, outcome: "ok", reason: "listening" });
-    io.err(`listening on ${server.address}`);
-    await deps.untilStopped();
-    await server.close();
-    return 0;
+    try {
+      const view = await deps.wiring.tools(config, audit);
+      try {
+        const server = await startServer(config, {
+          audit,
+          tools: view.tools,
+          authenticate: deps.wiring.authenticate(config),
+          log: io.err,
+        });
+        const time = new Date().toISOString();
+        await audit.append({ time, event: "config", bytes: 0, outcome: "ok", reason: "loaded" });
+        await audit.append({ time, event: "start", bytes: 0, outcome: "ok", reason: "listening" });
+        io.err(`listening on ${server.address}`);
+        await deps.untilStopped();
+        await server.close();
+        return 0;
+      } finally {
+        await view.close();
+      }
+    } finally {
+      await audit.close();
+    }
   } catch (error) {
     io.err(`${command}: ${error instanceof Error ? error.message : "failed"}`);
     return 1;

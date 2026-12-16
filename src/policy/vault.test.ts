@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { OpenedFile } from "../contracts.js";
 import { LinuxResolver, type OpenStatus, type StatusResolver, type WalkEntry } from "../resolver/resolver.js";
-import { TypeVault } from "./vault.js";
+import { isTextPath, TypeVault } from "./vault.js";
 
 const types = { md: "text/markdown", json: "application/json", png: "image/png" };
 const encode = (text: string): Uint8Array => new TextEncoder().encode(text);
@@ -34,6 +34,14 @@ class FakeResolver implements StatusResolver {
 }
 
 describe("type vault", () => {
+  it("PRD-001.R14: marks only text types as searchable, by path alone", () => {
+    expect(isTextPath(types, "notes/a.md")).toBe(true);
+    expect(isTextPath(types, "a/b.JSON")).toBe(true);
+    expect(isTextPath(types, "img/b.png")).toBe(false);
+    expect(isTextPath(types, "doc.pdf")).toBe(false);
+    expect(isTextPath(types, "noext")).toBe(false);
+  });
+
   it("PRD-001.R46: denies every path with a dot segment", () => {
     const vault = new TypeVault({ types }, new FakeResolver({}));
     expect(vault.pathRule(".hidden/a.md")).toBe("dot");
