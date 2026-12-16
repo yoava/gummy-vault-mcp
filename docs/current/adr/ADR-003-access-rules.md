@@ -179,6 +179,7 @@ rules:
 - Selectors: `path` (gitignore globs), `name` (final segment), `property`
   (frontmatter key and value), `tag` (frontmatter `tags` and inline
   `#tag`), `gitCrypt`, `extension`; combined with `all`, `any`, `not`.
+  A `tag` item `x` matches the tag `x` and every nested tag `x/...`.
   A rule's `files` is a selector written inline or the name of one under
   `selectors`; a name may appear inside `all`, `any` and `not`. Names are
   for reuse; `diff` and `explain` identify rules by `id` either way.
