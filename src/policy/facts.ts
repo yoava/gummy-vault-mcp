@@ -1,14 +1,15 @@
 import { execFile } from "node:child_process";
-import type { BigIntStats } from "node:fs";
-import { lstat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import type { BigIntStats, Dirent } from "node:fs";
+import { lstat, open, readdir } from "node:fs/promises";
+import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { isMap, isScalar, parseDocument } from "yaml";
 
 import type { FileFacts, Tri } from "../contracts.js";
-import { errorCode } from "../resolver/fd.js";
+import { closeQuietly, errorCode, FILE_FLAGS } from "../resolver/fd.js";
 import { fold } from "../view/fold.js";
 import { parseRel } from "../view/path.js";
+import { INLINE_TAG, normalizeTag } from "./tags.js";
 import { extensionOf } from "./vault.js";
 
 /** The stat fields that must all match for cached content facts to be reused (ADR-003 cache). */
@@ -25,6 +26,8 @@ export type FactsEntry =
       readonly rel: string;
       /** From the same open descriptor `read` reads, never a fresh stat by path. */
       readonly stat: FileStat;
+      /** Whether the file's configured media type is text/markdown; only Markdown has properties and tags. */
+      readonly markdown: boolean;
       /** The file's bytes, or undefined when they could not be read. */
       readonly read: () => Promise<Uint8Array | undefined>;
     };
@@ -52,12 +55,15 @@ export interface FactStoreOptions {
   readonly git?: string;
   /** Paths per `git check-attr` process. */
   readonly batchSize?: number;
+  /** Wall-clock time in nanoseconds since the epoch, as file timestamps count it. */
+  readonly now?: () => bigint;
 }
 
 const DEFAULT_MAX_ENTRIES = 50_000;
 const DEFAULT_BATCH = 5_000;
 const PROBE_TIMEOUT_MS = 30_000;
-const MARKDOWN = new Set(["md", "markdown"]);
+/** Coarsest common timestamp granularity (FAT): a file changed this recently may change again with the same stat. */
+const RACY_NS = 2_000_000_000n;
 const GITCRYPT_HEADER = new Uint8Array([0, 0x47, 0x49, 0x54, 0x43, 0x52, 0x59, 0x50, 0x54, 0]);
 const EMPTY_PROPERTIES: ReadonlyMap<string, unknown> = new Map();
 const EMPTY_TAGS: ReadonlySet<string> = new Set();
@@ -74,17 +80,16 @@ export function pathFacts(rel: string, kind: "file" | "folder"): Pick<FileFacts,
 
 /**
  * Content facts of a file's bytes (pure, synchronous: usable inside the
- * writer's callback). Non-Markdown files and notes without frontmatter have
- * known-empty properties; unreadable bytes, ciphertext, invalid UTF-8,
- * unparseable frontmatter, a duplicate or non-string top-level key, and
- * notes over `maxBytes` make properties and tags unknown (ADR-003).
+ * writer's callback). `markdown` is the caller's answer to whether the
+ * file's configured media type is text/markdown. Non-Markdown files and
+ * notes without frontmatter have known-empty properties; unreadable bytes,
+ * ciphertext, invalid UTF-8, unparseable frontmatter, a duplicate or
+ * non-string top-level key, and notes over `maxBytes` make properties and
+ * tags unknown (ADR-003).
  */
-export function contentFacts(rel: string, bytes: Uint8Array | undefined, maxBytes: number): ContentFacts {
+export function contentFacts(bytes: Uint8Array | undefined, markdown: boolean, maxBytes: number): ContentFacts {
   const encrypted = bytes === undefined ? undefined : startsWith(bytes, GITCRYPT_HEADER);
-  const extension = extensionOf(rel.slice(rel.lastIndexOf("/") + 1));
-  if (extension === undefined || !MARKDOWN.has(extension)) {
-    return { properties: EMPTY_PROPERTIES, tags: EMPTY_TAGS, encrypted };
-  }
+  if (!markdown) return { properties: EMPTY_PROPERTIES, tags: EMPTY_TAGS, encrypted };
   if (bytes === undefined || encrypted === true || bytes.length > maxBytes) return { ...UNKNOWN, encrypted };
   let text: string;
   try {
@@ -98,9 +103,8 @@ export function contentFacts(rel: string, bytes: Uint8Array | undefined, maxByte
   const properties = yaml === undefined ? EMPTY_PROPERTIES : parseProperties(yaml);
   if (properties === undefined) return { ...UNKNOWN, encrypted };
   const declared = declaredTags(properties);
-  const inline = inlineTags(body);
-  if (declared === undefined || inline === undefined) return { properties, tags: "unknown", encrypted };
-  return { properties, tags: new Set([...declared, ...inline]), encrypted };
+  if (declared === undefined) return { properties, tags: "unknown", encrypted };
+  return { properties, tags: new Set([...declared, ...inlineTags(body)]), encrypted };
 }
 
 function startsWith(bytes: Uint8Array, prefix: Uint8Array): boolean {
@@ -158,42 +162,14 @@ function frontmatterTags(value: unknown): string[] | undefined {
   return items.flatMap((item) => item.split(/[\s,]+/u)).flatMap(normalizeTag);
 }
 
-function normalizeTag(raw: string): string[] {
-  const tag = fold(raw.replace(/^#+/u, ""));
-  return tag === "" ? [] : [tag];
-}
-
-// CommonMark: a backtick fence's info string holds no backtick.
-const FENCE = /^ {0,3}(?:(`{3,})(?![^`]*`)|(~{3,}))/u;
-const INLINE_CODE = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/gu;
-// The zero-width joiner and variation selector 16 sit outside the class: they only join emoji.
-const INLINE_TAG = /(?<!\S)#((?:[\p{L}\p{N}\p{M}\p{Extended_Pictographic}_\-/]|\u200d|\ufe0f)+)/gu;
-
-/**
- * Inline #tags outside fenced code and inline code; all-digit tags are not
- * tags. Undefined when a fence never closes: renderers differ on it, so the
- * tags are unknown rather than hidden.
- */
-function inlineTags(body: string): string[] | undefined {
+/** Inline #tags anywhere in the body, code included, so no rendering choice hides one; all-digit tags are not tags. */
+function inlineTags(body: string): string[] {
   const tags: string[] = [];
-  let fence: string | undefined;
-  for (const line of body.split(/\r?\n/u)) {
-    const found = FENCE.exec(line);
-    const marker = found === null ? undefined : (found[1] ?? found[2]);
-    if (fence !== undefined) {
-      if (marker?.startsWith(fence) === true && line.trim() === marker) fence = undefined;
-      continue;
-    }
-    if (marker !== undefined) {
-      fence = marker;
-      continue;
-    }
-    for (const match of line.replace(INLINE_CODE, " ").matchAll(INLINE_TAG)) {
-      const tag = match[1] ?? "";
-      if (!/^\p{N}+$/u.test(tag)) tags.push(...normalizeTag(tag));
-    }
+  for (const match of body.matchAll(INLINE_TAG)) {
+    const tag = match[1] ?? "";
+    if (!/^\p{N}+$/u.test(tag)) tags.push(...normalizeTag(tag));
   }
-  return fence === undefined ? tags : undefined;
+  return tags;
 }
 
 /** A Map in least-recently-used order, bounded to `max` entries. */
@@ -229,13 +205,25 @@ class Lru<V> {
 }
 
 interface Repo {
+  readonly kind: "repo";
   /** Absolute folders from the work tree top down to the root's parent, whose .gitattributes apply too. */
   readonly above: readonly string[];
-  readonly infoAttributes: string;
+  /** Other files check-attr reads: info/attributes, the config, the index, a configured core.attributesFile. */
+  readonly inputs: readonly string[];
+  readonly config: string;
+  /** Stat key the config had when core.attributesFile was read; undefined when it was racy. */
+  readonly configKey: string | undefined;
+}
+
+interface NoRepo {
+  readonly kind: "none";
+  /** A vault-relative .gitattributes that mentions git-crypt, which a copy without its repository may still mean. */
+  readonly crypt: string | undefined;
 }
 
 interface CachedContent {
   readonly stat: FileStat;
+  readonly markdown: boolean;
   readonly facts: ContentFacts;
 }
 
@@ -243,14 +231,22 @@ function sameStat(a: FileStat, b: FileStat): boolean {
   return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
 }
 
-/** Stat key of a path that may be absent; never follows a symlink. */
-async function statKey(path: string): Promise<string> {
+/** True when the file changed so recently that a same-size rewrite could leave its stat unchanged (git's racy-clean rule). */
+function isRacy(stat: Pick<FileStat, "mtimeNs" | "ctimeNs">, now: bigint): boolean {
+  return stat.mtimeNs > now - RACY_NS || stat.ctimeNs > now - RACY_NS;
+}
+
+/** Stat key of a path that may be absent, and whether it is racy; never follows a symlink. */
+async function statKey(path: string, now: bigint): Promise<{ readonly key: string; readonly racy: boolean }> {
   try {
     const s = await lstat(path, { bigint: true });
-    return `${String(s.dev)}:${String(s.ino)}:${String(s.size)}:${String(s.mtimeNs)}:${String(s.ctimeNs)}`;
+    return {
+      key: `${String(s.dev)}:${String(s.ino)}:${String(s.size)}:${String(s.mtimeNs)}:${String(s.ctimeNs)}`,
+      racy: isRacy(s, now),
+    };
   } catch (error) {
     const code = errorCode(error);
-    if (code === "ENOENT" || code === "ENOTDIR") return "absent";
+    if (code === "ENOENT" || code === "ENOTDIR") return { key: "absent", racy: false };
     throw error;
   }
 }
@@ -263,13 +259,63 @@ function ancestors(rel: string): string[] {
 }
 
 /**
+ * The first .gitattributes under `root` that mentions git-crypt, walking as
+ * the resolver does: dot folders skipped, symlinks never followed.
+ */
+async function gitCryptMention(root: string): Promise<string | undefined> {
+  const pending = [""];
+  for (let rel = pending.pop(); rel !== undefined; rel = pending.pop()) {
+    let children: Dirent[];
+    try {
+      children = await readdir(rel === "" ? root : join(root, rel), { withFileTypes: true });
+    } catch (error) {
+      const code = errorCode(error);
+      if (code === "ENOENT" || code === "ENOTDIR") continue;
+      throw error;
+    }
+    for (const child of children) {
+      const path = rel === "" ? child.name : `${rel}/${child.name}`;
+      if (child.name === ".gitattributes" && child.isFile()) {
+        if ((await readNoFollow(join(root, path))).includes("git-crypt")) return path;
+      } else if (child.isDirectory() && !child.name.startsWith(".")) {
+        pending.push(path);
+      }
+    }
+  }
+  return undefined;
+}
+
+/** Facts of bytes that are not the whole file: a short read or a size change since fstat. */
+function partialFacts(bytes: Uint8Array, markdown: boolean): ContentFacts {
+  const encrypted = bytes.length >= GITCRYPT_HEADER.length ? startsWith(bytes, GITCRYPT_HEADER) : undefined;
+  return markdown ? { ...UNKNOWN, encrypted } : { properties: EMPTY_PROPERTIES, tags: EMPTY_TAGS, encrypted };
+}
+
+function noRepoError(repo: NoRepo): string | undefined {
+  return repo.crypt === undefined
+    ? undefined
+    : `no git repository found, but ${repo.crypt} mentions git-crypt: coverage is unknown`;
+}
+
+async function readNoFollow(path: string): Promise<string> {
+  const handle = await open(path, FILE_FLAGS);
+  try {
+    return await handle.readFile("utf8");
+  } finally {
+    await closeQuietly(handle);
+  }
+}
+
+/**
  * Computes and caches one vault's file facts (ADR-003, R62). Content facts
  * are cached per path and reused only while device, inode, size, mtime and
- * ctime (ns) all match. git-crypt coverage comes from one batched `git
- * check-attr` per batch, with system and global git config disabled; it is
- * cached per path and dropped whenever a `.gitattributes` above a probed
- * path or the repository's info/attributes changes. Both caches are LRU
- * bounded. Facts survive a rules reload; decisions are not cached here.
+ * ctime (ns) all match; a file changed within the last 2 s, or read short,
+ * is not cached. git-crypt coverage comes from one batched `git check-attr`
+ * per batch, with system and global git config disabled; it is cached per
+ * path and dropped whenever an input check-attr reads changes: a
+ * `.gitattributes` above a probed path, info/attributes, the config, the
+ * index, or a configured core.attributesFile. Both caches are LRU bounded.
+ * Facts survive a rules reload; decisions are not cached here.
  */
 export class FactStore {
   readonly #root: string;
@@ -277,13 +323,14 @@ export class FactStore {
   readonly #git: string;
   readonly #batchSize: number;
   readonly #maxEntries: number;
+  readonly #now: () => bigint;
   readonly #content: Lru<CachedContent>;
   readonly #coverage: Lru<boolean>;
   /** Bumped whenever cached coverage is dropped, so an answer from before the drop is not cached. */
   #generation = 0;
   /** Absolute attribute file to the stat key it had when coverage was last probed. */
   readonly #attributeKeys = new Map<string, string>();
-  #repo: Promise<Repo | "none"> | undefined;
+  #repo: Promise<Repo | NoRepo> | undefined;
 
   constructor(options: FactStoreOptions) {
     this.#root = options.root;
@@ -291,6 +338,7 @@ export class FactStore {
     this.#git = options.git ?? "git";
     this.#batchSize = options.batchSize ?? DEFAULT_BATCH;
     this.#maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES;
+    this.#now = options.now ?? (() => BigInt(Date.now()) * 1_000_000n);
     this.#content = new Lru(this.#maxEntries);
     this.#coverage = new Lru(this.#maxEntries);
   }
@@ -322,26 +370,40 @@ export class FactStore {
 
   async #contentOf(path: string, entry: Extract<FactsEntry, { kind: "file" }>): Promise<ContentFacts> {
     const cached = this.#content.get(path);
-    if (cached !== undefined && sameStat(cached.stat, entry.stat)) return cached.facts;
+    if (cached !== undefined && cached.markdown === entry.markdown && sameStat(cached.stat, entry.stat)) {
+      return cached.facts;
+    }
     const bytes = await entry.read();
-    const facts = contentFacts(path, bytes, this.#maxContentBytes);
-    if (bytes !== undefined) this.#content.set(path, { stat: entry.stat, facts });
+    const now = this.#now();
+    if (bytes !== undefined && BigInt(bytes.length) !== entry.stat.size) return partialFacts(bytes, entry.markdown);
+    const facts = contentFacts(bytes, entry.markdown, this.#maxContentBytes);
+    if (bytes !== undefined && !isRacy(entry.stat, now)) {
+      this.#content.set(path, { stat: entry.stat, markdown: entry.markdown, facts });
+    }
     return facts;
   }
 
   /**
    * Whether a filter=git-crypt or filter=git-crypt-<key> attribute covers
    * each vault-relative path: false for every path when the vault is not in
-   * a git work tree, undefined with `probeError` when the probe fails.
+   * a git work tree and no .gitattributes under the root mentions
+   * git-crypt; undefined with `probeError` when it does or the probe fails.
    */
   async coverage(rels: readonly string[]): Promise<Coverage> {
     for (const rel of rels) {
       if (rel !== "" && parseRel(rel) !== rel) throw new TypeError(`not a vault path: ${JSON.stringify(rel)}`);
     }
     try {
-      const repo = await this.#discover();
-      if (repo === "none") return { covered: new Map(rels.map((rel) => [rel, false])), probeError: undefined };
-      await this.#revalidate(repo, rels);
+      let repo = await this.#discover();
+      if (repo.kind === "repo" && (await this.#configChanged(repo))) {
+        this.#repo = undefined;
+        repo = await this.#discover();
+      }
+      if (repo.kind === "none") {
+        const probeError = noRepoError(repo);
+        return { covered: new Map(rels.map((rel) => [rel, probeError === undefined ? false : undefined])), probeError };
+      }
+      const racy = await this.#revalidate(repo, rels);
       const generation = this.#generation;
       const missing = [...new Set(rels.filter((rel) => this.#coverage.get(rel) === undefined))];
       const fresh = new Map<string, boolean>();
@@ -351,7 +413,8 @@ export class FactStore {
         if (generation !== this.#generation) throw new Error("attribute files changed during the coverage probe");
         for (const [rel, covered] of answers) {
           fresh.set(rel, covered);
-          this.#coverage.set(rel, covered);
+          // An input changed too recently to trust its stat key: answer now, but do not cache.
+          if (!racy) this.#coverage.set(rel, covered);
         }
       }
       return {
@@ -370,7 +433,8 @@ export class FactStore {
     this.#repo = undefined;
     try {
       const repo = await this.#discover();
-      if (repo !== "none") await this.#checkAttr([""]);
+      if (repo.kind === "none") return noRepoError(repo);
+      await this.#checkAttr([""]);
       return undefined;
     } catch (error) {
       this.#repo = undefined;
@@ -378,27 +442,29 @@ export class FactStore {
     }
   }
 
-  #discover(): Promise<Repo | "none"> {
+  #discover(): Promise<Repo | NoRepo> {
     this.#repo ??= this.#findRepo();
     return this.#repo;
   }
 
-  async #findRepo(): Promise<Repo | "none"> {
+  async #findRepo(): Promise<Repo | NoRepo> {
     let stdout: string;
     try {
       ({ stdout } = await this.#runGit(
-        ["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"],
+        ["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel", "--git-path", "index"],
         "",
       ));
     } catch (error) {
       const stderr = typeof error === "object" && error !== null && "stderr" in error ? String(error.stderr) : "";
       // Only git's plain no-repository answer means none; a broken gitlink or a
       // filesystem boundary leaves coverage unknown.
-      if (/^fatal: not a git repository \(or any of the parent directories\): \.git$/mu.test(stderr)) return "none";
+      if (/^fatal: not a git repository \(or any of the parent directories\): \.git$/mu.test(stderr)) {
+        return { kind: "none", crypt: await gitCryptMention(this.#root) };
+      }
       throw error;
     }
-    const [commonDir, top] = stdout.split("\n");
-    if (commonDir === undefined || top === undefined || commonDir === "" || top === "") {
+    const [commonDir, top, index] = stdout.split("\n");
+    if (commonDir === undefined || top === undefined || index === undefined || commonDir === "" || top === "" || index === "") {
       throw new Error("git rev-parse gave no repository paths");
     }
     const above: string[] = [];
@@ -406,22 +472,58 @@ export class FactStore {
       dir = dirname(dir);
       above.unshift(dir);
     }
-    return { above, infoAttributes: join(commonDir, "info", "attributes") };
+    const config = join(commonDir, "config");
+    // Keyed before reading, so a config change during the read shows as a change next time.
+    const { key, racy } = await statKey(config, this.#now());
+    const attributesFile = await this.#attributesFile(top);
+    const inputs = [join(commonDir, "info", "attributes"), config, index];
+    if (attributesFile !== undefined) inputs.push(attributesFile);
+    return { kind: "repo", above, inputs, config, configKey: racy ? undefined : key };
   }
 
-  /** Drops all cached coverage when an attribute file that applies to `rels` changed since it was last seen. */
-  async #revalidate(repo: Repo, rels: readonly string[]): Promise<void> {
-    const files = new Set([repo.infoAttributes, ...repo.above.map((dir) => join(dir, ".gitattributes"))]);
+  /** The repository-local core.attributesFile, absolute, or undefined when unset. */
+  async #attributesFile(top: string): Promise<string | undefined> {
+    let stdout: string;
+    try {
+      ({ stdout } = await this.#runGit(["config", "--get", "--path", "core.attributesFile"], ""));
+    } catch (error) {
+      // Exit status 1 is git's "not set".
+      if (typeof error === "object" && error !== null && "code" in error && error.code === 1) return undefined;
+      throw error;
+    }
+    const value = stdout.replace(/\n$/u, "");
+    if (value === "") return undefined;
+    // git reads a relative path from the work tree top, where check-attr runs.
+    return isAbsolute(value) ? value : join(top, value);
+  }
+
+  /** True when the config changed since discovery read core.attributesFile from it. */
+  async #configChanged(repo: Repo): Promise<boolean> {
+    if (repo.configKey === undefined) return true;
+    return (await statKey(repo.config, this.#now())).key !== repo.configKey;
+  }
+
+  /**
+   * Drops all cached coverage when an input that applies to `rels` changed
+   * since it was last seen. True when an input is racy: its key still
+   * detects a change, but a same-stat rewrite could follow, so answers
+   * from this probe must not be cached.
+   */
+  async #revalidate(repo: Repo, rels: readonly string[]): Promise<boolean> {
+    const files = new Set([...repo.inputs, ...repo.above.map((dir) => join(dir, ".gitattributes"))]);
     for (const rel of rels) {
       for (const folder of ancestors(rel)) files.add(join(this.#root, folder, ".gitattributes"));
     }
+    const now = this.#now();
     let changed = false;
+    let racy = false;
     const keys = new Map<string, string>();
     for (const file of files) {
-      const key = await statKey(file);
-      keys.set(file, key);
+      const stat = await statKey(file, now);
       const seen = this.#attributeKeys.get(file);
-      if (seen !== undefined && seen !== key) changed = true;
+      if (seen !== undefined && seen !== stat.key) changed = true;
+      keys.set(file, stat.key);
+      if (stat.racy) racy = true;
     }
     // A cached path's attribute files were all recorded before it was probed, so an unseen file affects none.
     if (changed || this.#attributeKeys.size + keys.size > this.#maxEntries) {
@@ -430,6 +532,7 @@ export class FactStore {
       this.#generation += 1;
     }
     for (const [file, key] of keys) this.#attributeKeys.set(file, key);
+    return racy;
   }
 
   async #checkAttr(rels: readonly string[]): Promise<Map<string, boolean>> {

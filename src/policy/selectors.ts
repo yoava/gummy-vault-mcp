@@ -3,6 +3,8 @@ import ignore, { type Ignore } from "ignore";
 import type { FileFacts, Tri } from "../contracts.js";
 import { patternProblem } from "../view/grants.js";
 import { fold } from "../view/fold.js";
+import { isTagBody } from "./tags.js";
+import { spelledExtension } from "./vault.js";
 
 /** What a selector may test (ADR-003); "not" marks a negation anywhere below. */
 export type SelectorKind = "path" | "name" | "extension" | "property" | "tag" | "gitCrypt" | "not";
@@ -235,6 +237,10 @@ function globProblem(kind: "path" | "name", pattern: string): string | undefined
   const problem = patternProblem(pattern);
   if (problem !== undefined) return problem;
   if (kind === "name" && pattern.includes("/")) return 'must not contain "/"; a name is the final segment';
+  // The matcher never matches these: a vault path has no "." or ".." segment and is never "/" itself.
+  if (kind === "path" && (pattern === "/" || pattern.split("/").some((segment) => segment === "." || segment === ".."))) {
+    return 'never matches: a path pattern must not be "/" or have a "." or ".." segment; use "**" for every path';
+  }
   return undefined;
 }
 
@@ -256,24 +262,39 @@ function test(globs: Ignore, rel: string): Tri {
   }
 }
 
-/** Extensions compare case-folded, written with or without the leading dot. */
+/**
+ * Extensions are written with or without the leading dot. Like paths, a
+ * restriction matches the exact or the case-folded extension, an allow both.
+ */
 function extensionSelector(value: unknown, where: string, problems: string[]): Selector | undefined {
   const items = strings(value, where, problems);
   if (items === undefined) return undefined;
-  const wanted = new Set<string>();
+  const exact = new Set<string>();
+  const folded = new Set<string>();
   const before = problems.length;
   items.forEach((item, index) => {
     const bare = item.startsWith(".") ? item.slice(1) : item;
     if (bare === "" || bare.includes(".") || bare.includes("/")) {
       problems.push(`${at(where, index)}: ${JSON.stringify(item)} must be one extension, like "md"`);
     }
-    wanted.add(fold(bare));
+    exact.add(exactForm(bare));
+    folded.add(fold(bare));
   });
   if (problems.length > before) return undefined;
   return {
-    match: (facts) => facts.extension !== undefined && wanted.has(fold(facts.extension)),
+    match: (facts, wide) => {
+      const extension = rawExtension(facts);
+      if (extension === undefined) return false;
+      const matches = [exact.has(exactForm(extension)), folded.has(fold(extension))];
+      return wide ? or(matches) : and(matches);
+    },
     uses: new Set(["extension"]),
   };
+}
+
+/** The extension as the name spells it; `facts.extension` is lowercased, so it cannot tell case variants apart. */
+function rawExtension(facts: FileFacts): string | undefined {
+  return facts.extension === undefined ? undefined : spelledExtension(nameSubject(facts));
 }
 
 type Scalar = string | number | boolean | null;
@@ -285,7 +306,9 @@ function typeOf(value: unknown): string {
 }
 
 /**
- * Every listed frontmatter key must hold the listed value. Values compare
+ * Every listed frontmatter key must hold the listed value. A listed key
+ * names every frontmatter key that folds as it does, so no spelling escapes
+ * a restriction; any of them holding the value is true. Values compare
  * typed: an absent key is false, a value of another type is unknown.
  */
 function propertySelector(value: unknown, where: string, problems: string[]): Selector | undefined {
@@ -300,7 +323,7 @@ function propertySelector(value: unknown, where: string, problems: string[]): Se
       problems.push(`${at(where, key)}: must be a string, number, boolean or null`);
       continue;
     }
-    wanted.push([key, expected as Scalar]);
+    wanted.push([fold(key), expected as Scalar]);
   }
   if (problems.length > before) return undefined;
   return {
@@ -308,19 +331,24 @@ function propertySelector(value: unknown, where: string, problems: string[]): Se
       const properties = facts.properties;
       if (properties === "unknown") return undefined;
       return and(
-        wanted.map(([key, expected]): Tri => {
-          if (!properties.has(key)) return false;
-          const actual = properties.get(key);
-          if (typeOf(actual) !== typeOf(expected)) return undefined;
-          return actual === expected;
-        }),
+        wanted.map(([key, expected]): Tri =>
+          or(
+            [...properties]
+              .filter(([actualKey]) => fold(actualKey) === key)
+              .map(([, actual]): Tri => (typeOf(actual) === typeOf(expected) ? actual === expected : undefined)),
+          ),
+        ),
       );
     },
     uses: new Set(["property"]),
   };
 }
 
-/** Any listed tag; written with or without "#", compared case-folded. */
+/**
+ * Any listed tag, or a tag nested under one ("private" matches
+ * "private/finance"); written with or without one "#", compared case-folded.
+ * An item the facts could never hold (one they would strip or split) is refused.
+ */
 function tagSelector(value: unknown, where: string, problems: string[]): Selector | undefined {
   const items = strings(value, where, problems);
   if (items === undefined) return undefined;
@@ -328,17 +356,20 @@ function tagSelector(value: unknown, where: string, problems: string[]): Selecto
   const before = problems.length;
   items.forEach((item, index) => {
     const bare = item.startsWith("#") ? item.slice(1) : item;
-    if (bare === "" || /\s/u.test(bare)) {
-      problems.push(`${at(where, index)}: ${JSON.stringify(item)} must be one tag, like "private"`);
+    if (!isTagBody(bare)) {
+      problems.push(
+        `${at(where, index)}: ${JSON.stringify(item)} must be one tag, like "private": letters, digits, "_", "-" and "/" after at most one "#"`,
+      );
     }
     wanted.add(fold(bare));
   });
   if (problems.length > before) return undefined;
+  const parents = [...wanted].map((want) => `${want}/`);
   return {
     match: (facts) => {
       const tags = facts.tags;
       if (tags === "unknown") return undefined;
-      return [...wanted].some((tag) => tags.has(tag));
+      return [...tags].some((tag) => wanted.has(tag) || parents.some((parent) => tag.startsWith(parent)));
     },
     uses: new Set(["tag"]),
   };

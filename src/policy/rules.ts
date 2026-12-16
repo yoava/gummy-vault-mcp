@@ -9,6 +9,7 @@
  * decision is asked for; step 2, computing facts, is `src/policy/facts`.
  */
 import type { AccessDecision, AccessRules, FileFacts, Identity, ToolName } from "../contracts.js";
+import { fold } from "../view/fold.js";
 import { ALLOW_FORBIDDEN, at, isRecord, type Selector, Selectors } from "./selectors.js";
 
 /** Every action, in the order "*" expands to (G10). */
@@ -198,7 +199,7 @@ function loadRuleList(
         ok = false;
       }
     }
-    const entries = effects.map((e) => loadEntries(raw[e], at(where, e), principals, roles, problems));
+    const entries = effects.map((e) => loadEntries(e, raw[e], at(where, e), principals, roles, problems));
     const loaded = entries[0];
     if (loaded === undefined) ok = false;
     if (ok && typeof id === "string" && effect !== undefined && selector !== undefined && loaded !== undefined) {
@@ -208,7 +209,13 @@ function loadRuleList(
   return rules;
 }
 
+/**
+ * An allow or deny with no entry, or an entry with no action, grants or
+ * removes nothing and is refused; in a limit both keep their meaning (keep
+ * nothing).
+ */
 function loadEntries(
+  effect: Effect,
   value: unknown,
   where: string,
   principals: ReadonlyMap<string, Principal>,
@@ -221,6 +228,10 @@ function loadEntries(
   }
   const entries: Entry[] = [];
   let ok = true;
+  if (effect !== "limit" && Object.keys(value).length === 0) {
+    problems.push(`${where}: must name at least one principal or role; an empty ${effect} does nothing`);
+    ok = false;
+  }
   for (const [ref, raw] of Object.entries(value)) {
     const inner = at(where, ref);
     const members = principals.has(ref) ? new Set([ref]) : roles.get(ref);
@@ -230,6 +241,10 @@ function loadEntries(
     }
     const actions = loadActions(raw, inner, problems);
     if (actions === undefined) ok = false;
+    else if (effect !== "limit" && actions.size === 0) {
+      problems.push(`${inner}: must list at least one action; an empty list ${effect === "allow" ? "grants" : "removes"} nothing`);
+      ok = false;
+    }
     if (members !== undefined && actions !== undefined) entries.push({ principals: members, actions });
   }
   return ok ? entries : undefined;
@@ -264,11 +279,17 @@ function warnOverlaps(rule: Rule, principals: ReadonlyMap<string, Principal>, wa
   }
 }
 
-/** True when the principal names the caller by subject, or by the token's email claim. */
-function names(principal: Principal, caller: Identity): boolean {
+/**
+ * True when the principal names the caller by subject, or by the token's
+ * email claim. `wide` (limits and denies) compares the whole address
+ * case-insensitively, so a case variant of a token's email cannot escape a
+ * restriction; an allow compares it exactly. Subjects compare exactly.
+ */
+function names(principal: Principal, caller: Identity, wide: boolean): boolean {
   if (principal.issuer !== caller.issuer) return false;
   if (principal.subject !== undefined) return principal.subject === caller.subject;
-  return caller.email !== undefined && principal.email === caller.email;
+  if (caller.email === undefined || principal.email === undefined) return false;
+  return wide ? fold(principal.email) === fold(caller.email) : principal.email === caller.email;
 }
 
 /** Rule ids in code-unit order, so a decision never depends on rule order. */
@@ -289,20 +310,21 @@ class Rules implements AccessRules {
 
   /** A caller no allow names can do nothing, so it is refused before any tool runs. */
   known(caller: Identity): boolean {
-    const own = this.#own(caller);
+    const own = this.#own(caller, false);
     return this.#allows.some((rule) => naming(rule, own).length > 0);
   }
 
   decide(caller: Identity, action: ToolName, facts: FileFacts): AccessDecision {
-    const own = this.#own(caller);
+    const own = this.#own(caller, false);
     const granting = this.#allows
       .filter((rule) => rule.selector.match(facts, false) === true)
       .filter((rule) => naming(rule, own).some((entry) => entry.actions.has(action)))
       .map((rule) => rule.id);
     if (granting.length === 0) return { allowed: false, rules: [], reason: "no-allow" };
+    const restricted = this.#own(caller, true);
     const vetoes = this.#restrictions
       .filter((rule) => rule.selector.match(facts, true) !== false)
-      .filter((rule) => removes(rule, naming(rule, own), action));
+      .filter((rule) => removes(rule, naming(rule, restricted), action));
     if (vetoes.length > 0) {
       return {
         allowed: false,
@@ -317,10 +339,10 @@ class Rules implements AccessRules {
     return sorted(this.#restrictions.filter((rule) => rule.selector.match(facts, true) !== false).map((rule) => rule.id));
   }
 
-  /** Ids of every principal naming the caller. */
-  #own(caller: Identity): ReadonlySet<string> {
+  /** Ids of every principal naming the caller; `wide` for limits and denies. */
+  #own(caller: Identity, wide: boolean): ReadonlySet<string> {
     const own = new Set<string>();
-    for (const [id, principal] of this.#principals) if (names(principal, caller)) own.add(id);
+    for (const [id, principal] of this.#principals) if (names(principal, caller, wide)) own.add(id);
     return own;
   }
 }

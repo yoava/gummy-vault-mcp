@@ -6,10 +6,15 @@ export function isTextType(mediaType: string): boolean {
   return mediaType.startsWith("text/") || mediaType === "application/json" || mediaType.endsWith("+json");
 }
 
+/** Extension of the last segment as the name spells it, or undefined when it has none. */
+export function spelledExtension(name: string): string | undefined {
+  const dot = name.lastIndexOf(".");
+  return dot <= 0 || dot === name.length - 1 ? undefined : name.slice(dot + 1);
+}
+
 /** Lowercase extension of the last segment, or undefined when it has none. */
 export function extensionOf(name: string): string | undefined {
-  const dot = name.lastIndexOf(".");
-  return dot <= 0 || dot === name.length - 1 ? undefined : name.slice(dot + 1).toLowerCase();
+  return spelledExtension(name)?.toLowerCase();
 }
 
 /** Media type configured for the extension of `rel`'s last segment, or undefined. */
