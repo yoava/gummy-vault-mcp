@@ -1,0 +1,16 @@
+# ADR index
+
+Decisions in force. Process: [ADR-000](ADR-000-adr-process.md).
+Proposed ADRs live in `docs/work/adr/`; unresolved questions in
+[open-decisions.md](../open-decisions.md).
+
+| ADR | Title | Status |
+| --- | --- | --- |
+| [ADR-000](ADR-000-adr-process.md) | ADR process | accepted (2026-12-16) |
+
+## Retired
+
+Numbers listed here are never reused. Old text: `git log --follow -p -- <path>`.
+
+| ADR | Title | Retired | Replaced by |
+| --- | --- | --- | --- |

@@ -1,0 +1,10 @@
+# Open decisions
+
+Unresolved questions only. Remove a row in the commit that accepts the ADR or
+design answering it.
+
+| ID | Decision needed | Needed by | Proposal |
+| --- | --- | --- | --- |
+| D-02 | Product architecture | feature implementation | Phase 2 ADRs, carrying the owner's ADR-001 to ADR-004 |
+| D-03 | npm package name or scope, binary name, Docker image name | first release | owner accepted 2026-12-16, to record in the packaging ADR: unscoped `gummy-vault-mcp` for package and binary, `ghcr.io/yoava/gummy-vault-mcp`; before publishing, a `bin` entry, a `files` allowlist and an installed-tarball smoke test |
+| D-04 | README template, CODE_OF_CONDUCT, CONTRIBUTING; Vault MCP icon | first release | logo, colors and fonts decided 2026-12-16: the Gummy suite kit (Blueberry flavor, Rubik); open: the kit's padlock icon for this product, and Gummy Agent Panel's README outline and community files as the template |

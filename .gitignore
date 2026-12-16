@@ -1,0 +1,30 @@
+# Claude Code: settings.json is shared and committed; machine-local parts stay here
+.claude/settings.local.json
+.claude/hooks/
+
+# Dependencies
+node_modules/
+
+# Secrets and machine-local configuration
+.env
+.env.*
+!.env.example
+secrets/
+*.local.*
+
+# Generated output and scratch data
+build/
+dist/
+target/
+coverage/
+tmp/
+__pycache__/
+*.pyc
+*.log
+*.snapshot
+
+# Editors and operating systems
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*.local.*

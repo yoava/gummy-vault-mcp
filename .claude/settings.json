@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(git worktree add *)",
+      "Bash(git worktree remove *)",
+      "Bash(git worktree prune*)",
+      "Bash(git worktree list*)",
+      "Bash(make verify)",
+      "Bash(make test)",
+      "Bash(make lint-fast)",
+      "Bash(bash scripts/orchestrator/gate-slot.sh make verify)",
+      "Bash(bash scripts/orchestrator/gate-slot.sh make test)",
+      "Bash(bash scripts/orchestrator/heartbeat.sh status)",
+      "Bash(bash scripts/orchestrator/workspace.sh note)"
+    ],
+    "ask": [
+      "Edit",
+      "Write",
+      "Bash(git push *)",
+      "Bash(git push *--tags*)",
+      "Bash(git tag*)",
+      "Bash(gh release *)"
+    ],
+    "deny": [
+      "Bash(git worktree remove *--force*)",
+      "Bash(git worktree remove -f*)",
+      "Bash(git worktree remove * -f*)",
+      "Bash(git push *--force*)",
+      "Bash(git push -f*)",
+      "Bash(git * push *--force*)",
+      "Bash(git reset --hard*)",
+      "Bash(git clean -f*)",
+      "Bash(git rebase *)",
+      "Bash(git commit --amend*)",
+      "Bash(rm -rf *)",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(./secrets/**)",
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.config/**/credentials*)"
+    ],
+    "disableBypassPermissionsMode": "disable"
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/check_protected_paths.py\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 1; python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get(\"stop_hook_active\") is True else 1)' 2>/dev/null && exit 0; out=$(make lint-fast 2>&1) && exit 0; printf '%s\\n' \"$out\" >&2; p='before Phase 0 closes|unresolved customization TODO'; printf '%s\\n' \"$out\" | grep ERROR | grep -Eqv \"$p\" && exit 2; printf '%s\\n' \"$out\" | grep -Eq \"$p\" || exit 2; exit 0",
+            "timeout": 120
+          },
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/orchestrator/stop-guard.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/orchestrator/report-capture.sh\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

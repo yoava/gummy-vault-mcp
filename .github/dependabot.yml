@@ -1,0 +1,32 @@
+version: 2
+
+updates:
+  # Actions are pinned to commit SHAs; Dependabot keeps the pins current.
+  # Majors stay out of the group, each its own pull request.
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: ci
+    open-pull-requests-limit: 3
+
+  # Runtime packages stay outside any group, so each re-runs the dependency
+  # screen in its own pull request; dev tooling is grouped, majors excluded.
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      dev-dependencies:
+        dependency-type: development
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: build
+    open-pull-requests-limit: 5
