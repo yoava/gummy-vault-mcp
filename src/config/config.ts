@@ -358,8 +358,8 @@ export function parseConfig(text: string): Config {
   return validateConfig(value);
 }
 
-/** Reads the configuration file at start (R47); refuses on any problem (R9). */
-export async function loadConfig(path: string): Promise<Config> {
+/** The configuration file's text: a regular file of bounded size, valid UTF-8. */
+export async function readConfigText(path: string): Promise<string> {
   let text: string;
   const handle = await open(path, "r").catch(() => {
     throw new ConfigError([`${path}: cannot open`]);
@@ -376,7 +376,17 @@ export async function loadConfig(path: string): Promise<Config> {
   } finally {
     await handle.close();
   }
-  const config = parseConfig(text);
+  return text;
+}
+
+/** Reads and validates a configuration file without checking the filesystem it names (`diff`, `--prev-config`). */
+export async function readConfig(path: string): Promise<Config> {
+  return parseConfig(await readConfigText(path));
+}
+
+/** Reads the configuration file at start (R47); refuses on any problem (R9). */
+export async function loadConfig(path: string): Promise<Config> {
+  const config = await readConfig(path);
   let root: string;
   try {
     root = await realpath(config.root);
