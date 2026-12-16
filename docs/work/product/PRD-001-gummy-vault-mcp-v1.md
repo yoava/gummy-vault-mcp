@@ -35,21 +35,28 @@ correct resource-server implementation.
 
 Each requirement carries a priority for release slicing:
 
-- **P1:** needed in any release: resolver, deny policy, read tools, stdio,
-  audit.
-- **P2:** needed for network use: HTTP, authentication, authorization, rate
-  limits.
+- **P1:** release 0.1: resolver, deny policy, read tools for Markdown,
+  Streamable HTTP behind Cloudflare Access, authorization, audit, bounds,
+  configuration.
+- **P2:** other files and ways in: attachments and canvas, stdio, generic
+  OIDC issuers, static tokens, rate limits.
 - **P3:** completes v1: writes, built-in authorization server, admin UI,
   packaging.
 
-"Servable" means inside a configured root, of an allowed file type, and not
-denied by the deny policy. "The server" is the gummy-vault-mcp system.
+Planned releases (owner, 2026-12-16): 0.1 ships P1, read-only over HTTP
+behind Cloudflare Access; 0.2 adds P2; 1.0 adds P3.
+
+"Servable" means inside a configured root, allowed by the include and
+exclude patterns and by the file-type rule, and not denied by the deny
+policy. "Unavailable" means not servable to this caller, for any reason:
+missing, denied, excluded, or outside the caller's grants. "The server" is
+the gummy-vault-mcp system.
 
 ### Files and the resolver
 
 - **PRD-001.R1** — One path resolver. Priority: P1.
-  - The server shall reach the filesystem only through one path resolver,
-    used by every tool, index, transport and the admin UI.
+  - The server shall reach files under a configured root only through one
+    path resolver, used by every tool, index and transport.
 - **PRD-001.R2** — Root containment. Priority: P1.
   - WHEN a request names a path, the server shall resolve it beneath a
     configured root folder, with an open that a concurrent rename or symlink
@@ -57,9 +64,15 @@ denied by the deny policy. "The server" is the gummy-vault-mcp system.
   - IF a path resolves outside every configured root, THEN the server shall
     answer as it answers for a missing file.
 - **PRD-001.R3** — File types. Priority: P1.
-  - IF the target is a symlink, a file with more than one hard link, a
-    special file, or a type outside the configured file types, THEN the
-    server shall deny it.
+  - The server shall serve Markdown files (`.md`) as text.
+  - IF the target is a symlink, a file with more than one hard link, or a
+    special file, THEN the server shall deny it.
+- **PRD-001.R50** — Other file types. Priority: P2.
+  - WHEN the server returns a file that is not Markdown, the server shall
+    return its bytes with a media type established from its content and
+    leave it out of text search.
+  - IF the server cannot establish a file's media type, THEN the server
+    shall deny the file.
 - **PRD-001.R4** — Check at access time. Priority: P1.
   - WHEN the server reads or writes a file, the server shall evaluate the
     policy in force at that moment against the file it actually opened.
@@ -67,6 +80,7 @@ denied by the deny policy. "The server" is the gummy-vault-mcp system.
 ### Deny policy
 
 - **PRD-001.R5** — Name rules. Priority: P1.
+  - The server shall ship with no name patterns configured.
   - WHERE name patterns are configured, the server shall deny every file
     with a path segment that matches a pattern, comparing after NFC
     normalization and case folding.
@@ -75,17 +89,27 @@ denied by the deny policy. "The server" is the gummy-vault-mcp system.
 - **PRD-001.R6** — Git-crypt files. Priority: P1.
   - The server shall deny every file whose content starts with the git-crypt
     header.
-  - The server shall deny every path that a git-crypt filter rule in a
-    `.gitattributes` file under the root covers.
+  - The server shall deny every path that a `filter=git-crypt` or
+    `filter=git-crypt-<key>` attribute covers in any `.gitattributes` file
+    under the root, applied with git's precedence.
 - **PRD-001.R7** — Frontmatter and tags. Priority: P1.
   - WHERE frontmatter or tag rules are configured, the server shall deny
-    every note whose frontmatter property or tag matches a rule.
+    every Markdown note with a matching frontmatter property value, a
+    matching tag in the frontmatter `tags` property, or a matching inline
+    `#tag`.
   - IF a note's frontmatter cannot be parsed, THEN the server shall deny the
     note.
+- **PRD-001.R49** — Attachments. Priority: P2.
+  - WHEN a caller reaches a file in the configured attachment folders, the
+    server shall treat it as servable only if it passes the deny policy and
+    a Markdown note servable to that caller links to or embeds it.
+  - The server shall apply the same scrubbing to canvas files as to
+    Markdown files, before serving them.
 - **PRD-001.R8** — Link scrubbing. Priority: P1.
-  - WHEN the server returns note content or a snippet, the server shall
-    replace the target of every link and embed that resolves to a denied file
-    with text that reveals neither the file's name nor its path.
+  - WHEN the server returns or indexes a Markdown file, the server shall
+    replace every Markdown link, wikilink and embed, alias included, whose
+    target is unavailable to the caller with one fixed text, the same for
+    every unavailable reason.
 - **PRD-001.R9** — Fail closed. Priority: P1.
   - IF the server cannot evaluate a policy rule for a file, THEN the server
     shall deny the file.
@@ -100,6 +124,19 @@ denied by the deny policy. "The server" is the gummy-vault-mcp system.
   - WHEN the policy changes, the server shall discard index entries and
     caches built under the previous policy before it answers the next
     request.
+- **PRD-001.R46** — Include and exclude patterns. Priority: P1.
+  - The server shall exclude every file or folder whose name starts with
+    `.`, unless an include pattern names that dot segment literally.
+  - WHERE include patterns are configured, the server shall serve only
+    paths that match at least one of them.
+  - WHERE exclude patterns are configured, the server shall exclude every
+    path that matches one of them, whatever the include patterns say.
+  - The server shall match include and exclude patterns as
+    gitignore-style globs, after NFC normalization and case folding.
+- **PRD-001.R51** — One caller view. Priority: P1.
+  - The server shall derive every listing, search result, ranking, count,
+    snippet, cursor and response field only from the files servable to that
+    caller, after scrubbing.
 - **PRD-001.R12** — A grant never overrides a denial. Priority: P1.
   - The server shall deny a file the deny policy denies, whatever the
     caller's scopes and path patterns allow.
@@ -113,20 +150,20 @@ denied by the deny policy. "The server" is the gummy-vault-mcp system.
   - WHEN a caller searches, the server shall return matches and snippets
     from servable files only.
 - **PRD-001.R15** — Read. Priority: P1.
-  - WHEN a caller reads a servable file, the server shall return its content
-    and a revision identifier for that content.
+  - WHEN a caller reads a servable file, the server shall return its
+    scrubbed content.
 - **PRD-001.R16** — Dry run. Priority: P1.
-  - WHEN the operator identity asks whether a path is servable, the server
-    shall report servable or denied and name the rule that decided.
-  - IF any other identity calls the dry-run tool, THEN the server shall
-    answer as it answers for a missing file.
-- **PRD-001.R17** — Read-only annotation. Priority: P1.
-  - The server shall mark list, search, read and dry run as read-only in
-    their MCP tool annotations.
-
+  - WHEN the operator runs the dry-run command on the server's machine, the
+    server shall list every servable file and the count of denied files per
+    rule type, without naming a denied file.
+  - The server shall offer dry run only as a local command, not as an MCP
+    tool.
+- **PRD-001.R17** — MCP surface. Priority: P1.
+  - The server shall offer list, search and read as MCP tools marked
+    read-only, and no resources, resource templates or subscriptions.
 ### Local transport
 
-- **PRD-001.R18** — Stdio. Priority: P1.
+- **PRD-001.R18** — Stdio. Priority: P2.
   - WHEN started in stdio mode, the server shall serve MCP over standard
     input and output as the one identity the operator configures.
   - IF a stdio request asks to act as another identity, THEN the server
@@ -136,14 +173,17 @@ denied by the deny policy. "The server" is the gummy-vault-mcp system.
 
 - **PRD-001.R19** — Audit every call. Priority: P1.
   - WHEN the server handles a call, the server shall append one JSON line to
-    the audit log with time, identity, tool, path, byte count, outcome and
-    reason.
-  - IF a call touched a denied file, THEN the server shall record the rule
-    type that denied it and omit the file's name and path.
+    the audit log with time, identity, tool, path, returned byte count,
+    outcome and a reason from a fixed list.
+  - WHEN a call names a path that the policy denies, the server shall record
+    the rule type and an HMAC of the root identity and root-relative path,
+    with a key kept outside the root, in place of the path.
+  - IF the server cannot append the audit record, THEN the server shall not
+    return the call's result.
 - **PRD-001.R20** — Audit integrity. Priority: P1.
-  - The server shall write no credential and no note content to the audit
-    log, and offer no tool or endpoint that alters or deletes audit records.
-
+  - The server shall write no credential, no raw call arguments and no note
+    content to the audit log, and offer no tool or endpoint that alters or
+    deletes audit records.
 ### Transparency
 
 - **PRD-001.R21** — Plain disclosure. Priority: P1.
@@ -152,34 +192,39 @@ denied by the deny policy. "The server" is the gummy-vault-mcp system.
 
 ### Network transport and authentication
 
-- **PRD-001.R22** — Streamable HTTP. Priority: P2.
+- **PRD-001.R22** — Streamable HTTP. Priority: P1.
   - WHEN started in HTTP mode, the server shall serve stateless MCP
     Streamable HTTP on a Unix socket or a loopback address.
   - IF HTTP mode is configured with any other listen address, THEN the
-    server shall refuse to start.
-- **PRD-001.R23** — Authentication required. Priority: P2.
-  - WHEN a request reaches a protected endpoint without a valid token, the
-    server shall answer 401 with a `WWW-Authenticate` header that points to
-    its protected resource metadata.
-  - The server shall leave only the discovery and sign-in endpoints
-    unauthenticated, in every mode, tests and demos included.
-- **PRD-001.R24** — Protected resource metadata. Priority: P2.
-  - The server shall publish protected resource metadata per RFC 9728,
-    naming its resource identifier and the configured authorization servers.
-- **PRD-001.R25** — Token validation. Priority: P2.
-  - WHEN a request carries a token, the server shall accept it only if its
-    signature verifies against the issuer's keys and its issuer, audience,
-    expiry and subject all match the configuration.
-  - IF any token check fails, THEN the server shall answer 401 and audit the
+    server shall refuse to start, unless the operator sets the explicit
+    non-loopback option and authentication is configured.
+  - IF a request carries an `Origin` header that is not configured, THEN
+    the server shall answer 403.
+- **PRD-001.R23** — Edge authentication. Priority: P1.
+  - WHEN the public MCP endpoint receives a request, the Cloudflare
+    deployment shall require an `Authorization: Bearer` access token issued
+    by Cloudflare Access managed OAuth for that endpoint.
+  - The documentation shall state which endpoints the edge leaves open for
+    OAuth discovery and sign-in.
+- **PRD-001.R24** — Discovery. Priority: P1.
+  - WHEN a client sends an unauthenticated request to the public MCP
+    endpoint, the deployment shall answer 401 with a `WWW-Authenticate`
+    challenge or a well-known protected resource metadata document (RFC
+    9728) whose `resource` equals the public MCP endpoint URL.
+- **PRD-001.R25** — Origin token validation. Priority: P1.
+  - WHEN the server receives a request in Cloudflare mode, the server shall
+    accept it only with exactly one `Cf-Access-Jwt-Assertion` whose
+    signature verifies against the team's keys and whose issuer, audience,
+    time claims and subject match the configuration.
+  - IF any check fails, THEN the server shall answer 401 and audit the
     failed check.
   - The server shall never forward a caller's token to another service.
 - **PRD-001.R26** — OIDC issuers. Priority: P2.
   - WHERE a generic OIDC issuer is configured, the server shall validate its
     tokens against the keys published at the issuer's JWKS endpoint.
-- **PRD-001.R27** — Cloudflare Access. Priority: P2.
-  - WHERE Cloudflare Access is configured, the server shall validate the
-    `Cf-Access-Jwt-Assertion` header against the team's keys and the
-    application audience.
+- **PRD-001.R27** — Identities. Priority: P1.
+  - The server shall key every grant and audit identity by the verified
+    issuer and subject.
 - **PRD-001.R28** — Static bearer tokens. Priority: P2.
   - WHILE static bearer tokens are disabled, which is the default, the
     server shall reject every static bearer token.
@@ -187,23 +232,31 @@ denied by the deny policy. "The server" is the gummy-vault-mcp system.
     token only as a hash with its scopes, expiry and revocation state.
   - IF a static token arrives anywhere but the `Authorization` header, THEN
     the server shall reject the request.
-- **PRD-001.R29** — Outbound calls. Priority: P2.
+- **PRD-001.R29** — Outbound calls. Priority: P1.
   - The server shall make outbound network calls, redirects included, only
     to the token-issuer endpoints the operator configures.
 
 ### Authorization and limits
 
-- **PRD-001.R30** — Per-identity grants. Priority: P2.
+- **PRD-001.R30** — Per-identity grants. Priority: P1.
   - WHEN an authenticated identity calls a tool, the server shall allow the
-    call only if the identity's scopes include the tool's scope and its path
+    call only if the identity's grant includes the tool and its path
     patterns cover the path.
+  - IF an identity has no grant, THEN the server shall answer 403 without
+    reading any file.
 - **PRD-001.R31** — Rate limits. Priority: P2.
   - WHEN an identity exceeds its configured request rate, the server shall
     reject its further calls with a rate-limit error until the window resets
     and audit each rejection.
-- **PRD-001.R32** — Configuration changes. Priority: P2.
+- **PRD-001.R52** — Bounds. Priority: P1.
+  - The server shall bound request size, file size, response size, search
+    work and request time, each configurable.
+  - The release gate shall verify that the documented agent workload
+    completes within the default bounds and that an over-limit request ends
+    with the documented error.
+- **PRD-001.R32** — Configuration changes. Priority: P1.
   - The server shall change policy, grants and tokens only through the
-    operator's configuration or the authenticated admin surface, and audit
+    operator's configuration file or the authenticated admin UI, and audit
     every change.
 
 ### Writes
@@ -215,11 +268,15 @@ denied by the deny policy. "The server" is the gummy-vault-mcp system.
   - WHEN a caller creates a file at a servable path where no file exists,
     the server shall write it atomically.
   - IF a file already exists at the path, THEN the server shall refuse
-    without changing it.
+    without changing it, also when the deny policy denies that file.
+  - The documentation shall state that this refusal reveals that a file
+    exists at a name the caller supplied.
 - **PRD-001.R35** — Append. Priority: P3.
   - WHEN a caller appends to a servable file, the server shall add the text
     to the end of the file atomically.
 - **PRD-001.R36** — Replace with revision check. Priority: P3.
+  - WHILE writes are enabled, the server shall return with each read a
+    revision identifier derived from the content it returned.
   - WHEN a caller replaces a servable file with the revision identifier it
     read, the server shall replace the content atomically.
   - IF the file's current revision differs from the caller's, THEN the
@@ -232,8 +289,9 @@ denied by the deny policy. "The server" is the gummy-vault-mcp system.
 - **PRD-001.R39** — Post-write command. Priority: P3.
   - WHERE a post-write command is configured, the server shall run it after
     each successful write with the written path as an argument.
-  - IF the post-write command fails, THEN the server shall keep the write
-    and audit the failure.
+  - IF the post-write command fails, THEN the server shall keep the write,
+    report success with a flag that the post-write command failed, without
+    the command's output, and audit the failure.
 
 ### Built-in authorization server
 
@@ -248,7 +306,10 @@ denied by the deny policy. "The server" is the gummy-vault-mcp system.
 
 - **PRD-001.R41** — Local admin UI. Priority: P3.
   - WHERE the admin UI is enabled, the server shall serve it on a loopback
-    address only, behind its own sign-in, and audit every admin action.
+    address only, and audit every admin action.
+  - WHEN the server starts with the admin UI enabled, the server shall print
+    a one-time sign-in token to the operator's terminal and accept it once
+    to start an admin session.
 - **PRD-001.R42** — Admin views. Priority: P3.
   - WHEN the operator opens the admin UI, the server shall show servable
     files, connections, the audit log, denied requests without denied names,
@@ -260,19 +321,38 @@ denied by the deny policy. "The server" is the gummy-vault-mcp system.
   - The container image shall run as a non-root user on a read-only root
     filesystem, with the note folder as its only writable mount when writes
     are enabled.
-- **PRD-001.R44** — Deploy examples. Priority: P3.
-  - The project documentation shall include deploy examples for a sandboxed
-    systemd unit, a cloudflared Unix-socket ingress, Cloudflare Access
-    managed OAuth, and connector setup for the works-with clients, all using
-    `example.com` and the sample vault.
+- **PRD-001.R44** — Cloudflare deploy example. Priority: P1.
+  - The project documentation shall include a deploy example for a
+    cloudflared Unix-socket ingress with Cloudflare Access managed OAuth and
+    connector setup for the works-with clients, using `example.com` and the
+    sample vault.
+- **PRD-001.R48** — Other deploy examples. Priority: P3.
+  - The project documentation shall include a deploy example for a
+    sandboxed systemd unit and for the container image.
+
+### Configuration
+
+- **PRD-001.R47** — YAML configuration. Priority: P1.
+  - The server shall read its configuration from one YAML file at start and
+    audit the configuration it loaded.
+  - The project shall ship an example configuration file that documents
+    every option in comments.
+- **PRD-001.R53** — Configuration edits keep comments. Priority: P3.
+  - WHEN the admin UI changes the configuration, the server shall keep the
+    file's comments and order.
 
 ### Verification
 
 - **PRD-001.R45** — Release evidence. Priority: P1.
-  - The release gate shall run leak tests on every surface, path fuzzing of
-    the resolver, authentication negative tests (wrong audience, wrong
-    issuer, expired token, replay) and MCP conformance tests for the
-    transports the release ships.
+  - The release gate shall run leak tests that compare two sample vaults
+    differing only in denied files on every surface, authentication
+    negative tests (missing, wrong audience, wrong issuer, expired) and an
+    end-to-end test in which a works-with connector signs in through the
+    documented Cloudflare deployment and lists, searches and reads the
+    sample vault.
+- **PRD-001.R54** — Further evidence. Priority: P2.
+  - The release gate shall run path fuzzing of the resolver, MCP
+    conformance tests and a timing test for denied versus missing files.
 
 ## Non-goals
 
@@ -287,8 +367,6 @@ denied by the deny policy. "The server" is the gummy-vault-mcp system.
   embedding service would add an outbound data path.
 - Editing note metadata (frontmatter, tags) through dedicated tools: writes
   go through create, append and replace, under the same policy.
-- Serving binary attachments in v1 unless the open question on file types
-  decides otherwise.
 
 ## Security and privacy
 
@@ -332,31 +410,5 @@ denied by the deny policy. "The server" is the gummy-vault-mcp system.
 
 ## Open questions
 
-- **Release slicing (owner):** proposed 0.1 read-only stdio with the full deny
-  policy (P1), 0.2 HTTP and authentication (P2), 1.0 writes, built-in
-  authorization server, admin UI and container image (P3). Confirm or
-  reorder.
-- **Default deny patterns (owner):** ship the lock emoji and "sensitive" name
-  patterns as defaults, or ship none and document them as an example.
-- **Default excluded folders (owner):** whether `.git`, `.obsidian` and other
-  dot-folders are excluded by default.
-- **Servable file types (owner):** Markdown only, or also canvas, plain text
-  and attachments.
-- **Dry run access (owner):** R16 limits it to the operator identity; confirm,
-  or name a scope for it.
-- **Create over a content-denied file (needs clarification):** R34 refuses
-  when a file exists, which tells the caller a file exists even when a
-  git-crypt or frontmatter rule denies it; choose between accepting that,
-  refusing create in folders that hold denied files, or another rule.
-- **Denied paths in the audit log (owner):** R19 omits them; decide whether a
-  keyed hash of the path may be kept so the operator can correlate repeated
-  attempts.
-- **Listen address in the container (needs clarification):** R22 allows only a
-  Unix socket or loopback; a container port needs another address inside the
-  container network.
-- **Admin UI sign-in method (owner):** passkeys like the built-in
-  authorization server, or another method.
-- **Post-write command result (owner):** whether the caller sees the command's
-  failure or only the successful write.
-- **Defaults for limits (owner):** rate limits, maximum file size for read
-  and write, audit log rotation and retention.
+None for the owner; answers recorded 2026-12-16. Phase 2 decides the
+libraries for YAML parsing (with comment round-trip) and glob matching.
