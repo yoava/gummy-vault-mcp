@@ -25,6 +25,8 @@ defines it. The specific features become example configurations.
   - The server shall pick files by path glob, final name, frontmatter
     property, tag (frontmatter `tags` and inline `#tag`), git-crypt
     coverage or header, and extension, combined with all, any and not.
+  - The server shall accept a rule's selector written inline in the rule
+    or as the name of a selector defined once and reused.
   - The server shall compare paths and names after NFC normalization; a
     limit shall match the exact or the case-folded form; an emoji shall
     match with or without a following variation selector.

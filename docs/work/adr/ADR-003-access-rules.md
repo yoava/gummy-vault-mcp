@@ -135,19 +135,16 @@ principals:
   owner-login: { issuer: https://team.example.com, email: alice@example.com }
 roles:
   owner: [owner-login]
-selectors:
-  all:       { path: ["**"] }
-  archive:   { path: ["/archive/"] }
+selectors:                     # optional: named, for reuse
   sensitive:
     any:
       - { name: ["*sensitive*"] }
       - { property: { sensitive: true } }
-  encrypted: { gitCrypt: true }
 rules:
-  - { id: owner-all,      files: all,       allow: { owner: ["*"] } }
-  - { id: sensitive-ro,   files: sensitive, limit: { owner: [list, search, read] } }
-  - { id: archive-hidden, files: archive,   limit: {} }
-  - { id: crypt-names,    files: encrypted, limit: { owner: [list] } }
+  - { id: owner-all,      files: { path: ["**"] },         allow: { owner: ["*"] } }
+  - { id: sensitive-ro,   files: sensitive,                limit: { owner: [list, search, read] } }
+  - { id: archive-hidden, files: { path: ["/archive/"] },  limit: {} }
+  - { id: crypt-names,    files: { gitCrypt: true },       limit: { owner: [list] } }
 ```
 
 ### Semantics
@@ -167,6 +164,9 @@ rules:
 - Selectors: `path` (gitignore globs), `name` (final segment), `property`
   (frontmatter key and value), `tag` (frontmatter `tags` and inline
   `#tag`), `gitCrypt`, `extension`; combined with `all`, `any`, `not`.
+  A rule's `files` is a selector written inline or the name of one under
+  `selectors`; a name may appear inside `all`, `any` and `not`. Names are
+  for reuse; `diff` and `explain` identify rules by `id` either way.
   Paths compare after NFC; a limit matches the exact or the case-folded
   path, an allow must match both (0.1 rule, `src/view/grants.ts` 107-113).
 - Facts are three-valued. Unparseable frontmatter, duplicate keys or a
