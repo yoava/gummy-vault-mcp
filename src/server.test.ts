@@ -90,6 +90,7 @@ function config(dir: string, overrides: Partial<Config["http"]> = {}): Config {
     },
     cloudflare: { teamDomain: TEAM, audience: AUD },
     grants: [{ issuer: TEAM, subject: "user-1", tools: ["list", "search", "read"], paths: ["**"] }],
+    writes: false,
   };
 }
 

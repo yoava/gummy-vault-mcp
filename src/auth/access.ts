@@ -116,7 +116,9 @@ export function createAccessAuthenticator(options: AccessOptions): Authenticate 
       const { iat, exp } = payload;
       if (!Number.isFinite(iat) || !Number.isFinite(exp)) return { ok: false, reason: "bad-claim" };
       if ((iat ?? 0) > nowSeconds + IAT_SKEW_SECONDS) return { ok: false, reason: "bad-claim" };
-      return { ok: true, identity: { issuer, subject: payload.sub } };
+      // R60: Access sets email from the verified sign-in; a grant may name it instead of the subject.
+      const email = typeof payload.email === "string" && payload.email !== "" ? payload.email : undefined;
+      return { ok: true, identity: { issuer, subject: payload.sub, ...(email === undefined ? {} : { email }) } };
     } catch (error) {
       return { ok: false, reason: reasonFor(error) };
     }

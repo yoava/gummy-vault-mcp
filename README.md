@@ -29,14 +29,18 @@ Cloudflare Access assertion. Deploy it behind Cloudflare Tunnel and Access:
 
 - **Reads:** its YAML configuration file; the audit HMAC key file; files
   under the configured root, only through its path resolver, and only those
-  of a configured type outside dot folders. It never follows a symlink and
-  never writes, moves or deletes a note.
+  of a configured type outside dot folders. It never follows a symlink.
+- **Writes** (only with `writes: true`; see below): the notes a caller's
+  grant lets it create, edit, move or delete, and the vault's `.trash/`
+  folder. It never removes note content.
 - **Stores:** the audit log and the HMAC key file (created with mode 0600 if
   missing), both at configured paths outside the root. No index, cache or
-  copy of note content.
+  copy of note content. With writes on, deleted notes stay in `.trash/`
+  until the owner empties it.
 - **Logs:** one JSON line per call to the audit log: time, verified identity
   (issuer and subject), tool, path (or an HMAC of a denied path), returned
-  byte count, outcome and a reason from a fixed list. Refused requests are
+  byte count (for a write, the bytes stored), a move's target or a delete's
+  trash path, outcome and a reason from a fixed list. Refused requests are
   logged with the failed check. Never a token, raw arguments such as search
   text, or note content. Operational errors go to standard error without
   request content.
@@ -44,6 +48,34 @@ Cloudflare Access assertion. Deploy it behind Cloudflare Tunnel and Access:
   outbound call is an HTTPS GET of the Access team's signing keys
   (`<teamDomain>/cdn-cgi/access/certs`), redirects refused. It never
   forwards a caller's token.
+
+## Writes
+
+Off by default. With `writes: true` the server also offers `create`,
+`edit`, `move` and `delete`; it then needs GNU coreutils 9.5 or later (`mv
+--update=none-fail`) and refuses to start without it.
+
+- `read` returns a `revision`, the SHA-256 of the file's bytes. `edit`
+  must cite it and is refused if the file changed since; it takes exactly
+  one of `content` (replace the file), `old` and `new` (replace the one
+  exact occurrence of `old`) or `append`.
+- `create` writes a new text file and never overwrites. Its refusal reveals
+  that something exists at the name the caller gave, even a file the caller
+  cannot read.
+- `move` (also rename) never replaces an existing path. `delete` moves the
+  file or folder to `.trash/<UTC time>-<random>/<path>`; restore it by moving
+  it back. `.trash/` is hidden, so callers never see it.
+- Writes keep the read rules: text types only for `create` and `edit`, no
+  dot segment, the file size bound, no symlink, hard link, special file or
+  other mount anywhere on the path. A folder moves or is deleted only when
+  every file in it is servable.
+- Each grant lists the actions it allows (`list`, `search`, `read`,
+  `create`, `edit`, `move`, `delete`, or `"*"` for all) and names its caller
+  by token `subject` or by the `email` claim Cloudflare Access sets. One
+  grant's paths must cover every path a call touches: both ends of a move,
+  and a folder with everything in it.
+- A write that committed but could not be audited is reported with
+  `"auditFailed": true`.
 
 ## Documentation
 

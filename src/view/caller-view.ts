@@ -11,6 +11,7 @@ import { decodeCursor, encodeCursor } from "./cursor.js";
 import { beforeDeadline, LimitError, untilDeadline } from "./deadline.js";
 import { fold } from "./fold.js";
 import type { PathScope } from "./grants.js";
+import { revisionOf } from "../write/revision.js";
 import { comparePaths, parseFolder, parseRel, within } from "./path.js";
 
 export const NOT_FOUND = "not found";
@@ -21,10 +22,15 @@ const MAX_SEARCH_LIMIT = 1000;
 const MAX_QUERY_CHARS = 1000;
 const SNIPPET_CHARS = 200;
 
-/** What the audit record needs; `hidden` is a path that must be hashed, never written. */
+/** What the audit record needs; `hidden` and `toHidden` are paths that must be hashed, never written. */
 export interface Trail {
   readonly path?: string;
   readonly hidden?: string;
+  /** A write's second path: a move's target or a delete's trash location. */
+  readonly to?: string;
+  readonly toHidden?: string;
+  /** Bytes a write stored, in place of the response size. */
+  readonly bytes?: number;
   readonly rule?: RuleType;
   readonly reason: string;
 }
@@ -41,8 +47,8 @@ export type Handled<T> =
 export type ListValue = { entries: ListEntry[]; cursor?: string };
 export type SearchValue = { hits: SearchHit[] };
 export type ReadValue =
-  | { kind: "text"; path: string; mediaType: string; text: string }
-  | { kind: "bytes"; path: string; mediaType: string; base64: string };
+  | { kind: "text"; path: string; mediaType: string; text: string; revision: string }
+  | { kind: "bytes"; path: string; mediaType: string; base64: string; revision: string };
 
 export interface CallerViewOptions {
   readonly vault: Vault;
@@ -175,6 +181,7 @@ export class CallerView {
         ? unavailable({ hidden: rel, reason: "missing" })
         : unavailable({ hidden: rel, rule: verdict.rule, reason: "denied" });
     }
+    const revision = revisionOf(verdict.bytes);
     const value: ReadValue =
       verdict.text === undefined
         ? {
@@ -182,8 +189,9 @@ export class CallerView {
             path: rel,
             mediaType: verdict.mediaType,
             base64: Buffer.from(verdict.bytes).toString("base64"),
+            revision,
           }
-        : { kind: "text", path: rel, mediaType: verdict.mediaType, text: verdict.text };
+        : { kind: "text", path: rel, mediaType: verdict.mediaType, text: verdict.text, revision };
     return { ok: true, value, trail: { path: rel, reason: "ok" } };
   }
 
@@ -217,10 +225,10 @@ function snippet(line: string): string {
     .join("");
 }
 
-function unavailable<T>(trail: Trail): Handled<T> {
+export function unavailable<T>(trail: Trail): Handled<T> {
   return { ok: false, outcome: "unavailable", message: NOT_FOUND, trail };
 }
 
-function invalid<T>(trail: Trail): Handled<T> {
+export function invalid<T>(trail: Trail): Handled<T> {
   return { ok: false, outcome: "invalid", message: INVALID, trail };
 }

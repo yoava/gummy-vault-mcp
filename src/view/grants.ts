@@ -3,9 +3,11 @@ import ignore, { type Ignore } from "ignore";
 import type { Grant, Identity, ToolName } from "../contracts.js";
 import { fold } from "./fold.js";
 
-/** The paths one caller may reach with one tool. */
+/** The paths one caller may reach with one tool; a folder is passed with a trailing "/". */
 export interface PathScope {
   covers(rel: string): boolean;
+  /** True when one grant covers every path and no grant excludes any (R60). */
+  coversAll(rels: readonly string[]): boolean;
 }
 
 export type GrantDecision =
@@ -30,7 +32,8 @@ interface Compiled {
  * after folding, is never covered, whatever the order or another grant
  * allows. Otherwise a path is covered when one grant's allow globs cover it
  * both case-sensitively and after folding, so a case variant never widens
- * access.
+ * access. An operation touching several paths needs one grant covering all.
+ * A grant lists actions or "*", and names its identity by subject or email.
  */
 export class Grants {
   readonly #compiled: readonly Compiled[];
@@ -51,23 +54,23 @@ export class Grants {
   decide(caller: Identity, tool: ToolName): GrantDecision {
     const own = this.#own(caller);
     if (own.length === 0) return { allowed: false, reason: "no-grant" };
-    const withTool = own.filter(({ grant }) => grant.tools.includes(tool));
+    const withTool = own.filter(({ grant }) => grant.tools.includes(tool) || grant.tools.includes("*"));
     if (withTool.length === 0) return { allowed: false, reason: "tool-not-granted" };
-    return {
-      allowed: true,
-      scope: {
-        covers: (rel) =>
-          !withTool.some((compiled) => excludes(compiled, rel)) &&
-          withTool.some((compiled) => allows(compiled, rel)),
-      },
-    };
+    const coversAll = (rels: readonly string[]): boolean =>
+      !rels.some((rel) => withTool.some((compiled) => excludes(compiled, rel))) &&
+      withTool.some((compiled) => rels.every((rel) => allows(compiled, rel)));
+    return { allowed: true, scope: { covers: (rel) => coversAll([rel]), coversAll } };
   }
 
   #own(caller: Identity): readonly Compiled[] {
-    return this.#compiled.filter(
-      ({ grant }) => grant.issuer === caller.issuer && grant.subject === caller.subject,
-    );
+    return this.#compiled.filter(({ grant }) => grant.issuer === caller.issuer && names(grant, caller));
   }
+}
+
+/** True when the grant names the caller by subject, or by the token's email claim. */
+function names(grant: Grant, caller: Identity): boolean {
+  if (grant.subject !== undefined) return grant.subject === caller.subject;
+  return caller.email !== undefined && grant.email === caller.email;
 }
 
 /**

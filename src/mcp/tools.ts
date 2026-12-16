@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import type { Identity, ToolResult, Tools } from "../contracts.js";
+import type { Identity, ToolResult, Tools, WriteTools, WriteValue } from "../contracts.js";
 import { packageVersion } from "../version.js";
 
 const READ_ONLY = {
@@ -11,7 +11,19 @@ const READ_ONLY = {
   openWorldHint: false,
 } as const;
 
+/** Changes data, never destroys it: create and edit (R17). */
+const WRITES = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: false,
+} as const;
+
+/** Move and delete (R17): destructive, though delete only moves to the trash. */
+const DESTRUCTIVE = { ...WRITES, destructiveHint: true } as const;
+
 const PATH = z.string().max(4096);
+const REVISION = z.string().max(64);
 
 /** A fresh MCP server bound to one verified caller; built per request (stateless). */
 export function createMcpServer(
@@ -77,15 +89,20 @@ export function createMcpServer(
       inputSchema: { path: PATH },
       annotations: READ_ONLY,
     },
-    guarded(log, "read", async ({ path }: { path: string }) => {
+    guarded(log, "read", async ({ path }: { path: string }): Promise<CallToolResult> => {
       const result = await tools.read(caller, { path });
       if (!result.ok) return failure(result.message);
       const file = result.value;
+      // R36: with writes on, every read names the revision an edit must cite.
+      const revision: CallToolResult["content"] =
+        tools.writes === undefined
+          ? []
+          : [{ type: "text", text: JSON.stringify({ path: file.path, revision: file.revision }) }];
       if (file.kind === "text") {
-        return { content: [{ type: "text", text: file.text }] };
+        return { content: [{ type: "text", text: file.text }, ...revision] };
       }
       if (file.mediaType.startsWith("image/")) {
-        return { content: [{ type: "image", data: file.base64, mimeType: file.mediaType }] };
+        return { content: [{ type: "image", data: file.base64, mimeType: file.mediaType }, ...revision] };
       }
       return {
         content: [
@@ -97,12 +114,94 @@ export function createMcpServer(
               blob: file.base64,
             },
           },
+          ...revision,
         ],
       };
     }),
   );
 
+  if (tools.writes !== undefined) registerWrites(server, tools.writes, caller, log);
   return server;
+}
+
+/** The write tools (R33): registered only when writes are enabled. */
+function registerWrites(server: McpServer, writes: WriteTools, caller: Identity, log: (line: string) => void): void {
+  server.registerTool(
+    "create",
+    {
+      title: "Create a note",
+      description:
+        "Create a new text file at a vault-relative path; missing folders are made. " +
+        "Refuses if anything already exists there. Returns the file's revision.",
+      inputSchema: { path: PATH, content: z.string() },
+      annotations: WRITES,
+    },
+    guarded(log, "create", async ({ path, content }) => asWrite(await writes.create(caller, { path, content }))),
+  );
+
+  server.registerTool(
+    "edit",
+    {
+      title: "Edit a note",
+      description:
+        "Change a text file you read, citing the revision read returned. Give exactly one of: " +
+        "content (replace the whole file), old and new (replace the one exact occurrence of old), " +
+        "or append (add to the end). Refuses if the file changed since that revision. Returns the new revision.",
+      inputSchema: {
+        path: PATH,
+        revision: REVISION,
+        content: z.string().optional(),
+        old: z.string().optional(),
+        new: z.string().optional(),
+        append: z.string().optional(),
+      },
+      annotations: WRITES,
+    },
+    guarded(log, "edit", async (args) =>
+      asWrite(
+        await writes.edit(caller, {
+          path: args.path,
+          revision: args.revision,
+          ...(args.content === undefined ? {} : { content: args.content }),
+          ...(args.old === undefined ? {} : { old: args.old }),
+          ...(args.new === undefined ? {} : { new: args.new }),
+          ...(args.append === undefined ? {} : { append: args.append }),
+        }),
+      ),
+    ),
+  );
+
+  server.registerTool(
+    "move",
+    {
+      title: "Move or rename",
+      description:
+        "Move or rename a file or folder to a vault-relative path where nothing exists; missing folders are made. " +
+        "Never overwrites.",
+      inputSchema: { path: PATH, to: PATH },
+      annotations: DESTRUCTIVE,
+    },
+    guarded(log, "move", async ({ path, to }) => asWrite(await writes.move(caller, { path, to }))),
+  );
+
+  server.registerTool(
+    "delete",
+    {
+      title: "Delete to trash",
+      description:
+        "Move a file or folder into the vault's .trash folder, keeping its path there. Content is never removed. " +
+        "Returns where it went.",
+      inputSchema: { path: PATH },
+      annotations: DESTRUCTIVE,
+    },
+    guarded(log, "delete", async ({ path }) => asWrite(await writes.delete(caller, { path }))),
+  );
+}
+
+/** A write's value; a committed write whose audit failed says so. */
+function asWrite(result: ToolResult<WriteValue>): CallToolResult {
+  if (!result.ok || result.auditFailed !== true) return asJson(result);
+  return { content: [{ type: "text", text: JSON.stringify({ ...result.value, auditFailed: true }) }] };
 }
 
 /**

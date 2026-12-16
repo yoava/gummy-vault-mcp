@@ -1,7 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
-import type { Identity, Tools } from "../contracts.js";
+import type { Identity, Tools, WriteTools } from "../contracts.js";
 import { createMcpServer } from "./tools.js";
 
 const caller: Identity = { issuer: "https://example.cloudflareaccess.com", subject: "user-1" };
@@ -29,12 +29,12 @@ function recording() {
     read: (who, args) => {
       calls.push(["read", who, args]);
       const byPath: Record<string, Awaited<ReturnType<Tools["read"]>>> = {
-        "a.md": { ok: true, bytes: 2, value: { kind: "text", path: "a.md", mediaType: "text/markdown", text: "hi" } },
-        "p.png": { ok: true, bytes: 1, value: { kind: "bytes", path: "p.png", mediaType: "image/png", base64: "AA==" } },
+        "a.md": { ok: true, bytes: 2, value: { kind: "text", path: "a.md", mediaType: "text/markdown", text: "hi", revision: "r1" } },
+        "p.png": { ok: true, bytes: 1, value: { kind: "bytes", path: "p.png", mediaType: "image/png", base64: "AA==", revision: "r2" } },
         "d d.pdf": {
           ok: true,
           bytes: 1,
-          value: { kind: "bytes", path: "d d.pdf", mediaType: "application/pdf", base64: "AA==" },
+          value: { kind: "bytes", path: "d d.pdf", mediaType: "application/pdf", base64: "AA==", revision: "r3" },
         },
       };
       return Promise.resolve(byPath[args.path] ?? { ok: false, outcome: "unavailable", message: "not found" });
@@ -109,5 +109,85 @@ describe("PRD-001.R10 MCP tool mapping", () => {
     const result = await client.callTool({ name: "search", arguments: { query: "" } });
     expect(result.isError).toBe(true);
     expect(calls).toEqual([]);
+  });
+});
+
+function recordingWrites() {
+  const base = recording();
+  const writes: WriteTools = {
+    create: (who, args) => {
+      base.calls.push(["create", who, args]);
+      return Promise.resolve({ ok: true, value: { path: args.path, revision: "r9" }, bytes: 1, auditFailed: true });
+    },
+    edit: (who, args) => {
+      base.calls.push(["edit", who, args]);
+      return Promise.resolve({ ok: false, outcome: "conflict", message: "revision does not match the file; read it again" });
+    },
+    move: (who, args) => {
+      base.calls.push(["move", who, args]);
+      return Promise.resolve({ ok: true, value: { path: args.path, to: args.to }, bytes: 1 });
+    },
+    delete: (who, args) => {
+      base.calls.push(["delete", who, args]);
+      return Promise.resolve({ ok: true, value: { path: args.path, trash: `.trash/t/${args.path}` }, bytes: 1 });
+    },
+  };
+  return { calls: base.calls, tools: { ...base.tools, writes } };
+}
+
+describe("PRD-001.R17, R33: write tools", () => {
+  it("PRD-001.R33: with writes off, no write tool is listed and a write call is refused", async () => {
+    const { calls, tools } = recording();
+    const client = await connect(tools);
+    const names = (await client.listTools()).tools.map((tool) => tool.name).sort();
+    expect(names).toEqual(["list", "read", "search"]);
+    const result = await client.callTool({ name: "create", arguments: { path: "a.md", content: "x" } });
+    expect(result.isError).toBe(true);
+    expect(calls).toEqual([]);
+    expect(await client.callTool({ name: "read", arguments: { path: "a.md" } })).toEqual({
+      content: [{ type: "text", text: "hi" }],
+    });
+  });
+
+  it("PRD-001.R17: write tools change data; move and delete are destructive; none is read-only", async () => {
+    const client = await connect(recordingWrites().tools);
+    const annotations = Object.fromEntries((await client.listTools()).tools.map((tool) => [tool.name, tool.annotations]));
+    for (const name of ["create", "edit"]) {
+      expect(annotations[name]).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+    }
+    for (const name of ["move", "delete"]) {
+      expect(annotations[name]).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+    }
+    for (const name of ["list", "search", "read"]) {
+      expect(annotations[name]).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+    }
+  });
+
+  it("PRD-001.R36: with writes on, read adds the revision and writes return their value", async () => {
+    const { calls, tools } = recordingWrites();
+    const client = await connect(tools);
+    expect(await client.callTool({ name: "read", arguments: { path: "a.md" } })).toEqual({
+      content: [
+        { type: "text", text: "hi" },
+        { type: "text", text: JSON.stringify({ path: "a.md", revision: "r1" }) },
+      ],
+    });
+    expect(await client.callTool({ name: "move", arguments: { path: "a.md", to: "b.md" } })).toEqual({
+      content: [{ type: "text", text: JSON.stringify({ path: "a.md", to: "b.md" }) }],
+    });
+    expect(await client.callTool({ name: "delete", arguments: { path: "a.md" } })).toEqual({
+      content: [{ type: "text", text: JSON.stringify({ path: "a.md", trash: ".trash/t/a.md" }) }],
+    });
+    expect(
+      await client.callTool({ name: "edit", arguments: { path: "a.md", revision: "r1", old: "h", new: "H" } }),
+    ).toEqual({ isError: true, content: [{ type: "text", text: "revision does not match the file; read it again" }] });
+    expect(calls).toContainEqual(["edit", caller, { path: "a.md", revision: "r1", old: "h", new: "H" }]);
+  });
+
+  it("ADR-002: a committed write whose audit failed says so", async () => {
+    const client = await connect(recordingWrites().tools);
+    expect(await client.callTool({ name: "create", arguments: { path: "a.md", content: "x" } })).toEqual({
+      content: [{ type: "text", text: JSON.stringify({ path: "a.md", revision: "r9", auditFailed: true }) }],
+    });
   });
 });

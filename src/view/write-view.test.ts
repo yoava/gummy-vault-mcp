@@ -1,0 +1,291 @@
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { FakeAudit } from "../audit/testing.js";
+import { DEFAULT_BOUNDS, DEFAULT_TYPES } from "../config/config.js";
+import type { Grant, Identity, Tools, WriteTools } from "../contracts.js";
+import { isTextPath, TypeVault } from "../policy/vault.js";
+import { LinuxResolver } from "../resolver/resolver.js";
+import { LinuxWriter } from "../write/writer.js";
+import { createTools } from "./tools.js";
+import { EXISTS, FILE_LIMIT, OLD_ABSENT, OLD_SEVERAL, STALE } from "./write-view.js";
+
+const linux = process.platform === "linux";
+const ISSUER = "https://example.cloudflareaccess.com";
+const alice: Identity = { issuer: ISSUER, subject: "alice", email: "alice@example.com" };
+const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
+const ALL: Grant = { issuer: ISSUER, subject: "alice", tools: ["*"], paths: ["**"] };
+const NOT_FOUND = { ok: false, outcome: "unavailable", message: "not found" };
+
+describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller view", () => {
+  let base: string;
+  let root: string;
+  let closers: (() => Promise<void>)[] = [];
+
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), "writes-")));
+    root = join(base, "vault");
+    await mkdir(join(root, "notes", "sub"), { recursive: true });
+    await writeFile(join(root, "notes", "a.md"), "alpha\nbeta\n");
+    await writeFile(join(root, "notes", "sub", "b.md"), "beta");
+  });
+
+  afterEach(async () => {
+    for (const close of closers) await close();
+    closers = [];
+    await rm(base, { recursive: true, force: true });
+  });
+
+  async function setup(
+    grants: Grant[] = [ALL],
+    options: { writes?: boolean; fileBytes?: number } = {},
+  ): Promise<{ tools: Tools; writes: WriteTools; audit: FakeAudit }> {
+    const resolver = await LinuxResolver.create(root);
+    closers.push(() => resolver.close());
+    const textPath = (rel: string): boolean => isTextPath(DEFAULT_TYPES, rel);
+    const audit = new FakeAudit();
+    let writes: { writer: LinuxWriter; textPath: typeof textPath } | undefined;
+    if (options.writes !== false) {
+      const writer = await LinuxWriter.create(root);
+      closers.push(() => writer.close());
+      writes = { writer, textPath };
+    }
+    const tools = createTools({
+      vault: new TypeVault({ types: DEFAULT_TYPES }, resolver),
+      audit,
+      grants,
+      bounds: { ...DEFAULT_BOUNDS, fileBytes: options.fileBytes ?? DEFAULT_BOUNDS.fileBytes },
+      searchable: textPath,
+      now: () => new Date("2026-12-16T10:20:30.000Z"),
+      ...(writes === undefined ? {} : { writes }),
+    });
+    return { tools, writes: tools.writes as WriteTools, audit };
+  }
+
+  const read = (rel: string): Promise<string> => readFile(join(root, rel), "utf8");
+
+  it("PRD-001.R33: with writes off the view offers no write tool", async () => {
+    const { tools } = await setup([ALL], { writes: false });
+    expect(tools.writes).toBeUndefined();
+  });
+
+  it("PRD-001.R34: create writes a new text file and refuses, unchanged, when anything exists there", async () => {
+    await symlink("a.md", join(root, "notes", "link.md"));
+    await mkdir(join(root, "notes", "folder.md"));
+    const { writes } = await setup();
+    expect(await writes.create(alice, { path: "notes/new/c.md", content: "gamma" })).toMatchObject({
+      ok: true,
+      value: { path: "notes/new/c.md", revision: sha("gamma") },
+    });
+    expect(await read("notes/new/c.md")).toBe("gamma");
+    const exists = { ok: false, outcome: "conflict", message: EXISTS };
+    // A denied entry (a symlink) still refuses the create: R34 reveals the name exists.
+    for (const path of ["notes/a.md", "notes/new/c.md", "notes/link.md", "notes/folder.md"]) {
+      expect(await writes.create(alice, { path, content: "x" })).toEqual(exists);
+    }
+    expect(await read("notes/a.md")).toBe("alpha\nbeta\n");
+    expect(await read("notes/new/c.md")).toBe("gamma");
+  });
+
+  it("PRD-001.R36: read returns the revision, the SHA-256 of the bytes, and every write returns the new one", async () => {
+    await writeFile(join(root, "notes", "bom.md"), "﻿bom");
+    const { tools, writes } = await setup();
+    const first = await tools.read(alice, { path: "notes/a.md" });
+    expect(first).toMatchObject({ ok: true, value: { revision: sha("alpha\nbeta\n") } });
+    const edited = await writes.edit(alice, { path: "notes/a.md", revision: sha("alpha\nbeta\n"), append: "gamma\n" });
+    expect(edited).toMatchObject({ ok: true, value: { path: "notes/a.md", revision: sha("alpha\nbeta\ngamma\n") } });
+    const again = await tools.read(alice, { path: "notes/a.md" });
+    if (!again.ok || !edited.ok) throw new Error("expected reads and edits to succeed");
+    expect(again.value.revision).toBe(edited.value.revision);
+    // The revision covers the bytes, a byte order mark included, and an edit keeps it.
+    const bom = await tools.read(alice, { path: "notes/bom.md" });
+    expect(bom).toMatchObject({ ok: true, value: { text: "bom", revision: sha("﻿bom") } });
+    await writes.edit(alice, { path: "notes/bom.md", revision: sha("﻿bom"), append: "!" });
+    expect(await read("notes/bom.md")).toBe("﻿bom!");
+  });
+
+  it("PRD-001.R35, R36, R57: edit replaces, replaces one passage or appends, at the caller's revision", async () => {
+    const { writes } = await setup();
+    let revision = sha("alpha\nbeta\n");
+    for (const [change, expected] of [
+      [{ old: "beta", new: "BETA $& $1" }, "alpha\nBETA $& $1\n"],
+      [{ append: "tail\n" }, "alpha\nBETA $& $1\ntail\n"],
+      [{ content: "whole" }, "whole"],
+    ] as const) {
+      const result = await writes.edit(alice, { path: "notes/a.md", revision, ...change });
+      expect(result).toEqual({
+        ok: true,
+        value: { path: "notes/a.md", revision: sha(expected) },
+        bytes: expect.any(Number) as number,
+      });
+      expect(await read("notes/a.md")).toBe(expected);
+      revision = sha(expected);
+    }
+  });
+
+  it("PRD-001.R36, R57: edit refuses, unchanged, on a stale revision, zero or several occurrences, or not one mode", async () => {
+    await writeFile(join(root, "notes", "twice.md"), "x and x");
+    const { writes } = await setup();
+    const revision = sha("alpha\nbeta\n");
+    const cases: [Parameters<WriteTools["edit"]>[1], object][] = [
+      [{ path: "notes/a.md", revision: sha("old"), content: "new" }, { outcome: "conflict", message: STALE }],
+      [{ path: "notes/a.md", revision, old: "gamma", new: "x" }, { outcome: "invalid", message: OLD_ABSENT }],
+      [{ path: "notes/twice.md", revision: sha("x and x"), old: "x", new: "y" }, { outcome: "invalid", message: OLD_SEVERAL }],
+      [{ path: "notes/a.md", revision, content: "a", append: "b" }, { outcome: "invalid" }],
+      [{ path: "notes/a.md", revision, old: "alpha" }, { outcome: "invalid" }],
+      [{ path: "notes/a.md", revision, old: "", new: "x" }, { outcome: "invalid" }],
+      [{ path: "notes/a.md", revision }, { outcome: "invalid" }],
+      [{ path: "notes/a.md", revision: "HEAD", content: "x" }, { outcome: "invalid" }],
+    ];
+    for (const [args, refusal] of cases) {
+      expect(await writes.edit(alice, args)).toMatchObject({ ok: false, ...refusal });
+    }
+    expect(await read("notes/a.md")).toBe("alpha\nbeta\n");
+    expect(await read("notes/twice.md")).toBe("x and x");
+  });
+
+  it("PRD-001.R58: move moves a file or folder where nothing exists, and refuses, both unchanged, onto anything", async () => {
+    await writeFile(join(root, "c.md"), "gamma");
+    const { writes } = await setup();
+    expect(await writes.move(alice, { path: "notes/a.md", to: "notes/c.md" })).toMatchObject({
+      ok: true,
+      value: { path: "notes/a.md", to: "notes/c.md" },
+    });
+    expect(await writes.move(alice, { path: "notes/sub", to: "archive/sub" })).toMatchObject({ ok: true });
+    expect(await read("archive/sub/b.md")).toBe("beta");
+    const conflict = { ok: false, outcome: "conflict", message: EXISTS };
+    expect(await writes.move(alice, { path: "notes/c.md", to: "c.md" })).toEqual(conflict);
+    expect(await writes.move(alice, { path: "archive/sub", to: "notes" })).toEqual(conflict);
+    expect(await writes.move(alice, { path: "notes", to: "notes/inner" })).toMatchObject({ ok: false, outcome: "invalid" });
+    expect(await read("notes/c.md")).toBe("alpha\nbeta\n");
+    expect(await read("c.md")).toBe("gamma");
+    expect(await read("archive/sub/b.md")).toBe("beta");
+  });
+
+  it("PRD-001.R59: delete moves a file or folder into .trash/<UTC time>-<random>/<path> and never removes content", async () => {
+    const { tools, writes } = await setup();
+    const file = await writes.delete(alice, { path: "notes/a.md" });
+    const folder = await writes.delete(alice, { path: "notes/sub" });
+    if (!file.ok || !folder.ok) throw new Error("expected both deletes to succeed");
+    expect(file.value).toEqual({ path: "notes/a.md", trash: expect.stringMatching(/^\.trash\/\d{8}T\d{6}Z-[0-9a-f]{8}\/notes\/a\.md$/u) as string });
+    expect(await read(file.value.trash ?? "")).toBe("alpha\nbeta\n");
+    expect(await read(`${folder.value.trash ?? ""}/b.md`)).toBe("beta");
+    expect(await readdir(join(root, "notes"))).toEqual([]);
+    // The trash is hidden: never listed, read or written.
+    expect(await tools.list(alice, {})).toMatchObject({ ok: true, value: { entries: [] } });
+    expect(await tools.read(alice, { path: file.value.trash ?? "" })).toEqual(NOT_FOUND);
+    expect(await writes.delete(alice, { path: file.value.trash ?? "" })).toEqual(NOT_FOUND);
+  });
+
+  it("PRD-001.R60: an action needs a grant listing it or *, covering every touched path; exclusions win", async () => {
+    await mkdir(join(root, "public"));
+    await mkdir(join(root, "notes", "private"));
+    await writeFile(join(root, "notes", "private", "p.md"), "secret");
+    const { writes, audit } = await setup([
+      { issuer: ISSUER, subject: "alice", tools: ["create", "edit", "move"], paths: ["notes/**"] },
+      { issuer: ISSUER, subject: "alice", tools: ["move", "delete"], paths: ["public/**", "!notes/private/"] },
+      { issuer: ISSUER, email: "bob@example.com", tools: ["*"], paths: ["notes/sub/**"] },
+    ]);
+    const forbidden = { ok: false, outcome: "forbidden", message: "forbidden" };
+    // Edit-only grants never delete; the delete grant does not cover notes/.
+    expect(await writes.delete(alice, { path: "notes/a.md" })).toEqual(NOT_FOUND);
+    // Both ends of a move need one grant: notes/ and public/ are in different grants.
+    expect(await writes.move(alice, { path: "notes/a.md", to: "public/a.md" })).toEqual(NOT_FOUND);
+    // A folder move touches every descendant; one is excluded.
+    expect(await writes.move(alice, { path: "notes", to: "public/notes" })).toEqual(NOT_FOUND);
+    expect(await writes.move(alice, { path: "notes/sub", to: "notes/sub2" })).toMatchObject({ ok: true });
+    // A grant may name the token's email; "*" allows every action inside its paths only.
+    const bob: Identity = { issuer: ISSUER, subject: "opaque", email: "bob@example.com" };
+    expect(await writes.create(bob, { path: "notes/sub/x.md", content: "x" })).toMatchObject({ ok: true });
+    expect(await writes.delete(bob, { path: "notes/sub/x.md" })).toMatchObject({ ok: true });
+    expect(await writes.create(bob, { path: "notes/x.md", content: "x" })).toEqual(NOT_FOUND);
+    expect(await writes.create({ issuer: ISSUER, subject: "bob@example.com" }, { path: "notes/sub/y.md", content: "y" })).toEqual(
+      forbidden,
+    );
+    expect(await read("notes/a.md")).toBe("alpha\nbeta\n");
+    expect(await read("notes/private/p.md")).toBe("secret");
+    expect(audit.records.map((r) => [r.event, r.outcome, r.reason])).toEqual([
+      ["delete", "unavailable", "outside-grant"],
+      ["move", "unavailable", "outside-grant"],
+      ["move", "unavailable", "outside-grant"],
+      ["move", "ok", "ok"],
+      ["create", "ok", "ok"],
+      ["delete", "ok", "ok"],
+      ["create", "unavailable", "outside-grant"],
+      ["create", "forbidden", "no-grant"],
+    ]);
+  });
+
+  it("PRD-001.R37: writes keep the read view: hidden segments, types, size bound, links and special files", async () => {
+    await mkdir(join(root, "notes", "deep", ".hidden"), { recursive: true });
+    await writeFile(join(root, "notes", "deep", ".hidden", "h.md"), "h");
+    await writeFile(join(root, "notes", "image.png"), "png");
+    await symlink(join(root, "notes"), join(root, "linked"));
+    const { writes } = await setup([ALL], { fileBytes: 10 });
+    const refusals: [Promise<unknown>, object][] = [
+      [writes.create(alice, { path: ".obsidian/x.md", content: "x" }), NOT_FOUND],
+      [writes.create(alice, { path: "notes/x.png", content: "x" }), NOT_FOUND],
+      [writes.create(alice, { path: "notes/x.exe", content: "x" }), NOT_FOUND],
+      [writes.create(alice, { path: "linked/x.md", content: "x" }), NOT_FOUND],
+      [writes.create(alice, { path: "notes/big.md", content: "x".repeat(11) }), { ok: false, outcome: "limit", message: FILE_LIMIT }],
+      [writes.edit(alice, { path: "notes/image.png", revision: sha("png"), content: "x" }), NOT_FOUND],
+      [writes.edit(alice, { path: "notes/a.md", revision: sha("alpha\nbeta\n"), content: "x" }), { outcome: "limit" }],
+      [writes.move(alice, { path: "notes/sub/b.md", to: ".hidden.md" }), NOT_FOUND],
+      [writes.move(alice, { path: "notes/sub/b.md", to: "notes/b.exe" }), NOT_FOUND],
+      [writes.move(alice, { path: "linked/sub", to: "else" }), NOT_FOUND],
+      [writes.delete(alice, { path: "notes/deep" }), NOT_FOUND],
+    ];
+    for (const [call, refusal] of refusals) expect(await call).toMatchObject(refusal);
+    expect(await read("notes/a.md")).toBe("alpha\nbeta\n");
+    expect(await read("notes/sub/b.md")).toBe("beta");
+    expect(await read("notes/deep/.hidden/h.md")).toBe("h");
+    expect((await readdir(root)).sort()).toEqual(["linked", "notes"]);
+  });
+
+  it("PRD-001.R19: every write is audited with path, target, bytes and outcome, never content", async () => {
+    const { writes, audit } = await setup();
+    await writes.create(alice, { path: "c.md", content: "gamma" });
+    await writes.edit(alice, { path: "c.md", revision: sha("gamma"), append: "!" });
+    await writes.move(alice, { path: "c.md", to: "d.md" });
+    const trashed = await writes.delete(alice, { path: "d.md" });
+    await writes.create(alice, { path: "notes/a.md", content: "x" });
+    await writes.move(alice, { path: "notes/sub/b.md", to: "notes/a.md" });
+    const trash = trashed.ok ? trashed.value.trash : undefined;
+    const base = { time: "2026-12-16T10:20:30.000Z", identity: `${ISSUER}#alice` };
+    expect(audit.records).toEqual([
+      { ...base, event: "create", path: "c.md", bytes: 5, outcome: "ok", reason: "ok" },
+      { ...base, event: "edit", path: "c.md", bytes: 6, outcome: "ok", reason: "ok" },
+      { ...base, event: "move", path: "c.md", to: "d.md", bytes: 0, outcome: "ok", reason: "ok" },
+      { ...base, event: "delete", path: "d.md", to: trash, bytes: 0, outcome: "ok", reason: "ok" },
+      { ...base, event: "create", pathHash: "hash(notes/a.md)", bytes: 0, outcome: "conflict", reason: "exists" },
+      {
+        ...base,
+        event: "move",
+        pathHash: "hash(notes/sub/b.md)",
+        toHash: "hash(notes/a.md)",
+        bytes: 0,
+        outcome: "conflict",
+        reason: "exists",
+      },
+    ]);
+  });
+
+  it("ADR-002: a committed write whose audit fails is reported committed, flagged; a refused one is an error", async () => {
+    const { writes, audit } = await setup();
+    audit.failing = true;
+    expect(await writes.create(alice, { path: "c.md", content: "gamma" })).toEqual({
+      ok: true,
+      value: { path: "c.md", revision: sha("gamma") },
+      bytes: expect.any(Number) as number,
+      auditFailed: true,
+    });
+    expect(await read("c.md")).toBe("gamma");
+    expect(await writes.create(alice, { path: "c.md", content: "again" })).toEqual({
+      ok: false,
+      outcome: "error",
+      message: "internal error",
+    });
+  });
+});

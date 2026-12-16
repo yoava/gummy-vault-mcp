@@ -144,3 +144,41 @@ describe("example configuration", () => {
     }
   });
 });
+
+describe("PRD-001.R33 and R60 write configuration", () => {
+  it("PRD-001.R33: writes are off unless set to true", () => {
+    expect(parseConfig(minimal).writes).toBe(false);
+    expect(parseConfig(`${minimal}writes: true\n`).writes).toBe(true);
+    expect(problemsOf(`${minimal}writes: "yes"\n`)).toEqual(["writes: must be true or false"]);
+  });
+
+  it("PRD-001.R60: accepts every action, *, and an email grant", () => {
+    const config = parseConfig(
+      minimal.replace("tools: [list, search, read]", 'tools: [list, search, read, create, edit, move, delete, "*"]') +
+        `  - issuer: https://example.cloudflareaccess.com
+    email: user@example.com
+    tools: [read]
+    paths: ["**"]
+`,
+    );
+    expect(config.grants[0]?.tools).toEqual(["list", "search", "read", "create", "edit", "move", "delete", "*"]);
+    expect(config.grants[1]).toEqual({
+      issuer: "https://example.cloudflareaccess.com",
+      email: "user@example.com",
+      tools: ["read"],
+      paths: ["**"],
+    });
+  });
+
+  it("PRD-001.R60: a grant names exactly one of subject or email, and only known actions", () => {
+    expect(problemsOf(minimal.replace("    subject: user@example.com\n", ""))).toEqual([
+      "grants[0]: must name exactly one of subject or email",
+    ]);
+    expect(problemsOf(minimal.replace("    subject: user@example.com\n", "    subject: a\n    email: a@example.com\n"))).toEqual([
+      "grants[0]: must name exactly one of subject or email",
+    ]);
+    expect(problemsOf(minimal.replace("tools: [list, search, read]", "tools: [write]"))[0]).toMatch(
+      /^grants\[0\]\.tools\[0\]: must be one of list, search, read, create, edit, move, delete, \*$/u,
+    );
+  });
+});

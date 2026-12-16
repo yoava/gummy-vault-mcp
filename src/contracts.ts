@@ -52,27 +52,36 @@ export type Verdict =
 export interface Vault {
   /** Rules decidable from the path alone: dot, include, exclude, type, git-crypt attributes. */
   pathRule(rel: string): RuleType | undefined;
+  /** Rules decidable from a folder path: outside-root, dot (R37). */
+  folderRule(rel: string): RuleType | undefined;
   /** Opens the file and applies every rule to the opened bytes. */
   get(rel: string, maxBytes: number): Promise<Verdict>;
   /** Paths that pass `pathRule`, sorted by path; content rules still apply in `get`. */
   candidates(): AsyncIterable<string>;
 }
 
-/** Verified caller (R27): issuer plus subject. */
+/** Verified caller (R27): issuer plus subject, and the token's email claim when it has one (R60). */
 export interface Identity {
   readonly issuer: string;
   readonly subject: string;
+  readonly email?: string;
 }
 
-export type ToolName = "list" | "search" | "read";
+export type ReadToolName = "list" | "search" | "read";
+export type WriteToolName = "create" | "edit" | "move" | "delete";
+export type ToolName = ReadToolName | WriteToolName;
+/** An action a grant may list (R60); "*" allows every action. */
+export type Permission = ToolName | "*";
 
-/** Per-identity grant (R30); paths are gitignore-style globs. */
-export interface Grant {
+/** Per-identity grant (R30, R60): names its identity by subject or by email; paths are gitignore-style globs. */
+export type Grant = {
   readonly issuer: string;
-  readonly subject: string;
-  readonly tools: readonly ToolName[];
+  readonly tools: readonly Permission[];
   readonly paths: readonly string[];
-}
+} & (
+  | { readonly subject: string; readonly email?: undefined }
+  | { readonly email: string; readonly subject?: undefined }
+);
 
 export type Outcome =
   | "ok"
@@ -81,6 +90,7 @@ export type Outcome =
   | "unauthenticated"
   | "limit"
   | "invalid"
+  | "conflict"
   | "error";
 
 /** One audit line (R19, R20): no credential, raw argument or note content. */
@@ -92,6 +102,10 @@ export interface AuditRecord {
   readonly path?: string;
   /** HMAC of a denied path, in place of `path`. */
   readonly pathHash?: string;
+  /** Second path of a write: a move's target, a delete's trash location. */
+  readonly to?: string;
+  /** HMAC of a refused write's second path, in place of `to`. */
+  readonly toHash?: string;
   readonly rule?: RuleType;
   readonly bytes: number;
   readonly outcome: Outcome;
@@ -147,6 +161,8 @@ export interface Config {
     readonly audience: string;
   };
   readonly grants: readonly Grant[];
+  /** Offer the write tools (R33); false by default. */
+  readonly writes: boolean;
 }
 
 export interface ListEntry {
@@ -161,7 +177,13 @@ export interface SearchHit {
 }
 
 export type ToolResult<T> =
-  | { readonly ok: true; readonly value: T; readonly bytes: number }
+  | {
+      readonly ok: true;
+      readonly value: T;
+      readonly bytes: number;
+      /** A write that committed but whose audit record could not be written (ADR-002). */
+      readonly auditFailed?: true;
+    }
   | { readonly ok: false; readonly outcome: Outcome; readonly message: string };
 
 /** Caller view (R10-R15, R30, R51, R52): what the MCP layer calls, after authentication. */
@@ -179,8 +201,36 @@ export interface Tools {
     args: { readonly path: string },
   ): Promise<
     ToolResult<
-      | { kind: "text"; path: string; mediaType: string; text: string }
-      | { kind: "bytes"; path: string; mediaType: string; base64: string }
+      | { kind: "text"; path: string; mediaType: string; text: string; revision: string }
+      | { kind: "bytes"; path: string; mediaType: string; base64: string; revision: string }
     >
   >;
+  /** Present only when writes are enabled (R33). */
+  readonly writes?: WriteTools;
+}
+
+/** What a write returns: the path, the new revision of a written file, a move's target, a delete's trash path. */
+export interface WriteValue {
+  readonly path: string;
+  readonly revision?: string;
+  readonly to?: string;
+  readonly trash?: string;
+}
+
+/** Edit arguments: the revision read, and exactly one of content, old with new, or append (R35, R36, R57). */
+export interface EditArgs {
+  readonly path: string;
+  readonly revision: string;
+  readonly content?: string;
+  readonly old?: string;
+  readonly new?: string;
+  readonly append?: string;
+}
+
+/** Write tools (R33-R38, R57-R60); a revision is the SHA-256 hex of a file's bytes. */
+export interface WriteTools {
+  create(caller: Identity, args: { readonly path: string; readonly content: string }): Promise<ToolResult<WriteValue>>;
+  edit(caller: Identity, args: EditArgs): Promise<ToolResult<WriteValue>>;
+  move(caller: Identity, args: { readonly path: string; readonly to: string }): Promise<ToolResult<WriteValue>>;
+  delete(caller: Identity, args: { readonly path: string }): Promise<ToolResult<WriteValue>>;
 }

@@ -8,16 +8,21 @@ import type {
   ToolResult,
   Tools,
   Vault,
+  WriteTools,
 } from "../contracts.js";
+import type { Writer } from "../write/writer.js";
 import { CallerView, type Handled, type Trail } from "./caller-view.js";
 import { LimitError } from "./deadline.js";
 import { Grants, type PathScope } from "./grants.js";
+import { WriteView } from "./write-view.js";
 
 export const FORBIDDEN = "forbidden";
 export const INTERNAL_ERROR = "internal error";
 export const SEARCH_LIMIT = "search limit reached; narrow the path";
 export const TIME_LIMIT = "time limit reached";
 export const RESPONSE_LIMIT = "response limit reached";
+
+const WRITE_TOOLS: ReadonlySet<ToolName> = new Set(["create", "edit", "move", "delete"]);
 
 export interface ToolsOptions {
   readonly vault: Vault;
@@ -28,6 +33,8 @@ export interface ToolsOptions {
   readonly searchable?: (rel: string) => boolean;
   /** Clock for audit timestamps. */
   readonly now?: () => Date;
+  /** Enables the write tools (R33): the writer, and the text types create and edit may write. */
+  readonly writes?: { readonly writer: Writer; readonly textPath: (rel: string) => boolean };
 }
 
 /** Audit identity: issuer and subject, joined by "#". */
@@ -38,7 +45,9 @@ export function identityLabel(caller: Identity): string {
 /**
  * The tools the MCP layer calls (R12, R19, R30): authorize per identity,
  * run the caller view, and append exactly one audit record per call. When
- * the record cannot be written, the call returns no result.
+ * the record cannot be written, the call returns no result, except a write
+ * that already committed: it reports the write with the audit failure
+ * flagged (ADR-002).
  */
 export function createTools(options: ToolsOptions): Tools {
   const grants = new Grants(options.grants);
@@ -72,7 +81,8 @@ export function createTools(options: ToolsOptions): Tools {
       result = { ok: false, outcome: handled.outcome, message: handled.message };
     } else {
       const bytes = serializedBytes(handled.value);
-      if (bytes > bounds.responseBytes) {
+      // A committed write is reported whatever its size; its value is a few paths.
+      if (bytes > bounds.responseBytes && !WRITE_TOOLS.has(tool)) {
         result = { ok: false, outcome: "limit", message: RESPONSE_LIMIT };
         trail = { ...trail, reason: "response-limit" };
       } else {
@@ -84,9 +94,21 @@ export function createTools(options: ToolsOptions): Tools {
         record(now(), caller, tool, trail, result, (rel) => audit.hashPath(rel)),
       );
     } catch {
+      if (result.ok && WRITE_TOOLS.has(tool)) return { ...result, auditFailed: true };
       return { ok: false, outcome: "error", message: INTERNAL_ERROR };
     }
     return result;
+  }
+
+  let writes: WriteTools | undefined;
+  if (options.writes !== undefined) {
+    const writeView = new WriteView({ vault: options.vault, bounds, ...options.writes });
+    writes = {
+      create: (caller, args) => run(caller, "create", (scope) => writeView.create(scope, args)),
+      edit: (caller, args) => run(caller, "edit", (scope) => writeView.edit(scope, args)),
+      move: (caller, args) => run(caller, "move", (scope, signal) => writeView.move(scope, args, signal)),
+      delete: (caller, args) => run(caller, "delete", (scope, signal) => writeView.delete(scope, args, signal)),
+    };
   }
 
   return {
@@ -94,6 +116,7 @@ export function createTools(options: ToolsOptions): Tools {
     search: (caller, args) =>
       run(caller, "search", (scope, signal) => view.search(scope, args, signal)),
     read: (caller, args) => run(caller, "read", (scope, signal) => view.read(scope, args, signal)),
+    ...(writes === undefined ? {} : { writes }),
   };
 }
 
@@ -124,8 +147,10 @@ function record<T>(
     event: tool,
     ...(trail.path === undefined ? {} : { path: trail.path }),
     ...(trail.hidden === undefined ? {} : { pathHash: hashPath(trail.hidden) }),
+    ...(trail.to === undefined ? {} : { to: trail.to }),
+    ...(trail.toHidden === undefined ? {} : { toHash: hashPath(trail.toHidden) }),
     ...(trail.rule === undefined ? {} : { rule: trail.rule }),
-    bytes: result.ok ? result.bytes : 0,
+    bytes: result.ok ? (trail.bytes ?? result.bytes) : 0,
     outcome: result.ok ? "ok" : result.outcome,
     reason: trail.reason,
   };

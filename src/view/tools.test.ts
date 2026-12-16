@@ -1,8 +1,7 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import type {
-  Audit,
-  AuditRecord,
   Bounds,
   Grant,
   Identity,
@@ -11,6 +10,7 @@ import type {
   Vault,
   Verdict,
 } from "../contracts.js";
+import { FakeAudit } from "../audit/testing.js";
 import { createTools } from "./tools.js";
 
 type FakeFile =
@@ -38,6 +38,10 @@ class FakeVault implements Vault {
     return file !== undefined && "denied" in file && PATH_RULES.has(file.denied) ? file.denied : undefined;
   }
 
+  folderRule(): RuleType | undefined {
+    return undefined;
+  }
+
   get(rel: string, maxBytes: number): Promise<Verdict> {
     this.gets.push(rel);
     if (this.hang.has(rel)) return new Promise<Verdict>(() => undefined);
@@ -59,23 +63,6 @@ class FakeVault implements Vault {
     for (const rel of [...this.#files.keys()].sort()) {
       if (this.pathRule(rel) === undefined) yield rel;
     }
-  }
-}
-
-class FakeAudit implements Audit {
-  readonly records: AuditRecord[] = [];
-  attempts = 0;
-  failing = false;
-
-  append(record: AuditRecord): Promise<void> {
-    this.attempts++;
-    if (this.failing) return Promise.reject(new Error("disk full"));
-    this.records.push(record);
-    return Promise.resolve();
-  }
-
-  hashPath(rel: string): string {
-    return `hash(${rel})`;
   }
 }
 
@@ -350,7 +337,8 @@ describe("PRD-001.R15: read", () => {
   it("PRD-001.R15: returns text, or bytes as base64", async () => {
     const { tools } = setup(PUBLIC_FILES);
     const text = await tools.read(alice, { path: "recipes/soup.txt" });
-    const value = { kind: "text", path: "recipes/soup.txt", mediaType: "text/plain", text: "Soup: water, salt.\n" };
+    const revision = createHash("sha256").update("Soup: water, salt.\n").digest("hex");
+    const value = { kind: "text", path: "recipes/soup.txt", mediaType: "text/plain", text: "Soup: water, salt.\n", revision };
     expect(text).toEqual({ ok: true, value, bytes: Buffer.byteLength(JSON.stringify(value)) });
     expect(await tools.read(alice, { path: "garden/photo.png" })).toMatchObject({
       ok: true,

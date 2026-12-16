@@ -33,6 +33,14 @@ describe("PRD-001.R25 Cloudflare Access assertion validation", () => {
     });
   });
 
+  it("PRD-001.R60: carries the token's email claim for email grants", async () => {
+    expect(await one(await mint(key, { email: "user@example.com" }))).toEqual({
+      ok: true,
+      identity: { issuer: TEAM, subject: "user-1", email: "user@example.com" },
+    });
+    expect(await one(await mint(key, { email: 42 }))).toEqual({ ok: true, identity: { issuer: TEAM, subject: "user-1" } });
+  });
+
   it("accepts a string audience claim", async () => {
     expect((await one(await mint(key, { aud: AUD }))).ok).toBe(true);
   });

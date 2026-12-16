@@ -1,7 +1,7 @@
 import { open, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { parseDocument } from "yaml";
-import type { Bounds, Config, Grant, ToolName } from "../contracts.js";
+import type { Bounds, Config, Grant, Permission } from "../contracts.js";
 import { listenTarget } from "../http/listen.js";
 import { patternProblem } from "../view/grants.js";
 
@@ -39,7 +39,7 @@ export const DEFAULT_TYPES: Readonly<Record<string, string>> = {
 };
 
 const MAX_CONFIG_BYTES = MiB;
-const TOOLS: readonly ToolName[] = ["list", "search", "read"];
+const PERMISSIONS: readonly Permission[] = ["list", "search", "read", "create", "edit", "move", "delete", "*"];
 
 type Fields = Record<string, unknown>;
 
@@ -164,19 +164,25 @@ function readGrants(r: Reader, value: unknown): Grant[] | undefined {
   const items: unknown[] = value;
   const grants = items.map((item, index): Grant | undefined => {
     const path = `grants[${String(index)}]`;
-    const fields = r.object(item, path, ["issuer", "subject", "tools", "paths"]);
+    const fields = r.object(item, path, ["issuer", "subject", "email", "tools", "paths"]);
     if (fields === undefined) return undefined;
     const issuer = r.string(fields.issuer, `${path}.issuer`, httpsOrigin);
-    const subject = r.string(fields.subject, `${path}.subject`);
+    if ((fields.subject === undefined) === (fields.email === undefined)) {
+      r.problem(path, "must name exactly one of subject or email");
+      return undefined;
+    }
+    const subject = fields.subject === undefined ? undefined : r.string(fields.subject, `${path}.subject`);
+    const email = fields.email === undefined ? undefined : r.string(fields.email, `${path}.email`);
     const tools = r.strings(fields.tools, `${path}.tools`, (s) =>
-      (TOOLS as readonly string[]).includes(s) ? undefined : `must be one of ${TOOLS.join(", ")}`,
+      (PERMISSIONS as readonly string[]).includes(s) ? undefined : `must be one of ${PERMISSIONS.join(", ")}`,
     );
     if (tools?.length === 0) r.problem(`${path}.tools`, "must name at least one tool");
     const paths = r.strings(fields.paths, `${path}.paths`, patternProblem);
     if (paths?.length === 0) r.problem(`${path}.paths`, "must name at least one path pattern");
-    return issuer === undefined || subject === undefined || tools === undefined || paths === undefined
-      ? undefined
-      : { issuer, subject, tools: tools as ToolName[], paths };
+    if (issuer === undefined || tools === undefined || paths === undefined) return undefined;
+    const base = { issuer, tools: tools as Permission[], paths };
+    if (subject !== undefined) return { ...base, subject };
+    return email === undefined ? undefined : { ...base, email };
   });
   return grants.every((g) => g !== undefined) ? grants : undefined;
 }
@@ -221,6 +227,7 @@ export function validateConfig(value: unknown): Config {
     "http",
     "cloudflare",
     "grants",
+    "writes",
   ]);
   if (top === undefined) throw new ConfigError(r.problems);
   const root = r.string(top.root, "root", absolute);
@@ -239,6 +246,7 @@ export function validateConfig(value: unknown): Config {
     audience: r.string(cfFields.audience, "cloudflare.audience"),
   };
   const grants = readGrants(r, top.grants);
+  const writes = top.writes === undefined ? false : r.boolean(top.writes, "writes");
   if (http !== undefined && cloudflare?.teamDomain !== undefined && cloudflare.audience !== undefined) {
     try {
       listenTarget({ http, cloudflare: { teamDomain: cloudflare.teamDomain, audience: cloudflare.audience } });
@@ -256,7 +264,8 @@ export function validateConfig(value: unknown): Config {
     http === undefined ||
     cloudflare?.teamDomain === undefined ||
     cloudflare.audience === undefined ||
-    grants === undefined
+    grants === undefined ||
+    writes === undefined
   ) {
     throw new ConfigError(r.problems.length > 0 ? r.problems : ["configuration incomplete"]);
   }
@@ -272,6 +281,7 @@ export function validateConfig(value: unknown): Config {
     http,
     cloudflare: { teamDomain: cloudflare.teamDomain.replace(/\/$/u, ""), audience: cloudflare.audience },
     grants,
+    writes,
   };
 }
 

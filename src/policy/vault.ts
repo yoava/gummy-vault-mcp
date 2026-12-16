@@ -35,10 +35,13 @@ export class TypeVault implements Vault {
   ) {}
 
   pathRule(rel: string): RuleType | undefined {
+    return this.folderRule(rel) ?? (mediaTypeOf(this.config.types, rel) === undefined ? "type" : undefined);
+  }
+
+  folderRule(rel: string): RuleType | undefined {
     const segments = segmentsOf(rel);
     if (segments === undefined) return "outside-root";
-    if (segments.some((segment) => segment.startsWith("."))) return "dot";
-    return mediaTypeOf(this.config.types, rel) === undefined ? "type" : undefined;
+    return segments.some((segment) => segment.startsWith(".")) ? "dot" : undefined;
   }
 
   async get(rel: string, maxBytes: number): Promise<Verdict> {

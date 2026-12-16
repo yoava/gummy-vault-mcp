@@ -60,13 +60,25 @@ cloudflare:
   teamDomain: https://example.cloudflareaccess.com   # https origin, no path
   audience: example-application-audience-tag          # the Access application's AUD tag
 
+# Offer the write tools create, edit, move and delete. Default false. Needs
+# GNU coreutils 9.5 or later (mv --update=none-fail); startup fails without.
+# Deleted files and folders go to <root>/.trash/<UTC time>-<random>/<path>.
+# A refused create reveals that something exists at the name given.
+writes: false
+
 # Who may call which tools on which paths. Optional; none means no access.
 # A grant never makes a denied file servable.
 grants:
   - issuer: https://example.cloudflareaccess.com   # token issuer, https origin
     subject: user@example.com                      # token subject
-    tools: [list, search, read]                    # any of list, search, read
+    tools: [list, search, read]                    # actions: list, search, read, create, edit, move, delete, or "*"
     paths: ["**"]                                  # gitignore-style patterns
     # A "!" pattern excludes, e.g. "!private/". An exclusion in any of a
     # caller's grants wins over every allow, in any order. Malformed patterns
     # (empty, unclosed "[", trailing "\\", control characters) stop startup.
+    # A call that touches several paths (both ends of a move, a folder and
+    # everything in it) needs one grant whose paths cover them all.
+  - issuer: https://example.cloudflareaccess.com
+    email: editor@example.com                      # instead of subject: the token's email claim
+    tools: [read, create, edit]
+    paths: ["inbox/**"]
