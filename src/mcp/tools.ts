@@ -178,7 +178,8 @@ function registerWrites(server: McpServer, writes: WriteTools, caller: Identity,
       description:
         "Change a text file you read, citing the revision read returned. Give exactly one of: " +
         "content (replace the whole file), old and new (replace the one exact occurrence of old), " +
-        "or append (add to the end). Refuses if the file changed since that revision. Returns the new revision.",
+        "or append (add the text to the end exactly as given; start it with a newline to begin a new line). " +
+        "Refuses if the file changed since that revision. Returns the new revision.",
       inputSchema: {
         path: PATH,
         revision: REVISION,
