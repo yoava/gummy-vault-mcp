@@ -1,6 +1,6 @@
 # CHG-002 — One access-rule mechanism replaces the specific deny features
 
-**Status:** draft
+**Status:** incorporated (2026-12-17)
 
 ## Intent
 
@@ -14,8 +14,9 @@ defines it. The specific features become example configurations.
 
 - **PRD-001.R61** — Access rules. Priority: P2.
   - The server shall allow an action on a file only if an allow rule
-    matching the file grants it to the caller and every limit rule
-    matching the file keeps it for the caller.
+    matching the file grants it to the caller, every limit rule matching
+    the file keeps it for the caller, and no deny rule matching the file
+    names it for the caller.
   - The server shall evaluate rules without regard to their order.
   - WHEN a caller is named by no entry of a matching limit, the server
     shall deny every action that limit governs.
@@ -76,10 +77,11 @@ defines it. The specific features become example configurations.
     fully hidden is a limit with no entries. A name hit needs `list`; a
     content hit or snippet needs `read`.
   - Reason: one mechanism and one action table.
-- **PRD-001.R12** — No allow overrides a limit. Priority: P2.
+- **PRD-001.R12** — No allow overrides a limit or deny. Priority: P2.
   - Before: a grant never overrides a denial.
   - After: the server shall deny an action a matching limit does not keep
-    for the caller, whatever allows match.
+    for the caller or a matching deny names for the caller, whatever allows
+    match.
   - Reason: same guarantee in the new vocabulary.
 - **PRD-001.R30** — Per-identity grants. Priority: P1.
   - After (P2): grants are allow rules naming principals or roles; a 0.1

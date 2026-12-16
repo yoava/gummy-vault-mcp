@@ -1,6 +1,6 @@
-# ADR-003 — Access rules: allows and limits over named selectors
+# ADR-003 — Access rules: allow, limit and deny over selectors
 
-**Status:** proposed
+**Status:** accepted (2026-12-17)
 
 Tier: Full (security boundary, public configuration contract).
 Review: 2027-03-01.
@@ -71,7 +71,8 @@ to every option and were not scored.
   deny; a deny may carry `except:` principals or roles.
 - **C2. Allow and limit (recommended, with changes):** unordered; allows
   union; every matching limit intersects, mapping principals or roles to
-  the actions they keep; anyone unnamed keeps nothing.
+  the actions they keep; anyone unnamed keeps nothing. Accepted with a
+  `deny` rule added.
 - **C2m. C2 as a matrix:** selectors assign labels; a role × label table
   gives kept actions.
 - **D2. C2 compiled to Cedar** (`@cedar-policy/cedar-wasm` 4.16.0,
@@ -104,8 +105,12 @@ with it) C2. Missing: none.
 
 ## Decision
 
-C2, because it wins on misconfiguration safety, content safety and
-clarity, the three heaviest criteria:
+C2 with one change (owner, 2026-12-17): a `deny` rule beside `limit`. A
+deny removes actions from the principals and roles it names and leaves
+everyone else alone; it has no `except:`, so a broad restriction with
+exceptions is still written as a limit. C2, because it wins on
+misconfiguration safety, content safety and clarity, the three heaviest
+criteria:
 
 - Over C: a C deny lists who is exempt, so a new role or a new action
   escapes every deny that omitted it; a C2 limit lists who keeps what, so
@@ -145,19 +150,29 @@ rules:
   - { id: sensitive-ro,   files: sensitive,                limit: { owner: [list, search, read] } }
   - { id: archive-hidden, files: { path: ["/archive/"] },  limit: {} }
   - { id: crypt-names,    files: { gitCrypt: true },       limit: { owner: [list] } }
+  - { id: no-agent-moves, files: { path: ["**"] },         deny:  { agents: [move, delete] } }
 ```
 
 ### Semantics
 
 - A caller may do action A on file F only if some `allow` whose selector
   matches F grants A to the caller (directly or through a role), and every
-  `limit` whose selector matches F keeps A for the caller. Rule order has
-  no meaning.
+  `limit` whose selector matches F keeps A for the caller, and no `deny`
+  whose selector matches F names A for the caller. Rule order has no
+  meaning: allows add up, and any one matching limit or deny vetoes.
 - Within one limit, a caller named by several entries (directly and
   through roles) keeps the intersection of those entries; a caller named
   by none keeps nothing. Load warns when one caller matches several
   entries. Union would let an added role entry silently restore an action
   (Codex refutation).
+- Algorithm for caller P, action A, file F: (1) a built-in restriction
+  refuses, looking missing; (2) compute F's facts, each true, false or
+  unknown; (3) unless an allow matching F (unknown: no match) grants A to
+  P directly or through a role, deny; (4) for every limit and deny
+  matching F (unknown: match), a limit keeps for P the intersection of
+  the entries naming P, nothing if none, and a deny removes what it lists
+  for P; if any removes A, deny; (5) allow. The result names the deciding
+  rule ids.
 - Built-in restrictions, not configurable: dot segments (R55), types
   outside the allowlist, the trash, and ciphertext on disk (read, content
   search, edit).
@@ -203,9 +218,10 @@ reload, decisions do not (R11). Coverage facts are recomputed when any
 `.gitattributes` under the root or `$GIT_DIR/info/attributes` changes.
 
 Change safety: `gummy-vault-mcp diff OLD NEW` lists structural widenings:
-a removed or narrowed limit, an entry or action added to a limit, a member
-added to a role a limit names, a changed selector a limit uses, a new or
-wider allow. A reload whose config widens loads only if its `ack:` equals
+a removed or narrowed limit or deny, an entry or action added to a
+limit, a principal, role or action removed from a deny, a member added to
+a role a limit names or removed from a role a deny names, a changed
+selector a limit or deny uses, a new or wider allow. A reload whose config widens loads only if its `ack:` equals
 the hash `diff` prints. `explain --as P --action A --path F [--to G]`
 prints the decision, the deciding rule ids and each fact's value; `audit
 --as P` counts files per action and per limit. All are local CLIs, never
@@ -268,7 +284,7 @@ git-crypt cases stay inexpressible, and git-crypt notes stay served.
   semantics; `explain` answers "why".
 - Harder: writes are refused when they would drop a classification;
   operators must name every role a limit keeps.
-- Locked in: the `allow` / `limit` vocabulary, selector kinds, and action
+- Locked in: the `allow` / `limit` / `deny` vocabulary, selector kinds, and action
   names become public configuration contract; ADR-002's "There are no
   roles" is superseded.
 - Open: whether writes under a git-crypt-covered path must require

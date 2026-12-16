@@ -38,10 +38,11 @@ Each requirement carries a priority for release slicing:
 - **P1:** release 0.1: resolver, dot-folder skip, file-type allowlist,
   read tools, writes (create, edit, move, delete to trash),
   per-action permissions, Streamable HTTP behind Cloudflare Access,
-  per-identity grants, audit, bounds, configuration. No deny policy.
-- **P2:** deny policy (name, git-crypt, frontmatter and tag rules, include
-  and exclude patterns, link scrubbing, hidden-content files, attachment
-  visibility), content type checks, other ways in: stdio, generic OIDC
+  per-identity grants, audit, bounds, configuration. No access rules
+  beyond grants.
+- **P2:** access rules (allow, limit and deny over path, name, git-crypt,
+  frontmatter, tag and extension selectors; roles; explain and diff), link
+  scrubbing, attachment visibility, content type checks, other ways in: stdio, generic OIDC
   issuers, static tokens, rate limits.
 - **P3:** completes 1.0: post-write command, built-in authorization
   server, admin UI, packaging.
@@ -82,31 +83,25 @@ the gummy-vault-mcp system.
   - WHEN the server reads or writes a file, the server shall evaluate the
     policy in force at that moment against the file it actually opened.
 
-### Deny policy
+### Access rules
 
 - **PRD-001.R5** — Name rules. Priority: P2.
-  - The server shall ship with no name patterns configured.
-  - WHERE name patterns are configured, the server shall deny every file
-    with a path segment that matches a pattern, comparing after NFC
-    normalization and case folding.
-  - WHEN a name pattern contains an emoji, the server shall match that emoji
-    with or without a following variation selector.
+  - The server shall ship with no name rules; an operator states them as
+    limit or deny rules over `name` or `path` selectors (R61, R62).
 - **PRD-001.R6** — Git-crypt files. Priority: P2.
-  - The server shall deny every file whose content starts with the git-crypt
-    header.
-  - The server shall deny every path that a `filter=git-crypt` or
-    `filter=git-crypt-<key>` attribute covers in any `.gitattributes` file
-    under the root, applied with git's precedence.
+  - The server shall never serve, search or edit content that starts with
+    the git-crypt header.
+  - The example configuration shall limit git-crypt-covered files to no
+    actions through a `gitCrypt` selector (R62).
 - **PRD-001.R7** — Frontmatter and tags. Priority: P2.
-  - WHERE frontmatter or tag rules are configured, the server shall deny
-    every Markdown note with a matching frontmatter property value, a
-    matching tag in the frontmatter `tags` property, or a matching inline
-    `#tag`.
-  - IF a note's frontmatter cannot be parsed, THEN the server shall deny the
-    note.
+  - WHERE frontmatter or tag rules are configured, the server shall apply
+    them as limit or deny rules over `property` and `tag` selectors (R61,
+    R62).
+  - IF a note's frontmatter cannot be parsed, THEN the server shall treat
+    its property and tag facts as unknown (R62).
 - **PRD-001.R49** — Attachments. Priority: P2.
   - WHEN a caller reaches a file in the configured attachment folders, the
-    server shall treat it as servable only if it passes the deny policy and
+    server shall treat it as servable only if it passes the access rules and
     a Markdown note servable to that caller links to or embeds it.
   - The server shall apply the same scrubbing to canvas files as to
     Markdown files, before serving them.
@@ -124,7 +119,7 @@ the gummy-vault-mcp system.
   - The server shall give a caller the same response for a denied file as
     for a missing file, on every surface.
 - **PRD-001.R11** — Filter before use. Priority: P2.
-  - The server shall apply the deny policy before a file enters an index, a
+  - The server shall apply the access rules before a file enters an index, a
     ranking, a snippet, an error message, a log record or an admin view.
   - WHEN the policy changes, the server shall discard index entries and
     caches built under the previous policy before it answers the next
@@ -132,28 +127,58 @@ the gummy-vault-mcp system.
 - **PRD-001.R55** — Dot folders. Priority: P1.
   - The server shall skip every file or folder whose name starts with `.`.
 - **PRD-001.R56** — Hidden content. Priority: P2.
-  - WHERE content-hidden patterns are configured, the server shall list and
-    find by name the matching files and withhold their content from read,
-    search and snippets.
-  - WHERE fully hidden patterns are configured, the server shall treat the
-    matching files as denied.
+  - WHERE a matching limit keeps `list` and not `read` for a caller, the
+    server shall list and find by name the file and withhold its content
+    from read, search and snippets.
 - **PRD-001.R46** — Include and exclude patterns. Priority: P2.
-  - The server shall exclude every file or folder whose name starts with
-    `.`, unless an include pattern names that dot segment literally.
-  - WHERE include patterns are configured, the server shall serve only
-    paths that match at least one of them.
-  - WHERE exclude patterns are configured, the server shall exclude every
-    path that matches one of them, whatever the include patterns say.
-  - The server shall match include and exclude patterns as
-    gitignore-style globs, after NFC normalization and case folding.
+  - WHERE include or exclude paths are configured, the server shall apply
+    them as allow rules and as limits keeping nothing over `path`
+    selectors (R61, R62).
 - **PRD-001.R51** — One caller view. Priority: P2.
   - The server shall derive every listing, search result, ranking, count,
     snippet, cursor and response field only from the files servable to that
     caller, after scrubbing.
-- **PRD-001.R12** — A grant never overrides a denial. Priority: P2.
-  - The server shall deny a file the deny policy denies, whatever the
-    caller's scopes and path patterns allow.
-
+- **PRD-001.R12** — No allow overrides a limit or deny. Priority: P2.
+  - The server shall deny an action that a matching limit does not keep
+    for the caller or a matching deny names for the caller, whatever
+    allows match.
+- **PRD-001.R61** — Access rules. Priority: P2.
+  - The server shall allow an action on a file only if an allow rule
+    matching the file grants it to the caller, every limit rule matching
+    the file keeps it for the caller, and no deny rule matching the file
+    names it for the caller.
+  - The server shall evaluate rules without regard to their order.
+  - WHEN a caller is named by no entry of a matching limit, the server
+    shall deny every action on the file.
+  - WHEN several entries of one limit name a caller, the server shall keep
+    for that caller only the actions common to them.
+  - The server shall let a rule name principals and roles; a role lists
+    principals.
+- **PRD-001.R62** — Selectors. Priority: P2.
+  - The server shall pick files by path glob, final name, frontmatter
+    property, tag (frontmatter `tags` and inline `#tag`), git-crypt
+    coverage or header, and extension, combined with all, any and not.
+  - The server shall accept a rule's selector written inline in the rule
+    or as the name of a selector defined once and reused.
+  - The server shall compare paths and names after NFC normalization.
+  - WHEN a limit or deny selector is checked, the server shall match the
+    exact or the case-folded path.
+  - WHEN a selector contains an emoji, the server shall match that emoji
+    with or without a following variation selector.
+  - IF a selector's fact cannot be evaluated for a file, THEN the server
+    shall treat every limit and deny using it as matching and every allow
+    using it as not matching.
+  - IF a rule uses git-crypt coverage and the coverage probe fails at
+    startup, THEN the server shall refuse to start.
+- **PRD-001.R63** — No write sheds a restriction. Priority: P2.
+  - WHEN a write would make a limit or deny that matches the file stop
+    matching it, the server shall refuse the write.
+- **PRD-001.R64** — Explain and diff. Priority: P2.
+  - The server shall provide local commands that name the rules deciding
+    a caller's action on a path, and that list every widening between two
+    configurations.
+  - WHEN a reloaded configuration widens access, the server shall load it
+    only if it carries the acknowledgement `diff` printed for it.
 ### Read tools
 
 - **PRD-001.R13** — List. Priority: P1.
@@ -260,6 +285,8 @@ the gummy-vault-mcp system.
     patterns cover the path.
   - IF an identity has no grant, THEN the server shall answer 403 without
     reading any file.
+  - WHERE a configuration uses the 0.1 grant format, the server shall
+    convert each grant to an allow rule at load and report a warning.
 - **PRD-001.R31** — Rate limits. Priority: P2.
   - WHEN an identity exceeds its configured request rate, the server shall
     reject its further calls with a rate-limit error until the window resets
@@ -281,7 +308,7 @@ the gummy-vault-mcp system.
   - WHEN a caller creates a file at a servable path where no file exists,
     the server shall write it atomically.
   - IF a file already exists at the path, THEN the server shall refuse
-    without changing it, also when the deny policy denies that file.
+    without changing it, also when the access rules deny that file.
   - The documentation shall state that this refusal reveals that a file
     exists at a name the caller supplied.
 - **PRD-001.R35** — Append. Priority: P1.
@@ -413,7 +440,7 @@ the gummy-vault-mcp system.
 
 ## Security and privacy
 
-- **Sensitive data:** note content and names, including notes the deny policy
+- **Sensitive data:** note content and names, including notes the access rules
   protects; tokens, token hashes and passkey credentials; the audit log.
 - **Trust boundaries:** caller to transport (stdio process boundary or HTTP
   with a token); transport to resolver; resolver to filesystem; admin UI

@@ -85,7 +85,7 @@ permissions per operation; delete stays reversible.
 
 Permissions are per action. A grant lists the actions it allows in
 `tools`, any of: `list`, `search`, `read`, `create`, `edit`, `move` and
-`delete`; `"*"` allows all. There are no roles.
+`delete`; `"*"` allows all. From P2, ADR-003 adds roles and access rules.
 
 A grant names its identity by `subject` or by `email`: the token's
 `email` claim, which Cloudflare Access sets from the verified sign-in.
