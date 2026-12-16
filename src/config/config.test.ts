@@ -61,6 +61,7 @@ describe("configuration", () => {
     ["an include pattern (P2)", `${minimal}include: ["notes/**"]\n`, "include: not supported"],
     ["a tag rule (P2)", `${minimal}tags: [private]\n`, "tags: not supported"],
     ["a grant exclusion the matcher would read as a comment", minimal.replace('paths: ["**"]', 'paths: ["**", "!#private/"]'), "grants[0].paths[1]: must not start with"],
+    ["a mixed-case bracket range, which case folding would change", minimal.replace('paths: ["**"]', 'paths: ["**", "!Priv[A-z]te/"]'), 'grants[0].paths[1]: must not use a "[" character class'],
     ["an unknown tool", minimal.replace("[list, search, read]", "[write]"), "grants[0].tools[0]"],
     ["a team domain with a path", minimal.replace("cloudflareaccess.com\n  audience", "cloudflareaccess.com/x\n  audience"), "cloudflare.teamDomain"],
     ["no listener", minimal.replace("  socket: /run/gummy/mcp.sock\n", "  origins: []\n"), "http: set socket, or host and port"],
