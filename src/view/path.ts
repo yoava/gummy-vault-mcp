@@ -1,0 +1,39 @@
+const MAX_PATH_BYTES = 4096;
+// Control characters and backslash never name a vault path.
+// eslint-disable-next-line no-control-regex
+const FORBIDDEN = /[\u0000-\u001f\u007f\\]/u;
+
+/**
+ * Parses a caller path into a root-relative rel: NFC, "/"-separated, no
+ * empty, "." or ".." segment. Undefined when invalid.
+ */
+export function parseRel(input: unknown): string | undefined {
+  if (typeof input !== "string" || input === "") return undefined;
+  if (Buffer.byteLength(input, "utf8") > MAX_PATH_BYTES) return undefined;
+  const rel = input.normalize("NFC");
+  if (FORBIDDEN.test(rel)) return undefined;
+  for (const segment of rel.split("/")) {
+    if (segment === "" || segment === "." || segment === "..") return undefined;
+  }
+  return rel;
+}
+
+/**
+ * Parses an optional folder argument: absent or "" is the root (""), one
+ * trailing "/" is allowed. Undefined when invalid.
+ */
+export function parseFolder(input: unknown): string | undefined {
+  if (input === undefined || input === "") return "";
+  if (typeof input !== "string") return undefined;
+  return parseRel(input.endsWith("/") ? input.slice(0, -1) : input);
+}
+
+/** True when `rel` is `folder` itself or lies beneath it; the root ("") holds every path. */
+export function within(folder: string, rel: string): boolean {
+  return folder === "" || rel === folder || rel.startsWith(`${folder}/`);
+}
+
+/** Code-unit order: deterministic and locale-free. */
+export function comparePaths(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
