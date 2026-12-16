@@ -1,0 +1,167 @@
+import { execFileSync } from "node:child_process";
+import { link, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { createServer, type Server } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { LinuxResolver, type WalkEntry } from "./resolver.js";
+
+const linux = process.platform === "linux";
+
+describe.skipIf(linux)("resolver off Linux", () => {
+  it("PRD-001.R1: refuses to start on an unsupported platform", async () => {
+    await expect(LinuxResolver.create(tmpdir())).rejects.toThrow("unsupported platform");
+  });
+});
+
+describe.skipIf(!linux)("resolver on Linux", () => {
+  let base: string;
+  let root: string;
+  let outside: string;
+  let resolver: LinuxResolver | undefined;
+  let server: Server | undefined;
+
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), "resolver-")));
+    root = join(base, "vault");
+    outside = join(base, "outside");
+    await mkdir(join(root, "a", "b"), { recursive: true });
+    await mkdir(outside);
+    await writeFile(join(root, "note.md"), "hello");
+    await writeFile(join(root, "a", "b", "deep.md"), "deep");
+    await writeFile(join(outside, "deep.md"), "secret");
+    await mkdir(join(outside, "b"));
+    await writeFile(join(outside, "b", "deep.md"), "secret");
+  });
+
+  afterEach(async () => {
+    await resolver?.close();
+    resolver = undefined;
+    server?.close();
+    server = undefined;
+    await rm(base, { recursive: true, force: true });
+  });
+
+  async function make(hooks = {}): Promise<LinuxResolver> {
+    resolver = await LinuxResolver.create(root, hooks);
+    return resolver;
+  }
+
+  it("PRD-001.R1: opens a regular file beneath the root and returns its bytes", async () => {
+    const r = await make();
+    const file = await r.open("a/b/deep.md", 100);
+    expect(file?.rel).toBe("a/b/deep.md");
+    expect(new TextDecoder().decode(file?.bytes)).toBe("deep");
+    expect(await r.openStatus("absent.md", 100)).toEqual({ ok: false, reason: "missing" });
+    expect(await r.openStatus("a/b", 100)).toEqual({ ok: false, reason: "missing" });
+    expect(await r.openStatus("note.md/x", 100)).toEqual({ ok: false, reason: "missing" });
+  });
+
+  it.each(["../outside/deep.md", "a/../note.md", "/etc/passwd", "./note.md", "a//b/deep.md", "", "a\\b", "note.md\0", "a/b/"])(
+    "PRD-001.R2: rejects the path %j",
+    async (rel) => {
+      const r = await make();
+      expect(await r.openStatus(rel, 100)).toEqual({ ok: false, reason: "outside-root" });
+    },
+  );
+
+  it("PRD-001.R2: rejects a path that is not NFC", async () => {
+    await writeFile(join(root, "café.md"), "x");
+    const r = await make();
+    expect(await r.open("café.md", 100)).toBeUndefined();
+  });
+
+  it("PRD-001.R3: denies a symlink as the last component, even to a file inside the root", async () => {
+    await symlink(join(root, "note.md"), join(root, "inside.md"));
+    await symlink(join(outside, "deep.md"), join(root, "out.md"));
+    const r = await make();
+    expect(await r.openStatus("inside.md", 100)).toEqual({ ok: false, reason: "special" });
+    expect(await r.openStatus("out.md", 100)).toEqual({ ok: false, reason: "special" });
+  });
+
+  it("PRD-001.R2: denies a symlink in an intermediate component", async () => {
+    await symlink(outside, join(root, "link"));
+    await symlink(join(root, "a"), join(root, "a2"));
+    const r = await make();
+    expect(await r.openStatus("link/deep.md", 100)).toEqual({ ok: false, reason: "special" });
+    expect(await r.openStatus("a2/b/deep.md", 100)).toEqual({ ok: false, reason: "special" });
+  });
+
+  it("PRD-001.R2: denies a folder swapped for a symlink between segments", async () => {
+    const r = await make({
+      afterSegment: async (_rel: string, depth: number) => {
+        if (depth !== 0) return;
+        await rename(join(root, "a", "b"), join(base, "moved-b"));
+        await symlink(join(outside, "b"), join(root, "a", "b"));
+      },
+    });
+    expect(await r.openStatus("a/b/deep.md", 100)).toEqual({ ok: false, reason: "special" });
+  });
+
+  it.each([
+    ["renamed and replaced by a symlink", "swap"],
+    ["moved out of the root", "escape"],
+  ])("PRD-001.R2: denies a file reached through an opened folder %s", async (_name, mode) => {
+    const r = await make({
+      afterSegment: async (_rel: string, depth: number) => {
+        if (depth !== 0) return;
+        if (mode === "swap") {
+          await rename(join(root, "a"), join(root, "a-old"));
+          await symlink(outside, join(root, "a"));
+        } else {
+          await rename(join(root, "a"), join(base, "escaped"));
+        }
+      },
+    });
+    expect(await r.openStatus("a/b/deep.md", 100)).toEqual({ ok: false, reason: "outside-root" });
+  });
+
+  it("PRD-001.R3: denies a file with more than one hard link", async () => {
+    await link(join(root, "note.md"), join(root, "twin.md"));
+    const r = await make();
+    expect(await r.openStatus("note.md", 100)).toEqual({ ok: false, reason: "special" });
+    expect(await r.openStatus("twin.md", 100)).toEqual({ ok: false, reason: "special" });
+  });
+
+  it("PRD-001.R3: denies a FIFO without blocking", async () => {
+    execFileSync("mkfifo", [join(root, "pipe.md")]);
+    const r = await make();
+    expect(await r.openStatus("pipe.md", 100)).toEqual({ ok: false, reason: "special" });
+  });
+
+  it("PRD-001.R3: denies a socket", async () => {
+    const path = join(root, "sock.md");
+    server = createServer();
+    await new Promise<void>((resolve) => server?.listen(path, resolve));
+    const r = await make();
+    expect(await r.openStatus("sock.md", 100)).toEqual({ ok: false, reason: "special" });
+  });
+
+  it("PRD-001.R52: denies a file larger than maxBytes and serves one at the limit", async () => {
+    const r = await make();
+    expect(await r.openStatus("note.md", 4)).toEqual({ ok: false, reason: "too-large" });
+    expect((await r.open("note.md", 5))?.bytes.length).toBe(5);
+  });
+
+  it("PRD-001.R1: walks regular files in path order without following symlinks or entering dot folders", async () => {
+    await mkdir(join(root, ".hidden"));
+    await writeFile(join(root, ".hidden", "x.md"), "x");
+    await writeFile(join(root, ".dotfile.md"), "x");
+    await writeFile(join(root, "a-c.md"), "x");
+    await symlink(outside, join(root, "link"));
+    await symlink(join(root, "note.md"), join(root, "ln.md"));
+    execFileSync("mkfifo", [join(root, "pipe.md")]);
+    const r = await make();
+    const walked: string[] = [];
+    for await (const rel of r.walk(() => false)) walked.push(rel);
+    expect(walked).toEqual(["a-c.md", "a/b/deep.md", "note.md"]);
+
+    const withDot: string[] = [];
+    for await (const rel of r.walk((rel) => rel === ".hidden")) withDot.push(rel);
+    expect(withDot).toEqual([".hidden/x.md", "a-c.md", "a/b/deep.md", "note.md"]);
+
+    const entries: WalkEntry[] = [];
+    for await (const entry of r.entries(() => false)) entries.push(entry);
+    expect(entries.filter((e) => e.kind === "special").map((e) => e.rel)).toEqual(["link", "ln.md", "pipe.md"]);
+  });
+});
