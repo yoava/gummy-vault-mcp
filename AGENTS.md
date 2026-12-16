@@ -1,15 +1,14 @@
 # Gummy Vault MCP agent guide
 
-This is the canonical contributor guide. Keep it concise and update it only
-when a project-specific fact would not be obvious to a senior contributor.
+Canonical contributor guide; add only what a senior contributor cannot infer.
 
 ## 1. Project overview
 
 A secure MCP server (stdio and HTTP, TypeScript) that lets AI agents read and
-use a folder of Markdown notes. Before adding a name, path, example or
-fixture, apply the constitution's public-repository rules.
-Product requirements, decisions, and phase gates live in committed artifacts;
-chat or session state never constitutes approval.
+use a folder of Markdown notes. Before adding a name, path, example or fixture,
+apply the constitution's public-repository rules. Product requirements,
+decisions, and phase gates live in committed artifacts; chat or session state
+never constitutes approval.
 
 ## 2. Layout
 
@@ -100,7 +99,9 @@ containing implementation, tests, documentation, and bookkeeping, with a `Task:
 NNN` trailer. Unattended runs follow `docs/current/runbooks/orchestration.md`.
 The owner decides each phase approval, tag and merge. An agent runs one on his
 yes for that item, or alone when the decision process ran and all its reviewers
-agree, it is cheap to undo within a week, and the task records it.
+agree, it is cheap to undo within a week, and the task records it. After each
+step, triage the backlog and start its top item unprompted until the owner says
+stop; pause only for his decisions.
 
 Commit messages follow Conventional Commits and drive SemVer:
 
@@ -141,9 +142,8 @@ Commit messages follow Conventional Commits and drive SemVer:
 
 ## 7. Build and development
 
-Run `make help` for the command surface. `make verify` is the complete local
-and CI gate. Keep local and CI behavior equivalent and keep every toolchain
-version explicit.
+`make verify` is the complete local and CI gate; `make help` lists the rest.
+Keep local and CI behavior equivalent and every toolchain version explicit.
 
 ## 8. Testing
 
