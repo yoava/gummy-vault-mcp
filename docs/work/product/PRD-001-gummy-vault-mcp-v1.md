@@ -161,6 +161,7 @@ the gummy-vault-mcp system.
 - **PRD-001.R17** — MCP surface. Priority: P1.
   - The server shall offer list, search and read as MCP tools marked
     read-only, and no resources, resource templates or subscriptions.
+
 ### Local transport
 
 - **PRD-001.R18** — Stdio. Priority: P2.
@@ -184,6 +185,7 @@ the gummy-vault-mcp system.
   - The server shall write no credential, no raw call arguments and no note
     content to the audit log, and offer no tool or endpoint that alters or
     deletes audit records.
+
 ### Transparency
 
 - **PRD-001.R21** — Plain disclosure. Priority: P1.
