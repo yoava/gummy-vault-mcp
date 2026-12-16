@@ -9,8 +9,9 @@ A secure MCP server that lets AI agents read and use a folder of Markdown
 notes. Works with Obsidian vaults (unofficial; not affiliated with or endorsed
 by Obsidian).
 
-**Status:** release 0.1 in development: read-only HTTP mode behind
-Cloudflare Access. Works with Claude and ChatGPT (unofficial; not affiliated
+**Status:** 0.1.0: list, search, read, create, edit, move and delete (to a
+trash folder) over HTTP behind Cloudflare Access; writes are off by default.
+Works with Claude and ChatGPT (unofficial; not affiliated
 with or endorsed by Anthropic or OpenAI).
 
 ## Running
