@@ -1,0 +1,358 @@
+/**
+ * Structural widenings between two access rule documents (ADR-003 "Change
+ * safety", R64). Pure. Both documents must have loaded (`loadRules`).
+ *
+ * Rules are matched by id and selectors compared after normalization
+ * (names resolved, lists sorted, NFC, tags and extensions folded). Limits
+ * and denies are compared per caller, so a change reports only when some
+ * caller keeps more: a caller is an identity the principals of either
+ * document can name, alone or as a subject and email pair (a limit keeps
+ * the intersection of every entry naming any of the caller's principals).
+ * Callers no allow names in the new document can do nothing and are skipped.
+ */
+import { createHash } from "node:crypto";
+
+import type { PrincipalSpec, RuleSpec, RulesDocument, ToolName } from "../contracts.js";
+import { fold } from "../view/fold.js";
+import { ACTIONS } from "./rules.js";
+
+export type WideningKind =
+  | "principal-changed"
+  | "role-member-added"
+  | "role-member-removed"
+  | "allow-added"
+  | "allow-selector-changed"
+  | "allow-entry-added"
+  | "allow-action-added"
+  | "limit-removed"
+  | "limit-selector-changed"
+  | "limit-entry-added"
+  | "limit-entry-removed"
+  | "limit-action-added"
+  | "deny-removed"
+  | "deny-selector-changed"
+  | "deny-entry-removed"
+  | "deny-action-removed";
+
+export interface Widening {
+  readonly kind: WideningKind;
+  /** One line: the kind, the rule or principal, and per caller the actions gained. */
+  readonly text: string;
+}
+
+export interface RulesDiff {
+  /** Sorted by text. */
+  readonly widenings: readonly Widening[];
+  /** sha256 hex of the canonical JSON of the widenings and the normalized new document: the `ack` accepting them. */
+  readonly hash: string;
+}
+
+type Effect = "allow" | "limit" | "deny";
+
+interface Rule {
+  readonly effect: Effect;
+  /** Canonical JSON of the normalized selector with names resolved. */
+  readonly selector: string;
+  readonly entries: ReadonlyMap<string, ReadonlySet<ToolName>>;
+}
+
+interface Model {
+  readonly principals: ReadonlyMap<string, PrincipalSpec>;
+  readonly roles: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly rules: ReadonlyMap<string, Rule>;
+}
+
+interface Caller {
+  readonly issuer: string;
+  readonly subject?: string;
+  readonly email?: string;
+}
+
+/** Every structural widening from `before` to `after`, and the hash that acknowledges them. */
+export function diffRules(before: RulesDocument, after: RulesDocument): RulesDiff {
+  const old = model(before);
+  const now = model(after);
+  const found: Widening[] = [];
+  const add = (kind: WideningKind, text: string): void => {
+    found.push({ kind, text: `${kind}: ${text}` });
+  };
+  for (const [id, spec] of now.principals) {
+    const was = old.principals.get(id);
+    if (was !== undefined && canonicalJson(was) !== canonicalJson(spec)) add("principal-changed", `principal ${q(id)} identity changed`);
+  }
+  for (const [id, rule] of old.rules) {
+    if (rule.effect === "allow") continue;
+    const next = now.rules.get(id);
+    if (next?.effect !== rule.effect) add(`${rule.effect}-removed`, `${rule.effect} ${q(id)} removed`);
+    else if (next.selector !== rule.selector) add(`${rule.effect}-selector-changed`, `${rule.effect} ${q(id)} selector changed`);
+  }
+  const gained = new Map<string, ReadonlySet<ToolName>>();
+  for (const caller of callers(old, now)) {
+    const ownNew = own(now, caller);
+    if (!known(now, ownNew)) continue;
+    const ownOld = own(old, caller);
+    const parts = [
+      ...(caller.subject === undefined ? [] : [`subject:${caller.subject}`]),
+      ...(caller.email === undefined ? [] : [`email:${caller.email}`]),
+    ];
+    const ids = [...ownNew].sort().join("+");
+    const label =
+      caller.subject !== undefined && caller.email !== undefined
+        ? `${ids} as one caller with subject ${q(caller.subject)} and email ${q(caller.email)}`
+        : ids;
+    for (const change of changes(old, now, ownOld, ownNew)) {
+      const key = (part: string): string => JSON.stringify([change.rule, caller.issuer, part]);
+      let actions = change.actions;
+      if (parts.length === 2) {
+        // A pair reports only what neither of its halves already reports.
+        const halves = parts.flatMap((part) => [...(gained.get(key(part)) ?? [])]);
+        actions = new Set([...actions].filter((action) => !halves.includes(action)));
+      } else {
+        gained.set(key(parts[0] ?? ""), actions);
+      }
+      if (actions.size === 0) continue;
+      const rule = now.rules.get(change.rule) ?? old.rules.get(change.rule);
+      const verb = { allow: "grants", limit: "now keeps", deny: "no longer removes" }[rule?.effect ?? "allow"];
+      add(change.kind, `${rule?.effect ?? "allow"} ${q(change.rule)} ${verb} ${ordered(actions).join(", ")} for ${label}`);
+    }
+  }
+  const widenings = [...new Map(found.map((w) => [w.text, w])).values()].sort((a, b) => compare(a.text, b.text));
+  const hash = createHash("sha256")
+    .update(canonicalJson({ widenings, rules: normalizeRules(after) }))
+    .digest("hex");
+  return { widenings, hash };
+}
+
+interface Change {
+  readonly rule: string;
+  readonly kind: WideningKind;
+  readonly actions: ReadonlySet<ToolName>;
+}
+
+/** What one caller gains, rule by rule. */
+function changes(old: Model, now: Model, ownOld: ReadonlySet<string>, ownNew: ReadonlySet<string>): readonly Change[] {
+  const out: Change[] = [];
+  for (const [id, rule] of now.rules) {
+    if (rule.effect !== "allow") continue;
+    const actions = union(rule, naming(now, rule, ownNew));
+    if (actions.size === 0) continue;
+    const was = old.rules.get(id);
+    if (was?.effect !== "allow") out.push({ rule: id, kind: "allow-added", actions });
+    else if (was.selector !== rule.selector) out.push({ rule: id, kind: "allow-selector-changed", actions });
+    else {
+      const before = union(was, naming(old, was, ownOld));
+      const kind = cause(old, now, was, rule, ownOld, ownNew, "allow");
+      out.push({ rule: id, kind, actions: minus(actions, before) });
+    }
+  }
+  for (const [id, was] of old.rules) {
+    const rule = now.rules.get(id);
+    if (was.effect === "allow" || rule?.effect !== was.effect || rule.selector !== was.selector) continue;
+    if (was.effect === "limit") {
+      const actions = minus(kept(rule, naming(now, rule, ownNew)), kept(was, naming(old, was, ownOld)));
+      out.push({ rule: id, kind: cause(old, now, was, rule, ownOld, ownNew, "limit"), actions });
+    } else {
+      const actions = minus(union(was, naming(old, was, ownOld)), union(rule, naming(now, rule, ownNew)));
+      out.push({ rule: id, kind: cause(old, now, was, rule, ownOld, ownNew, "deny"), actions });
+    }
+  }
+  return out;
+}
+
+/** Names the structural change behind a caller's gain: the refs naming the caller, then their actions. */
+function cause(
+  old: Model,
+  now: Model,
+  was: Rule,
+  rule: Rule,
+  ownOld: ReadonlySet<string>,
+  ownNew: ReadonlySet<string>,
+  effect: Effect,
+): WideningKind {
+  const refsOld = naming(old, was, ownOld);
+  const refsNew = naming(now, rule, ownNew);
+  const added = refsNew.filter((ref) => !refsOld.includes(ref));
+  const removed = refsOld.filter((ref) => !refsNew.includes(ref));
+  if (effect !== "deny" && added.length > 0) {
+    if (added.some((ref) => !was.entries.has(ref))) return `${effect}-entry-added`;
+    return added.some((ref) => now.roles.has(ref)) ? "role-member-added" : "principal-changed";
+  }
+  if (effect !== "allow" && removed.length > 0) {
+    if (removed.some((ref) => !rule.entries.has(ref))) return `${effect}-entry-removed`;
+    return removed.some((ref) => old.roles.has(ref)) ? "role-member-removed" : "principal-changed";
+  }
+  return effect === "deny" ? "deny-action-removed" : `${effect}-action-added`;
+}
+
+/** The entry refs of a rule that name any of these principals. */
+function naming(m: Model, rule: Rule, ownIds: ReadonlySet<string>): readonly string[] {
+  return [...rule.entries.keys()].filter((ref) => [...members(m, ref)].some((id) => ownIds.has(id)));
+}
+
+function members(m: Model, ref: string): ReadonlySet<string> {
+  return m.principals.has(ref) ? new Set([ref]) : (m.roles.get(ref) ?? new Set());
+}
+
+function union(rule: Rule, refs: readonly string[]): ReadonlySet<ToolName> {
+  return new Set(refs.flatMap((ref) => [...(rule.entries.get(ref) ?? [])]));
+}
+
+/** A limit keeps the intersection of the entries naming the caller, nothing if none. */
+function kept(rule: Rule, refs: readonly string[]): ReadonlySet<ToolName> {
+  if (refs.length === 0) return new Set();
+  return new Set(ACTIONS.filter((action) => refs.every((ref) => rule.entries.get(ref)?.has(action) === true)));
+}
+
+function minus(a: ReadonlySet<ToolName>, b: ReadonlySet<ToolName>): ReadonlySet<ToolName> {
+  return new Set([...a].filter((action) => !b.has(action)));
+}
+
+function ordered(actions: ReadonlySet<ToolName>): readonly ToolName[] {
+  return ACTIONS.filter((action) => actions.has(action));
+}
+
+/** Whether any allow names one of these principals (`AccessRules.known`). */
+function known(m: Model, ownIds: ReadonlySet<string>): boolean {
+  return [...m.rules.values()].some((rule) => rule.effect === "allow" && naming(m, rule, ownIds).length > 0);
+}
+
+function own(m: Model, caller: Caller): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const [id, spec] of m.principals) {
+    if (spec.issuer !== caller.issuer) continue;
+    if (spec.subject !== undefined ? spec.subject === caller.subject : caller.email !== undefined && spec.email === caller.email) {
+      ids.add(id);
+    }
+  }
+  return ids;
+}
+
+/** Each subject and each email alone, then every subject and email pair of one issuer; singles come first. */
+function callers(...models: readonly Model[]): readonly Caller[] {
+  const byIssuer = new Map<string, { subjects: Set<string>; emails: Set<string> }>();
+  for (const m of models) {
+    for (const spec of m.principals.values()) {
+      let entry = byIssuer.get(spec.issuer);
+      if (entry === undefined) {
+        entry = { subjects: new Set(), emails: new Set() };
+        byIssuer.set(spec.issuer, entry);
+      }
+      if (spec.subject !== undefined) entry.subjects.add(spec.subject);
+      else entry.emails.add(spec.email);
+    }
+  }
+  const singles: Caller[] = [];
+  const pairs: Caller[] = [];
+  for (const [issuer, { subjects, emails }] of byIssuer) {
+    for (const subject of subjects) singles.push({ issuer, subject });
+    for (const email of emails) singles.push({ issuer, email });
+    for (const subject of subjects) for (const email of emails) pairs.push({ issuer, subject, email });
+  }
+  return [...singles, ...pairs];
+}
+
+function model(doc: RulesDocument): Model {
+  const principals = new Map(Object.entries(doc.principals));
+  const roles = new Map(Object.entries(doc.roles).map(([id, list]) => [id, new Set(list)]));
+  const rules = new Map<string, Rule>();
+  for (const spec of doc.rules) {
+    const effect = effectOf(spec);
+    const entries = new Map(
+      Object.entries(spec[effect] ?? {}).map(([ref, actions]) => [ref, new Set(expand(actions))] as const),
+    );
+    rules.set(spec.id, { effect, selector: canonicalJson(normalizeSelector(spec.files, doc.selectors, [])), entries });
+  }
+  return { principals, roles, rules };
+}
+
+function effectOf(spec: RuleSpec): Effect {
+  if (spec.allow !== undefined) return "allow";
+  return spec.limit !== undefined ? "limit" : "deny";
+}
+
+function expand(actions: readonly string[]): readonly ToolName[] {
+  return actions.includes("*") ? ACTIONS : ACTIONS.filter((action) => actions.includes(action));
+}
+
+/**
+ * The document in canonical form: rules sorted by id, actions expanded and
+ * ordered, role members and selector lists sorted. Loads and decides as
+ * the input does; `diff` and the accepted-rules state store this form.
+ */
+export function normalizeRules(doc: RulesDocument): RulesDocument {
+  return {
+    principals: doc.principals,
+    roles: Object.fromEntries(Object.entries(doc.roles).map(([id, list]) => [id, sortedUnique(list)])),
+    selectors: Object.fromEntries(
+      Object.entries(doc.selectors).map(([name, selector]) => [name, normalizeSelector(selector, undefined, [])]),
+    ),
+    rules: [...doc.rules]
+      .sort((a, b) => compare(a.id, b.id))
+      .map((spec) => {
+        const effect = effectOf(spec);
+        const entries = Object.fromEntries(Object.entries(spec[effect] ?? {}).map(([ref, actions]) => [ref, [...expand(actions)]]));
+        return { id: spec.id, files: normalizeSelector(spec.files, undefined, []), [effect]: entries };
+      }),
+  };
+}
+
+/**
+ * A selector in canonical form; with `named`, names are replaced by their
+ * definitions. A one-child `all` or `any` and a double `not` unwrap.
+ */
+function normalizeSelector(selector: unknown, named: Readonly<Record<string, unknown>> | undefined, stack: readonly string[]): unknown {
+  if (typeof selector === "string") {
+    if (named === undefined) return selector;
+    if (stack.includes(selector) || !Object.hasOwn(named, selector)) throw new Error(`selector ${q(selector)} does not resolve`);
+    return normalizeSelector(named[selector], named, [...stack, selector]);
+  }
+  if (typeof selector !== "object" || selector === null || Array.isArray(selector)) return selector;
+  const [key, value] = Object.entries(selector)[0] ?? [];
+  const list = (Array.isArray(value) ? value : []) as unknown[];
+  const texts = list.filter((item): item is string => typeof item === "string");
+  switch (key) {
+    case "path":
+    case "name":
+      return { [key]: sortedUnique(texts.map((pattern) => pattern.normalize("NFC"))) };
+    case "extension":
+      return { extension: sortedUnique(texts.map((item) => fold(item.startsWith(".") ? item.slice(1) : item))) };
+    case "tag":
+      return { tag: sortedUnique(texts.map((item) => fold(item.startsWith("#") ? item.slice(1) : item))) };
+    case "all":
+    case "any": {
+      const parts = [...new Map(list.map((part) => normalizeSelector(part, named, stack)).map((part) => [canonicalJson(part), part])).entries()]
+        .sort(([a], [b]) => compare(a, b))
+        .map(([, part]) => part);
+      return parts.length === 1 ? parts[0] : { [key]: parts };
+    }
+    case "not": {
+      const child = normalizeSelector(value, named, stack);
+      if (typeof child === "object" && child !== null && Object.keys(child).length === 1 && "not" in child) return child.not;
+      return { not: child };
+    }
+    default:
+      return selector;
+  }
+}
+
+/** JSON with object keys sorted at every level. */
+export function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, inner: unknown) => {
+    if (typeof inner !== "object" || inner === null || Array.isArray(inner)) return inner;
+    return Object.fromEntries(Object.entries(inner).sort(([a], [b]) => compare(a, b)));
+  });
+}
+
+function sortedUnique(items: readonly string[]): string[] {
+  return [...new Set(items)].sort(compare);
+}
+
+/** Code-unit order, independent of locale. */
+function compare(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
+function q(text: string): string {
+  return JSON.stringify(text);
+}
