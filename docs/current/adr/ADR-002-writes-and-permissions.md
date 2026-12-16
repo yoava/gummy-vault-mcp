@@ -36,7 +36,7 @@ from coreutils' `renameatu`; to confirm with strace in the test suite).
   publish: create with `link` (fails if the name exists) and unlink the
   temporary name; update re-reads the target's revision through the
   resolver immediately before `rename` over it. The folder is `fsync`ed.
-- Move and delete run `mv --update=none-fail -T` with the source and
+- Move and delete run `mv --no-copy --update=none-fail -T` with the source and
   target folders passed as inherited descriptors (`/proc/self/fd/3/<a>`,
   `/proc/self/fd/4/<b>`), so the rename never overwrites and no path is
   resolved from the root again. Delete moves to
@@ -44,13 +44,20 @@ from coreutils' `renameatu`; to confirm with strace in the test suite).
   `mkdir` (fails if it exists); `.trash/` is hidden, so never served.
 - A folder move or delete first walks the folder; every descendant must be
   servable and inside the grant, else the call is refused.
-- Residual risks: an update can overwrite a change another local writer
-  (Obsidian Sync) makes between the revision re-check and the rename, a
-  window of one system call; the overwritten version stays in Sync's
-  history and, once committed, in Git. A crash between `link` and `unlink`
-  leaves the new file with two links, which the resolver then denies until
-  the hidden temporary name is removed. A descendant created after a
-  folder walk moves with its folder unchecked.
+- Just before each commit (`link`, `rename`, `mv`), every held folder is
+  re-verified to still resolve to its path under the root on the root's
+  mount, and a move or delete source to be the inode inspected; any
+  mismatch refuses. `--no-copy` keeps `mv` from falling back to copy and
+  remove.
+- Residual risks, all needing another local writer inside the vault
+  racing within one system call: an update can overwrite a change made
+  between the revision re-check and the rename (the overwritten version
+  stays in Sync's history and, once committed, in Git); a folder moved
+  between the re-verification and the commit receives the write at its new
+  place; a descendant created after a folder walk moves with its folder
+  unchecked. A crash between `link` and `unlink` leaves the new file with
+  two links, which the resolver then denies until the hidden temporary
+  name is removed.
 
 ### B. Create-only today; update, move and delete with a native helper in P2
 
