@@ -1,0 +1,316 @@
+import { open, realpath, stat } from "node:fs/promises";
+import { isAbsolute } from "node:path";
+import { parseDocument } from "yaml";
+import type { Bounds, Config, Grant, ToolName } from "../contracts.js";
+
+/** Refusal to start (R9): every problem found, one per line, naming the field. */
+export class ConfigError extends Error {
+  constructor(readonly problems: readonly string[]) {
+    super(`invalid configuration:\n${problems.join("\n")}`);
+    this.name = "ConfigError";
+  }
+}
+
+const MiB = 1024 * 1024;
+
+export const DEFAULT_BOUNDS: Bounds = {
+  requestBytes: MiB,
+  fileBytes: 8 * MiB,
+  responseBytes: 4 * MiB,
+  searchFiles: 50_000,
+  searchBytes: 512 * MiB,
+  listEntries: 5_000,
+  timeMs: 15_000,
+};
+
+export const DEFAULT_TYPES: Readonly<Record<string, string>> = {
+  md: "text/markdown",
+  txt: "text/plain",
+  canvas: "application/json",
+  json: "application/json",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  pdf: "application/pdf",
+};
+
+const MAX_CONFIG_BYTES = MiB;
+const TOOLS: readonly ToolName[] = ["list", "search", "read"];
+const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
+
+type Fields = Record<string, unknown>;
+
+/** Collects problems while reading one YAML value tree. */
+class Reader {
+  readonly problems: string[] = [];
+
+  problem(path: string, message: string): void {
+    this.problems.push(`${path}: ${message}`);
+  }
+
+  object(value: unknown, path: string, allowed: readonly string[]): Fields | undefined {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      {
+      this.problem(path, "must be a mapping");
+      return undefined;
+    }
+    }
+    const fields = value as Fields;
+    for (const key of Object.keys(fields)) {
+      if (!allowed.includes(key)) this.problem(path === "" ? key : `${path}.${key}`, "unknown key");
+    }
+    return fields;
+  }
+
+  string(value: unknown, path: string, check?: (s: string) => string | undefined): string | undefined {
+    if (typeof value !== "string" || value === "") {
+      this.problem(path, "must be a non-empty string");
+      return undefined;
+    }
+    const error = check?.(value);
+    if (error === undefined) return value;
+    this.problem(path, error);
+    return undefined;
+  }
+
+  integer(value: unknown, path: string, min: number, max: number): number | undefined {
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max) {
+      {
+      this.problem(path, `must be an integer from ${String(min)} to ${String(max)}`);
+      return undefined;
+    }
+    }
+    return value;
+  }
+
+  boolean(value: unknown, path: string): boolean | undefined {
+    if (typeof value === "boolean") return value;
+    this.problem(path, "must be true or false");
+    return undefined;
+  }
+
+  strings(value: unknown, path: string, check?: (s: string) => string | undefined): string[] | undefined {
+    if (!Array.isArray(value)) {
+      this.problem(path, "must be a list");
+      return undefined;
+    }
+    const items: unknown[] = value;
+    const out = items.map((item, index) => this.string(item, `${path}[${String(index)}]`, check));
+    return out.every((item) => item !== undefined) ? out : undefined;
+  }
+
+  /** P2 options: accepted only empty, so a rule the server cannot enforce is never silently ignored. */
+  unsupported(value: unknown, path: string): void {
+    if (value === undefined) return;
+    if (!Array.isArray(value) || value.length > 0) this.problem(path, "not supported in this release; leave it empty");
+  }
+}
+
+const absolute = (s: string): string | undefined => (isAbsolute(s) ? undefined : "must be an absolute path");
+
+function httpsOrigin(s: string): string | undefined {
+  try {
+    const url = new URL(s);
+    return url.protocol === "https:" && url.origin === s.replace(/\/$/u, "") && url.username === ""
+      ? undefined
+      : "must be an https origin with no path";
+  } catch {
+    return "must be a URL";
+  }
+}
+
+function readBounds(r: Reader, value: unknown): Bounds | undefined {
+  if (value === undefined) return DEFAULT_BOUNDS;
+  const fields = r.object(value, "bounds", Object.keys(DEFAULT_BOUNDS));
+  if (fields === undefined) return undefined;
+  const out: Record<string, number | undefined> = {};
+  for (const [key, fallback] of Object.entries(DEFAULT_BOUNDS) as [keyof Bounds, number][]) {
+    const given: unknown = fields[key];
+    out[key] = given === undefined ? fallback : r.integer(given, `bounds.${key}`, 1, Number.MAX_SAFE_INTEGER);
+  }
+  return Object.values(out).every((v) => v !== undefined) ? (out as unknown as Bounds) : undefined;
+}
+
+function readTypes(r: Reader, value: unknown): Record<string, string> | undefined {
+  if (value === undefined) return { ...DEFAULT_TYPES };
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      r.problem("types", "must be a mapping");
+      return undefined;
+    }
+  const out: Record<string, string> = {};
+  for (const [extension, mediaType] of Object.entries(value as Fields)) {
+    if (!/^[a-z0-9]+$/u.test(extension)) {
+      r.problem(`types.${extension}`, "extension must be lowercase letters and digits, without a dot");
+      continue;
+    }
+    const type = r.string(mediaType, `types.${extension}`, (s) =>
+      /^[a-z]+\/[a-z0-9][a-z0-9.+-]*$/u.test(s) ? undefined : "must be a lowercase media type such as text/markdown",
+    );
+    if (type !== undefined) out[extension] = type;
+  }
+  if (Object.keys(out).length === 0) r.problem("types", "must name at least one type");
+  return out;
+}
+
+function readGrants(r: Reader, value: unknown): Grant[] | undefined {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) {
+      r.problem("grants", "must be a list");
+      return undefined;
+    }
+  const items: unknown[] = value;
+  const grants = items.map((item, index): Grant | undefined => {
+    const path = `grants[${String(index)}]`;
+    const fields = r.object(item, path, ["issuer", "subject", "tools", "paths"]);
+    if (fields === undefined) return undefined;
+    const issuer = r.string(fields.issuer, `${path}.issuer`, httpsOrigin);
+    const subject = r.string(fields.subject, `${path}.subject`);
+    const tools = r.strings(fields.tools, `${path}.tools`, (s) =>
+      (TOOLS as readonly string[]).includes(s) ? undefined : `must be one of ${TOOLS.join(", ")}`,
+    );
+    if (tools?.length === 0) r.problem(`${path}.tools`, "must name at least one tool");
+    const paths = r.strings(fields.paths, `${path}.paths`);
+    if (paths?.length === 0) r.problem(`${path}.paths`, "must name at least one path pattern");
+    return issuer === undefined || subject === undefined || tools === undefined || paths === undefined
+      ? undefined
+      : { issuer, subject, tools: tools as ToolName[], paths };
+  });
+  return grants.every((g) => g !== undefined) ? grants : undefined;
+}
+
+function readHttp(r: Reader, value: unknown): Config["http"] | undefined {
+  const fields = r.object(value, "http", ["socket", "socketMode", "host", "port", "allowNonLoopback", "origins"]);
+  if (fields === undefined) return undefined;
+  const socket = fields.socket === undefined ? undefined : r.string(fields.socket, "http.socket", absolute);
+  const socketMode = fields.socketMode === undefined ? 0o600 : r.integer(fields.socketMode, "http.socketMode", 0, 0o777);
+  const host = fields.host === undefined ? undefined : r.string(fields.host, "http.host");
+  const port = fields.port === undefined ? undefined : r.integer(fields.port, "http.port", 1, 65_535);
+  const allowNonLoopback =
+    fields.allowNonLoopback === undefined ? false : r.boolean(fields.allowNonLoopback, "http.allowNonLoopback");
+  const origins = fields.origins === undefined ? [] : r.strings(fields.origins, "http.origins", httpsOrigin);
+  if (fields.socket === undefined && fields.port === undefined) r.problem("http", "must set socket or port");
+  if (fields.host !== undefined && fields.port === undefined) r.problem("http.host", "needs http.port");
+  if (host !== undefined && !LOOPBACK.has(host) && allowNonLoopback !== true) {
+    r.problem("http.host", "is not loopback; set http.allowNonLoopback to listen on it");
+  }
+  if (socketMode === undefined || allowNonLoopback === undefined || origins === undefined) return undefined;
+  return {
+    ...(socket === undefined ? {} : { socket }),
+    socketMode,
+    ...(host === undefined ? {} : { host }),
+    ...(port === undefined ? {} : { port }),
+    allowNonLoopback,
+    origins,
+  };
+}
+
+/**
+ * Validates parsed YAML strictly (R47, R9): unknown keys, wrong types and
+ * P2 options are errors; omitted bounds and types take their defaults.
+ * `root` is checked as absolute here and realpath'd by `loadConfig`.
+ */
+export function validateConfig(value: unknown): Config {
+  const r = new Reader();
+  const top = r.object(value, "", [
+    "root",
+    "include",
+    "exclude",
+    "types",
+    "frontmatter",
+    "tags",
+    "bounds",
+    "audit",
+    "http",
+    "cloudflare",
+    "grants",
+  ]);
+  if (top === undefined) throw new ConfigError(r.problems);
+  const root = r.string(top.root, "root", absolute);
+  for (const key of ["include", "exclude", "frontmatter", "tags"]) r.unsupported(top[key], key);
+  const types = readTypes(r, top.types);
+  const bounds = readBounds(r, top.bounds);
+  const auditFields = r.object(top.audit, "audit", ["file", "keyFile"]);
+  const audit = auditFields && {
+    file: r.string(auditFields.file, "audit.file", absolute),
+    keyFile: r.string(auditFields.keyFile, "audit.keyFile", absolute),
+  };
+  const http = readHttp(r, top.http);
+  const cfFields = r.object(top.cloudflare, "cloudflare", ["teamDomain", "audience"]);
+  const cloudflare = cfFields && {
+    teamDomain: r.string(cfFields.teamDomain, "cloudflare.teamDomain", httpsOrigin),
+    audience: r.string(cfFields.audience, "cloudflare.audience"),
+  };
+  const grants = readGrants(r, top.grants);
+  if (
+    r.problems.length > 0 ||
+    root === undefined ||
+    types === undefined ||
+    bounds === undefined ||
+    audit?.file === undefined ||
+    audit.keyFile === undefined ||
+    http === undefined ||
+    cloudflare?.teamDomain === undefined ||
+    cloudflare.audience === undefined ||
+    grants === undefined
+  ) {
+    throw new ConfigError(r.problems.length > 0 ? r.problems : ["configuration incomplete"]);
+  }
+  return {
+    root,
+    include: [],
+    exclude: [],
+    types,
+    frontmatter: [],
+    tags: [],
+    bounds,
+    audit: { file: audit.file, keyFile: audit.keyFile },
+    http,
+    cloudflare: { teamDomain: cloudflare.teamDomain.replace(/\/$/u, ""), audience: cloudflare.audience },
+    grants,
+  };
+}
+
+/** Parses one YAML document; duplicate keys, aliases and any YAML error or warning refuse it. */
+export function parseConfig(text: string): Config {
+  const doc = parseDocument(text, { uniqueKeys: true, prettyErrors: false });
+  const problems = [...doc.errors, ...doc.warnings].map((e) => `yaml: ${e.message.split("\n")[0] ?? ""}`);
+  if (problems.length > 0) throw new ConfigError(problems);
+  let value: unknown;
+  try {
+    value = doc.toJS({ maxAliasCount: 0 });
+  } catch (error) {
+    throw new ConfigError([`yaml: ${error instanceof Error ? error.message : "unreadable"}`]);
+  }
+  return validateConfig(value);
+}
+
+/** Reads the configuration file at start (R47); refuses on any problem (R9). */
+export async function loadConfig(path: string): Promise<Config> {
+  let text: string;
+  const handle = await open(path, "r").catch(() => {
+    throw new ConfigError([`${path}: cannot open`]);
+  });
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > MAX_CONFIG_BYTES) {
+      throw new ConfigError([`${path}: must be a regular file of at most ${String(MAX_CONFIG_BYTES)} bytes`]);
+    }
+    text = new TextDecoder("utf-8", { fatal: true }).decode(await handle.readFile());
+  } catch (error) {
+    if (error instanceof ConfigError) throw error;
+    throw new ConfigError([`${path}: not readable UTF-8`]);
+  } finally {
+    await handle.close();
+  }
+  const config = parseConfig(text);
+  let root: string;
+  try {
+    root = await realpath(config.root);
+    if (!(await stat(root)).isDirectory()) throw new Error("not a folder");
+  } catch {
+    throw new ConfigError(["root: must be an existing folder"]);
+  }
+  return { ...config, root };
+}
