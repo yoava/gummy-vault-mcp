@@ -2,6 +2,7 @@ import { open, realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { parseDocument } from "yaml";
 import type { Bounds, Config, Grant, ToolName } from "../contracts.js";
+import { listenTarget } from "../http/listen.js";
 
 /** Refusal to start (R9): every problem found, one per line, naming the field. */
 export class ConfigError extends Error {
@@ -38,7 +39,6 @@ export const DEFAULT_TYPES: Readonly<Record<string, string>> = {
 
 const MAX_CONFIG_BYTES = MiB;
 const TOOLS: readonly ToolName[] = ["list", "search", "read"];
-const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 
 type Fields = Record<string, unknown>;
 
@@ -190,11 +190,6 @@ function readHttp(r: Reader, value: unknown): Config["http"] | undefined {
   const allowNonLoopback =
     fields.allowNonLoopback === undefined ? false : r.boolean(fields.allowNonLoopback, "http.allowNonLoopback");
   const origins = fields.origins === undefined ? [] : r.strings(fields.origins, "http.origins", httpsOrigin);
-  if (fields.socket === undefined && fields.port === undefined) r.problem("http", "must set socket or port");
-  if (fields.host !== undefined && fields.port === undefined) r.problem("http.host", "needs http.port");
-  if (host !== undefined && !LOOPBACK.has(host) && allowNonLoopback !== true) {
-    r.problem("http.host", "is not loopback; set http.allowNonLoopback to listen on it");
-  }
   if (socketMode === undefined || allowNonLoopback === undefined || origins === undefined) return undefined;
   return {
     ...(socket === undefined ? {} : { socket }),
@@ -243,6 +238,13 @@ export function validateConfig(value: unknown): Config {
     audience: r.string(cfFields.audience, "cloudflare.audience"),
   };
   const grants = readGrants(r, top.grants);
+  if (http !== undefined && cloudflare?.teamDomain !== undefined && cloudflare.audience !== undefined) {
+    try {
+      listenTarget({ http, cloudflare: { teamDomain: cloudflare.teamDomain, audience: cloudflare.audience } });
+    } catch (error) {
+      r.problems.push(error instanceof Error ? error.message : "http: invalid listen address");
+    }
+  }
   if (
     r.problems.length > 0 ||
     root === undefined ||

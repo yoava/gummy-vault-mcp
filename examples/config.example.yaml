@@ -46,14 +46,14 @@ audit:
   file: /var/log/gummy-vault-mcp/audit.jsonl   # append-only JSON lines
   keyFile: /etc/gummy-vault-mcp/audit.key      # secret for hashing denied paths
 
-# HTTP listener (required). Set socket, or port (with optional host), or both.
+# HTTP listener (required). Set socket, or host and port; not both.
 http:
   socket: /run/gummy-vault-mcp/mcp.sock   # Unix socket, absolute path
   socketMode: 0o600                       # socket permissions; default 0o600
-  # host: 127.0.0.1                       # TCP host; needs port
-  # port: 8787                            # TCP port, 1-65535
-  allowNonLoopback: false                 # must be true to listen on a non-loopback host
-  origins: []                             # extra allowed Origin values, https origins only
+  # host: 127.0.0.1                       # TCP host, a literal IP; needs port
+  # port: 8787                            # TCP port, 1-65535; needs host
+  allowNonLoopback: false                 # must be true to listen on a host other than 127.x or ::1
+  origins: []                             # Origin values a browser request may carry (https only); a request without Origin is allowed
 
 # Cloudflare Access in front of the server (required).
 cloudflare:
