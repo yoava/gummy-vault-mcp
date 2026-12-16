@@ -1,6 +1,6 @@
-# PRD-001 — Gummy Vault MCP v1
+# PRD-001 — Gummy Vault MCP
 
-**Status:** draft
+**Status:** accepted (2026-12-16)
 
 ## Problem
 
@@ -35,14 +35,14 @@ correct resource-server implementation.
 
 Each requirement carries a priority for release slicing:
 
-- **P1:** release 0.1: resolver, deny policy without name patterns or link
-  scrubbing, include and exclude patterns, read tools for Markdown,
-  Streamable HTTP behind Cloudflare Access, authorization, audit, bounds,
-  configuration.
-- **P2:** name patterns, link scrubbing, other files and ways in:
-  attachments and canvas, stdio, generic OIDC issuers, static tokens, rate
-  limits.
-- **P3:** completes v1: writes, built-in authorization server, admin UI,
+- **P1:** release 0.1: resolver, dot-folder skip, read tools,
+  Streamable HTTP behind Cloudflare Access, per-identity grants, audit,
+  bounds, configuration. No deny policy.
+- **P2:** deny policy (name, git-crypt, frontmatter and tag rules, include
+  and exclude patterns, link scrubbing, hidden-content files), other files
+  and ways in: attachments and canvas, stdio, generic OIDC issuers, static
+  tokens, rate limits.
+- **P3:** completes 1.0: writes, built-in authorization server, admin UI,
   packaging.
 
 Planned releases (owner, 2026-12-16): 0.1 ships P1, read-only over HTTP
@@ -88,13 +88,13 @@ the gummy-vault-mcp system.
     normalization and case folding.
   - WHEN a name pattern contains an emoji, the server shall match that emoji
     with or without a following variation selector.
-- **PRD-001.R6** — Git-crypt files. Priority: P1.
+- **PRD-001.R6** — Git-crypt files. Priority: P2.
   - The server shall deny every file whose content starts with the git-crypt
     header.
   - The server shall deny every path that a `filter=git-crypt` or
     `filter=git-crypt-<key>` attribute covers in any `.gitattributes` file
     under the root, applied with git's precedence.
-- **PRD-001.R7** — Frontmatter and tags. Priority: P1.
+- **PRD-001.R7** — Frontmatter and tags. Priority: P2.
   - WHERE frontmatter or tag rules are configured, the server shall deny
     every Markdown note with a matching frontmatter property value, a
     matching tag in the frontmatter `tags` property, or a matching inline
@@ -117,16 +117,24 @@ the gummy-vault-mcp system.
     shall deny the file.
   - IF the policy configuration is invalid at startup or reload, THEN the
     server shall refuse to serve and report the configuration error.
-- **PRD-001.R10** — Denied looks missing. Priority: P1.
+- **PRD-001.R10** — Denied looks missing. Priority: P2.
   - The server shall give a caller the same response for a denied file as
     for a missing file, on every surface.
-- **PRD-001.R11** — Filter before use. Priority: P1.
+- **PRD-001.R11** — Filter before use. Priority: P2.
   - The server shall apply the deny policy before a file enters an index, a
     ranking, a snippet, an error message, a log record or an admin view.
   - WHEN the policy changes, the server shall discard index entries and
     caches built under the previous policy before it answers the next
     request.
-- **PRD-001.R46** — Include and exclude patterns. Priority: P1.
+- **PRD-001.R55** — Dot folders. Priority: P1.
+  - The server shall skip every file or folder whose name starts with `.`.
+- **PRD-001.R56** — Hidden content. Priority: P2.
+  - WHERE content-hidden patterns are configured, the server shall list and
+    find by name the matching files and withhold their content from read,
+    search and snippets.
+  - WHERE fully hidden patterns are configured, the server shall treat the
+    matching files as denied.
+- **PRD-001.R46** — Include and exclude patterns. Priority: P2.
   - The server shall exclude every file or folder whose name starts with
     `.`, unless an include pattern names that dot segment literally.
   - WHERE include patterns are configured, the server shall serve only
@@ -135,11 +143,11 @@ the gummy-vault-mcp system.
     path that matches one of them, whatever the include patterns say.
   - The server shall match include and exclude patterns as
     gitignore-style globs, after NFC normalization and case folding.
-- **PRD-001.R51** — One caller view. Priority: P1.
+- **PRD-001.R51** — One caller view. Priority: P2.
   - The server shall derive every listing, search result, ranking, count,
     snippet, cursor and response field only from the files servable to that
     caller, after scrubbing.
-- **PRD-001.R12** — A grant never overrides a denial. Priority: P1.
+- **PRD-001.R12** — A grant never overrides a denial. Priority: P2.
   - The server shall deny a file the deny policy denies, whatever the
     caller's scopes and path patterns allow.
 
@@ -153,7 +161,7 @@ the gummy-vault-mcp system.
     from servable files only.
 - **PRD-001.R15** — Read. Priority: P1.
   - WHEN a caller reads a servable file, the server shall return its
-    scrubbed content.
+    content.
 - **PRD-001.R16** — Dry run. Priority: P1.
   - WHEN the operator runs the dry-run command on the server's machine, the
     server shall list every servable file and the count of denied files per
@@ -255,9 +263,6 @@ the gummy-vault-mcp system.
 - **PRD-001.R52** — Bounds. Priority: P1.
   - The server shall bound request size, file size, response size, search
     work and request time, each configurable.
-  - The release gate shall verify that the documented agent workload
-    completes within the default bounds and that an over-limit request ends
-    with the documented error.
 - **PRD-001.R32** — Configuration changes. Priority: P1.
   - The server shall change policy, grants and tokens only through the
     operator's configuration file or the authenticated admin UI, and audit
@@ -357,6 +362,9 @@ the gummy-vault-mcp system.
 - **PRD-001.R54** — Further evidence. Priority: P2.
   - The release gate shall run path fuzzing of the resolver, MCP
     conformance tests and a timing test for denied versus missing files.
+  - The release gate shall verify that the documented agent workload
+    completes within the default bounds and that an over-limit request ends
+    with the documented error.
 
 ## Non-goals
 
