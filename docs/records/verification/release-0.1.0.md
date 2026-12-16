@@ -105,9 +105,12 @@ it does not name is marked.
 
 - The owner connected Claude through Cloudflare Access managed OAuth to the
   deployed endpoint, and listed and read files.
-- ChatGPT listed files.
-- Claude ran create, read, append, replace, move and delete on a test note;
-  each call was audited, and the delete landed under `.trash/`.
+- ChatGPT connected through the same Access application and listed files.
+- Claude and then ChatGPT each ran create, read, append, replace, move and
+  delete on a test note against the deployed build e439a41; every step
+  succeeded, each call was audited, revisions matched the SHA-256 of the
+  content, and each delete landed under its own `.trash/<UTC time>-<random>/`
+  folder.
 
 ## Full gate
 
