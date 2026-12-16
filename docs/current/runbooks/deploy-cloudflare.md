@@ -1,0 +1,171 @@
+# Deploy behind Cloudflare Tunnel and Access
+
+Example only: `example.com`, user and group names, and paths are
+placeholders. Replace them with your own.
+
+```text
+client (Claude, ChatGPT)
+  -> https://mcp.example.com/mcp      Cloudflare Access: managed OAuth bearer token
+  -> cloudflared tunnel              adds Cf-Access-Jwt-Assertion
+  -> unix:/run/gummy-vault-mcp/mcp.sock
+  -> gummy-vault-mcp                 validates the assertion, grants, deny policy
+```
+
+The server has no public listener. Cloudflare Access authenticates the user
+at the edge; the server then validates the signed assertion Access adds to
+every request and refuses anything else.
+
+## 1. Server configuration
+
+Only the HTTP and Cloudflare parts are shown; see
+`examples/config.example.yaml` for every option.
+
+```yaml
+http:
+  socket: /run/gummy-vault-mcp/mcp.sock
+  socketMode: 0o660          # owner and the cloudflared group only
+  origins: []                # a request with any Origin header gets 403
+cloudflare:
+  teamDomain: https://example.cloudflareaccess.com
+  audience: <Application Audience (AUD) tag of the Access application>
+grants:
+  - issuer: https://example.cloudflareaccess.com
+    subject: <the user's Access subject, from the audit log of a refused call>
+    tools: [list, search, read]
+    paths: ["**"]
+```
+
+- `teamDomain` is the issuer and the only host the server calls: it fetches
+  `https://example.cloudflareaccess.com/cdn-cgi/access/certs`, refusing
+  redirects.
+- The MCP endpoint is the path `/mcp`. Every other path answers 404, and
+  `GET` and `DELETE` answer 405.
+- Add an origin to `origins` only for a browser-based client that sends an
+  `Origin` header.
+- The server refuses a TCP `host` that is not a loopback literal unless
+  `http.allowNonLoopback` is true. Keep the Unix socket.
+
+Check what would be served before exposing anything:
+
+```sh
+gummy-vault-mcp dry-run --config ~/.config/gummy-vault-mcp/config.yaml
+```
+
+## 2. Socket directory
+
+cloudflared must be able to connect to the socket and nothing else should.
+Create the directory at boot, owned by the server's user with the
+cloudflared group, in `/etc/tmpfiles.d/gummy-vault-mcp.conf`:
+
+```text
+d /run/gummy-vault-mcp 0750 notes cloudflared -
+```
+
+Then `sudo systemd-tmpfiles --create`. The server replaces the socket file at
+start only if it is a socket nobody is listening on, and sets its mode to
+`http.socketMode`.
+
+## 3. systemd user unit
+
+`~/.config/systemd/user/gummy-vault-mcp.service`:
+
+```ini
+[Unit]
+Description=Gummy Vault MCP
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/node %h/gummy-vault-mcp/dist/cli.js serve --config %h/.config/gummy-vault-mcp/config.yaml
+Restart=on-failure
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now gummy-vault-mcp
+sudo loginctl enable-linger "$USER"   # keep it running after logout
+journalctl --user -u gummy-vault-mcp -f
+```
+
+Keep the audit log and key file under `~/.local/state/gummy-vault-mcp/`,
+outside the vault root.
+
+## 4. Tunnel
+
+In the cloudflared configuration (`/etc/cloudflared/config.yml` for the
+system service):
+
+```yaml
+tunnel: <tunnel id>
+credentials-file: /etc/cloudflared/<tunnel id>.json
+ingress:
+  - hostname: mcp.example.com
+    service: unix:/run/gummy-vault-mcp/mcp.sock
+  - service: http_status:404
+```
+
+Route DNS with `cloudflared tunnel route dns <tunnel> mcp.example.com` and
+add the cloudflared service user to the `cloudflared` group named above.
+
+## 5. Access application
+
+In Zero Trust, Access controls, Applications, add a **self-hosted**
+application:
+
+- Domain: `mcp.example.com` (the whole host, so `/mcp` and the discovery
+  paths share one application).
+- Policy: Allow, include only the people who may use the vault (for example
+  their emails). No Bypass or Service Auth rule on this host.
+- Advanced settings: turn on **Managed OAuth**. Under dynamic client
+  registration, list the redirect URIs of the clients you use in
+  `allowed_uris`; get each URI from the client's own documentation. Keep the
+  access token lifetime short (the default 15 minutes is fine).
+- Copy the application's **Audience (AUD) tag** into `cloudflare.audience`.
+
+What the edge leaves open: with Managed OAuth on, Access serves the OAuth
+discovery documents (`/.well-known/oauth-authorization-server` and the RFC
+9728 protected resource metadata under `/.well-known/`) and its own
+authorization, token and registration endpoints without a token, so clients
+can sign in. Every other request to `mcp.example.com`, `/mcp` included,
+needs a valid bearer token; without one Access answers 401 with a
+`WWW-Authenticate` challenge pointing at the discovery metadata. Access
+answers the open endpoints itself; a request that reaches the server without
+an assertion still gets 401.
+
+Verify before connecting a client:
+
+```sh
+curl -si -X POST https://mcp.example.com/mcp | head -n 20
+# expect 401 and a WWW-Authenticate header; its resource_metadata URL
+curl -s <resource_metadata URL from that header>
+# expect JSON whose "resource" is https://mcp.example.com/mcp (R24)
+```
+
+## 6. Connect a client
+
+Gummy Vault MCP works with Claude and ChatGPT. It is an unofficial project,
+not affiliated with or endorsed by Anthropic, OpenAI, Cloudflare or Obsidian.
+
+- **Claude:** Settings, Connectors, add a custom connector with the URL
+  `https://mcp.example.com/mcp`, then Connect and sign in through Access.
+- **ChatGPT:** enable developer mode, add a connector (MCP server) with the
+  URL `https://mcp.example.com/mcp` and OAuth authentication, then sign in
+  through Access.
+
+The first call from a new user is refused with `forbidden` until a grant
+names that user's issuer and subject. The audit log records the refused
+identity, so the operator can add the grant and restart.
+
+## 7. Troubleshooting
+
+| Symptom | Audit `reason` | Fix |
+| --- | --- | --- |
+| 401 from the origin | `bad-audience` | `cloudflare.audience` must equal the application's AUD tag |
+| 401 from the origin | `bad-issuer` | `cloudflare.teamDomain` must be exactly `https://<team>.cloudflareaccess.com` |
+| 401 from the origin | `missing-assertion` | the request bypassed Access; check the tunnel hostname and policy |
+| 401 from the origin | `keys-unavailable` | the host cannot reach the team's certs URL |
+| 403 | `bad-origin` | the client sent an `Origin` header; add it to `http.origins` if trusted |
