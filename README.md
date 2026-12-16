@@ -28,8 +28,8 @@ Cloudflare Access assertion. Deploy it behind Cloudflare Tunnel and Access:
 0.1 has one mode, HTTP, and no optional modules.
 
 - **Reads:** its YAML configuration file; the audit HMAC key file; files
-  under the configured root, only through its path resolver, including
-  `.gitattributes` files to detect git-crypt. It never follows a symlink and
+  under the configured root, only through its path resolver, and only those
+  of a configured type outside dot folders. It never follows a symlink and
   never writes, moves or deletes a note.
 - **Stores:** the audit log and the HMAC key file (created with mode 0600 if
   missing), both at configured paths outside the root. No index, cache or
