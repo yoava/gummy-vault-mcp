@@ -1,5 +1,5 @@
 import { open, realpath, stat } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { parseDocument } from "yaml";
 import type { Bounds, Config, Grant, ToolName } from "../contracts.js";
 import { listenTarget } from "../http/listen.js";
@@ -314,5 +314,25 @@ export async function loadConfig(path: string): Promise<Config> {
   } catch {
     throw new ConfigError(["root: must be an existing folder"]);
   }
+  const file = await resolveParent(config.audit.file);
+  const keyFile = await resolveParent(config.audit.keyFile);
+  const problems: string[] = [];
+  if (beneath(root, file)) problems.push("audit.file: must be outside root");
+  if (beneath(root, keyFile)) problems.push("audit.keyFile: must be outside root");
+  if (file === keyFile) problems.push("audit.keyFile: must differ from audit.file");
+  if (problems.length > 0) throw new ConfigError(problems);
   return { ...config, root };
+}
+
+/** `path` with its folder realpath'd when that folder exists, so a symlinked folder cannot hide the root. */
+async function resolveParent(path: string): Promise<string> {
+  try {
+    return join(await realpath(dirname(path)), basename(path));
+  } catch {
+    return resolve(path);
+  }
+}
+
+function beneath(root: string, path: string): boolean {
+  return path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
 }

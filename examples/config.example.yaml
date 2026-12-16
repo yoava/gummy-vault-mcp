@@ -41,7 +41,7 @@ bounds:
   listEntries: 5000          # most entries one list page returns
   timeMs: 15000              # longest time one request may take
 
-# Audit log (required). Both paths absolute.
+# Audit log (required). Both paths absolute, distinct, and outside root.
 audit:
   file: /var/log/gummy-vault-mcp/audit.jsonl   # append-only JSON lines
   keyFile: /etc/gummy-vault-mcp/audit.key      # secret for hashing denied paths

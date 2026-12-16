@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -99,6 +99,26 @@ describe("configuration file", () => {
     const path = join(base, "config.yaml");
     await writeFile(path, minimal.replace("/srv/vault", join(base, "vault", "..", "vault")));
     expect((await loadConfig(path)).root).toBe(join(base, "vault"));
+  });
+
+  it("PRD-001.R19: refuses an audit log or key inside the root, also through a symlinked folder", async () => {
+    const path = join(base, "config.yaml");
+    const vault = join(base, "vault");
+    await symlink(vault, join(base, "alias"));
+    await writeFile(
+      path,
+      minimal
+        .replace("/srv/vault", vault)
+        .replace("/var/log/gummy/audit.jsonl", join(vault, "audit.md"))
+        .replace("/etc/gummy/audit.key", join(base, "alias", "audit.key")),
+    );
+    const problems = await loadConfig(path).then(
+      () => [],
+      (error: unknown) => (error instanceof ConfigError ? error.problems : []),
+    );
+    expect(problems).toEqual(["audit.file: must be outside root", "audit.keyFile: must be outside root"]);
+    await writeFile(path, minimal.replace("/srv/vault", vault).replace("/etc/gummy/audit.key", "/var/log/gummy/audit.jsonl"));
+    await expect(loadConfig(path)).rejects.toThrow("audit.keyFile: must differ from audit.file");
   });
 
   it("PRD-001.R9: refuses a missing root, a missing file and invalid UTF-8", async () => {
