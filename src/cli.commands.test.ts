@@ -1,0 +1,313 @@
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Config } from "./contracts.js";
+import { run, WIDENED } from "./cli.js";
+import { ACCEPTED_FILE } from "./config/accepted.js";
+import { parseConfig } from "./config/config.js";
+import { CONVERTED_WARNING, migrateGrants } from "./config/migrate.js";
+import { normalizeRules } from "./policy/diff.js";
+import type { Wiring } from "./wiring.js";
+
+const OFF_WARNING = "warning: no stateDir, so widening checks are off; set stateDir or pass --prev-config";
+
+const head = `root: /srv/vault
+audit:
+  file: /var/log/gummy/audit.jsonl
+  keyFile: /etc/gummy/audit.key
+cloudflare:
+  teamDomain: https://example.cloudflareaccess.com
+  audience: example-audience
+`;
+
+const principals = `principals:
+  owner: { issuer: https://example.cloudflareaccess.com, email: owner@example.com }
+  bot: { issuer: https://example.cloudflareaccess.com, subject: bot-1 }
+`;
+
+/** Owner reads everything except a limited folder; the bot lists only. */
+const narrow = `${principals}rules:
+  - { id: owner-all, files: { path: ["**"] }, allow: { owner: ["*"] } }
+  - { id: bot-list, files: { path: ["**"] }, allow: { bot: [list] } }
+  - { id: private-ro, files: { path: ["private/"] }, limit: { owner: [list, read] } }
+`;
+
+/** `narrow` without the limit: a widening. */
+const wide = `${principals}rules:
+  - { id: owner-all, files: { path: ["**"] }, allow: { owner: ["*"] } }
+  - { id: bot-list, files: { path: ["**"] }, allow: { bot: [list] } }
+`;
+
+/** `narrow` with a deny added: a narrowing. */
+const narrower = `${narrow}  - { id: bot-no-list, files: { path: ["secret/"] }, deny: { bot: [list] } }
+`;
+
+const grants = `grants:
+  - issuer: https://example.cloudflareaccess.com
+    email: owner@example.com
+    tools: ["*"]
+    paths: ["**", "!private/"]
+`;
+
+let dir: string;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "gvm-cli-cmd-"));
+});
+
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function file(name: string, text: string): string {
+  const path = join(dir, name);
+  writeFileSync(path, text);
+  return path;
+}
+
+function configText(rules: string, extra = ""): string {
+  return `${head}http:\n  socket: ${join(dir, "mcp.sock")}\n${extra}${rules}`;
+}
+
+async function capture(args: string[], deps?: Parameters<typeof run>[2]) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await run(args, { out: (l) => out.push(l), err: (l) => err.push(l) }, deps);
+  return { code, out, err };
+}
+
+interface Fake {
+  readonly wiring: Wiring;
+  readonly calls: string[];
+}
+
+/** Wiring that loads the given text as the configuration and serves nothing. */
+function fake(text: string, options: { toolsFail?: boolean } = {}): Fake {
+  const calls: string[] = [];
+  const config: Config = parseConfig(text);
+  const wiring: Wiring = {
+    loadConfig: () => Promise.resolve(config),
+    audit: () => {
+      calls.push("audit");
+      return Promise.resolve({
+        append: () => Promise.resolve(),
+        hashPath: () => "h",
+        failed: false,
+        close: () => Promise.resolve(),
+      });
+    },
+    tools: () => {
+      calls.push("tools");
+      if (options.toolsFail === true) return Promise.reject(new Error("probe failed"));
+      return Promise.resolve({
+        tools: {
+          list: () => Promise.reject(new Error("unused")),
+          search: () => Promise.reject(new Error("unused")),
+          read: () => Promise.reject(new Error("unused")),
+          invalid: () => Promise.reject(new Error("unused")),
+        },
+        close: () => Promise.resolve(),
+      });
+    },
+    authenticate: () => () => Promise.resolve({ ok: false, reason: "missing-assertion" }),
+    dryRun: () => Promise.resolve({ servable: ["a.md"], denied: {} }),
+  };
+  return { wiring, calls };
+}
+
+async function serve(text: string, extraArgs: string[] = [], options: { toolsFail?: boolean } = {}) {
+  const { wiring, calls } = fake(text, options);
+  const result = await capture(["serve", "--config", "c.yaml", ...extraArgs], { wiring, untilStopped: () => Promise.resolve() });
+  return { ...result, calls };
+}
+
+function hashOf(lines: readonly string[]): string {
+  const line = [...lines].reverse().find((l) => /ack: "[0-9a-f]{64}"$/u.test(l));
+  if (line === undefined) throw new Error(`no ack in ${lines.join("\n")}`);
+  return line.slice(-65, -1);
+}
+
+describe("PRD-001.R64: diff command (AC-10)", () => {
+  it("PRD-001.R64: prints each widening and the ack hash, exit 3", async () => {
+    const result = await capture(["diff", "--config", file("old.yaml", configText(narrow)), file("new.yaml", configText(wide))]);
+    expect(result.code).toBe(WIDENED);
+    expect(result.out[0]).toBe('limit-removed: limit "private-ro" removed');
+    expect(result.out.at(-1)).toMatch(/^ack: "[0-9a-f]{64}"$/u);
+    expect(result.err).toEqual([]);
+  });
+
+  it("PRD-001.R64: exit 0 when nothing widens", async () => {
+    const result = await capture(["diff", "--config", file("old.yaml", configText(narrow)), file("new.yaml", configText(narrower))]);
+    expect(result).toEqual({ code: 0, out: ["no widenings"], err: [] });
+  });
+
+  it("PRD-001.R64: compares a 0.1 file with its converted rules, and does not need the root to exist", async () => {
+    const result = await capture(["diff", "--config", file("old.yaml", configText(grants)), file("new.yaml", configText(grants))]);
+    expect(result.code).toBe(0);
+  });
+
+  it("PRD-001.R64: an invalid file is an error, exit 1", async () => {
+    const result = await capture(["diff", "--config", file("old.yaml", "root: x\n"), file("new.yaml", configText(wide))]);
+    expect(result.code).toBe(1);
+    expect(result.err[0]).toMatch(/^diff: invalid configuration/u);
+  });
+});
+
+describe("PRD-001.R30: migrate-config command (AC-12)", () => {
+  it("PRD-001.R30: prints only the converted file, which loads without the conversion warning and decides the same", async () => {
+    const text = `# vault config\n${configText(grants)}`;
+    const result = await capture(["migrate-config", "--config", file("old.yaml", text)]);
+    expect(result.code).toBe(0);
+    expect(result.err).toEqual([]);
+    expect(result.out).toHaveLength(1);
+    const output = result.out[0] ?? "";
+    expect(output).toContain("# vault config");
+    expect(output).not.toContain("grants:");
+    const migrated = parseConfig(output);
+    const original = parseConfig(text);
+    expect(migrated.warnings).not.toContain(CONVERTED_WARNING);
+    expect(original.warnings).toContain(CONVERTED_WARNING);
+    const converted = migrateGrants(original.grants);
+    if (!converted.ok) throw new Error("conversion failed");
+    expect(migrated.accessSource).toEqual(converted.rules);
+    expect(migrated.http).toEqual(original.http);
+  });
+
+  it("PRD-001.R30: refuses a file already in the rules format", async () => {
+    const result = await capture(["migrate-config", "--config", file("new.yaml", configText(narrow))]);
+    expect(result.code).toBe(1);
+    expect(result.out).toEqual([]);
+    expect(result.err[0]).toMatch(/^migrate-config: grants: absent/u);
+  });
+});
+
+describe("PRD-001.R64: start warnings and ack (AC-11, AC-15, AC-20)", () => {
+  it("ADR-003 AC-15: prints every load warning to stderr", async () => {
+    const result = await serve(configText(grants));
+    expect(result.code).toBe(0);
+    expect(result.err).toContain(`warning: ${CONVERTED_WARNING}`);
+    expect(result.err).toContain(OFF_WARNING);
+  });
+
+  it("PRD-001.R64: a first start accepts and records the normalized rules, folder 0700 and file 0600", async () => {
+    const state = join(dir, "state");
+    const result = await serve(configText(narrow, `stateDir: ${state}\n`));
+    expect(result.code).toBe(0);
+    expect(result.err).not.toContain(OFF_WARNING);
+    const path = join(state, ACCEPTED_FILE);
+    expect(statSync(state).mode & 0o777).toBe(0o700);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(readdirSync(state)).toEqual([ACCEPTED_FILE]);
+    const recorded: unknown = JSON.parse(readFileSync(path, "utf8"));
+    expect(recorded).toEqual(normalizeRules(parseConfig(configText(narrow)).accessSource));
+  });
+
+  it("PRD-001.R64: a widening start without the ack refuses before listening and records nothing", async () => {
+    const state = join(dir, "state");
+    const extra = `stateDir: ${state}\n`;
+    expect((await serve(configText(narrow, extra))).code).toBe(0);
+    const before = readFileSync(join(state, ACCEPTED_FILE), "utf8");
+    const result = await serve(configText(wide, extra));
+    expect(result.code).toBe(WIDENED);
+    expect(result.calls).toEqual([]);
+    expect(result.err).toContain('widening limit-removed: limit "private-ro" removed');
+    expect(result.err.at(-1)).toMatch(/^serve: the access rules widen the last accepted ones; review them and set ack: "[0-9a-f]{64}"$/u);
+    expect(readFileSync(join(state, ACCEPTED_FILE), "utf8")).toBe(before);
+
+    const wrong = await serve(configText(wide, `${extra}ack: "${"0".repeat(64)}"\n`));
+    expect(wrong.code).toBe(WIDENED);
+
+    const acked = await serve(configText(wide, `${extra}ack: "${hashOf(result.err)}"\n`));
+    expect(acked.code).toBe(0);
+    expect(JSON.parse(readFileSync(join(state, ACCEPTED_FILE), "utf8"))).toEqual(
+      normalizeRules(parseConfig(configText(wide)).accessSource),
+    );
+    // The acked rules are now the baseline: the same file starts again, and the stale ack is harmless.
+    expect((await serve(configText(wide, extra))).code).toBe(0);
+  });
+
+  it("PRD-001.R64: the ack equals the hash diff prints", async () => {
+    const state = join(dir, "state");
+    const extra = `stateDir: ${state}\n`;
+    await serve(configText(narrow, extra));
+    const refused = await serve(configText(wide, extra));
+    const printed = await capture(["diff", "--config", file("old.yaml", configText(narrow)), file("new.yaml", configText(wide, extra))]);
+    expect(hashOf(printed.out)).toBe(hashOf(refused.err));
+  });
+
+  it("ADR-003 AC-20: a start that does not widen needs no ack and records the new rules", async () => {
+    const state = join(dir, "state");
+    const extra = `stateDir: ${state}\n`;
+    await serve(configText(narrow, extra));
+    const result = await serve(configText(narrower, extra));
+    expect(result.code).toBe(0);
+    expect(JSON.parse(readFileSync(join(state, ACCEPTED_FILE), "utf8"))).toEqual(
+      normalizeRules(parseConfig(configText(narrower)).accessSource),
+    );
+  });
+
+  it("PRD-001.R64: a start that fails before listening records nothing", async () => {
+    const state = join(dir, "state");
+    const result = await serve(configText(narrow, `stateDir: ${state}\n`), [], { toolsFail: true });
+    expect(result.code).toBe(1);
+    expect(existsSync(join(state, ACCEPTED_FILE))).toBe(false);
+  });
+
+  it("PRD-001.R64: an unreadable accepted state refuses the start", async () => {
+    const state = join(dir, "state");
+    await serve(configText(narrow, `stateDir: ${state}\n`));
+    writeFileSync(join(state, ACCEPTED_FILE), "{");
+    const result = await serve(configText(narrow, `stateDir: ${state}\n`));
+    expect(result.code).toBe(1);
+    expect(result.err.at(-1)).toMatch(/accepted-rules\.json: not JSON$/u);
+    writeFileSync(join(state, ACCEPTED_FILE), '{"rules":[]}');
+    expect((await serve(configText(narrow, `stateDir: ${state}\n`))).err.at(-1)).toMatch(/not a valid rules document$/u);
+    // Roles and selectors may be absent, as in a configuration.
+    const { principals: p, rules } = parseConfig(configText(narrow)).accessSource;
+    writeFileSync(join(state, ACCEPTED_FILE), JSON.stringify({ principals: p, rules }));
+    expect((await serve(configText(narrow, `stateDir: ${state}\n`))).code).toBe(0);
+  });
+
+  it("ADR-003 AC-20: without stateDir, --prev-config compares with that file and records nothing", async () => {
+    const prev = file("prev.yaml", configText(narrow));
+    const refused = await serve(configText(wide), ["--prev-config", prev]);
+    expect(refused.code).toBe(WIDENED);
+    expect(refused.err).not.toContain(OFF_WARNING);
+    const acked = await serve(configText(wide, `ack: "${hashOf(refused.err)}"\n`), ["--prev-config", prev]);
+    expect(acked.code).toBe(0);
+    expect((await serve(configText(narrower), ["--prev-config", prev])).code).toBe(0);
+  });
+
+  it("PRD-001.R64: --prev-config is refused when the configuration sets stateDir", async () => {
+    const result = await serve(configText(narrow, `stateDir: ${join(dir, "state")}\n`), ["--prev-config", file("p.yaml", configText(narrow))]);
+    expect(result.code).toBe(1);
+    expect(result.err.at(-1)).toBe("serve: --prev-config: not used when the configuration sets stateDir");
+  });
+});
+
+describe("PRD-001.R64: dry-run reports warnings and the ack verdict", () => {
+  async function dryRun(text: string) {
+    const { wiring } = fake(text);
+    return capture(["dry-run", "--config", "c.yaml"], { wiring, untilStopped: () => Promise.resolve() });
+  }
+
+  it("PRD-001.R64: says whether start would refuse, and records nothing", async () => {
+    const state = join(dir, "state");
+    const extra = `stateDir: ${state}\n`;
+    const first = await dryRun(configText(narrow, extra));
+    expect(first.code).toBe(0);
+    expect(first.out).toEqual(["a.md"]);
+    expect(existsSync(join(state, ACCEPTED_FILE))).toBe(false);
+    await serve(configText(narrow, extra));
+    const widened = await dryRun(configText(wide, extra));
+    expect(widened.out).toContain('widening limit-removed: limit "private-ro" removed');
+    expect(widened.out.at(-1)).toMatch(/^start would refuse: set ack: "[0-9a-f]{64}"$/u);
+    expect((await dryRun(configText(narrower, extra))).out.at(-1)).toBe("start would accept the access rules");
+  });
+
+  it("ADR-003 AC-15: prints load warnings, and that checks are off without stateDir", async () => {
+    const result = await dryRun(configText(grants));
+    expect(result.err).toEqual([`warning: ${CONVERTED_WARNING}`, OFF_WARNING]);
+  });
+});

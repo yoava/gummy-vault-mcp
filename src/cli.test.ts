@@ -6,6 +6,8 @@ import type { Config } from "./contracts.js";
 import { run, USAGE } from "./cli.js";
 import type { Wiring } from "./wiring.js";
 
+const OFF_WARNING = "warning: no stateDir, so widening checks are off; set stateDir or pass --prev-config";
+
 const manifest = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 ) as { version: string };
@@ -27,7 +29,16 @@ describe("cli", () => {
   });
 
   it("rejects anything else with a usage error", async () => {
-    for (const args of [["--nope"], ["serve"], ["serve", "--config"], ["dry-run", "-c", "x"]]) {
+    for (const args of [
+      ["--nope"],
+      ["serve"],
+      ["serve", "--config"],
+      ["dry-run", "-c", "x"],
+      ["serve", "--config", "x", "--prev-config"],
+      ["diff", "--config", "old"],
+      ["diff", "--config", "old", "new", "more"],
+      ["migrate-config", "--config", "x", "y"],
+    ]) {
       const result = await capture(args);
       expect(result.code).toBe(2);
       expect(result.out).toEqual([]);
@@ -44,6 +55,7 @@ describe("cli", () => {
       http: { socket, socketMode: 0o600, allowNonLoopback: false, origins: [] },
       cloudflare: { teamDomain: "https://example.cloudflareaccess.com", audience: "aud" },
       grants: [],
+      warnings: [],
     } as unknown as Config;
     const wiring: Wiring = {
       loadConfig: () => Promise.resolve(config),
@@ -80,7 +92,7 @@ describe("cli", () => {
         untilStopped: () => Promise.resolve(),
       });
       expect(code).toBe(1);
-      expect(err).toEqual(["serve: disk full"]);
+      expect(err).toEqual([OFF_WARNING, "serve: disk full"]);
       expect(closed).toEqual(["view", "audit"]);
       expect(existsSync(socket)).toBe(false);
     } finally {

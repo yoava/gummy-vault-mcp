@@ -14,6 +14,8 @@
  * A caller several principals name keeps the intersection, so only the
  * grant's own identity loses the grant's tools there.
  */
+import { parseDocument } from "yaml";
+
 import type { Grant, PrincipalSpec, RuleSpec, RulesDocument } from "../contracts.js";
 import { ACTIONS } from "../policy/rules.js";
 
@@ -90,4 +92,22 @@ function unconvertible(pattern: string): string | undefined {
     return "contains U+FE0F; access rules ignore it, which would change what it matches, so remove it";
   }
   return undefined;
+}
+
+/**
+ * A 0.1 configuration file rewritten in the access rules format
+ * (`migrate-config`): `grants` replaced by the converted principals and
+ * rules, every other key and its comments kept. `grants` must be the
+ * file's validated grants.
+ */
+export function migrateConfigText(text: string, grants: readonly Grant[]): string {
+  const migration = migrateGrants(grants);
+  if (!migration.ok) throw new Error(migration.problems.join("\n"));
+  const doc = parseDocument(text, { uniqueKeys: true });
+  if (!doc.has("grants")) throw new Error("grants: absent; the file already uses access rules");
+  doc.delete("grants");
+  const { principals, rules } = migration.rules;
+  doc.set("principals", principals);
+  doc.set("rules", rules);
+  return doc.toString();
 }
