@@ -1,5 +1,5 @@
 ---
-status: planned
+status: active
 release: r02-access-rules
 number: 003
 size: L
@@ -131,9 +131,9 @@ Rejected: a policy library (ADR-003 options D2, E); content facts on disk
 
 | Key | Scope | Status |
 | --- | --- | --- |
-| S1 facts | `facts.ts`, fact and decision types in `contracts.ts`; AC-16 (facts part), AC-19 | planned |
-| S2a rules | `selectors.ts`, `rules.ts`; AC-1 to AC-6, AC-15 (limits), AC-16 | planned |
-| S2b config | `config.ts` schema, 0.1 converter, `stateDir`; AC-12, AC-15 (conversion) | planned |
+| S1 facts | `facts.ts`, fact and decision types in `contracts.ts`; AC-16 (facts part), AC-19 | landed, fix round |
+| S2a rules | `selectors.ts`, `rules.ts`; AC-1 to AC-6, AC-15 (limits), AC-16 | landed, fix round |
+| S2b config | `config.ts` schema, 0.1 converter, `stateDir`; AC-12, AC-15 (conversion) | building |
 | S3a reads | `caller-view.ts`, `tools.ts`, `server.ts`, `handler.ts`, `file-audit.ts`, `dryrun.ts`; AC-7, AC-8, AC-14, AC-17 | planned |
 | S3b writes | `write-view.ts`, `writer.ts`; AC-9, AC-18 | planned |
 | S4 commands | `explain`, `audit`, `diff`, `migrate-config`, start `ack`; AC-10, AC-11, AC-20 | planned |
@@ -148,6 +148,15 @@ S2b; S4 after S2b; S5 last.
   instead (`gemini-plan.md` in the session workspace): six missing
   criteria groups, S2 and S3 over 500 lines, five missed integration
   points, `ack` without a state folder. All folded in above.
+- S1 and S2a landed (a5021f0, 54e2dc8); 444 Linux tests pass. The
+  automated security review found four fail-open paths in facts; fixed in
+  e3b7a2f.
+- Other-family review is unavailable: Codex at its spend cap, Gemini
+  quota until about 2026-12-23, Grok at its free limit. Recorded as
+  missing; the merge to main waits for one or the owner's yes.
+- Independent Claude review of S1 and S2a: 14 findings
+  (`review-s1-s2a.md` in the session workspace), all accepted with the
+  coordinator's decisions in the fix-round brief; fix round running.
 
 ## Independent review
 
