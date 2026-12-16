@@ -12,6 +12,7 @@ import {
   readFile,
   readlink,
   realpath,
+  rename,
   rm,
   stat,
   symlink,
@@ -213,8 +214,9 @@ describe.skipIf(!linux)("writer on Linux", () => {
           { rel: "sub", kind: "folder" },
           { rel: "sub/b.md", kind: "file" },
         ],
+        made: ["else"],
       },
-      { kind: "file", entries: [] },
+      { kind: "file", entries: [], made: [] },
     ]);
   });
 
@@ -276,6 +278,144 @@ describe.skipIf(!linux)("writer on Linux", () => {
     } finally {
       await handle.close();
     }
+  });
+
+  it("PRD-001.R34: create asks approval for exactly the folders it would make, and makes none when refused", async () => {
+    const w = await make();
+    const asked: (readonly string[])[] = [];
+    const deny = (made: readonly string[]): Promise<string> => {
+      asked.push(made);
+      return Promise.resolve("outside-grant");
+    };
+    const before = await tree();
+    expect(await w.create("notes/x/y/n.md", bytes("n"), deny)).toEqual({ ok: false, reason: "refused", refusal: "outside-grant" });
+    expect(await w.create("notes/n.md", bytes("n"), deny)).toEqual({ ok: false, reason: "refused", refusal: "outside-grant" });
+    expect(asked).toEqual([["notes/x", "notes/x/y"], []]);
+    expect(await tree()).toEqual(before);
+  });
+
+  it("ADR-002: a temporary file is private (0600) until its content is written, then gets the final mode", async () => {
+    await chmod(join(root, "notes", "a.md"), 0o644);
+    const modes: number[] = [];
+    const w = await make({
+      hooks: {
+        tempWritten: async (path) => {
+          modes.push((await stat(path)).mode & 0o777);
+        },
+      },
+    });
+    expect((await w.create("notes/n.md", bytes("n"))).ok).toBe(true);
+    expect((await w.update("notes/a.md", sha("alpha"), 100, () => bytes("x"))).ok).toBe(true);
+    expect(modes).toEqual([0o600, 0o600]);
+    const umask = Number.parseInt(/^Umask:\s*([0-7]+)$/mu.exec(await readFile("/proc/self/status", "utf8"))?.[1] ?? "", 8);
+    expect((await stat(join(root, "notes", "n.md"))).mode & 0o777).toBe(0o666 & ~umask);
+    expect((await stat(join(root, "notes", "a.md"))).mode & 0o777).toBe(0o644);
+  });
+
+  it("ADR-002: a held folder moved away, or a source swapped, before the commit refuses; nothing lands anywhere", async () => {
+    let race: (() => Promise<void>) | undefined;
+    const w = await make({ hooks: { beforeCommit: () => race?.() ?? Promise.resolve() } });
+    const away = async (): Promise<void> => {
+      await rename(join(root, "notes"), join(root, "away"));
+    };
+    const back = async (): Promise<void> => {
+      await rename(join(root, "away"), join(root, "notes"));
+    };
+    for (const [name, write] of [
+      ["create", () => w.create("notes/n.md", bytes("n"))],
+      ["update", () => w.update("notes/a.md", sha("alpha"), 100, () => bytes("x"))],
+      ["move", () => w.move("notes/a.md", "moved.md", allow)],
+      ["move into", () => w.move("moved-from.md", "notes/m.md", allow)],
+      ["trash", () => w.trash("notes/a.md", allow)],
+    ] as const) {
+      await writeFile(join(root, "moved-from.md"), "m");
+      const before = await tree();
+      race = away;
+      expect(await write(), name).toEqual({ ok: false, reason: "missing" });
+      race = undefined;
+      await back();
+      expect(await tree(), name).toEqual(before);
+    }
+    race = async () => {
+      await rename(join(root, "notes", "a.md"), join(root, "a.old"));
+      await writeFile(join(root, "notes", "a.md"), "swapped");
+    };
+    expect(await w.move("notes/a.md", "moved.md", allow)).toEqual({ ok: false, reason: "missing" });
+    expect(await w.trash("notes/a.md", allow)).toEqual({ ok: false, reason: "missing" });
+    expect(await read("notes/a.md")).toBe("swapped");
+    expect(existsSync(join(root, "moved.md"))).toBe(false);
+  });
+
+  it("ADR-002: a change whose cleanup fails after it committed is reported done, flagged, never as a failure", async () => {
+    let unlinkFailures = 0;
+    let commitFails = false;
+    const w = await make({
+      hooks: {
+        unlink: async (path) => {
+          if (unlinkFailures > 0) {
+            unlinkFailures -= 1;
+            throw Object.assign(new Error("injected"), { code: "EIO" });
+          }
+          await rm(path);
+        },
+        afterCommit: () => (commitFails ? Promise.reject(new Error("injected")) : Promise.resolve()),
+      },
+    });
+    unlinkFailures = 1;
+    expect(await w.create("notes/once.md", bytes("o"))).toEqual({ ok: true, revision: sha("o") });
+    expect(await temps("notes")).toEqual([]);
+    unlinkFailures = 2;
+    expect(await w.create("notes/twice.md", bytes("t"))).toEqual({ ok: true, revision: sha("t"), cleanupFailed: true });
+    expect(await read("notes/twice.md")).toBe("t");
+    expect(await temps("notes")).toHaveLength(1);
+    commitFails = true;
+    expect(await w.update("notes/a.md", sha("alpha"), 100, () => bytes("x"))).toEqual({
+      ok: true,
+      revision: sha("x"),
+      cleanupFailed: true,
+    });
+    expect(await w.move("notes/a.md", "m.md", allow)).toEqual({ ok: true, cleanupFailed: true });
+    const trashed = await w.trash("m.md", allow);
+    expect(trashed).toMatchObject({ ok: true, cleanupFailed: true });
+    expect(existsSync(join(root, "m.md"))).toBe(false);
+  });
+
+  it("ADR-002: mv runs with --no-copy, and startup refuses an mv without it", async () => {
+    const log = join(base, "mv-args");
+    const recording = join(base, "mv-recording");
+    await writeFile(recording, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexec /usr/bin/mv "$@"\n`);
+    await chmod(recording, 0o755);
+    const old = join(base, "mv-old");
+    await writeFile(old, '#!/bin/sh\ncase "$*" in *--no-copy*) exit 1;; esac\necho "mv (GNU coreutils) 9.3"\n');
+    await chmod(old, 0o755);
+    await expect(LinuxWriter.create(root, { mv: [old] })).rejects.toThrow("--no-copy");
+    const w = await make({ mv: [recording] });
+    expect(await w.move("notes/a.md", "m.md", allow)).toEqual({ ok: true });
+    expect((await w.trash("m.md", allow)).ok).toBe(true);
+    const spawned = (await readFile(log, "utf8")).split("\n").filter((line) => !line.endsWith("--version"));
+    expect(spawned).toEqual([
+      "--update=none-fail --no-copy -T -- /proc/self/fd/3/a.md /proc/self/fd/4/m.md",
+      "--update=none-fail --no-copy -T -- /proc/self/fd/3/m.md /proc/self/fd/4/m.md",
+      "",
+    ]);
+  });
+
+  it("ADR-002: GNU mv --no-copy refuses a cross-device move, leaving the source", async () => {
+    const other = "/dev/shm";
+    if (!existsSync(other) || (await stat(other)).dev === (await stat(base)).dev) return;
+    const target = join(other, `gvm-${String(process.pid)}-${String(Date.now())}`);
+    let status = 0;
+    try {
+      execFileSync("/usr/bin/mv", ["--update=none-fail", "--no-copy", "-T", "--", join(root, "notes", "a.md"), target], {
+        env: { LC_ALL: "C" },
+        stdio: "ignore",
+      });
+    } catch (error) {
+      status = (error as { status: number }).status;
+    }
+    expect(status).toBe(1);
+    expect(existsSync(target)).toBe(false);
+    expect(await read("notes/a.md")).toBe("alpha");
   });
 
   it("ADR-002: startup fails without a GNU mv that refuses to replace", async () => {

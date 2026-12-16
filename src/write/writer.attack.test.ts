@@ -390,14 +390,14 @@ describe.skipIf(!linux)("writer under attack on Linux", () => {
     }
   });
 
-  it("ADR-002: a folder swapped for a symlink after the walk opened it receives the create; nothing lands outside", async () => {
+  // W2 (fix round): a held folder that no longer resolves to its path refuses at commit, so nothing lands in the moved folder either.
+  it("ADR-002: a folder swapped for a symlink after the walk opened it refuses the create; nothing lands outside or in the moved folder", async () => {
     const { w, arm } = await racer();
     arm(join(root, "notes", "sub"), swapForSymlink("notes", join(outside, "notes")));
     const outsideBefore = await tree(outside);
-    expect(await w.create("notes/sub/new.md", bytes("x"))).toEqual({ ok: true, revision: sha("x") });
+    expect(await w.create("notes/sub/new.md", bytes("x"))).toEqual({ ok: false, reason: "missing" });
     expect(await tree(outside)).toEqual(outsideBefore);
-    expect(await read("notes.orig/sub/new.md")).toBe("x");
-    expect((await stat(join(root, "notes.orig", "sub", "new.md"))).nlink).toBe(1);
+    expect(existsSync(join(root, "notes.orig", "sub", "new.md"))).toBe(false);
     expect(await temps()).toEqual([]);
   });
 
@@ -410,34 +410,36 @@ describe.skipIf(!linux)("writer under attack on Linux", () => {
     expect(await temps()).toEqual([]);
   });
 
-  it("ADR-002: source and target folders swapped for symlinks after the walk: the move uses the held folders, nothing outside moves", async () => {
+  // W2 (fix round): the held folders are re-verified before mv, so a swapped source or target folder refuses the move.
+  it("ADR-002: source and target folders swapped for symlinks after the walk refuse the move; nothing moves anywhere", async () => {
     await mkdir(join(root, "dest", "sub"), { recursive: true });
     await mkdir(join(outside, "dest", "sub"), { recursive: true });
     const { w, arm } = await racer();
     arm(join(root, "notes", "sub"), swapForSymlink("notes", join(outside, "notes")));
     let outsideBefore = await tree(outside);
-    expect(await w.move("notes/sub/b.md", "archive/b.md", allow)).toEqual({ ok: true });
+    expect(await w.move("notes/sub/b.md", "archive/b.md", allow)).toEqual({ ok: false, reason: "missing" });
     expect(await tree(outside)).toEqual(outsideBefore);
-    expect(await read("archive/b.md")).toBe("beta");
-    expect(existsSync(join(root, "notes.orig", "sub", "b.md"))).toBe(false);
+    expect(existsSync(join(root, "archive"))).toBe(false);
+    expect(await read("notes.orig/sub/b.md")).toBe("beta");
 
     arm(join(root, "dest", "sub"), swapForSymlink("dest", join(outside, "dest")));
     outsideBefore = await tree(outside);
-    expect(await w.move("notes.orig/a.md", "dest/sub/a.md", allow)).toEqual({ ok: true });
+    expect(await w.move("notes.orig/a.md", "dest/sub/a.md", allow)).toEqual({ ok: false, reason: "missing" });
     expect(await tree(outside)).toEqual(outsideBefore);
-    expect(await read("dest.orig/sub/a.md")).toBe("alpha");
+    expect(existsSync(join(root, "dest.orig", "sub", "a.md"))).toBe(false);
+    expect(await read("notes.orig/a.md")).toBe("alpha");
   });
 
-  it("ADR-002: a .trash swapped for a symlink after it was opened still receives the delete; nothing lands outside", async () => {
+  // W2 (fix round): the held .trash is re-verified before mv, so a swapped one refuses the delete and its per-call folder is removed.
+  it("ADR-002: a .trash swapped for a symlink after it was opened refuses the delete; nothing lands anywhere", async () => {
     await mkdir(join(root, ".trash"));
     await mkdir(join(outside, "bin"));
     const { w, arm } = await racer();
     arm(join(root, ".trash"), swapForSymlink(".trash", join(outside, "bin")));
-    const result = await w.trash("notes/a.md", allow);
-    if (!result.ok) throw new Error(`expected the delete to land: ${result.reason}`);
+    expect(await w.trash("notes/a.md", allow)).toEqual({ ok: false, reason: "missing" });
     expect(await readdir(join(outside, "bin"))).toEqual([]);
-    expect(await read(result.trash.replace(/^\.trash\//u, ".trash.orig/"))).toBe("alpha");
-    expect(existsSync(join(root, "notes", "a.md"))).toBe(false);
+    expect(await readdir(join(root, ".trash.orig"))).toEqual([]);
+    expect(await read("notes/a.md")).toBe("alpha");
   });
 
   it("PRD-001.R59: deleting a nested folder lands it intact in .trash, same inodes, and removes the source", async () => {
@@ -557,8 +559,7 @@ describe.skipIf(!linux)("writer under attack on Linux", () => {
     expect(await snapshot()).toEqual(before);
   });
 
-  // Writer defect (TASK-002 attack report): fails until fixed.
-  it.fails("ADR-002: a move that mv rejects (folder into itself) leaves the vault unchanged, making no target folders", async () => {
+  it("ADR-002: a move that mv rejects (folder into itself) leaves the vault unchanged, making no target folders", async () => {
     const w = await make();
     const before = await snapshot();
     await w.move("notes", "notes/sub/inner/notes", allow).catch(() => undefined);
@@ -571,15 +572,13 @@ describe.skipIf(!linux)("writer under attack on Linux", () => {
     return undefined;
   };
 
-  // Writer defect (TASK-002 attack report): fails until fixed.
-  it.fails("ADR-002: a delete whose source vanishes after approval reports it missing, not an untyped error", async () => {
+  it("ADR-002: a delete whose source vanishes after approval reports it missing, not an untyped error", async () => {
     const w = await make();
     const result = await w.trash("notes/a.md", vanishing).catch((error: unknown) => error);
     expect(result).toEqual({ ok: false, reason: "missing" });
   });
 
-  // Writer defect (TASK-002 attack report): fails until fixed.
-  it.fails("ADR-002: a delete whose source vanishes after approval leaves no per-call trash folder", async () => {
+  it("ADR-002: a delete whose source vanishes after approval leaves no per-call trash folder", async () => {
     const w = await make();
     await w.trash("notes/a.md", vanishing).catch(() => undefined);
     expect(Object.keys(await tree(root)).filter((rel) => STAMP.test(rel))).toEqual([]);
