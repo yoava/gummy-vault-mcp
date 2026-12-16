@@ -85,6 +85,24 @@ describe("PRD-001.R10 MCP tool mapping", () => {
     ]);
   });
 
+  it("PRD-001.R19: hides a thrown error's text from the caller", async () => {
+    const logged: string[] = [];
+    const tools: Tools = {
+      ...recording().tools,
+      read: () => Promise.reject(new Error("EACCES: /srv/private/audit.jsonl")),
+    };
+    const server = createMcpServer(tools, caller, (l) => logged.push(l));
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(a);
+    const client = new Client({ name: "test", version: "0" });
+    await client.connect(b);
+    expect(await client.callTool({ name: "read", arguments: { path: "a.md" } })).toEqual({
+      isError: true,
+      content: [{ type: "text", text: "internal error" }],
+    });
+    expect(logged).toEqual(["read failed: Error"]);
+  });
+
   it("rejects invalid arguments before calling the view", async () => {
     const { calls, tools } = recording();
     const client = await connect(tools);

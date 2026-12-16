@@ -76,17 +76,17 @@ async function handle(
     });
     return;
   }
-  await serveMcp(options.tools, auth.identity, req, res, parsed);
+  await serveMcp(options, auth.identity, req, res, parsed);
 }
 
 async function serveMcp(
-  tools: Tools,
+  options: HandlerOptions,
   caller: Identity,
   req: IncomingMessage,
   res: ServerResponse,
   body: unknown,
 ): Promise<void> {
-  const server = createMcpServer(tools, caller);
+  const server = createMcpServer(options.tools, caller, options.log);
   // No sessionIdGenerator: stateless, no session ids issued or accepted.
   const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
   res.on("close", () => {

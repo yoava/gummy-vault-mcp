@@ -14,7 +14,11 @@ const READ_ONLY = {
 const PATH = z.string().max(4096);
 
 /** A fresh MCP server bound to one verified caller; built per request (stateless). */
-export function createMcpServer(tools: Tools, caller: Identity): McpServer {
+export function createMcpServer(
+  tools: Tools,
+  caller: Identity,
+  log: (line: string) => void = () => undefined,
+): McpServer {
   const server = new McpServer(
     { name: "gummy-vault-mcp", version: packageVersion() },
     { capabilities: { tools: {} } },
@@ -30,13 +34,14 @@ export function createMcpServer(tools: Tools, caller: Identity): McpServer {
       inputSchema: { path: PATH.optional(), cursor: z.string().max(4096).optional() },
       annotations: READ_ONLY,
     },
-    async ({ path, cursor }) =>
+    guarded(log, "list", async ({ path, cursor }) =>
       asJson(
         await tools.list(caller, {
           ...(path === undefined ? {} : { path }),
           ...(cursor === undefined ? {} : { cursor }),
         }),
       ),
+    ),
   );
 
   server.registerTool(
@@ -53,7 +58,7 @@ export function createMcpServer(tools: Tools, caller: Identity): McpServer {
       },
       annotations: READ_ONLY,
     },
-    async ({ query, path, limit }) =>
+    guarded(log, "search", async ({ query, path, limit }) =>
       asJson(
         await tools.search(caller, {
           query,
@@ -61,6 +66,7 @@ export function createMcpServer(tools: Tools, caller: Identity): McpServer {
           ...(limit === undefined ? {} : { limit }),
         }),
       ),
+    ),
   );
 
   server.registerTool(
@@ -71,7 +77,7 @@ export function createMcpServer(tools: Tools, caller: Identity): McpServer {
       inputSchema: { path: PATH },
       annotations: READ_ONLY,
     },
-    async ({ path }) => {
+    guarded(log, "read", async ({ path }: { path: string }) => {
       const result = await tools.read(caller, { path });
       if (!result.ok) return failure(result.message);
       const file = result.value;
@@ -93,10 +99,29 @@ export function createMcpServer(tools: Tools, caller: Identity): McpServer {
           },
         ],
       };
-    },
+    }),
   );
 
   return server;
+}
+
+/**
+ * A thrown error (an audit append failure, a bug) becomes one fixed message:
+ * the SDK would otherwise send the error's own text, which may name host paths.
+ */
+function guarded<A>(
+  log: (line: string) => void,
+  tool: string,
+  handler: (args: A) => Promise<CallToolResult>,
+): (args: A) => Promise<CallToolResult> {
+  return async (args) => {
+    try {
+      return await handler(args);
+    } catch (error) {
+      log(`${tool} failed: ${error instanceof Error ? error.name : "unknown"}`);
+      return failure("internal error");
+    }
+  };
 }
 
 function asJson(result: ToolResult<object>): CallToolResult {
