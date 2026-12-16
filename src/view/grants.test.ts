@@ -30,6 +30,8 @@ describe("PRD-001.R30: grant path globs", () => {
     [["**", "!\\#private/"], "private/x.md", true],
     [["**", "!\\!bang/"], "!bang/x.md", false],
     [["\\#tag/"], "#tag/a.md", true],
+    [["**", "!draft[0-9]/"], "draft1/x.md", false],
+    [["**", "!\\[x/"], "[x/a.md", false],
     [[], "x.md", false],
     [["Notes/"], "notes/x.md", false],
     [["**", "!Private/"], "private/x.md", false],
@@ -49,6 +51,8 @@ describe("PRD-001.R30: grant path globs", () => {
     "!private/\nsecret/",
     "!\uFEFFprivate/",
     "!pri\u0007vate/",
+    "!x[[:digit:]",
+    "!x[[:upper:]]",
   ])(
     "PRD-001.R30: refuses the malformed path pattern %j",
     (pattern) => {

@@ -84,6 +84,7 @@ export function patternProblem(pattern: string): string | undefined {
   if (body.startsWith("#")) return 'must not start with "#"; escape a literal one as "\\#"';
   if (body.startsWith("!")) return 'must not start with "!!"; escape a literal "!" as "\\!"';
   if (/(?<!\\)(?:\\\\)*\\$/u.test(body)) return "must not end with an unpaired backslash";
+  if (/(?<!\\)\[:/u.test(body)) return 'must not use a "[:class:]" bracket; list the characters instead';
   if (unclosedBracket(body)) return 'must close every "[" with "]"; escape a literal one as "\\["';
   return undefined;
 }
