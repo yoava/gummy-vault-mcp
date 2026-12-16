@@ -60,7 +60,12 @@ export async function listen(server: Server, target: ListenTarget): Promise<void
   } finally {
     process.umask(previous);
   }
-  await chmod(target.path, target.mode);
+  try {
+    await chmod(target.path, target.mode);
+  } catch (error) {
+    server.close();
+    throw error;
+  }
 }
 
 function listenOn(server: Server, start: () => void): Promise<void> {
@@ -91,14 +96,16 @@ async function removeStaleSocket(path: string): Promise<void> {
 }
 
 function socketAnswers(path: string): Promise<boolean> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const probe = connect(path);
     probe.once("connect", () => {
       probe.destroy();
       resolve(true);
     });
-    probe.once("error", () => {
-      resolve(false);
+    probe.once("error", (error) => {
+      // Only a refused connection proves nothing listens; anything else is not stale.
+      if (isCode(error, "ECONNREFUSED")) resolve(false);
+      else reject(error);
     });
   });
 }

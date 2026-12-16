@@ -18,6 +18,7 @@ export const AUTH_REASONS = [
   "bad-algorithm",
   "bad-signature",
   "unknown-key",
+  "ambiguous-key",
   "keys-unavailable",
   "bad-issuer",
   "bad-audience",
@@ -48,7 +49,12 @@ export interface AccessOptions {
   readonly fetch?: typeof fetch;
   /** Timeout for one JWKS fetch. */
   readonly timeoutMs?: number;
+  /** Clock, for tests. */
+  readonly now?: () => number;
 }
+
+/** Allowed clock skew for `iat`, in seconds. */
+export const IAT_SKEW_SECONDS = 60;
 
 /** The team domain as an issuer: an https origin with no path, query or trailing slash. */
 export function teamIssuer(teamDomain: string): string {
@@ -105,6 +111,11 @@ export function createAccessAuthenticator(options: AccessOptions): Authenticate 
       if (typeof payload.sub !== "string" || payload.sub.trim() === "") {
         return { ok: false, reason: "bad-subject" };
       }
+      // jose checks a future iat only with maxTokenAge, and types but not finiteness.
+      const nowSeconds = Math.floor((options.now ?? Date.now)() / 1000);
+      const { iat, exp } = payload;
+      if (!Number.isFinite(iat) || !Number.isFinite(exp)) return { ok: false, reason: "bad-claim" };
+      if ((iat ?? 0) > nowSeconds + IAT_SKEW_SECONDS) return { ok: false, reason: "bad-claim" };
       return { ok: true, identity: { issuer, subject: payload.sub } };
     } catch (error) {
       return { ok: false, reason: reasonFor(error) };
@@ -118,7 +129,7 @@ function reasonFor(error: unknown): AuthReason {
     if (error.reason === "missing") return "missing-claim";
     if (error.claim === "iss") return "bad-issuer";
     if (error.claim === "aud") return "bad-audience";
-    if (error.claim === "nbf") return "not-yet-valid";
+    if (error.claim === "nbf" && error.reason === "check_failed") return "not-yet-valid";
     if (error.claim === "sub") return "bad-subject";
     return "bad-claim";
   }
@@ -126,7 +137,7 @@ function reasonFor(error: unknown): AuthReason {
   if (error instanceof errors.JOSENotSupported) return "bad-algorithm";
   if (error instanceof errors.JWSSignatureVerificationFailed) return "bad-signature";
   if (error instanceof errors.JWKSNoMatchingKey) return "unknown-key";
-  if (error instanceof errors.JWKSMultipleMatchingKeys) return "unknown-key";
+  if (error instanceof errors.JWKSMultipleMatchingKeys) return "ambiguous-key";
   if (error instanceof errors.JWSInvalid || error instanceof errors.JWTInvalid) {
     return "malformed";
   }

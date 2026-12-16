@@ -252,6 +252,30 @@ describe("PRD-001.R22 walking skeleton over a Unix socket", () => {
     expect(audit.at(-1)).toMatchObject({ reason: "duplicate-assertion" });
   });
 
+  it("PRD-001.R25: sees a duplicate assertion past 2000 other headers", async () => {
+    const token = await mint(key);
+    const filler: [string, string][] = Array.from({ length: 2100 }, (_, i) => [`x${String(i)}`, "1"]);
+    const reply = await send(socket, {
+      headers: [
+        ...MCP_HEADERS,
+        ["cf-access-jwt-assertion", token],
+        ...filler,
+        ["cf-access-jwt-assertion", token],
+      ],
+      body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "ping" }),
+    });
+    expect(reply.status).toBe(401);
+    expect(audit.at(-1)).toMatchObject({ reason: "duplicate-assertion" });
+  });
+
+  it("refuses a JSON-RPC batch and marks MCP responses no-store", async () => {
+    const batch = await rpc([{ jsonrpc: "2.0", id: 10, method: "ping" }]);
+    expect(batch.status).toBe(400);
+    const single = await rpc({ jsonrpc: "2.0", id: 11, method: "ping" });
+    expect(single.status).toBe(200);
+    expect(single.headers["cache-control"]).toBe("no-store");
+  });
+
   it("PRD-001.R52: refuses a chunked body over the cap without Content-Length", async () => {
     const token = await mint(key);
     const reply = await new Promise<number>((resolve, reject) => {

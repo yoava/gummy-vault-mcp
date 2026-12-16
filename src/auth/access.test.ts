@@ -75,6 +75,11 @@ describe("PRD-001.R25 Cloudflare Access assertion validation", () => {
       "not-yet-valid",
     ],
     [
+      "iat in the future",
+      async () => ({ "cf-access-jwt-assertion": [await mint(key, { iat: now() + 3600 })] }),
+      "bad-claim",
+    ],
+    [
       "no exp",
       async () => ({ "cf-access-jwt-assertion": [await mint(key, { exp: undefined })] }),
       "missing-claim",

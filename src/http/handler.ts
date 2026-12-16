@@ -60,6 +60,7 @@ async function handle(
     return;
   }
 
+  if (req.headers.expect?.toLowerCase() === "100-continue") res.writeContinue();
   const body = await readBody(req, options.requestBytes);
   if (body === "too-large") {
     sendJson(res, 413, { error: "request too large" }, true);
@@ -72,6 +73,15 @@ async function handle(
     sendJson(res, 400, {
       jsonrpc: "2.0",
       error: { code: -32700, message: "Parse error" },
+      id: null,
+    });
+    return;
+  }
+  if (Array.isArray(parsed)) {
+    // MCP 2025-06-18 and later carry one JSON-RPC message per POST.
+    sendJson(res, 400, {
+      jsonrpc: "2.0",
+      error: { code: -32600, message: "Invalid Request" },
       id: null,
     });
     return;
@@ -89,6 +99,7 @@ async function serveMcp(
   const server = createMcpServer(options.tools, caller, options.log);
   // No sessionIdGenerator: stateless, no session ids issued or accepted.
   const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
+  res.setHeader("Cache-Control", "no-store");
   res.on("close", () => {
     void transport.close();
     void server.close();
