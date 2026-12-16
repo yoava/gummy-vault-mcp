@@ -87,21 +87,11 @@ export function patternProblem(pattern: string): string | undefined {
   if (body.startsWith("#")) return 'must not start with "#"; escape a literal one as "\\#"';
   if (body.startsWith("!")) return 'must not start with "!!"; escape a literal "!" as "\\!"';
   if (/(?<!\\)(?:\\\\)*\\$/u.test(body)) return "must not end with an unpaired backslash";
-  if (/(?<!\\)\[:/u.test(body)) return 'must not use a "[:class:]" bracket; list the characters instead';
-  if (unclosedBracket(body)) return 'must close every "[" with "]"; escape a literal one as "\\["';
+  // The matcher's character classes differ from gitignore's (a leading "]" is not literal), so none is accepted.
+  if (/(?<!\\)(?:\\\\)*\[/u.test(body)) return 'must not use a "[" character class; escape a literal one as "\\["';
+  // An escaped "/" compiles to a rule that never matches.
+  if (/(?<!\\)(?:\\\\)*\\\//u.test(body)) return 'must not escape "/"';
   return undefined;
-}
-
-/** True when an unescaped "[" has no "]" after it, which the matcher would treat as never matching. */
-function unclosedBracket(body: string): boolean {
-  let open = false;
-  for (let i = 0; i < body.length; i += 1) {
-    const char = body[i];
-    if (char === "\\") i += 1;
-    else if (char === "[" && !open) open = true;
-    else if (char === "]" && open) open = false;
-  }
-  return open;
 }
 
 function compileRule(pattern: string): Rule {

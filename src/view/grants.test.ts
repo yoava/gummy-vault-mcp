@@ -30,7 +30,7 @@ describe("PRD-001.R30: grant path globs", () => {
     [["**", "!\\#private/"], "private/x.md", true],
     [["**", "!\\!bang/"], "!bang/x.md", false],
     [["\\#tag/"], "#tag/a.md", true],
-    [["**", "!draft[0-9]/"], "draft1/x.md", false],
+    [["**", "!\\[x"], "[x", false],
     [["**", "!\\[x/"], "[x/a.md", false],
     [[], "x.md", false],
     [["Notes/"], "notes/x.md", false],
@@ -53,6 +53,10 @@ describe("PRD-001.R30: grant path globs", () => {
     "!pri\u0007vate/",
     "!x[[:digit:]",
     "!x[[:upper:]]",
+    "!draft[0-9]/",
+    "!x[]a]/",
+    "!foo\\/",
+    "!\\\\[x",
   ])(
     "PRD-001.R30: refuses the malformed path pattern %j",
     (pattern) => {
@@ -86,6 +90,14 @@ describe("PRD-001.R30: grant path globs", () => {
     expect(read.scope.covers("b/x.md")).toBe(true);
     expect(grants.decide(caller, "search")).toEqual({ allowed: false, reason: "tool-not-granted" });
     expect(grants.decide({ issuer: ISSUER, subject: "bob" }, "read")).toEqual({ allowed: false, reason: "no-grant" });
+  });
+});
+
+describe("PRD-001.R30: literal brackets", () => {
+  it("PRD-001.R30: accepts an escaped bracket and refuses any character class or escaped slash", () => {
+    expect(patternProblem("\\[x")).toBeUndefined();
+    expect(patternProblem("!x[]a]/")).toBe('must not use a "[" character class; escape a literal one as "\\["');
+    expect(patternProblem("!foo\\/")).toBe('must not escape "/"');
   });
 });
 

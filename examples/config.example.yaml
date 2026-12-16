@@ -75,7 +75,8 @@ grants:
     paths: ["**"]                                  # gitignore-style patterns
     # A "!" pattern excludes, e.g. "!private/". An exclusion in any of a
     # caller's grants wins over every allow, in any order. Malformed patterns
-    # (empty, unclosed "[", trailing "\\", control characters) stop startup.
+    # (empty, any "[" class (escape a literal one as "\\["), an escaped "/",
+    # a trailing "\\", control characters) stop startup.
     # A call that touches several paths (both ends of a move, a folder and
     # everything in it) needs one grant whose paths cover them all.
   - issuer: https://example.cloudflareaccess.com
