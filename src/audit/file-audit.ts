@@ -24,7 +24,7 @@ export interface FileAuditOptions {
 }
 
 export async function openFileAudit(options: FileAuditOptions): Promise<FileAudit> {
-  const key = await loadOrCreateKey(options.keyFile);
+  const { key, stat: keyStat } = await loadOrCreateKey(options.keyFile);
   const rootId = createHash("sha256").update(options.root).digest("hex");
   const log = await open(
     options.file,
@@ -36,7 +36,11 @@ export async function openFileAudit(options: FileAuditOptions): Promise<FileAudi
     FILE_MODE,
   );
   try {
-    requirePrivateFile(await log.stat(), "audit log");
+    const logStat = await log.stat();
+    requirePrivateFile(logStat, "audit log");
+    if (logStat.dev === keyStat.dev && logStat.ino === keyStat.ino) {
+      throw new Error("audit log and audit key are the same file");
+    }
   } catch (error) {
     await log.close();
     throw error;
@@ -44,12 +48,17 @@ export async function openFileAudit(options: FileAuditOptions): Promise<FileAudi
   return new JsonlAudit(log, key, rootId);
 }
 
-class JsonlAudit implements FileAudit {
+/** The part of a FileHandle the log writes through. */
+export type LogHandle = Pick<FileHandle, "write" | "close">;
+
+export class JsonlAudit implements FileAudit {
   /** Serializes writes so concurrent records never interleave. */
   #tail: Promise<unknown> = Promise.resolve();
+  /** Set by a failed or short write; every later append fails, so no call returns a result. */
+  #broken = false;
 
   constructor(
-    private readonly log: FileHandle,
+    private readonly log: LogHandle,
     private readonly key: Buffer,
     private readonly rootId: string,
   ) {}
@@ -57,9 +66,13 @@ class JsonlAudit implements FileAudit {
   append(record: AuditRecord): Promise<void> {
     const line = Buffer.from(`${JSON.stringify(auditLine(record))}\n`, "utf8");
     const written = this.#tail.then(async () => {
-      const { bytesWritten } = await this.log.write(line);
-      if (bytesWritten !== line.length) {
-        throw new Error("short audit write");
+      if (this.#broken) throw new Error("audit log failed earlier; restart after checking it");
+      try {
+        const { bytesWritten } = await this.log.write(line);
+        if (bytesWritten !== line.length) throw new Error("short audit write");
+      } catch (error) {
+        this.#broken = true;
+        throw error;
       }
     });
     this.#tail = written.catch(() => undefined);
@@ -91,7 +104,12 @@ function auditLine(record: AuditRecord): AuditRecord {
   };
 }
 
-async function loadOrCreateKey(keyFile: string): Promise<Buffer> {
+interface Key {
+  readonly key: Buffer;
+  readonly stat: Stats;
+}
+
+async function loadOrCreateKey(keyFile: string): Promise<Key> {
   try {
     return await readKey(keyFile);
   } catch (error) {
@@ -116,27 +134,29 @@ async function loadOrCreateKey(keyFile: string): Promise<Buffer> {
   return readKey(keyFile);
 }
 
-async function readKey(keyFile: string): Promise<Buffer> {
+async function readKey(keyFile: string): Promise<Key> {
   const handle = await open(
     keyFile,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
   );
   try {
-    requirePrivateFile(await handle.stat(), "audit key");
+    const stat = await handle.stat();
+    requirePrivateFile(stat, "audit key");
     const buffer = Buffer.alloc(MAX_KEY_BYTES + 1);
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
     if (bytesRead < KEY_BYTES || bytesRead > MAX_KEY_BYTES) {
       throw new Error(`audit key must hold ${String(KEY_BYTES)} to ${String(MAX_KEY_BYTES)} bytes`);
     }
-    return buffer.subarray(0, bytesRead);
+    return { key: buffer.subarray(0, bytesRead), stat };
   } finally {
     await handle.close();
   }
 }
 
-/** A regular file owned by this process's user that group and other cannot reach. */
+/** A regular file with one link, owned by this process's user, that group and other cannot reach. */
 function requirePrivateFile(stat: Stats, what: string): void {
   if (!stat.isFile()) throw new Error(`${what} is not a regular file`);
+  if (stat.nlink !== 1) throw new Error(`${what} has more than one link`);
   if (stat.uid !== process.getuid?.()) {
     throw new Error(`${what} is not owned by the server's user`);
   }

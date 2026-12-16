@@ -1,11 +1,11 @@
 import { createHash, createHmac } from "node:crypto";
-import { chmod, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, link, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { AuditRecord } from "../contracts.js";
-import { openFileAudit } from "./file-audit.js";
+import { JsonlAudit, openFileAudit, type LogHandle } from "./file-audit.js";
 
 const ROOT = "/srv/example-vault";
 
@@ -106,6 +106,38 @@ describe("PRD-001.R19: audit log", () => {
     const audit = await openFileAudit({ file, keyFile, root: ROOT });
     await audit.close();
     await expect(audit.append(record)).rejects.toThrow();
+  });
+
+  it("PRD-001.R19: fails every later append after a short write, without writing again", async () => {
+    let writes = 0;
+    const handle = {
+      write: (buffer: Buffer) => {
+        writes += 1;
+        return Promise.resolve({ bytesWritten: buffer.length - 1, buffer });
+      },
+      close: () => Promise.resolve(),
+    } as unknown as LogHandle;
+    const audit = new JsonlAudit(handle, Buffer.alloc(32), "root");
+    await expect(audit.append(record)).rejects.toThrow("short audit write");
+    await expect(audit.append(record)).rejects.toThrow("failed earlier");
+    expect(writes).toBe(1);
+  });
+
+  it("PRD-001.R19: refuses a log or key with a second hard link", async () => {
+    await writeFile(file, "", { mode: 0o600 });
+    await link(file, join(dir, "alias.jsonl"));
+    await expect(openFileAudit({ file, keyFile, root: ROOT })).rejects.toThrow("more than one link");
+    const other = join(dir, "other.jsonl");
+    await writeFile(join(dir, "linked.key"), Buffer.alloc(32, 1), { mode: 0o600 });
+    await link(join(dir, "linked.key"), join(dir, "alias.key"));
+    await expect(openFileAudit({ file: other, keyFile: join(dir, "linked.key"), root: ROOT })).rejects.toThrow(
+      "more than one link",
+    );
+  });
+
+  it("PRD-001.R19: refuses a log that is the key file", async () => {
+    await writeFile(keyFile, Buffer.alloc(32, 1), { mode: 0o600 });
+    await expect(openFileAudit({ file: keyFile, keyFile, root: ROOT })).rejects.toThrow("same file");
   });
 
   it("PRD-001.R19: refuses a symlinked log or key", async () => {
