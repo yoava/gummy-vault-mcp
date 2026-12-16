@@ -37,7 +37,7 @@ Cloudflare Access assertion. Deploy it behind Cloudflare Tunnel and Access:
   under the configured root, only through its path resolver, and only those
   of a configured type outside dot folders. It never follows a symlink.
 - **Writes** (only with `writes: true`; see below): the notes a caller's
-  grant lets it create, edit, move or delete, and the vault's `.trash/`
+  access rules let it create, edit, move or delete, and the vault's `.trash/`
   folder. It never removes note content.
 - **Stores:** the audit log and the HMAC key file (created with mode 0600 if
   missing), both at configured paths outside the root. No index, cache or
@@ -78,15 +78,35 @@ Off by default. With `writes: true` the server also offers `create`,
   dot segment, the file size bound, no symlink, hard link, special file or
   other mount anywhere on the path. A folder moves or is deleted only when
   every file in it is servable.
-- Each grant lists the actions it allows (`list`, `search`, `read`,
-  `create`, `edit`, `move`, `delete`, or `"*"` for all) and names its caller
-  by token `subject` or by the `email` claim Cloudflare Access sets. One
-  grant's paths must cover every path a call touches: both ends of a move,
+- Access rules grant the write actions (`create`, `edit`, `move`,
+  `delete`) like the read ones; see the configuration below. The caller must
+  be allowed the action on every path a call touches: both ends of a move,
   a folder with everything in it, and every folder the call would make.
 - A write that committed but could not be audited is reported with
   `"auditFailed": true`; from then on every write is refused until the
   server restarts. One whose cleanup (temporary file, sync) failed after it
   committed is reported with `"cleanupFailed": true`.
+
+## Configuration
+
+One YAML file, read once at start; any problem refuses the start and lists
+every problem found. [examples/config.example.yaml](examples/config.example.yaml)
+documents every option. Access is set by rules
+([ADR-003](docs/current/adr/ADR-003-access-rules.md)):
+
+- `principals` name callers by token `issuer` and exactly one of `subject`
+  or the `email` claim Cloudflare Access sets; `roles` group them.
+- `rules` are unordered. An action (`list`, `search`, `read`, `create`,
+  `edit`, `move`, `delete`, or `"*"`) is allowed on a file only when some
+  `allow` matching the file grants it, every matching `limit` keeps it, and
+  no matching `deny` removes it. Allows select by `path`, `name` and
+  `extension` only; limits and denies may also select by frontmatter
+  `property`, `tag` and `gitCrypt`, combined with `all`, `any` and `not`.
+- A 0.1 `grants` list still loads, converted to rules with a warning; run
+  `migrate-config` to rewrite it. A pattern the rules cannot express exactly
+  refuses the start.
+- `stateDir` (outside the root) keeps the last accepted configuration;
+  `ack` accepts a change that widens access.
 
 ## Documentation
 
