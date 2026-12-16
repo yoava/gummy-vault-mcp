@@ -53,18 +53,20 @@ export async function run(
     try {
       const view = await deps.wiring.tools(config, audit);
       try {
+        await audit.append({ time: new Date().toISOString(), event: "config", bytes: 0, outcome: "ok", reason: "loaded" });
         const server = await startServer(config, {
           audit,
           tools: view.tools,
           authenticate: deps.wiring.authenticate(config),
           log: io.err,
         });
-        const time = new Date().toISOString();
-        await audit.append({ time, event: "config", bytes: 0, outcome: "ok", reason: "loaded" });
-        await audit.append({ time, event: "start", bytes: 0, outcome: "ok", reason: "listening" });
-        io.err(`listening on ${server.address}`);
-        await deps.untilStopped();
-        await server.close();
+        try {
+          await audit.append({ time: new Date().toISOString(), event: "start", bytes: 0, outcome: "ok", reason: "listening" });
+          io.err(`listening on ${server.address}`);
+          await deps.untilStopped();
+        } finally {
+          await server.close();
+        }
         return 0;
       } finally {
         await view.close();

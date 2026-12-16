@@ -29,14 +29,19 @@ export const wiring: Wiring = {
     openFileAudit({ file: config.audit.file, keyFile: config.audit.keyFile, root: config.root }),
   tools: async (config, audit) => {
     const resolver = await LinuxResolver.create(config.root);
-    const tools = createTools({
-      vault: new TypeVault(config, resolver),
-      audit,
-      grants: config.grants,
-      bounds: config.bounds,
-      searchable: (rel) => isTextPath(config.types, rel),
-    });
-    return { tools, close: () => resolver.close() };
+    try {
+      const tools = createTools({
+        vault: new TypeVault(config, resolver),
+        audit,
+        grants: config.grants,
+        bounds: config.bounds,
+        searchable: (rel) => isTextPath(config.types, rel),
+      });
+      return { tools, close: () => resolver.close() };
+    } catch (error) {
+      await resolver.close();
+      throw error;
+    }
   },
   authenticate: (config) =>
     createAccessAuthenticator({
