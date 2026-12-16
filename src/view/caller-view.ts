@@ -8,6 +8,7 @@ import type {
   Verdict,
 } from "../contracts.js";
 import { decodeCursor, encodeCursor } from "./cursor.js";
+import { beforeDeadline, LimitError, untilDeadline } from "./deadline.js";
 import { fold } from "./fold.js";
 import type { PathScope } from "./grants.js";
 import { comparePaths, parseFolder, parseRel, within } from "./path.js";
@@ -72,6 +73,7 @@ export class CallerView {
   async list(
     scope: PathScope,
     args: { readonly path?: unknown; readonly cursor?: unknown },
+    signal: AbortSignal,
   ): Promise<Handled<ListValue>> {
     const folder = parseFolder(args.path);
     if (folder === undefined) return unavailable({ reason: "invalid-path" });
@@ -84,7 +86,7 @@ export class CallerView {
     const entries = new Map<string, ListEntry>();
     // A visible entry at or before the cursor proves the folder exists.
     let seenEarlier = false;
-    for await (const rel of this.#vault.candidates()) {
+    for await (const rel of untilDeadline(this.#vault.candidates(), signal)) {
       if (!rel.startsWith(prefix)) continue;
       const rest = rel.slice(prefix.length);
       const slash = rest.indexOf("/");
@@ -96,7 +98,7 @@ export class CallerView {
       const earlier = after !== undefined && comparePaths(entry.path, after) <= 0;
       if (earlier && seenEarlier) continue;
       if (!scope.covers(rel)) continue;
-      if (!(await this.#servable(rel))) continue;
+      if (!(await this.#get(rel, signal)).servable) continue;
       if (earlier) seenEarlier = true;
       else entries.set(entry.path, entry);
     }
@@ -116,6 +118,7 @@ export class CallerView {
   async search(
     scope: PathScope,
     args: { readonly query?: unknown; readonly path?: unknown; readonly limit?: unknown },
+    signal: AbortSignal,
   ): Promise<Handled<SearchValue>> {
     const { query } = args;
     if (typeof query !== "string" || query === "" || query.length > MAX_QUERY_CHARS) {
@@ -129,7 +132,7 @@ export class CallerView {
     if (folder === undefined) return unavailable({ reason: "invalid-path" });
 
     const candidates: string[] = [];
-    for await (const rel of this.#vault.candidates()) {
+    for await (const rel of untilDeadline(this.#vault.candidates(), signal)) {
       if (within(folder, rel) && scope.covers(rel) && this.#searchable(rel)) candidates.push(rel);
     }
     candidates.sort(comparePaths);
@@ -137,9 +140,17 @@ export class CallerView {
     const needle = fold(query);
     const hits: SearchHit[] = [];
     let anyServable = false;
+    let files = 0;
+    let bytes = 0;
     for (const rel of candidates) {
-      const verdict = await this.#get(rel);
+      // Work counts every file opened, denied ones included; a denied file's
+      // size is not reported, so it counts toward searchFiles only.
+      files++;
+      if (files > this.#bounds.searchFiles) throw new LimitError("search");
+      const verdict = await this.#get(rel, signal);
       if (!verdict.servable) continue;
+      bytes += verdict.bytes.length;
+      if (bytes > this.#bounds.searchBytes) throw new LimitError("search");
       anyServable = true;
       if (verdict.text === undefined) continue;
       collectHits(rel, verdict.text, needle, hits, limit);
@@ -150,11 +161,15 @@ export class CallerView {
     return { ok: true, value: { hits }, trail };
   }
 
-  async read(scope: PathScope, args: { readonly path?: unknown }): Promise<Handled<ReadValue>> {
+  async read(
+    scope: PathScope,
+    args: { readonly path?: unknown },
+    signal: AbortSignal,
+  ): Promise<Handled<ReadValue>> {
     const rel = parseRel(args.path);
     if (rel === undefined) return unavailable({ reason: "invalid-path" });
     if (!scope.covers(rel)) return unavailable({ hidden: rel, reason: "outside-grant" });
-    const verdict = await this.#get(rel);
+    const verdict = await this.#get(rel, signal);
     if (!verdict.servable) {
       return verdict.rule === "missing"
         ? unavailable({ hidden: rel, reason: "missing" })
@@ -172,12 +187,9 @@ export class CallerView {
     return { ok: true, value, trail: { path: rel, reason: "ok" } };
   }
 
-  async #servable(rel: string): Promise<boolean> {
-    return (await this.#get(rel)).servable;
-  }
-
-  #get(rel: string): Promise<Verdict> {
-    return this.#vault.get(rel, this.#bounds.fileBytes);
+  /** Opens through the vault with the file bound (R52) and the request deadline. */
+  #get(rel: string, signal: AbortSignal): Promise<Verdict> {
+    return beforeDeadline(this.#vault.get(rel, this.#bounds.fileBytes), signal);
   }
 }
 

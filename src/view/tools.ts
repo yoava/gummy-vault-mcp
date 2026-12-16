@@ -10,10 +10,14 @@ import type {
   Vault,
 } from "../contracts.js";
 import { CallerView, type Handled, type Trail } from "./caller-view.js";
+import { LimitError } from "./deadline.js";
 import { Grants, type PathScope } from "./grants.js";
 
 export const FORBIDDEN = "forbidden";
 export const INTERNAL_ERROR = "internal error";
+export const SEARCH_LIMIT = "search limit reached; narrow the path";
+export const TIME_LIMIT = "time limit reached";
+export const RESPONSE_LIMIT = "response limit reached";
 
 export interface ToolsOptions {
   readonly vault: Vault;
@@ -44,12 +48,12 @@ export function createTools(options: ToolsOptions): Tools {
     ...(options.searchable === undefined ? {} : { searchable: options.searchable }),
   });
   const now = options.now ?? (() => new Date());
-  const { audit } = options;
+  const { audit, bounds } = options;
 
   async function run<T>(
     caller: Identity,
     tool: ToolName,
-    handle: (scope: PathScope) => Promise<Handled<T>>,
+    handle: (scope: PathScope, signal: AbortSignal) => Promise<Handled<T>>,
   ): Promise<ToolResult<T>> {
     const decision = grants.decide(caller, tool);
     let handled: Handled<T>;
@@ -57,17 +61,27 @@ export function createTools(options: ToolsOptions): Tools {
       handled = { ok: false, outcome: "forbidden", message: FORBIDDEN, trail: { reason: decision.reason } };
     } else {
       try {
-        handled = await handle(decision.scope);
-      } catch {
-        handled = { ok: false, outcome: "error", message: INTERNAL_ERROR, trail: { reason: "error" } };
+        handled = await handle(decision.scope, AbortSignal.timeout(bounds.timeMs));
+      } catch (error) {
+        handled = failure(error);
       }
     }
-    const result: ToolResult<T> = handled.ok
-      ? { ok: true, value: handled.value, bytes: serializedBytes(handled.value) }
-      : { ok: false, outcome: handled.outcome, message: handled.message };
+    let result: ToolResult<T>;
+    let trail = handled.trail;
+    if (!handled.ok) {
+      result = { ok: false, outcome: handled.outcome, message: handled.message };
+    } else {
+      const bytes = serializedBytes(handled.value);
+      if (bytes > bounds.responseBytes) {
+        result = { ok: false, outcome: "limit", message: RESPONSE_LIMIT };
+        trail = { ...trail, reason: "response-limit" };
+      } else {
+        result = { ok: true, value: handled.value, bytes };
+      }
+    }
     try {
       await audit.append(
-        record(now(), caller, tool, handled.trail, result, (rel) => audit.hashPath(rel)),
+        record(now(), caller, tool, trail, result, (rel) => audit.hashPath(rel)),
       );
     } catch {
       return { ok: false, outcome: "error", message: INTERNAL_ERROR };
@@ -76,10 +90,20 @@ export function createTools(options: ToolsOptions): Tools {
   }
 
   return {
-    list: (caller, args) => run(caller, "list", (scope) => view.list(scope, args)),
-    search: (caller, args) => run(caller, "search", (scope) => view.search(scope, args)),
-    read: (caller, args) => run(caller, "read", (scope) => view.read(scope, args)),
+    list: (caller, args) => run(caller, "list", (scope, signal) => view.list(scope, args, signal)),
+    search: (caller, args) =>
+      run(caller, "search", (scope, signal) => view.search(scope, args, signal)),
+    read: (caller, args) => run(caller, "read", (scope, signal) => view.read(scope, args, signal)),
   };
+}
+
+function failure<T>(error: unknown): Handled<T> {
+  if (error instanceof LimitError) {
+    return error.kind === "search"
+      ? { ok: false, outcome: "limit", message: SEARCH_LIMIT, trail: { reason: "search-limit" } }
+      : { ok: false, outcome: "limit", message: TIME_LIMIT, trail: { reason: "time-limit" } };
+  }
+  return { ok: false, outcome: "error", message: INTERNAL_ERROR, trail: { reason: "error" } };
 }
 
 function serializedBytes(value: unknown): number {

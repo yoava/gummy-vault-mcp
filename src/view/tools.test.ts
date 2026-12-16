@@ -24,6 +24,9 @@ const PATH_RULES = new Set<RuleType>(["outside-root", "dot", "not-included", "ex
 class FakeVault implements Vault {
   readonly gets: string[] = [];
   candidateCalls = 0;
+  /** Paths whose get never settles. */
+  readonly hang = new Set<string>();
+  hangCandidates = false;
   readonly #files: Map<string, FakeFile>;
 
   constructor(files: Record<string, FakeFile>) {
@@ -37,6 +40,7 @@ class FakeVault implements Vault {
 
   get(rel: string, maxBytes: number): Promise<Verdict> {
     this.gets.push(rel);
+    if (this.hang.has(rel)) return new Promise<Verdict>(() => undefined);
     const file = this.#files.get(rel);
     if (file === undefined) return Promise.resolve({ servable: false, rule: "missing" });
     if ("denied" in file) return Promise.resolve({ servable: false, rule: file.denied });
@@ -51,7 +55,7 @@ class FakeVault implements Vault {
 
   async *candidates(): AsyncIterable<string> {
     this.candidateCalls++;
-    await Promise.resolve();
+    await (this.hangCandidates ? new Promise<void>(() => undefined) : Promise.resolve());
     for (const rel of [...this.#files.keys()].sort()) {
       if (this.pathRule(rel) === undefined) yield rel;
     }
@@ -467,5 +471,77 @@ describe("PRD-001.R19: one audit record per call", () => {
     expect(await tools.search(alice, { query: "garden" })).toEqual(failed);
     expect(await tools.read(stranger, { path: "index.md" })).toEqual(failed);
     expect(audit.attempts).toBe(4);
+  });
+});
+
+describe("PRD-001.R52: bounds", () => {
+  const SEARCH_LIMIT = { ok: false, outcome: "limit", message: "search limit reached; narrow the path" };
+
+  it("PRD-001.R52: a search opening more than searchFiles fails whole, with the documented error", async () => {
+    const { tools, audit } = setup(PUBLIC_FILES, { bounds: { searchFiles: 3 } });
+    expect(await tools.search(alice, { query: "garden" })).toEqual(SEARCH_LIMIT);
+    expect(await tools.search(alice, { query: "garden" })).toEqual(SEARCH_LIMIT);
+    expect(await tools.search(alice, { query: "garden", path: "garden" })).toMatchObject({ ok: true });
+    expect(audit.records[0]).toMatchObject({ outcome: "limit", reason: "search-limit", bytes: 0 });
+  });
+
+  it("PRD-001.R52: denied files opened count toward searchFiles", async () => {
+    const files: Record<string, FakeFile> = { "a.md": { text: "x" }, "b.md": { text: "x" } };
+    const denied: Record<string, FakeFile> = { "a1.md": { denied: "tag" }, "a2.md": { denied: "frontmatter" } };
+    const bounds = { searchFiles: 3 };
+    expect(await setup(files, { bounds }).tools.search(alice, { query: "x" })).toMatchObject({ ok: true });
+    expect(await setup({ ...files, ...denied }, { bounds }).tools.search(alice, { query: "x" })).toEqual(SEARCH_LIMIT);
+  });
+
+  it("PRD-001.R52: a search reading more than searchBytes fails whole", async () => {
+    const files: Record<string, FakeFile> = {
+      "a.md": { text: "0123456789" },
+      "b.md": { text: "0123456789" },
+      "c.md": { text: "0123456789" },
+    };
+    expect(await setup(files, { bounds: { searchBytes: 25 } }).tools.search(alice, { query: "5" })).toEqual(SEARCH_LIMIT);
+    expect(await setup(files, { bounds: { searchBytes: 30 } }).tools.search(alice, { query: "5" })).toMatchObject({
+      ok: true,
+      value: { hits: [{ path: "a.md" }, { path: "b.md" }, { path: "c.md" }] },
+    });
+  });
+
+  it("PRD-001.R52: a search that reaches its hit limit stops opening files", async () => {
+    const files: Record<string, FakeFile> = { "a.md": { text: "hit" }, "b.md": { text: "hit" }, "c.md": { text: "hit" } };
+    const { tools, vault } = setup(files, { bounds: { searchFiles: 1 } });
+    expect(await tools.search(alice, { query: "hit", limit: 1 })).toMatchObject({
+      ok: true,
+      value: { hits: [{ path: "a.md", line: 1 }] },
+    });
+    expect(vault.gets).toEqual(["a.md"]);
+    expect(await tools.search(alice, { query: "hit", limit: 2 })).toEqual(SEARCH_LIMIT);
+  });
+
+  it("PRD-001.R52: files over fileBytes are not served", async () => {
+    const { tools } = setup(PUBLIC_FILES, { bounds: { fileBytes: 10 } });
+    expect(await tools.read(alice, { path: "garden/photo.png" })).toMatchObject({ ok: true });
+    expect(await tools.read(alice, { path: "index.md" })).toEqual({ ok: false, outcome: "unavailable", message: "not found" });
+  });
+
+  it("PRD-001.R52: a response over responseBytes returns the limit error instead", async () => {
+    const { tools, audit } = setup({ "big.md": { text: "x".repeat(500) } }, { bounds: { responseBytes: 400 } });
+    expect(await tools.read(alice, { path: "big.md" })).toEqual({
+      ok: false,
+      outcome: "limit",
+      message: "response limit reached",
+    });
+    expect(await tools.list(alice, {})).toMatchObject({ ok: true });
+    expect(audit.records[0]).toMatchObject({ path: "big.md", outcome: "limit", reason: "response-limit", bytes: 0 });
+  });
+
+  it("PRD-001.R52: a call past timeMs fails with the time limit", async () => {
+    const timeLimit = { ok: false, outcome: "limit", message: "time limit reached" };
+    const { tools, vault, audit } = setup(PUBLIC_FILES, { bounds: { timeMs: 20 } });
+    vault.hang.add("index.md");
+    expect(await tools.read(alice, { path: "index.md" })).toEqual(timeLimit);
+    expect(await tools.search(alice, { query: "garden" })).toEqual(timeLimit);
+    vault.hangCandidates = true;
+    expect(await tools.list(alice, {})).toEqual(timeLimit);
+    expect(audit.records.map((r) => r.reason)).toEqual(["time-limit", "time-limit", "time-limit"]);
   });
 });
