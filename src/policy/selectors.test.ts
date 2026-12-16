@@ -249,6 +249,13 @@ describe("ADR-003 review fixes: selectors", () => {
     expect(compile({ name: ["οδος.md"] }).match(facts("ΟΔΟΣ.md"), true)).toBe(true);
   });
 
+  it("ADR-003 review F2 (PRD-001.R46): a sharp s under a wildcard cannot escape a path limit", () => {
+    const selector = compile({ path: ["/STRA?E/"] });
+    expect(selector.match(facts("STRAßE/a.md"), true)).toBe(true);
+    expect(selector.match(facts("straße/a.md"), true)).toBe(true);
+    expect(selector.match(facts("strasse/a.md"), true)).toBe(false);
+  });
+
   it("ADR-003 review F4 (PRD-001.R7): a tag matches itself and every tag nested under it", () => {
     const selector = compile({ tag: ["private"] });
     const on = (...tags: string[]): Tri => selector.match(facts("a.md", { tags: new Set(tags) }), true);

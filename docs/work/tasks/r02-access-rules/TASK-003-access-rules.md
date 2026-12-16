@@ -76,6 +76,7 @@ widening changes. A 0.1 grant configuration still loads (R30).
 Expected files:
 
 - New: `src/policy/facts.ts` (compute and cache one file's facts),
+  `src/policy/tags.ts` (the shared tag shape),
   `src/policy/selectors.ts` (parse and match selectors),
   `src/policy/rules.ts` (load, validate, evaluate rules),
   `src/policy/explain.ts` (explain, audit, diff), each with tests;
