@@ -35,13 +35,13 @@ correct resource-server implementation.
 
 Each requirement carries a priority for release slicing:
 
-- **P1:** release 0.1: resolver, dot-folder skip, read tools,
-  Streamable HTTP behind Cloudflare Access, per-identity grants, audit,
-  bounds, configuration. No deny policy.
+- **P1:** release 0.1: resolver, dot-folder skip, file-type allowlist,
+  read tools, Streamable HTTP behind Cloudflare Access, per-identity
+  grants, audit, bounds, configuration. No deny policy.
 - **P2:** deny policy (name, git-crypt, frontmatter and tag rules, include
-  and exclude patterns, link scrubbing, hidden-content files), other files
-  and ways in: attachments and canvas, stdio, generic OIDC issuers, static
-  tokens, rate limits.
+  and exclude patterns, link scrubbing, hidden-content files, attachment
+  visibility), content type checks, other ways in: stdio, generic OIDC
+  issuers, static tokens, rate limits.
 - **P3:** completes 1.0: writes, built-in authorization server, admin UI,
   packaging.
 
@@ -66,15 +66,17 @@ the gummy-vault-mcp system.
   - IF a path resolves outside every configured root, THEN the server shall
     answer as it answers for a missing file.
 - **PRD-001.R3** — File types. Priority: P1.
-  - The server shall serve Markdown files (`.md`) as text.
+  - The server shall serve only files whose extension is in the configured
+    type allowlist, with the media type the allowlist gives.
+  - The server shall return text media types as text and other media types
+    as bytes, and leave bytes out of text search.
+  - The project shall ship a default allowlist of Markdown, plain text,
+    canvas and JSON as text, and common image formats and PDF as bytes.
   - IF the target is a symlink, a file with more than one hard link, or a
     special file, THEN the server shall deny it.
-- **PRD-001.R50** — Other file types. Priority: P2.
-  - WHEN the server returns a file that is not Markdown, the server shall
-    return its bytes with a media type established from its content and
-    leave it out of text search.
-  - IF the server cannot establish a file's media type, THEN the server
-    shall deny the file.
+- **PRD-001.R50** — Content type check. Priority: P2.
+  - IF a file's content does not match the media type its extension gives,
+    THEN the server shall deny the file.
 - **PRD-001.R4** — Check at access time. Priority: P1.
   - WHEN the server reads or writes a file, the server shall evaluate the
     policy in force at that moment against the file it actually opened.
