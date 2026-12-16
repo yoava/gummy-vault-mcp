@@ -199,8 +199,7 @@ describe.skipIf(process.platform !== "linux")("PRD-001.R45 end to end over a Uni
     const unknown = await call("read", { path: "notes/data.xyz" });
     const missing = await call("read", { path: "notes/absent.md" });
     for (const reply of [dot, unknown, missing]) {
-      expect(reply.result).toEqual(missing.result);
-      expect(reply.result.isError).toBe(true);
+      expect(reply.result).toEqual({ isError: true, content: [{ type: "text", text: "not found" }] });
       expect(reply.record?.path).toBeUndefined();
     }
     expect(dot.record).toMatchObject({ outcome: "unavailable", rule: "dot" });
