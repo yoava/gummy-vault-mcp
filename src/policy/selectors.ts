@@ -193,6 +193,8 @@ function strings(value: unknown, where: string, problems: string[]): readonly st
 interface Globs {
   readonly exact: Ignore;
   readonly folded: Ignore;
+  /** Lowercase only: full folding expands "ß" to "ss", which a "?" cannot cover. */
+  readonly lower: Ignore;
 }
 
 /**
@@ -214,6 +216,7 @@ function globSelector(kind: "path" | "name", value: unknown, where: string, prob
   const globs: Globs = {
     exact: ignore({ ignorecase: false }).add(patterns.map(exactForm)),
     folded: ignore({ ignorecase: false }).add(patterns.map(fold)),
+    lower: ignore({ ignorecase: false }).add(patterns.map(lowerForm)),
   };
   const subject = kind === "path" ? pathSubject : nameSubject;
   return {
@@ -221,7 +224,8 @@ function globSelector(kind: "path" | "name", value: unknown, where: string, prob
       const rel = subject(facts);
       const exact = test(globs.exact, exactForm(rel));
       const folded = test(globs.folded, fold(rel));
-      return wide ? or([exact, folded]) : and([exact, folded]);
+      if (!wide) return and([exact, folded]);
+      return or([exact, folded, test(globs.lower, lowerForm(rel))]);
     },
     uses: new Set([kind]),
   };
@@ -230,6 +234,11 @@ function globSelector(kind: "path" | "name", value: unknown, where: string, prob
 /** NFC without U+FE0F, so an emoji matches with or without its variation selector (R62) in both modes. */
 function exactForm(text: string): string {
   return text.normalize("NFC").replaceAll("\uFE0F", "");
+}
+
+/** Lowercase without expansion, so a restriction also matches where full folding changes a string's length. */
+function lowerForm(text: string): string {
+  return exactForm(text).toLowerCase().replaceAll("\u03C2", "\u03C3");
 }
 
 function globProblem(kind: "path" | "name", pattern: string): string | undefined {
