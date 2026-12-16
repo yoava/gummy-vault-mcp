@@ -97,9 +97,10 @@ export function contentFacts(rel: string, bytes: Uint8Array | undefined, maxByte
   const { yaml, body } = split;
   const properties = yaml === undefined ? EMPTY_PROPERTIES : parseProperties(yaml);
   if (properties === undefined) return { ...UNKNOWN, encrypted };
-  const declared = frontmatterTags(properties.get("tags"));
-  if (declared === undefined) return { properties, tags: "unknown", encrypted };
-  return { properties, tags: new Set([...declared, ...inlineTags(body)]), encrypted };
+  const declared = declaredTags(properties);
+  const inline = inlineTags(body);
+  if (declared === undefined || inline === undefined) return { properties, tags: "unknown", encrypted };
+  return { properties, tags: new Set([...declared, ...inline]), encrypted };
 }
 
 function startsWith(bytes: Uint8Array, prefix: Uint8Array): boolean {
@@ -133,6 +134,22 @@ function parseProperties(yaml: string): ReadonlyMap<string, unknown> | undefined
   }
 }
 
+/**
+ * Tags from every frontmatter key that folds to `tags` or the legacy `tag`,
+ * united, so no spelling of the key hides a tag from a restriction.
+ */
+function declaredTags(properties: ReadonlyMap<string, unknown>): string[] | undefined {
+  const tags: string[] = [];
+  for (const [key, value] of properties) {
+    const folded = fold(key);
+    if (folded !== "tags" && folded !== "tag") continue;
+    const found = frontmatterTags(value);
+    if (found === undefined) return undefined;
+    tags.push(...found);
+  }
+  return tags;
+}
+
 /** Frontmatter `tags`: a string (split on commas and spaces) or a list of strings; anything else is undefined. */
 function frontmatterTags(value: unknown): string[] | undefined {
   if (value === undefined || value === null) return [];
@@ -146,17 +163,23 @@ function normalizeTag(raw: string): string[] {
   return tag === "" ? [] : [tag];
 }
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})/u;
+// CommonMark: a backtick fence's info string holds no backtick.
+const FENCE = /^ {0,3}(?:(`{3,})(?![^`]*`)|(~{3,}))/u;
 const INLINE_CODE = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/gu;
 // The zero-width joiner and variation selector 16 sit outside the class: they only join emoji.
 const INLINE_TAG = /(?<!\S)#((?:[\p{L}\p{N}\p{M}\p{Extended_Pictographic}_\-/]|\u200d|\ufe0f)+)/gu;
 
-/** Inline #tags outside fenced code and inline code; all-digit tags are not tags. */
-function inlineTags(body: string): string[] {
+/**
+ * Inline #tags outside fenced code and inline code; all-digit tags are not
+ * tags. Undefined when a fence never closes: renderers differ on it, so the
+ * tags are unknown rather than hidden.
+ */
+function inlineTags(body: string): string[] | undefined {
   const tags: string[] = [];
   let fence: string | undefined;
   for (const line of body.split(/\r?\n/u)) {
-    const marker = FENCE.exec(line)?.[1];
+    const found = FENCE.exec(line);
+    const marker = found === null ? undefined : (found[1] ?? found[2]);
     if (fence !== undefined) {
       if (marker?.startsWith(fence) === true && line.trim() === marker) fence = undefined;
       continue;
@@ -170,7 +193,7 @@ function inlineTags(body: string): string[] {
       if (!/^\p{N}+$/u.test(tag)) tags.push(...normalizeTag(tag));
     }
   }
-  return tags;
+  return fence === undefined ? tags : undefined;
 }
 
 /** A Map in least-recently-used order, bounded to `max` entries. */
@@ -256,6 +279,8 @@ export class FactStore {
   readonly #maxEntries: number;
   readonly #content: Lru<CachedContent>;
   readonly #coverage: Lru<boolean>;
+  /** Bumped whenever cached coverage is dropped, so an answer from before the drop is not cached. */
+  #generation = 0;
   /** Absolute attribute file to the stat key it had when coverage was last probed. */
   readonly #attributeKeys = new Map<string, string>();
   #repo: Promise<Repo | "none"> | undefined;
@@ -317,10 +342,14 @@ export class FactStore {
       const repo = await this.#discover();
       if (repo === "none") return { covered: new Map(rels.map((rel) => [rel, false])), probeError: undefined };
       await this.#revalidate(repo, rels);
+      const generation = this.#generation;
       const missing = [...new Set(rels.filter((rel) => this.#coverage.get(rel) === undefined))];
       const fresh = new Map<string, boolean>();
       for (let i = 0; i < missing.length; i += this.#batchSize) {
-        for (const [rel, covered] of await this.#checkAttr(missing.slice(i, i + this.#batchSize))) {
+        const answers = await this.#checkAttr(missing.slice(i, i + this.#batchSize));
+        // Attribute files changed while git ran: these answers may predate the change.
+        if (generation !== this.#generation) throw new Error("attribute files changed during the coverage probe");
+        for (const [rel, covered] of answers) {
           fresh.set(rel, covered);
           this.#coverage.set(rel, covered);
         }
@@ -363,7 +392,9 @@ export class FactStore {
       ));
     } catch (error) {
       const stderr = typeof error === "object" && error !== null && "stderr" in error ? String(error.stderr) : "";
-      if (stderr.includes("not a git repository")) return "none";
+      // Only git's plain no-repository answer means none; a broken gitlink or a
+      // filesystem boundary leaves coverage unknown.
+      if (/^fatal: not a git repository \(or any of the parent directories\): \.git$/mu.test(stderr)) return "none";
       throw error;
     }
     const [commonDir, top] = stdout.split("\n");
@@ -396,6 +427,7 @@ export class FactStore {
     if (changed || this.#attributeKeys.size + keys.size > this.#maxEntries) {
       this.#coverage.clear();
       this.#attributeKeys.clear();
+      this.#generation += 1;
     }
     for (const [file, key] of keys) this.#attributeKeys.set(file, key);
   }

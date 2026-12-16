@@ -138,8 +138,17 @@ describe("ADR-003 AC-16: content facts", () => {
     expect(tags(text)).toEqual(["after", "real"]);
   });
 
-  it("PRD-001.R62: an unclosed fence hides the rest of the note", () => {
-    expect(tags("#before\n```\n#inside\n")).toEqual(["before"]);
+  it("ADR-003 AC-5: an unclosed fence makes tags unknown, not hidden", () => {
+    expect(note("#before\n```\n#inside\n").tags).toBe("unknown");
+  });
+
+  it("PRD-001.R62: a backtick run whose info string holds a backtick opens no fence", () => {
+    expect(tags("```a`b\n#visible\n")).toEqual(["visible"]);
+  });
+
+  it("PRD-001.R62: tags under any spelling of tags or tag are united", () => {
+    expect(tags("---\nTags: a\ntag: b\nTAGS: [c]\n---\n")).toEqual(["a", "b", "c"]);
+    expect(note("---\ntags: a\nTag: 3\n---\n").tags).toBe("unknown");
   });
 });
 
@@ -307,6 +316,35 @@ describe("PRD-001.R6: git-crypt coverage", () => {
       "": false,
     });
     expect(await store.probe()).toBeUndefined();
+  });
+
+  it("ADR-003 AC-5: a broken gitlink is a probe error, not an absent repository", async () => {
+    const dir = await freshDir("gitlink");
+    await writeFile(join(dir, ".git"), `gitdir: ${join(scratch.dir, "missing-gitdir")}\n`);
+    const store = new FactStore({ root: dir, maxContentBytes: BOUND, git: scratch.git });
+    const result = await store.coverage(["a.md"]);
+    expect(result.covered.get("a.md")).toBeUndefined();
+    expect(result.probeError).toEqual(expect.any(String));
+  });
+
+  it("ADR-003 AC-19: coverage answered while attribute files changed is not trusted", async () => {
+    const top = await freshDir("race");
+    git(top, "init", "-q");
+    await writeFile(join(top, ".gitattributes"), "a.md filter=lfs\n");
+    const slow = join(scratch.dir, "git-slow");
+    await writeFile(slow, `#!/bin/sh\n[ "$1" = check-attr ] && sleep 1\nexec '${realGit}' "$@"\n`);
+    await chmod(slow, 0o755);
+    const store = new FactStore({ root: top, maxContentBytes: BOUND, git: slow });
+    await store.coverage(["b.md"]);
+    const first = store.coverage(["a.md"]);
+    await new Promise((done) => setTimeout(done, 300));
+    await writeFile(join(top, ".gitattributes"), "a.md filter=git-crypt\n# changed\n");
+    const second = store.coverage(["c.md"]);
+    const stale = await first;
+    await second;
+    expect(stale.covered.get("a.md")).toBeUndefined();
+    expect(stale.probeError).toEqual(expect.any(String));
+    expect((await store.coverage(["a.md"])).covered.get("a.md")).toBe(true);
   });
 
   it("ADR-003 AC-5: a failed probe gives unknown coverage and reports it", async () => {
