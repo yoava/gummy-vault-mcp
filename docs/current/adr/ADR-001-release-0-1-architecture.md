@@ -1,6 +1,6 @@
 # ADR-001 — Release 0.1 architecture and runtime dependencies
 
-**Status:** proposed
+**Status:** accepted (2026-12-16)
 
 ## Context
 
@@ -13,38 +13,34 @@ an audit log, and the dependency screen for every package added.
 
 ## Options considered
 
-### MCP protocol layer
+### A. MCP SDK, descriptor-anchored resolver (recommended)
 
-#### A. Official MCP TypeScript SDK 1.32.2 (recommended)
+- MCP layer: the official MCP TypeScript SDK 1.32.2, maintained by the
+  protocol's authors; tracks spec revisions and connector negotiation;
+  stateless Streamable HTTP is a supported mode. Pulls 99 runtime packages,
+  among them express, hono and cross-spawn that the server never calls;
+  each one passes the dependency screen.
+- Resolver: each segment is opened as `/proc/self/fd/<dirfd>/<segment>`
+  with `O_NOFOLLOW`, so every component is a final component; the opened
+  file is then checked by `fstat` (regular, one link) and by reading its
+  `/proc/self/fd` link back against the root. Pure Node. A directory
+  already opened can be moved outside the root between steps; the
+  read-back check then fails and the file is denied, unless it is moved
+  back inside before the check (inferred: needs a writer racing inside the
+  vault with sub-millisecond timing).
 
-- Maintained by the protocol's authors; tracks spec revisions and
-  connector negotiation; stateless Streamable HTTP is a supported mode.
-- Pulls 99 runtime packages, among them express, hono and cross-spawn that
-  the server never calls; each one passes the dependency screen.
+### B. Hand-written JSON-RPC subset, descriptor-anchored resolver
 
-#### B. Hand-written JSON-RPC subset (initialize, tools/list, tools/call)
-
-- No added packages; about 300 lines.
+- No added packages for the protocol; about 300 lines covering
+  initialize, tools/list and tools/call.
 - Owns protocol conformance and version negotiation; a mismatch with a
   connector shows up only in the end-to-end test. Breaks design rule 3
   (mature library before new code).
 
-### Path resolver
+### C. MCP SDK, `openat2` resolver through a native helper
 
-#### A. Per-component walk anchored to directory descriptors (recommended)
-
-- Each segment is opened as `/proc/self/fd/<dirfd>/<segment>` with
-  `O_NOFOLLOW`, so every component is a final component; the opened file is
-  then checked by `fstat` (regular, one link) and by reading its
-  `/proc/self/fd` link back against the root. Pure Node.
-- A directory already opened can be moved outside the root between steps;
-  the read-back check then fails and the file is denied, unless it is moved
-  back inside before the check (inferred: needs a writer racing inside the
-  vault with sub-millisecond timing).
-
-#### B. `openat2` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS` via a native helper
-
-- The kernel enforces containment for the whole path in one call.
+- The kernel enforces containment for the whole path in one call, with
+  `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`.
 - Adds a native build (compiler on every install host, a binding to review)
   that cannot be screened and built tonight.
 
@@ -59,13 +55,13 @@ an audit log, and the dependency screen for every package added.
 
 ## Decision
 
-- **MCP: A, the SDK.** Connector compatibility is the riskiest unknown of
-  0.1, and the SDK is the reference implementation; B saves the screen but
-  moves that risk to the last hour. A fresh server and transport per POST,
+- **MCP: the SDK (A over B).** Connector compatibility is the riskiest
+  unknown of 0.1, and the SDK is the reference implementation; B saves the
+  screen but moves that risk to the last hour. A fresh server and transport per POST,
   JSON responses, GET and DELETE answered 405, body capped before parsing.
-- **Resolver: A, now; B in P2.** B cannot be built and reviewed tonight; A
-  closes symlinks in every component and checks containment on the opened
-  file. The residual race is listed under Consequences.
+- **Resolver: descriptor-anchored now (A over C); `openat2` in P2.** C
+  cannot be built and reviewed tonight; A closes symlinks in every component
+  and checks containment on the opened file. The residual race is listed under Consequences.
 - **Runtime:** Node 26 `node:http`; no web framework.
 - **Auth:** Cloudflare Access managed OAuth at the edge; the server verifies
   exactly one `Cf-Access-Jwt-Assertion` with jose: RS256 only, team issuer,
@@ -104,7 +100,7 @@ through the documented Cloudflare deployment.
 
 - Easier: connector compatibility; no native build; one process.
 - Harder: 99 packages to keep current; Dependabot carries them.
-- Risk accepted for 0.1: the resolver race in Option A (impact 4,
+- Risk accepted for 0.1: the resolver race in option A (impact 4,
   probability 1, score 4) until P2 adds `openat2`.
 - Locked in: Linux-only serving; Cloudflare Access as the only 0.1 issuer.
 - Open: the SDK code-reach review; the `openat2` helper; generic OIDC (P2).
