@@ -65,8 +65,9 @@ a human decision, never an autonomous agent edit.
 
 - Secrets live outside the repository at
   `~/.config/gummy-vault-mcp/env`; only the location is documented here.
-- Agent credentials are scoped below human credentials and never hold merge or
-  bypass rights.
+- Agent credentials are scoped below human credentials and never hold bypass
+  rights; an agent merges only after the owner's yes in chat for that pull
+  request.
 - Unsupervised automation shall never combine private-data access, untrusted
   content, and external communication.
 - Dependency policy: every dependency needs registry verification and human
