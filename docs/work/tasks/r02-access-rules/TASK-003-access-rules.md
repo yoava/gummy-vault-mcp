@@ -52,7 +52,24 @@ widening changes. A 0.1 grant configuration still loads (R30).
   suite (R30).
 - AC-13: Warm list and search over a 10k-note fixture with property
   selectors stay under 1 s at p95 on Linux; the numbers are recorded.
-- AC-14: Every denial in the audit log carries the deciding rule ids.
+- AC-14: Every denial in the audit log carries the deciding rule ids
+  (`auditLine` keeps them; `src/audit/file-audit.ts` 98-112).
+- AC-15: Load warns when one caller matches several entries of one limit
+  and when a 0.1 grant configuration is converted (ADR-003, R30).
+- AC-16: Notes without frontmatter and non-Markdown files have
+  known-empty properties; `not unknown` is unknown; an allow must match
+  the exact and the folded path, a limit or deny either; a nested or
+  cyclic named selector is resolved or refused at load.
+- AC-17: Built-ins hold under any rules: dot segments, types outside
+  `types`, `.trash/`.
+- AC-18: Writes need `list` on every touched path; edit also needs
+  `read`; delete is checked on the source tree; a folder lists only with a
+  listable descendant (R13).
+- AC-19: Facts are revalidated by device, inode, size, mtime and ctime
+  before reuse; a `.gitattributes` or `$GIT_DIR/info/attributes` change
+  invalidates coverage; the cache is bounded.
+- AC-20: A start that does not widen needs no `ack`; without `stateDir`,
+  start warns that widening checks are off and accepts `--prev-config`.
 
 ## Scope
 
@@ -66,13 +83,16 @@ Expected files:
 - Changed: `src/config/config.ts` (schema), `src/view/caller-view.ts`,
   `src/view/write-view.ts`, `src/view/tools.ts` (decisions through rules),
   `src/view/grants.ts` (becomes the 0.1 converter or is removed),
+  `src/server.ts` and `src/http/handler.ts` (the 403 check uses rules),
+  `src/audit/file-audit.ts` (rule ids), `src/dryrun/dryrun.ts`,
+  `src/write/writer.ts` (content facts inside the edit callback),
   `src/cli.ts`, `src/wiring.ts`, `src/contracts.ts`, `examples/`, README,
   `docs/current/runbooks/` deploy page.
 
 Negative scope: no link scrubbing (R8) or attachment visibility (R49); no
 `openat2` helper; no new transport or identity provider; no config hot
-reload (the server reads config at start; `ack` compares with the last
-accepted config recorded in the state folder); no new dependency.
+reload; no new dependency. `ack` compares with the last accepted config,
+kept in an optional `stateDir` outside `root` (or `--prev-config`).
 
 ## Plan
 
@@ -89,6 +109,16 @@ view changes.
 Verification: `make verify` once per final tree; the benchmark on Linux
 (AC-13); Codex review per slice; independent attack tests on S3.
 
+Edits: path facts, git-crypt coverage included, are computed before the
+write; inside `writer.update`'s synchronous callback only content facts of
+the before and after bytes are parsed, so no async work runs there
+(`src/write/writer.ts` 209-213). Moves check held entries, not paths
+reopened by name.
+
+Search: name hits for files with `list` and `search` but not `read`; a
+hidden file adds nothing to counts or limits (`src/view/caller-view.ts`
+142-165).
+
 Risks: frontmatter parsing on every listed file (the cache answers it;
 AC-13 proves it); a leak through counts or cursors (AC-8 paired vaults);
 `git` behavior differing by version (pin the probe's flags; test with the
@@ -101,15 +131,23 @@ Rejected: a policy library (ADR-003 options D2, E); content facts on disk
 
 | Key | Scope | Status |
 | --- | --- | --- |
-| S1 facts | `facts.ts`: path, name, extension, typed frontmatter, tags, git-crypt header and coverage, three-valued, stat-validated cache | planned |
-| S2 rules | config schema, `selectors.ts`, `rules.ts`, 0.1 conversion, acceptance suite AC-1 to AC-7, AC-12 | planned |
-| S3 views | list, search, read and writes through rules; action table; before/after write check; audit rule ids; AC-8, AC-9, AC-14 | planned |
-| S4 commands | `explain`, `audit`, `diff`, `migrate-config`, start `ack`; AC-10, AC-11 | planned |
-| S5 ship | 10k benchmark AC-13, README and example config, deploy-host config conversion | planned |
+| S1 facts | `facts.ts`, fact and decision types in `contracts.ts`; AC-16 (facts part), AC-19 | planned |
+| S2a rules | `selectors.ts`, `rules.ts`; AC-1 to AC-6, AC-15 (limits), AC-16 | planned |
+| S2b config | `config.ts` schema, 0.1 converter, `stateDir`; AC-12, AC-15 (conversion) | planned |
+| S3a reads | `caller-view.ts`, `tools.ts`, `server.ts`, `handler.ts`, `file-audit.ts`, `dryrun.ts`; AC-7, AC-8, AC-14, AC-17 | planned |
+| S3b writes | `write-view.ts`, `writer.ts`; AC-9, AC-18 | planned |
+| S4 commands | `explain`, `audit`, `diff`, `migrate-config`, start `ack`; AC-10, AC-11, AC-20 | planned |
+| S5 ship | 10k benchmark AC-13, README and example config, deploy-host config | planned |
 
-S1 and S2 can run in parallel; S3 needs both; S4 needs S2; S5 last.
+S1 and S2a run in parallel; S2b after S2a; S3a and S3b after S1, S2a and
+S2b; S4 after S2b; S5 last.
 
 ## Run log
+
+- Plan review: Codex could not run (workspace spend cap); Gemini reviewed
+  instead (`gemini-plan.md` in the session workspace): six missing
+  criteria groups, S2 and S3 over 500 lines, five missed integration
+  points, `ack` without a state folder. All folded in above.
 
 ## Independent review
 
