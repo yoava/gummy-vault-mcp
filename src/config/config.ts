@@ -1,9 +1,11 @@
 import { open, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { parseDocument } from "yaml";
-import type { Bounds, Config, Grant, Permission } from "../contracts.js";
+import type { AccessRules, Bounds, Config, Grant, Permission, RulesDocument } from "../contracts.js";
 import { listenTarget } from "../http/listen.js";
+import { loadRules } from "../policy/rules.js";
 import { patternProblem } from "../view/grants.js";
+import { CONVERTED_WARNING, migrateGrants } from "./migrate.js";
 
 /** Refusal to start (R9): every problem found, one per line, naming the field. */
 export class ConfigError extends Error {
@@ -187,6 +189,53 @@ function readGrants(r: Reader, value: unknown): Grant[] | undefined {
   return grants.every((g) => g !== undefined) ? grants : undefined;
 }
 
+const RULE_KEYS = ["principals", "roles", "selectors", "rules"];
+
+interface Access {
+  readonly access: AccessRules;
+  readonly accessSource: RulesDocument;
+  readonly warnings: readonly string[];
+  readonly usesGitCrypt: boolean;
+}
+
+/**
+ * Access rules (ADR-003) from the top-level rule keys, or converted from
+ * 0.1 `grants` with a warning (R30); the two formats never mix. Neither
+ * present is an empty rule set: no caller has access.
+ */
+function readAccess(r: Reader, top: Fields, grants: readonly Grant[] | undefined): Access | undefined {
+  const present = RULE_KEYS.filter((key) => top[key] !== undefined);
+  if (top.grants !== undefined && present.length > 0) {
+    r.problem("grants", `cannot be combined with ${present.join(", ")}; use access rules only`);
+    return undefined;
+  }
+  let source: RulesDocument;
+  const warnings: string[] = [];
+  if (present.length > 0) {
+    source = {
+      principals: top.principals,
+      roles: top.roles === undefined ? {} : top.roles,
+      selectors: top.selectors === undefined ? {} : top.selectors,
+      rules: top.rules,
+    } as RulesDocument;
+  } else {
+    if (grants === undefined) return undefined;
+    const migration = migrateGrants(grants);
+    if (!migration.ok) {
+      r.problems.push(...migration.problems);
+      return undefined;
+    }
+    source = migration.rules;
+    if (top.grants !== undefined) warnings.push(CONVERTED_WARNING);
+  }
+  const loaded = loadRules(source);
+  if (!loaded.ok) {
+    r.problems.push(...loaded.problems.map((problem) => (present.length > 0 ? problem : `grants (converted): ${problem}`)));
+    return undefined;
+  }
+  return { access: loaded.rules, accessSource: source, warnings: [...warnings, ...loaded.warnings], usesGitCrypt: loaded.usesGitCrypt };
+}
+
 function readHttp(r: Reader, value: unknown): Config["http"] | undefined {
   const fields = r.object(value, "http", ["socket", "socketMode", "host", "port", "allowNonLoopback", "origins"]);
   if (fields === undefined) return undefined;
@@ -227,6 +276,9 @@ export function validateConfig(value: unknown): Config {
     "http",
     "cloudflare",
     "grants",
+    ...RULE_KEYS,
+    "stateDir",
+    "ack",
     "writes",
   ]);
   if (top === undefined) throw new ConfigError(r.problems);
@@ -246,6 +298,9 @@ export function validateConfig(value: unknown): Config {
     audience: r.string(cfFields.audience, "cloudflare.audience"),
   };
   const grants = readGrants(r, top.grants);
+  const access = readAccess(r, top, grants);
+  const stateDir = top.stateDir === undefined ? undefined : r.string(top.stateDir, "stateDir", absolute);
+  const ack = top.ack === undefined ? undefined : r.string(top.ack, "ack");
   const writes = top.writes === undefined ? false : r.boolean(top.writes, "writes");
   if (http !== undefined && cloudflare?.teamDomain !== undefined && cloudflare.audience !== undefined) {
     try {
@@ -265,6 +320,7 @@ export function validateConfig(value: unknown): Config {
     cloudflare?.teamDomain === undefined ||
     cloudflare.audience === undefined ||
     grants === undefined ||
+    access === undefined ||
     writes === undefined
   ) {
     throw new ConfigError(r.problems.length > 0 ? r.problems : ["configuration incomplete"]);
@@ -281,6 +337,9 @@ export function validateConfig(value: unknown): Config {
     http,
     cloudflare: { teamDomain: cloudflare.teamDomain.replace(/\/$/u, ""), audience: cloudflare.audience },
     grants,
+    ...access,
+    ...(stateDir === undefined ? {} : { stateDir }),
+    ...(ack === undefined ? {} : { ack }),
     writes,
   };
 }
@@ -331,6 +390,9 @@ export async function loadConfig(path: string): Promise<Config> {
   if (beneath(root, file)) problems.push("audit.file: must be outside root");
   if (beneath(root, keyFile)) problems.push("audit.keyFile: must be outside root");
   if (file === keyFile) problems.push("audit.keyFile: must differ from audit.file");
+  if (config.stateDir !== undefined && beneath(root, await resolveExisting(config.stateDir))) {
+    problems.push("stateDir: must be outside root");
+  }
   if (problems.length > 0) throw new ConfigError(problems);
   return { ...config, root };
 }
@@ -341,6 +403,22 @@ async function resolveParent(path: string): Promise<string> {
     return join(await realpath(dirname(path)), basename(path));
   } catch {
     return resolve(path);
+  }
+}
+
+/** `path` with its nearest existing ancestor realpath'd, so no symlink on the way can place it inside the root. */
+async function resolveExisting(path: string): Promise<string> {
+  let head = resolve(path);
+  const rest: string[] = [];
+  for (;;) {
+    try {
+      return join(await realpath(head), ...rest);
+    } catch {
+      const up = dirname(head);
+      if (up === head) return resolve(path);
+      rest.unshift(basename(head));
+      head = up;
+    }
   }
 }
 

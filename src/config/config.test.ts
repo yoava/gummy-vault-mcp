@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ConfigError, DEFAULT_BOUNDS, DEFAULT_TYPES, loadConfig, parseConfig } from "./config.js";
+import { facts } from "../policy/testing.js";
+import { CONVERTED_WARNING } from "./migrate.js";
 
 const minimal = `
 root: /srv/vault
@@ -20,6 +22,20 @@ grants:
     tools: [list, search, read]
     paths: ["**"]
 `;
+
+/** The same file in the access rules format (ADR-003). */
+const rulesMinimal = minimal.replace(
+  /grants:[\s\S]*$/u,
+  `principals:
+  user: { issuer: https://example.cloudflareaccess.com, subject: user@example.com }
+rules:
+  - { id: user-all, files: { path: ["**"] }, allow: { user: [list, search, read] } }
+`,
+);
+
+const ISSUER = "https://example.cloudflareaccess.com";
+const user = { issuer: ISSUER, subject: "user@example.com" };
+const note = facts("notes/a.md");
 
 function problemsOf(text: string): readonly string[] {
   try {
@@ -140,7 +156,9 @@ describe("example configuration", () => {
     const config = parseConfig(text);
     expect(config.bounds).toEqual(DEFAULT_BOUNDS);
     expect(config.types).toEqual(DEFAULT_TYPES);
-    for (const key of ["include", "exclude", "frontmatter", "tags", "socketMode", "host", "port", "allowNonLoopback", "origins", "keyFile", "teamDomain", "audience", "issuer", "subject", "tools", "paths", ...Object.keys(DEFAULT_BOUNDS)]) {
+    expect(config.grants).toEqual([]);
+    expect(config.warnings).toEqual([]);
+    for (const key of ["include", "exclude", "frontmatter", "tags", "socketMode", "host", "port", "allowNonLoopback", "origins", "keyFile", "teamDomain", "audience", "principals", "roles", "selectors", "rules", "issuer", "subject", "email", "stateDir", "ack", ...Object.keys(DEFAULT_BOUNDS)]) {
       expect(text).toContain(`${key}:`);
     }
   });
@@ -181,5 +199,108 @@ describe("PRD-001.R33 and R60 write configuration", () => {
     expect(problemsOf(minimal.replace("tools: [list, search, read]", "tools: [write]"))[0]).toMatch(
       /^grants\[0\]\.tools\[0\]: must be one of list, search, read, create, edit, move, delete, \*$/u,
     );
+  });
+});
+
+describe("ADR-003 access rules configuration", () => {
+  it("AC-1: loads access rules, compiled and as plain data, with no grants", () => {
+    const config = parseConfig(rulesMinimal);
+    expect(config.grants).toEqual([]);
+    expect(config.warnings).toEqual([]);
+    expect(config.usesGitCrypt).toBe(false);
+    expect(config.accessSource).toEqual({
+      principals: { user },
+      roles: {},
+      selectors: {},
+      rules: [{ id: "user-all", files: { path: ["**"] }, allow: { user: ["list", "search", "read"] } }],
+    });
+    expect(config.access.known(user)).toBe(true);
+    expect(config.access.decide(user, "read", note)).toEqual({ allowed: true, rules: ["user-all"] });
+    expect(config.access.decide(user, "edit", note).allowed).toBe(false);
+  });
+
+  it("AC-12 and AC-15: a 0.1 grant file loads converted, with a warning naming migrate-config", () => {
+    const config = parseConfig(minimal);
+    expect(config.warnings).toEqual([CONVERTED_WARNING]);
+    expect(config.grants).toHaveLength(1);
+    expect(config.accessSource.rules).toEqual([
+      { id: "grant-0", files: { path: ["**"] }, allow: { "principal-0": ["list", "search", "read"] } },
+    ]);
+    expect(config.access.known(user)).toBe(true);
+    expect(config.access.decide(user, "read", note).allowed).toBe(true);
+    expect(config.access.decide(user, "edit", note).allowed).toBe(false);
+  });
+
+  it("R30: a file with neither grants nor rules gives no caller access, without a warning", () => {
+    const config = parseConfig(minimal.replace(/grants:[\s\S]*$/u, ""));
+    expect(config.warnings).toEqual([]);
+    expect(config.access.known(user)).toBe(false);
+  });
+
+  it("R30: refuses a 0.1 pattern the rules cannot express exactly", () => {
+    expect(problemsOf(minimal.replace('paths: ["**"]', 'paths: ["**", "!cafe\u0301/"]'))[0]).toMatch(
+      /^grants\[0\]\.paths\[1\]: .* is not in Unicode NFC/u,
+    );
+  });
+
+  it("R30: refuses grants combined with access rules", () => {
+    const text = `${minimal}principals:\n  other: { issuer: ${ISSUER}, subject: other }\n`;
+    expect(problemsOf(text)).toEqual(["grants: cannot be combined with principals; use access rules only"]);
+  });
+
+  it("AC-6: reports every rule problem together with the other configuration problems", () => {
+    const text = `${rulesMinimal.replace("allow: { user: [list, search, read] }", "allow: { nobody: [list] }")}  - { id: tagged, files: { tag: [private] }, allow: { user: [read] } }
+bounds:
+  fileBytes: 0
+`;
+    const problems = problemsOf(text);
+    expect(problems).toContain("bounds.fileBytes: must be an integer from 1 to 9007199254740991");
+    expect(problems.some((p) => p.startsWith("rules[0].allow.nobody: unknown principal or role"))).toBe(true);
+    expect(problems.some((p) => p.startsWith("rules[1].files: an allow may use only path, name and extension"))).toBe(true);
+  });
+
+  it("AC-15: carries the rules' overlap warning and gitCrypt use", () => {
+    const config = parseConfig(`${rulesMinimal}  - { id: crypt, files: { gitCrypt: true }, limit: { user: [list], everyone: [list, read] } }
+roles:
+  everyone: [user]
+`);
+    expect(config.usesGitCrypt).toBe(true);
+    expect(config.warnings).toHaveLength(1);
+    expect(config.warnings[0]).toContain('limit "crypt": principal "user" matches 2 entries');
+  });
+
+  it("R64: accepts an absolute stateDir and an ack, refusing a relative or empty one", () => {
+    const config = parseConfig(`${rulesMinimal}stateDir: /var/lib/gummy\nack: abc123\n`);
+    expect(config.stateDir).toBe("/var/lib/gummy");
+    expect(config.ack).toBe("abc123");
+    expect(parseConfig(rulesMinimal)).not.toHaveProperty("stateDir");
+    expect(problemsOf(`${rulesMinimal}stateDir: state\nack: ""\n`)).toEqual([
+      "stateDir: must be an absolute path",
+      "ack: must be a non-empty string",
+    ]);
+  });
+});
+
+describe("ADR-003 stateDir location", () => {
+  let base: string;
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), "config-")));
+    await mkdir(join(base, "vault"));
+  });
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  it("R64: refuses a stateDir inside the root, also through a symlink, and accepts one outside", async () => {
+    const path = join(base, "config.yaml");
+    const vault = join(base, "vault");
+    await symlink(vault, join(base, "alias"));
+    const text = (stateDir: string): string => `${rulesMinimal.replace("/srv/vault", vault)}stateDir: ${stateDir}\n`;
+    for (const stateDir of [join(vault, "state"), join(base, "alias"), join(base, "alias", "state"), join(base, "alias", "a", "b")]) {
+      await writeFile(path, text(stateDir));
+      await expect(loadConfig(path)).rejects.toThrow("stateDir: must be outside root");
+    }
+    await writeFile(path, text(join(base, "state")));
+    expect((await loadConfig(path)).stateDir).toBe(join(base, "state"));
   });
 });

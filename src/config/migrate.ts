@@ -1,0 +1,93 @@
+/**
+ * Converts 0.1 grants to an ADR-003 rules document (R30). Pure.
+ *
+ * 0.1 semantics (`src/view/grants.ts`): a path is covered for a caller and
+ * a tool when one of the caller's grants holding the tool matches it with an
+ * allow pattern both exactly and case-folded, and no "!" pattern of any of
+ * those grants matches it exactly or case-folded. Exclusions win whatever
+ * the pattern order, so a path listed again after a "!" stays excluded.
+ *
+ * Mapping: one principal per distinct identity; each grant's allow patterns
+ * become one allow naming that principal with the grant's tools; each "!"
+ * pattern becomes a limit on that path keeping, for the grant's principal,
+ * every action except the grant's tools and "*" for every other principal.
+ * A caller several principals name keeps the intersection, so only the
+ * grant's own identity loses the grant's tools there.
+ */
+import type { Grant, PrincipalSpec, RuleSpec, RulesDocument } from "../contracts.js";
+import { ACTIONS } from "../policy/rules.js";
+
+export type Migration =
+  | { readonly ok: true; readonly rules: RulesDocument }
+  | { readonly ok: false; readonly problems: readonly string[] };
+
+/** The warning a load gives when it converts a 0.1 file (ADR-003, R30). */
+export const CONVERTED_WARNING =
+  'grants: the 0.1 grant format was converted to access rules; run "gummy-vault-mcp migrate-config" to rewrite the file';
+
+export function migrateGrants(grants: readonly Grant[]): Migration {
+  const problems: string[] = [];
+  const principals: Record<string, PrincipalSpec> = {};
+  const byIdentity = new Map<string, string>();
+  const allowsSome = new Map<string, boolean>();
+  const owner = grants.map((grant, index) => {
+    const key = JSON.stringify([grant.issuer, grant.subject === undefined ? "email" : "subject", grant.subject ?? grant.email]);
+    let id = byIdentity.get(key);
+    if (id === undefined) {
+      id = `principal-${String(byIdentity.size)}`;
+      byIdentity.set(key, id);
+      principals[id] =
+        grant.subject === undefined ? { issuer: grant.issuer, email: grant.email } : { issuer: grant.issuer, subject: grant.subject };
+      allowsSome.set(id, false);
+    }
+    if (grant.paths.some((pattern) => !pattern.startsWith("!"))) allowsSome.set(id, true);
+    grant.paths.forEach((pattern, at) => {
+      const problem = unconvertible(pattern);
+      if (problem !== undefined) {
+        problems.push(`grants[${String(index)}].paths[${String(at)}]: ${JSON.stringify(pattern)} ${problem}`);
+      }
+    });
+    return id;
+  });
+  const reported = new Set<string>();
+  owner.forEach((id, index) => {
+    if (allowsSome.get(id) === true || reported.has(id)) return;
+    reported.add(id);
+    problems.push(
+      `grants[${String(index)}]: no grant for this identity allows any path, only "!" exclusions; access rules refuse such a caller before any tool runs, so it cannot be converted exactly`,
+    );
+  });
+  if (problems.length > 0) return { ok: false, problems };
+
+  const ids = Object.keys(principals);
+  const rules: RuleSpec[] = [];
+  grants.forEach((grant, index) => {
+    const id = owner[index] ?? "";
+    const every = grant.tools.includes("*");
+    const allowed = grant.paths.filter((pattern) => !pattern.startsWith("!"));
+    if (allowed.length > 0) {
+      rules.push({ id: `grant-${String(index)}`, files: { path: allowed }, allow: { [id]: every ? ["*"] : [...grant.tools] } });
+    }
+    const kept = every ? [] : ACTIONS.filter((action) => !grant.tools.includes(action));
+    grant.paths.forEach((pattern, at) => {
+      if (!pattern.startsWith("!")) return;
+      rules.push({
+        id: `grant-${String(index)}-path-${String(at)}`,
+        files: { path: [pattern.slice(1)] },
+        limit: Object.fromEntries(ids.map((other) => [other, other === id ? kept : ["*"]])),
+      });
+    });
+  });
+  return { ok: true, rules: { principals, roles: {}, selectors: {}, rules } };
+}
+
+/** Access rules compare paths after NFC and without U+FE0F; 0.1 matched the pattern as written, so such a pattern decides differently. */
+function unconvertible(pattern: string): string | undefined {
+  if (pattern !== pattern.normalize("NFC")) {
+    return "is not in Unicode NFC; access rules normalize it, which would change what it matches, so write it in NFC";
+  }
+  if (pattern.includes("️")) {
+    return "contains U+FE0F; access rules ignore it, which would change what it matches, so remove it";
+  }
+  return undefined;
+}

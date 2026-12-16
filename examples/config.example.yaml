@@ -1,4 +1,4 @@
-# gummy-vault-mcp configuration (release 0.1).
+# gummy-vault-mcp configuration.
 # One YAML file, read once at start. Any unknown key, wrong type or invalid
 # value makes the server refuse to start and print every problem found.
 # Duplicate keys and YAML aliases are refused too.
@@ -66,20 +66,56 @@ cloudflare:
 # A refused create reveals that something exists at the name given.
 writes: false
 
-# Who may call which tools on which paths. Optional; none means no access.
-# A grant never makes a denied file servable.
-grants:
-  - issuer: https://example.cloudflareaccess.com   # token issuer, https origin
+# Who may call# Access rules: who may do which action on which files. Optional; none means
+# no access. A rule never makes a file servable that the built-in
+# restrictions above deny (dot segments, types not listed, .trash/).
+# A 0.1 "grants:" list still loads, converted to these rules with a warning;
+# it cannot be combined with them. "gummy-vault-mcp migrate-config" rewrites it.
+
+# Callers, by token issuer and exactly one of subject or email.
+principals:
+  owner:
+    issuer: https://example.cloudflareaccess.com   # token issuer, https origin
     subject: 00000000-0000-0000-0000-000000000000  # token subject (Access user id)
-    tools: [list, search, read]                    # actions: list, search, read, create, edit, move, delete, or "*"
-    paths: ["**"]                                  # gitignore-style patterns
-    # A "!" pattern excludes, e.g. "!private/". An exclusion in any of a
-    # caller's grants wins over every allow, in any order. Malformed patterns
-    # (empty, any "[" class (escape a literal one as "\\["), an escaped "/",
-    # a trailing "\\", control characters) stop startup.
-    # A call that touches several paths (both ends of a move, a folder and
-    # everything in it) needs one grant whose paths cover them all.
-  - issuer: https://example.cloudflareaccess.com
+  editor:
+    issuer: https://example.cloudflareaccess.com
     email: editor@example.com                      # instead of subject: the token's email claim
-    tools: [read, create, edit]
-    paths: ["inbox/**"]
+
+# Named groups of principals; a rule may name a role wherever a principal.
+roles:
+  everyone: [owner, editor]
+
+# Named selectors, for reuse; a rule's files may also be written inline.
+# Selectors: path (gitignore-style globs on the vault path), name (globs on
+# the final segment), extension, property (frontmatter key: value, typed),
+# tag (frontmatter tags and inline #tags), gitCrypt (true or false),
+# combined with all, any and not. Paths compare after NFC; a pattern may not
+# start with "!" (use not) or use a "[" class.
+selectors:
+  sensitive:
+    any:
+      - { name: ["*sensitive*"] }
+      - { property: { sensitive: true } }
+
+# Rules, in any order: an action is allowed when some allow grants it and no
+# matching limit or deny takes it away. Actions: list, search, read, create,
+# edit, move, delete, or "*" for all. An allow may select only by path, name
+# and extension, without not. A limit keeps, for each caller it names, only
+# the listed actions; a caller it does not name keeps nothing there. A deny
+# removes the listed actions. A file whose frontmatter cannot be read
+# matches every limit and deny and no allow.
+rules:
+  - { id: owner-all,      files: { path: ["**"] },        allow: { owner: ["*"] } }
+  - { id: editor-inbox,   files: { path: ["inbox/"] },    allow: { editor: [list, read, create, edit] } }
+  - { id: sensitive-ro,   files: sensitive,               limit: { owner: [list, search, read] } }
+  - { id: archive-hidden, files: { path: ["/archive/"] }, limit: {} }
+  - { id: crypt-names,    files: { gitCrypt: true },      limit: { everyone: [list] } }
+  - { id: no-deletes,     files: { path: ["**"] },        deny: { editor: [move, delete] } }
+
+# Folder outside root keeping the last accepted configuration, so a change
+# that widens access can be detected. Optional.
+stateDir: /var/lib/gummy-vault-mcp
+
+# The hash "gummy-vault-mcp diff" prints for a widening change; set it to
+# accept that change. Optional.
+# ack: <hash printed by diff>
