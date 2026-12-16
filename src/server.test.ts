@@ -1,0 +1,249 @@
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { AuditRecord, Config, Tools } from "./contracts.js";
+import { createAccessAuthenticator } from "./auth/access.js";
+import { AUD, mint, TEAM, teamKeys, type Signer } from "./auth/testing.js";
+import { startServer, type RunningServer } from "./server.js";
+
+interface Reply {
+  status: number;
+  headers: Record<string, string | string[] | undefined>;
+  body: string;
+}
+
+function send(
+  socketPath: string,
+  options: { method?: string; path?: string; headers?: [string, string][]; body?: string },
+): Promise<Reply> {
+  return new Promise((resolve, reject) => {
+    // Raw header list keeps duplicates; it then needs an explicit Host.
+    const flat: string[] = ["host", "localhost"];
+    for (const [name, value] of options.headers ?? []) flat.push(name, value);
+    const req = request(
+      {
+        socketPath,
+        method: options.method ?? "POST",
+        path: options.path ?? "/mcp",
+        headers: flat,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c: Buffer) => chunks.push(c));
+        res.on("end", () => {
+          resolve({
+            status: res.statusCode ?? 0,
+            headers: res.headers,
+            body: Buffer.concat(chunks).toString("utf8"),
+          });
+        });
+      },
+    );
+    req.on("error", reject);
+    if (options.body !== undefined) req.write(options.body);
+    req.end();
+  });
+}
+
+const MCP_HEADERS: [string, string][] = [
+  ["content-type", "application/json"],
+  ["accept", "application/json, text/event-stream"],
+];
+
+const tools: Tools = {
+  list: () =>
+    Promise.resolve({
+      ok: true,
+      value: { entries: [{ path: "notes/a.md", kind: "file" }] },
+      bytes: 10,
+    }),
+  search: () => Promise.resolve({ ok: true, value: { hits: [] }, bytes: 0 }),
+  read: () => Promise.resolve({ ok: false, outcome: "unavailable", message: "not found" }),
+};
+
+function config(dir: string, overrides: Partial<Config["http"]> = {}): Config {
+  return {
+    root: dir,
+    include: [],
+    exclude: [],
+    types: {},
+    frontmatter: [],
+    tags: [],
+    bounds: {
+      requestBytes: 4096,
+      fileBytes: 1,
+      responseBytes: 1,
+      searchFiles: 1,
+      searchBytes: 1,
+      listEntries: 1,
+      timeMs: 1000,
+    },
+    audit: { file: join(dir, "audit.jsonl"), keyFile: join(dir, "key") },
+    http: {
+      socket: join(dir, "mcp.sock"),
+      socketMode: 0o660,
+      allowNonLoopback: false,
+      origins: ["https://claude.example.com"],
+      ...overrides,
+    },
+    cloudflare: { teamDomain: TEAM, audience: AUD },
+    grants: [],
+  };
+}
+
+describe("PRD-001.R22 walking skeleton over a Unix socket", () => {
+  let dir: string;
+  let socket: string;
+  let server: RunningServer;
+  let key: Signer;
+  const audit: AuditRecord[] = [];
+
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), "gvm-"));
+    const team = await teamKeys();
+    key = team.privateKey;
+    const cfg = config(dir);
+    socket = cfg.http.socket ?? "";
+    server = await startServer(cfg, {
+      tools,
+      audit: {
+        append: (r) => {
+          audit.push(r);
+          return Promise.resolve();
+        },
+        hashPath: () => "h",
+      },
+      authenticate: createAccessAuthenticator({
+        teamDomain: TEAM,
+        audience: AUD,
+        keys: team.keys,
+      }),
+      log: () => undefined,
+    });
+  });
+
+  afterAll(async () => {
+    await server.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  async function rpc(body: object, extra: [string, string][] = []) {
+    const token = await mint(key);
+    return send(socket, {
+      headers: [...MCP_HEADERS, ["cf-access-jwt-assertion", token], ...extra],
+      body: JSON.stringify(body),
+    });
+  }
+
+  it("chmods the socket to http.socketMode", () => {
+    expect(statSync(socket).mode & 0o777).toBe(0o660);
+  });
+
+  it("answers initialize and tools/list with read-only tools", async () => {
+    const init = await rpc({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "test", version: "0" },
+      },
+    });
+    expect(init.status).toBe(200);
+    expect(init.headers["mcp-session-id"]).toBeUndefined();
+    const initBody = JSON.parse(init.body) as { result: { serverInfo: { name: string } } };
+    expect(initBody.result.serverInfo.name).toBe("gummy-vault-mcp");
+
+    const list = await rpc({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
+    expect(list.status).toBe(200);
+    const listed = JSON.parse(list.body) as {
+      result: { tools: { name: string; annotations: { readOnlyHint: boolean } }[] };
+    };
+    expect(listed.result.tools.map((t) => t.name).sort()).toEqual(["list", "read", "search"]);
+    for (const tool of listed.result.tools) expect(tool.annotations.readOnlyHint).toBe(true);
+  });
+
+  it("calls a tool through the Tools interface", async () => {
+    const reply = await rpc({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "list", arguments: {} },
+    });
+    const body = JSON.parse(reply.body) as { result: { content: { text: string }[] } };
+    expect(JSON.parse(body.result.content[0]?.text ?? "")).toEqual({
+      entries: [{ path: "notes/a.md", kind: "file" }],
+    });
+  });
+
+  it("answers 405 to GET and DELETE", async () => {
+    const token = await mint(key);
+    for (const method of ["GET", "DELETE"]) {
+      const reply = await send(socket, {
+        method,
+        headers: [["cf-access-jwt-assertion", token]],
+      });
+      expect(reply.status).toBe(405);
+      expect(reply.headers.allow).toBe("POST");
+    }
+  });
+
+  it("PRD-001.R52: refuses a body over bounds.requestBytes with 413", async () => {
+    const big = JSON.stringify({ jsonrpc: "2.0", id: 4, method: "ping", pad: "x".repeat(5000) });
+    const reply = await rpc(JSON.parse(big) as object);
+    expect(reply.status).toBe(413);
+  });
+
+  it("answers 403 to an Origin not configured, and audits it", async () => {
+    const before = audit.length;
+    const reply = await rpc({ jsonrpc: "2.0", id: 5, method: "ping" }, [
+      ["origin", "https://evil.example.com"],
+    ]);
+    expect(reply.status).toBe(403);
+    expect(audit.slice(before)).toMatchObject([
+      { event: "auth", outcome: "forbidden", reason: "bad-origin", bytes: 0 },
+    ]);
+    const allowed = await rpc({ jsonrpc: "2.0", id: 6, method: "ping" }, [
+      ["origin", "https://claude.example.com"],
+    ]);
+    expect(allowed.status).toBe(200);
+  });
+
+  it("PRD-001.R25: answers 401 without an assertion, and audits it", async () => {
+    const before = audit.length;
+    const reply = await send(socket, {
+      headers: MCP_HEADERS,
+      body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "ping" }),
+    });
+    expect(reply.status).toBe(401);
+    expect(JSON.parse(reply.body)).toEqual({ error: "unauthorized" });
+    expect(audit.slice(before)).toMatchObject([
+      { event: "auth", outcome: "unauthenticated", reason: "missing-assertion" },
+    ]);
+  });
+
+  it("PRD-001.R25: answers 401 to two assertion headers", async () => {
+    const token = await mint(key);
+    const reply = await send(socket, {
+      headers: [
+        ...MCP_HEADERS,
+        ["cf-access-jwt-assertion", token],
+        ["cf-access-jwt-assertion", token],
+      ],
+      body: JSON.stringify({ jsonrpc: "2.0", id: 8, method: "ping" }),
+    });
+    expect(reply.status).toBe(401);
+  });
+
+  it("answers 404 off the MCP path, after authentication", async () => {
+    const token = await mint(key);
+    const reply = await send(socket, {
+      path: "/other",
+      headers: [["cf-access-jwt-assertion", token]],
+    });
+    expect(reply.status).toBe(404);
+  });
+});

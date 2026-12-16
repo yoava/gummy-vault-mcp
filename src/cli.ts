@@ -1,5 +1,6 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { startServer, stubWiring, type Wiring } from "./server.js";
 import { packageVersion } from "./version.js";
 
 export interface Output {
@@ -7,14 +8,70 @@ export interface Output {
   err: (line: string) => void;
 }
 
-/** Walking skeleton: answers `--version`; everything else is a usage error. */
-export function run(args: readonly string[], io: Output): number {
+export interface CliDeps {
+  readonly wiring: Wiring;
+  /** Resolves when the server should stop. */
+  readonly untilStopped: () => Promise<void>;
+}
+
+export const USAGE =
+  "usage: gummy-vault-mcp --version | serve --config <file> | dry-run --config <file>";
+
+/** Entry point; resolves to the process exit code. */
+export async function run(
+  args: readonly string[],
+  io: Output,
+  deps: CliDeps = { wiring: stubWiring, untilStopped: untilSignal },
+): Promise<number> {
   if (args.length === 1 && args[0] === "--version") {
     io.out(packageVersion());
     return 0;
   }
-  io.err("usage: --version");
-  return 2;
+  const [command, flag, file, ...rest] = args;
+  if (
+    (command !== "serve" && command !== "dry-run") ||
+    flag !== "--config" ||
+    file === undefined ||
+    rest.length > 0
+  ) {
+    io.err(USAGE);
+    return 2;
+  }
+  try {
+    const config = await deps.wiring.loadConfig(file);
+    if (command === "dry-run") {
+      const report = await deps.wiring.dryRun(config);
+      for (const path of report.servable) io.out(path);
+      for (const [rule, count] of Object.entries(report.denied)) {
+        io.out(`denied ${rule}: ${String(count)}`);
+      }
+      return 0;
+    }
+    const audit = await deps.wiring.audit(config);
+    const tools = await deps.wiring.tools(config, audit);
+    const server = await startServer(config, { audit, tools, log: io.err });
+    const time = new Date().toISOString();
+    await audit.append({ time, event: "config", bytes: 0, outcome: "ok", reason: "loaded" });
+    await audit.append({ time, event: "start", bytes: 0, outcome: "ok", reason: "listening" });
+    io.err(`listening on ${server.address}`);
+    await deps.untilStopped();
+    await server.close();
+    return 0;
+  } catch (error) {
+    io.err(`${command}: ${error instanceof Error ? error.message : "failed"}`);
+    return 1;
+  }
+}
+
+function untilSignal(): Promise<void> {
+  return new Promise((resolve) => {
+    process.once("SIGINT", () => {
+      resolve();
+    });
+    process.once("SIGTERM", () => {
+      resolve();
+    });
+  });
 }
 
 function invokedDirectly(): boolean {
@@ -26,7 +83,7 @@ function invokedDirectly(): boolean {
 }
 
 if (invokedDirectly()) {
-  process.exitCode = run(process.argv.slice(2), {
+  process.exitCode = await run(process.argv.slice(2), {
     out: (line) => process.stdout.write(`${line}\n`),
     err: (line) => process.stderr.write(`${line}\n`),
   });
