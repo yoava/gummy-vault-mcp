@@ -62,6 +62,7 @@ describe("cli", () => {
             list: () => Promise.reject(new Error("unused")),
             search: () => Promise.reject(new Error("unused")),
             read: () => Promise.reject(new Error("unused")),
+            invalid: () => Promise.reject(new Error("unused")),
           },
           close: () => {
             closed.push("view");

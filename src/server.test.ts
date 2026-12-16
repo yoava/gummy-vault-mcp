@@ -61,6 +61,7 @@ const tools: Tools = {
     }),
   search: () => Promise.resolve({ ok: true, value: { hits: [] }, bytes: 0 }),
   read: () => Promise.resolve({ ok: false, outcome: "unavailable", message: "not found" }),
+  invalid: () => Promise.resolve(),
 };
 
 function config(dir: string, overrides: Partial<Config["http"]> = {}): Config {

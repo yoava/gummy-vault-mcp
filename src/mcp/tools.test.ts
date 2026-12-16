@@ -39,6 +39,10 @@ function recording() {
       };
       return Promise.resolve(byPath[args.path] ?? { ok: false, outcome: "unavailable", message: "not found" });
     },
+    invalid: (who, tool) => {
+      calls.push(["invalid", who, tool]);
+      return Promise.resolve();
+    },
   };
   return { calls, tools };
 }
@@ -103,12 +107,16 @@ describe("PRD-001.R10 MCP tool mapping", () => {
     expect(logged).toEqual(["read failed: Error"]);
   });
 
-  it("rejects invalid arguments before calling the view", async () => {
+  it("PRD-001.R19: rejects invalid arguments before calling the view, and audits the refusal", async () => {
     const { calls, tools } = recording();
     const client = await connect(tools);
     const result = await client.callTool({ name: "search", arguments: { query: "" } });
     expect(result.isError).toBe(true);
-    expect(calls).toEqual([]);
+    expect((await client.callTool({ name: "read", arguments: {} })).isError).toBe(true);
+    expect(calls).toEqual([
+      ["invalid", caller, "search"],
+      ["invalid", caller, "read"],
+    ]);
   });
 });
 

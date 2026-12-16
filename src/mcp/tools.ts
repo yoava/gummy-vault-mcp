@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import type { Identity, ToolResult, Tools, WriteTools, WriteValue } from "../contracts.js";
+import type { Identity, ToolName, ToolResult, Tools, WriteTools, WriteValue } from "../contracts.js";
 import { packageVersion } from "../version.js";
 
 const READ_ONLY = {
@@ -121,7 +121,39 @@ export function createMcpServer(
   );
 
   if (tools.writes !== undefined) registerWrites(server, tools.writes, caller, log);
+  auditRejections(server, async (name) => {
+    if (!TOOL_NAMES.has(name)) return;
+    try {
+      await tools.invalid(caller, name as ToolName);
+    } catch {
+      log(`${name} failed: audit of invalid arguments`);
+    }
+  });
   return server;
+}
+
+const TOOL_NAMES: ReadonlySet<string> = new Set(["list", "search", "read", "create", "edit", "move", "delete"]);
+
+/**
+ * The SDK checks arguments against each tool's schema and answers a
+ * mismatch itself, before any handler runs; this wraps that check so the
+ * refusal is audited too (R19). The SDK version is pinned; if the check is
+ * ever renamed, construction fails instead of silently skipping the audit.
+ */
+function auditRejections(server: McpServer, rejected: (tool: string) => Promise<void>): void {
+  const sdk = server as unknown as {
+    validateToolInput?: (tool: unknown, args: unknown, name: string) => Promise<unknown>;
+  };
+  const validate = sdk.validateToolInput;
+  if (typeof validate !== "function") throw new Error("MCP SDK has no tool input check to audit");
+  sdk.validateToolInput = async (tool, args, name) => {
+    try {
+      return await validate.call(server, tool, args, name);
+    } catch (error) {
+      await rejected(name);
+      throw error;
+    }
+  };
 }
 
 /** The write tools (R33): registered only when writes are enabled. */

@@ -11,7 +11,7 @@ import type {
   WriteTools,
 } from "../contracts.js";
 import type { Writer } from "../write/writer.js";
-import { CallerView, type Handled, type Trail } from "./caller-view.js";
+import { CallerView, INVALID, type Handled, type Trail } from "./caller-view.js";
 import { LimitError } from "./deadline.js";
 import { Grants, type PathScope } from "./grants.js";
 import { WriteView } from "./write-view.js";
@@ -117,6 +117,12 @@ export function createTools(options: ToolsOptions): Tools {
       run(caller, "search", (scope, signal) => view.search(scope, args, signal)),
     read: (caller, args) => run(caller, "read", (scope, signal) => view.read(scope, args, signal)),
     ...(writes === undefined ? {} : { writes }),
+    invalid: (caller, tool) =>
+      audit.append(
+        record(now(), caller, tool, { reason: "invalid-arguments" }, { ok: false, outcome: "invalid", message: INVALID }, (rel) =>
+          audit.hashPath(rel),
+        ),
+      ),
   };
 }
 

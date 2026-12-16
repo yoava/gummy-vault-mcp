@@ -207,6 +207,8 @@ export interface Tools {
   >;
   /** Present only when writes are enabled (R33). */
   readonly writes?: WriteTools;
+  /** Audits a call the MCP layer refused for invalid arguments (R19); rejects when the record cannot be written. */
+  invalid(caller: Identity, tool: ToolName): Promise<void>;
 }
 
 /** What a write returns: the path, the new revision of a written file, a move's target, a delete's trash path. */

@@ -484,6 +484,24 @@ describe("PRD-001.R19: one audit record per call", () => {
     expect(await tools.read(stranger, { path: "index.md" })).toEqual(failed);
     expect(audit.attempts).toBe(4);
   });
+
+  it("PRD-001.R19: audits a call refused for invalid arguments, without the arguments", async () => {
+    const { tools, audit, vault } = setup(PUBLIC_FILES);
+    await tools.invalid(alice, "search");
+    expect(audit.records).toEqual([
+      {
+        time: "2026-01-01T00:00:00.000Z",
+        identity: `${ISSUER}#alice`,
+        event: "search",
+        bytes: 0,
+        outcome: "invalid",
+        reason: "invalid-arguments",
+      },
+    ]);
+    expect(vault.gets).toEqual([]);
+    audit.failing = true;
+    await expect(tools.invalid(alice, "read")).rejects.toThrow("disk full");
+  });
 });
 
 describe("PRD-001.R52: bounds", () => {
