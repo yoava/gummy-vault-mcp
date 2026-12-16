@@ -1,0 +1,149 @@
+import { createHash, createHmac } from "node:crypto";
+import { chmod, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import type { AuditRecord } from "../contracts.js";
+import { openFileAudit } from "./file-audit.js";
+
+const ROOT = "/srv/example-vault";
+
+let dir: string;
+let file: string;
+let keyFile: string;
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "gvm-audit-"));
+  file = join(dir, "audit.jsonl");
+  keyFile = join(dir, "audit.key");
+});
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+const record: AuditRecord = {
+  time: "2026-01-01T00:00:00.000Z",
+  identity: "https://example.cloudflareaccess.com#user-1",
+  event: "read",
+  path: "notes/a.md",
+  bytes: 12,
+  outcome: "ok",
+  reason: "ok",
+};
+
+async function lines(): Promise<unknown[]> {
+  const text = await readFile(file, "utf8");
+  expect(text.endsWith("\n")).toBe(true);
+  return text
+    .slice(0, -1)
+    .split("\n")
+    .map((line) => JSON.parse(line) as unknown);
+}
+
+describe("PRD-001.R19: audit log", () => {
+  it("PRD-001.R19: appends one JSON line per record with the contract fields only", async () => {
+    const audit = await openFileAudit({ file, keyFile, root: ROOT });
+    const extra = { ...record, query: "secret words" } as AuditRecord;
+    await audit.append(extra);
+    await audit.append({
+      time: record.time,
+      identity: "https://example.cloudflareaccess.com#user-1",
+      event: "read",
+      bytes: 12,
+      pathHash: "ab", rule: "tag", outcome: "unavailable", reason: "denied" });
+    await audit.close();
+    expect(await lines()).toEqual([
+      record,
+      {
+        time: record.time,
+        identity: record.identity,
+        event: "read",
+        pathHash: "ab",
+        rule: "tag",
+        bytes: 12,
+        outcome: "unavailable",
+        reason: "denied",
+      },
+    ]);
+  });
+
+  it("PRD-001.R19: concurrent appends never interleave", async () => {
+    const audit = await openFileAudit({ file, keyFile, root: ROOT });
+    await Promise.all(
+      Array.from({ length: 200 }, (_, i) => audit.append({ ...record, bytes: i })),
+    );
+    await audit.close();
+    const got = (await lines()) as AuditRecord[];
+    expect(got.map((r) => r.bytes)).toEqual(Array.from({ length: 200 }, (_, i) => i));
+  });
+
+  it("PRD-001.R19: appends to an existing log and creates both files with mode 0600", async () => {
+    const first = await openFileAudit({ file, keyFile, root: ROOT });
+    await first.append(record);
+    await first.close();
+    const second = await openFileAudit({ file, keyFile, root: ROOT });
+    await second.append(record);
+    await second.close();
+    expect(await lines()).toHaveLength(2);
+    expect((await stat(file)).mode & 0o777).toBe(0o600);
+    expect((await stat(keyFile)).mode & 0o777).toBe(0o600);
+  });
+
+  it("PRD-001.R19: append rejects when the write fails", async () => {
+    const audit = await openFileAudit({ file, keyFile, root: ROOT });
+    await audit.close();
+    await expect(audit.append(record)).rejects.toThrow();
+  });
+
+  it("PRD-001.R19: refuses a symlinked log or key", async () => {
+    await writeFile(join(dir, "target"), "");
+    await symlink(join(dir, "target"), file);
+    await expect(openFileAudit({ file, keyFile, root: ROOT })).rejects.toThrow();
+    const other = join(dir, "other.jsonl");
+    const linkedKey = join(dir, "linked.key");
+    await writeFile(join(dir, "key-target"), Buffer.alloc(32, 1), { mode: 0o600 });
+    await symlink(join(dir, "key-target"), linkedKey);
+    await expect(openFileAudit({ file: other, keyFile: linkedKey, root: ROOT })).rejects.toThrow();
+  });
+});
+
+describe("PRD-001.R19: path hash key", () => {
+  it("PRD-001.R19: creates a 32-byte key and keeps it across restarts", async () => {
+    const a = await openFileAudit({ file, keyFile, root: ROOT });
+    const hash = a.hashPath("private/x.md");
+    await a.close();
+    expect(await readFile(keyFile)).toHaveLength(32);
+    const b = await openFileAudit({ file, keyFile, root: ROOT });
+    expect(b.hashPath("private/x.md")).toBe(hash);
+    await b.close();
+  });
+
+  it("PRD-001.R19: hashes the root id and the rel path with HMAC-SHA256", async () => {
+    const key = Buffer.alloc(32, 7);
+    await writeFile(keyFile, key, { mode: 0o600 });
+    const audit = await openFileAudit({ file, keyFile, root: ROOT });
+    const rootId = createHash("sha256").update(ROOT).digest("hex");
+    const expected = createHmac("sha256", key).update(`${rootId}\0private/x.md`).digest("hex");
+    expect(audit.hashPath("private/x.md")).toBe(expected);
+    expect(audit.hashPath("private/y.md")).not.toBe(expected);
+    await audit.close();
+    const other = await openFileAudit({ file, keyFile, root: "/srv/other" });
+    expect(other.hashPath("private/x.md")).not.toBe(expected);
+    await other.close();
+  });
+
+  it("PRD-001.R19: refuses a key readable by group or other", async () => {
+    await writeFile(keyFile, Buffer.alloc(32, 7), { mode: 0o600 });
+    await chmod(keyFile, 0o640);
+    await expect(openFileAudit({ file, keyFile, root: ROOT })).rejects.toThrow(/mode 0600/);
+    await chmod(keyFile, 0o604);
+    await expect(openFileAudit({ file, keyFile, root: ROOT })).rejects.toThrow(/mode 0600/);
+  });
+
+  it("PRD-001.R19: refuses a key shorter than 32 bytes", async () => {
+    await writeFile(keyFile, Buffer.alloc(16, 7), { mode: 0o600 });
+    await expect(openFileAudit({ file, keyFile, root: ROOT })).rejects.toThrow(/32/);
+  });
+});
