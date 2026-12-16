@@ -3,6 +3,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { parseDocument } from "yaml";
 import type { Bounds, Config, Grant, ToolName } from "../contracts.js";
 import { listenTarget } from "../http/listen.js";
+import { patternProblem } from "../view/grants.js";
 
 /** Refusal to start (R9): every problem found, one per line, naming the field. */
 export class ConfigError extends Error {
@@ -171,7 +172,7 @@ function readGrants(r: Reader, value: unknown): Grant[] | undefined {
       (TOOLS as readonly string[]).includes(s) ? undefined : `must be one of ${TOOLS.join(", ")}`,
     );
     if (tools?.length === 0) r.problem(`${path}.tools`, "must name at least one tool");
-    const paths = r.strings(fields.paths, `${path}.paths`);
+    const paths = r.strings(fields.paths, `${path}.paths`, patternProblem);
     if (paths?.length === 0) r.problem(`${path}.paths`, "must name at least one path pattern");
     return issuer === undefined || subject === undefined || tools === undefined || paths === undefined
       ? undefined

@@ -189,6 +189,30 @@ describe("PRD-001.R30: per-identity grants", () => {
     expect(hits).toMatchObject({ ok: true, value: { hits: [{ path: "garden/roses.md", line: 2 }] } });
   });
 
+  it("PRD-001.R30: a later exclusion wins over an earlier allow in list, search and read", async () => {
+    const files: Record<string, FakeFile> = {
+      "notes/a.md": { text: "needle" },
+      "notes/drafts/b.md": { text: "needle" },
+      "notes/drafts/keep.md": { text: "needle" },
+      "#private/c.md": { text: "needle" },
+      "!bang/d.md": { text: "needle" },
+    };
+    const paths = ["**", "!notes/drafts/", "notes/drafts/keep.md", "!\\#private/", "!\\!bang/"];
+    const { tools, vault } = setup(files, { grants: [{ ...ALL, paths }] });
+    const visible = ["notes/a.md", "notes/drafts/keep.md"];
+    expect(await tools.list(alice, {})).toMatchObject({ ok: true, value: { entries: [{ path: "notes", kind: "folder" }] } });
+    expect(await tools.list(alice, { path: "notes/drafts" })).toMatchObject({
+      ok: true,
+      value: { entries: [{ path: "notes/drafts/keep.md", kind: "file" }] },
+    });
+    const search = await tools.search(alice, { query: "needle" });
+    expect(search.ok && search.value.hits.map((hit) => hit.path)).toEqual(visible);
+    for (const path of ["notes/drafts/b.md", "#private/c.md", "!bang/d.md"]) {
+      expect(await tools.read(alice, { path })).toEqual({ ok: false, outcome: "unavailable", message: "not found" });
+    }
+    expect(new Set(vault.gets)).toEqual(new Set(visible));
+  });
+
   it("PRD-001.R30: neither a case variant nor a folded negation widens a grant", async () => {
     const files: Record<string, FakeFile> = {
       "public/a.md": { text: "a" },

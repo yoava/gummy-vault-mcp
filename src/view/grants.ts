@@ -66,7 +66,23 @@ export class Grants {
   }
 }
 
+/**
+ * Why a grant path pattern is refused, or undefined when it is well formed.
+ * A leading "!" is the only polarity marker; the matcher would read a body
+ * starting with "#" as a comment or with "!" as a second negation, silently
+ * dropping an exclusion, so those must be escaped as "\#" and "\!".
+ */
+export function patternProblem(pattern: string): string | undefined {
+  const body = pattern.startsWith("!") ? pattern.slice(1) : pattern;
+  if (body.trim() === "") return "must not be empty";
+  if (body.startsWith("#")) return 'must not start with "#"; escape a literal one as "\\#"';
+  if (body.startsWith("!")) return 'must not start with "!!"; escape a literal "!" as "\\!"';
+  return undefined;
+}
+
 function compileRule(pattern: string): Rule {
+  const problem = patternProblem(pattern);
+  if (problem !== undefined) throw new Error(`grant path ${JSON.stringify(pattern)} ${problem}`);
   const negative = pattern.startsWith("!");
   return {
     negative,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Grant } from "../contracts.js";
-import { Grants } from "./grants.js";
+import { Grants, patternProblem } from "./grants.js";
 
 const ISSUER = "https://example.cloudflareaccess.com";
 const caller = { issuer: ISSUER, subject: "alice" };
@@ -25,13 +25,26 @@ describe("PRD-001.R30: grant path globs", () => {
     [["**", "!private/"], "public/x.md", true],
     [["notes/", "!notes/drafts/"], "notes/drafts/x.md", false],
     [["notes/", "!notes/drafts/", "notes/drafts/ok.md"], "notes/drafts/ok.md", true],
-    [["# comment only"], "x.md", false],
+    [["**", "!\\#private/"], "#private/x.md", false],
+    [["**", "!\\#private/"], "private/x.md", true],
+    [["**", "!\\!bang/"], "!bang/x.md", false],
+    [["\\#tag/"], "#tag/a.md", true],
     [[], "x.md", false],
     [["Notes/"], "notes/x.md", false],
     [["**", "!Private/"], "private/x.md", false],
   ])("PRD-001.R30: %j covers %s: %s", (paths, rel, expected) => {
     expect(covers(paths, rel)).toBe(expected);
   });
+
+  it.each(["", "  ", "!", "#private/", "!#private/", "!!private/"])(
+    "PRD-001.R30: refuses the malformed path pattern %j",
+    (pattern) => {
+      expect(patternProblem(pattern)).toBeDefined();
+      expect(() => new Grants([{ issuer: ISSUER, subject: "alice", tools: ["read"], paths: ["**", pattern] }])).toThrow(
+        "grant path",
+      );
+    },
+  );
 
   it("PRD-001.R30: any of an identity's grants holding the tool may cover the path", () => {
     const grants = new Grants([
