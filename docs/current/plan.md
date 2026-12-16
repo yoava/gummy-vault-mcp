@@ -11,7 +11,7 @@ A secure MCP server that lets AI agents read and use a folder of Markdown notes.
 
 | Phase | Scope | Gate | Status |
 | --- | --- | --- | --- |
-| 0 Foundation | Agent guides, constitution, process templates, walking skeleton, gates, CI, remote controls | local and remote verify; deliberate control tests | in progress |
+| 0 Foundation | Agent guides, constitution, process templates, walking skeleton, gates, CI, remote controls | local and remote verify; deliberate control tests | done; remote rulesets and secret scanning wait for the repo to go public |
 | 1 Requirements | First accepted PRD with EARS criteria | human PRD approval commit | planned |
 | 2 Design | Required ADRs and executable architecture boundaries | human ADR/design approval | planned |
 | 3 Plan | Dependency-ordered release tasks, skeleton first | human plan approval commit | planned |
