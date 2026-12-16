@@ -68,7 +68,7 @@ a human decision, never an autonomous agent edit.
   `~/.config/gummy-vault-mcp/env`; only the location is documented here.
 - Agent credentials are scoped below human credentials and never hold bypass
   rights; an agent merges only after the owner's yes in chat for that pull
-  request.
+  request or under his standing yes as AGENTS.md section 6 defines it.
 - Unsupervised automation shall never combine private-data access, untrusted
   content, and external communication.
 - Dependency policy: every dependency needs registry verification and human
