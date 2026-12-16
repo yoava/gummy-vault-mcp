@@ -20,6 +20,8 @@ Scaffold 2.8.3 overlay (gummy-asdlc `release/2.8`), TypeScript toolchain,
 | Protected-path hook | edit to `Makefile` piped to `scripts/check_protected_paths.py` | pass | exit 2, "Blocked protected governance path"; `src/cli.ts` exit 0 |
 | PRD gate | malformed `PRD-001` to `scripts/check_prd.py` | pass | exit 1: missing Status line, no requirements |
 | Policy-script tests | `python3 -m unittest scripts/test_agentic_gates.py` | fail on macOS | `bounds()` calls `setrlimit(RLIMIT_AS)`, which macOS rejects (scaffold issue, also in gummy-agent-panel); CI on Ubuntu is the authoritative run |
+| CI on Ubuntu | `ci` workflow, run on push for `492d3bf` and `f848b60` | pass | includes the policy-script tests |
+| Remote controls | `gh api repos/yoava/gummy-vault-mcp` | partial | private repo on the free plan: wiki off, squash and rebase merge only, delete branch on merge, Dependabot alerts and security fixes on; rulesets (protect `main`, release tags), secret scanning, push protection and private vulnerability reporting need a public repo or GitHub Pro and are not set |
 
 ## Dependency screen
 
