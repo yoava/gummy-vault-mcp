@@ -93,6 +93,19 @@ function config(dir: string, overrides: Partial<Config["http"]> = {}): Config {
   };
 }
 
+describe("PRD-001.R22 start", () => {
+  it("refuses a non-loopback host unless explicitly allowed", async () => {
+    const cfg = config("/nonexistent");
+    const http = { socketMode: 0o660, allowNonLoopback: false, origins: [], host: "0.0.0.0", port: 0 };
+    await expect(
+      startServer(
+        { ...cfg, http },
+        { tools, audit: { append: () => Promise.resolve(), hashPath: () => "h" }, log: () => undefined },
+      ),
+    ).rejects.toThrow(/loopback/);
+  });
+});
+
 describe("PRD-001.R22 walking skeleton over a Unix socket", () => {
   let dir: string;
   let socket: string;
@@ -236,6 +249,29 @@ describe("PRD-001.R22 walking skeleton over a Unix socket", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 8, method: "ping" }),
     });
     expect(reply.status).toBe(401);
+    expect(audit.at(-1)).toMatchObject({ reason: "duplicate-assertion" });
+  });
+
+  it("PRD-001.R52: refuses a chunked body over the cap without Content-Length", async () => {
+    const token = await mint(key);
+    const reply = await new Promise<number>((resolve, reject) => {
+      const req = request(
+        {
+          socketPath: socket,
+          method: "POST",
+          path: "/mcp",
+          headers: { ...Object.fromEntries(MCP_HEADERS), "cf-access-jwt-assertion": token },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on("error", reject);
+      for (let i = 0; i < 10; i += 1) req.write("x".repeat(1000));
+      req.end();
+    });
+    expect(reply).toBe(413);
   });
 
   it("answers 404 off the MCP path, after authentication", async () => {
