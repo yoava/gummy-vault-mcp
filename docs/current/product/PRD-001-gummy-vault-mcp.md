@@ -36,17 +36,18 @@ correct resource-server implementation.
 Each requirement carries a priority for release slicing:
 
 - **P1:** release 0.1: resolver, dot-folder skip, file-type allowlist,
-  read tools, Streamable HTTP behind Cloudflare Access, per-identity
-  grants, audit, bounds, configuration. No deny policy.
+  read tools, writes (create, edit, move, delete to trash),
+  per-action permissions, Streamable HTTP behind Cloudflare Access,
+  per-identity grants, audit, bounds, configuration. No deny policy.
 - **P2:** deny policy (name, git-crypt, frontmatter and tag rules, include
   and exclude patterns, link scrubbing, hidden-content files, attachment
   visibility), content type checks, other ways in: stdio, generic OIDC
   issuers, static tokens, rate limits.
-- **P3:** completes 1.0: writes, built-in authorization server, admin UI,
-  packaging.
+- **P3:** completes 1.0: post-write command, built-in authorization
+  server, admin UI, packaging.
 
-Planned releases (owner, 2026-12-16): 0.1 ships P1, read-only over HTTP
-behind Cloudflare Access; 0.2 adds P2; 1.0 adds P3.
+Planned releases (owner, 2026-12-16): 0.1 ships P1 over HTTP behind
+Cloudflare Access; 0.2 adds P2; 1.0 adds P3.
 
 "Servable" means inside a configured root, allowed by the include and
 exclude patterns and by the file-type rule, and not denied by the deny
@@ -171,8 +172,9 @@ the gummy-vault-mcp system.
   - The server shall offer dry run only as a local command, not as an MCP
     tool.
 - **PRD-001.R17** — MCP surface. Priority: P1.
-  - The server shall offer list, search and read as MCP tools marked
-    read-only, and no resources, resource templates or subscriptions.
+  - The server shall offer list, search and read marked read-only, the
+    write tools marked as changing data and, for move and delete,
+    destructive, and no resources, resource templates or subscriptions.
 
 ### Local transport
 
@@ -272,31 +274,58 @@ the gummy-vault-mcp system.
 
 ### Writes
 
-- **PRD-001.R33** — Writes off by default. Priority: P3.
+- **PRD-001.R33** — Writes off by default. Priority: P1.
   - WHILE writes are disabled, which is the default, the server shall not
     offer any write tool.
-- **PRD-001.R34** — Create. Priority: P3.
+- **PRD-001.R34** — Create. Priority: P1.
   - WHEN a caller creates a file at a servable path where no file exists,
     the server shall write it atomically.
   - IF a file already exists at the path, THEN the server shall refuse
     without changing it, also when the deny policy denies that file.
   - The documentation shall state that this refusal reveals that a file
     exists at a name the caller supplied.
-- **PRD-001.R35** — Append. Priority: P3.
+- **PRD-001.R35** — Append. Priority: P1.
   - WHEN a caller appends to a servable file, the server shall add the text
     to the end of the file atomically.
-- **PRD-001.R36** — Replace with revision check. Priority: P3.
+- **PRD-001.R36** — Replace with revision check. Priority: P1.
   - WHILE writes are enabled, the server shall return with each read a
     revision identifier derived from the content it returned.
   - WHEN a caller replaces a servable file with the revision identifier it
     read, the server shall replace the content atomically.
   - IF the file's current revision differs from the caller's, THEN the
     server shall refuse with a conflict and leave the file unchanged.
-- **PRD-001.R37** — Writes keep the policy. Priority: P3.
+- **PRD-001.R37** — Writes keep the policy. Priority: P1.
   - IF a write would add or remove a name, frontmatter or tag marker that a
     deny rule matches, THEN the server shall refuse the write.
-- **PRD-001.R38** — No delete or move. Priority: P3.
-  - The server shall offer no tool that deletes, moves or renames a file.
+- **PRD-001.R38** — Delete and move are reversible. Priority: P1.
+  - The server shall offer no tool that removes file content or moves onto
+    an existing path; delete and move follow R58 and R59, and replace
+    follows R36.
+- **PRD-001.R57** — Edit. Priority: P1.
+  - WHEN a caller replaces one exact string that occurs once in a servable
+    text file, with the revision identifier it read, the server shall
+    replace that occurrence atomically.
+  - IF the string occurs zero times or more than once, or the revision
+    differs, THEN the server shall refuse and leave the file unchanged.
+- **PRD-001.R58** — Move and rename. Priority: P1.
+  - WHEN a caller moves a servable file or folder to a servable path where
+    nothing exists, the server shall move it.
+  - IF anything exists at the target path, THEN the server shall refuse
+    without changing either path.
+- **PRD-001.R59** — Delete to trash. Priority: P1.
+  - WHEN a caller deletes a servable file or folder, the server shall move
+    it into the vault's `.trash/` folder, keeping its path there, and never
+    remove its content.
+- **PRD-001.R60** — Per-action permissions. Priority: P1.
+  - WHEN an identity calls a tool, the server shall allow it only if the
+    identity's grant lists that action (list, search, read, create, edit,
+    move, delete) or `*`; `edit` covers replace (R36), passage edit (R57)
+    and append (R35), and `move` covers rename.
+  - The server shall let a grant name its identity by the token's
+    verified `email` claim instead of its subject.
+  - WHEN an operation touches several paths, the server shall allow it only
+    if the grant's path patterns cover every one: both ends of a move, and
+    a folder and everything under it.
 - **PRD-001.R39** — Post-write command. Priority: P3.
   - WHERE a post-write command is configured, the server shall run it after
     each successful write with the written path as an argument.
@@ -370,8 +399,8 @@ the gummy-vault-mcp system.
 
 ## Non-goals
 
-- Delete, move or rename tools: a mistaken agent call cannot destroy or hide
-  notes.
+- Removing file content or overwriting a path: delete goes to the trash
+  and move never overwrites, so a mistaken call is undoable.
 - Running or proxying any third-party service: the server is a resource
   server; issuers are configured, not bundled (the optional built-in
   authorization server excepted).
