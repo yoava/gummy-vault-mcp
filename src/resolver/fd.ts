@@ -1,0 +1,154 @@
+import { constants } from "node:fs";
+import { lstat, open, opendir, readFile, readlink, realpath, type FileHandle } from "node:fs/promises";
+
+const { O_RDONLY, O_NOFOLLOW, O_DIRECTORY, O_NONBLOCK, O_NOCTTY } = constants;
+export const DIR_FLAGS = O_RDONLY | O_NOFOLLOW | O_DIRECTORY;
+export const FILE_FLAGS = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY;
+
+/** True for a name the resolver can serve: NFC, no NUL, slash, backslash or replacement character, not "." or "..". */
+export function validSegment(segment: string): boolean {
+  return (
+    segment !== "" &&
+    segment !== "." &&
+    segment !== ".." &&
+    !/[\0/\\�]/u.test(segment) &&
+    segment === segment.normalize("NFC")
+  );
+}
+
+/** Splits a root-relative path into valid segments, or undefined when it is not one. */
+export function segmentsOf(rel: string): string[] | undefined {
+  if (typeof rel !== "string" || rel === "") return undefined;
+  const segments = rel.split("/");
+  return segments.every(validSegment) ? segments : undefined;
+}
+
+/** The kernel path of an open fd, or of `name` inside the open folder: resolved relative to the fd, never from the root. */
+export function procPath(handle: FileHandle, name?: string): string {
+  return name === undefined ? `/proc/self/fd/${String(handle.fd)}` : `/proc/self/fd/${String(handle.fd)}/${name}`;
+}
+
+export function errorCode(error: unknown): string | undefined {
+  return error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined;
+}
+
+export async function closeQuietly(handle: FileHandle | undefined): Promise<void> {
+  if (handle === undefined) return;
+  try {
+    await handle.close();
+  } catch {
+    // The fd is released either way; nothing was read through it.
+  }
+}
+
+/** Opens `root` (realpath'd) as a folder and checks the kernel agrees on its path. */
+export async function openRoot(root: string): Promise<{ readonly real: string; readonly handle: FileHandle }> {
+  const real = await realpath(root);
+  const handle = await open(real, DIR_FLAGS);
+  try {
+    if ((await readlink(procPath(handle))) !== real) throw new Error("root moved while opening");
+  } catch (error) {
+    await closeQuietly(handle);
+    throw error;
+  }
+  return { real, handle };
+}
+
+/**
+ * Opens a child folder without following a symlink. O_DIRECTORY reports a
+ * symlink as ENOTDIR, so lstat (read-only, never used for access) tells a
+ * symlink, which is "special", from a file, which makes the path missing.
+ */
+export async function openFolder(parent: FileHandle, name: string): Promise<FileHandle> {
+  try {
+    return await open(procPath(parent, name), DIR_FLAGS);
+  } catch (error) {
+    if (errorCode(error) === "ENOTDIR" && (await lstat(procPath(parent, name))).isSymbolicLink()) {
+      throw Object.assign(new Error("symlink in path"), { code: "ELOOP" });
+    }
+    throw error;
+  }
+}
+
+/** Reads at most `maxBytes` from the fd; undefined when the file holds more (it grew after fstat). */
+export async function readBounded(
+  handle: FileHandle,
+  size: number,
+  maxBytes: number,
+): Promise<Uint8Array | undefined> {
+  const buffer = new Uint8Array(Math.min(size, maxBytes) + 1);
+  let length = 0;
+  for (;;) {
+    const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
+    if (bytesRead === 0) break;
+    length += bytesRead;
+    if (length > maxBytes) return undefined;
+    if (length === buffer.length) return undefined;
+  }
+  return buffer.subarray(0, length);
+}
+
+/** The mount id of an open fd, from /proc/self/fdinfo; throws when the kernel does not report one. */
+export async function mountId(handle: FileHandle): Promise<string> {
+  const info = await readFile(`/proc/self/fdinfo/${String(handle.fd)}`, "utf8");
+  const match = /^mnt_id:\s*(\d+)$/mu.exec(info);
+  if (match?.[1] === undefined) throw new Error("no mnt_id in fdinfo");
+  return match[1];
+}
+
+/** An entry beneath a held folder; `parent` and `handle` stay open only until the walk moves on. */
+export interface HeldEntry {
+  readonly rel: string;
+  readonly name: string;
+  readonly kind: "file" | "folder" | "special";
+  readonly parent: FileHandle;
+  /** The opened folder, for kind "folder". */
+  readonly handle?: FileHandle;
+}
+
+/**
+ * Every entry beneath `dir` in path order, never following a symlink; a
+ * folder is yielded, open, before its contents. Dot entries are skipped
+ * unless `includeDot(rel)`; an invalid name or an unopenable folder is
+ * "special".
+ */
+export async function* heldEntries(
+  dir: FileHandle,
+  prefix: string,
+  includeDot: (rel: string) => boolean,
+): AsyncIterable<HeldEntry> {
+  const children: { name: string; key: string; kind: "dir" | "file" | "special" }[] = [];
+  const listing = await opendir(procPath(dir));
+  for await (const dirent of listing) {
+    const kind = dirent.isDirectory() ? "dir" : dirent.isFile() ? "file" : "special";
+    children.push({ name: dirent.name, key: kind === "dir" ? `${dirent.name}/` : dirent.name, kind });
+  }
+  children.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  for (const child of children) {
+    const rel = prefix === "" ? child.name : `${prefix}/${child.name}`;
+    const base = { rel, name: child.name, parent: dir };
+    if (child.name.startsWith(".") && !includeDot(rel)) continue;
+    if (!validSegment(child.name) || child.kind === "special") {
+      yield { ...base, kind: "special" };
+      continue;
+    }
+    if (child.kind === "file") {
+      yield { ...base, kind: "file" };
+      continue;
+    }
+    let sub: FileHandle | undefined;
+    try {
+      sub = await openFolder(dir, child.name);
+    } catch (error) {
+      const code = errorCode(error);
+      if (code !== "ENOENT" && code !== "ENOTDIR") yield { ...base, kind: "special" };
+      continue;
+    }
+    try {
+      yield { ...base, kind: "folder", handle: sub };
+      yield* heldEntries(sub, rel, includeDot);
+    } finally {
+      await closeQuietly(sub);
+    }
+  }
+}

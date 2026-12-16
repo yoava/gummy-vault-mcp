@@ -1,6 +1,18 @@
-import { constants } from "node:fs";
-import { lstat, open, opendir, readlink, realpath, type FileHandle } from "node:fs/promises";
+import { open, readlink, type FileHandle } from "node:fs/promises";
 import type { OpenedFile, Resolver, RuleType } from "../contracts.js";
+import {
+  closeQuietly,
+  errorCode,
+  FILE_FLAGS,
+  heldEntries,
+  openFolder,
+  openRoot,
+  procPath,
+  readBounded,
+  segmentsOf,
+} from "./fd.js";
+
+export { segmentsOf, validSegment } from "./fd.js";
 
 /** Why an open did not yield a file; "missing" covers absent paths and non-files. */
 export type OpenFailure = Extract<RuleType, "outside-root" | "special" | "too-large" | "unparseable"> | "missing";
@@ -26,37 +38,7 @@ export interface StatusResolver extends Resolver {
   entries(includeDot: (rel: string) => boolean): AsyncIterable<WalkEntry>;
 }
 
-const { O_RDONLY, O_NOFOLLOW, O_DIRECTORY, O_NONBLOCK, O_NOCTTY } = constants;
-const DIR_FLAGS = O_RDONLY | O_NOFOLLOW | O_DIRECTORY;
-const FILE_FLAGS = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY;
-
-/** True for a name the resolver can serve: NFC, no NUL, slash, backslash or replacement character, not "." or "..". */
-export function validSegment(segment: string): boolean {
-  return (
-    segment !== "" &&
-    segment !== "." &&
-    segment !== ".." &&
-    !/[\0/\\�]/u.test(segment) &&
-    segment === segment.normalize("NFC")
-  );
-}
-
-/** Splits a root-relative path into valid segments, or undefined when it is not one. */
-export function segmentsOf(rel: string): string[] | undefined {
-  if (typeof rel !== "string" || rel === "") return undefined;
-  const segments = rel.split("/");
-  return segments.every(validSegment) ? segments : undefined;
-}
-
-function procPath(handle: FileHandle, name?: string): string {
-  return name === undefined ? `/proc/self/fd/${String(handle.fd)}` : `/proc/self/fd/${String(handle.fd)}/${name}`;
-}
-
-function errorCode(error: unknown): string | undefined {
-  return error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined;
-}
-
-function failureOf(error: unknown): OpenFailure {
+export function failureOf(error: unknown): OpenFailure {
   switch (errorCode(error)) {
     case "ENOENT":
     case "ENOTDIR":
@@ -66,15 +48,6 @@ function failureOf(error: unknown): OpenFailure {
       return "special";
     default:
       return "unparseable";
-  }
-}
-
-async function closeQuietly(handle: FileHandle | undefined): Promise<void> {
-  if (handle === undefined) return;
-  try {
-    await handle.close();
-  } catch {
-    // The fd is released either way; nothing was read through it.
   }
 }
 
@@ -93,14 +66,7 @@ export class LinuxResolver implements StatusResolver {
   /** Pins `root` (realpath'd); throws on any platform but Linux. */
   static async create(root: string, hooks: ResolverHooks = {}): Promise<LinuxResolver> {
     if (process.platform !== "linux") throw new Error("unsupported platform");
-    const real = await realpath(root);
-    const handle = await open(real, DIR_FLAGS);
-    try {
-      if ((await readlink(procPath(handle))) !== real) throw new Error("root moved while opening");
-    } catch (error) {
-      await closeQuietly(handle);
-      throw error;
-    }
+    const { real, handle } = await openRoot(root);
     return new LinuxResolver(real, handle, hooks);
   }
 
@@ -129,26 +95,13 @@ export class LinuxResolver implements StatusResolver {
         await this.hooks.afterSegment?.(rel, depth);
       }
       handle = await open(procPath(parent, segments[segments.length - 1]), FILE_FLAGS);
-      return await this.check(handle, rel, maxBytes);
+      return await readChecked(handle, `${this.root}/${rel}`, rel, maxBytes);
     } catch (error) {
       return { ok: false, reason: failureOf(error) };
     } finally {
       if (parent !== this.rootHandle) await closeQuietly(parent);
       await closeQuietly(handle);
     }
-  }
-
-  private async check(handle: FileHandle, rel: string, maxBytes: number): Promise<OpenStatus> {
-    const stat = await handle.stat();
-    if (stat.isDirectory()) return { ok: false, reason: "missing" };
-    if (!stat.isFile() || stat.nlink !== 1) return { ok: false, reason: "special" };
-    if (stat.size > maxBytes) return { ok: false, reason: "too-large" };
-    if ((await readlink(procPath(handle))) !== `${this.root}/${rel}`) {
-      return { ok: false, reason: "outside-root" };
-    }
-    const bytes = await readBounded(handle, stat.size, maxBytes);
-    if (bytes === undefined) return { ok: false, reason: "too-large" };
-    return { ok: true, file: { rel, bytes } };
   }
 
   async *walk(includeDot: (rel: string) => boolean): AsyncIterable<string> {
@@ -159,78 +112,28 @@ export class LinuxResolver implements StatusResolver {
 
   /** Every entry beneath the root in path order; never follows a symlink. */
   async *entries(includeDot: (rel: string) => boolean): AsyncIterable<WalkEntry> {
-    yield* this.visit(this.rootHandle, "", includeDot);
-  }
-
-  private async *visit(
-    dir: FileHandle,
-    prefix: string,
-    includeDot: (rel: string) => boolean,
-  ): AsyncIterable<WalkEntry> {
-    const children: { name: string; key: string; kind: "dir" | "file" | "special" }[] = [];
-    const listing = await opendir(procPath(dir));
-    for await (const dirent of listing) {
-      const kind = dirent.isDirectory() ? "dir" : dirent.isFile() ? "file" : "special";
-      children.push({ name: dirent.name, key: kind === "dir" ? `${dirent.name}/` : dirent.name, kind });
-    }
-    children.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-    for (const child of children) {
-      const rel = prefix === "" ? child.name : `${prefix}/${child.name}`;
-      if (child.name.startsWith(".") && !includeDot(rel)) continue;
-      if (!validSegment(child.name) || child.kind === "special") {
-        yield { rel, kind: "special" };
-        continue;
-      }
-      if (child.kind === "file") {
-        yield { rel, kind: "file" };
-        continue;
-      }
-      let sub: FileHandle | undefined;
-      try {
-        sub = await openFolder(dir, child.name);
-      } catch (error) {
-        if (failureOf(error) !== "missing") yield { rel, kind: "special" };
-        continue;
-      }
-      try {
-        yield* this.visit(sub, rel, includeDot);
-      } finally {
-        await closeQuietly(sub);
-      }
+    for await (const entry of heldEntries(this.rootHandle, "", includeDot)) {
+      if (entry.kind !== "folder") yield { rel: entry.rel, kind: entry.kind };
     }
   }
 }
 
 /**
- * Opens a child folder without following a symlink. O_DIRECTORY reports a
- * symlink as ENOTDIR, so lstat (read-only, never used for access) tells a
- * symlink, which is "special", from a file, which makes the path missing.
+ * Reads an opened entry when it is a regular file with one link, at most
+ * `maxBytes`, whose kernel path is `path`; otherwise the denial reason.
  */
-async function openFolder(parent: FileHandle, name: string): Promise<FileHandle> {
-  try {
-    return await open(procPath(parent, name), DIR_FLAGS);
-  } catch (error) {
-    if (errorCode(error) === "ENOTDIR" && (await lstat(procPath(parent, name))).isSymbolicLink()) {
-      throw Object.assign(new Error("symlink in path"), { code: "ELOOP" });
-    }
-    throw error;
-  }
-}
-
-/** Reads at most `maxBytes` from the fd; undefined when the file holds more (it grew after fstat). */
-async function readBounded(
+export async function readChecked(
   handle: FileHandle,
-  size: number,
+  path: string,
+  rel: string,
   maxBytes: number,
-): Promise<Uint8Array | undefined> {
-  const buffer = new Uint8Array(Math.min(size, maxBytes) + 1);
-  let length = 0;
-  for (;;) {
-    const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
-    if (bytesRead === 0) break;
-    length += bytesRead;
-    if (length > maxBytes) return undefined;
-    if (length === buffer.length) return undefined;
-  }
-  return buffer.subarray(0, length);
+): Promise<OpenStatus> {
+  const stat = await handle.stat();
+  if (stat.isDirectory()) return { ok: false, reason: "missing" };
+  if (!stat.isFile() || stat.nlink !== 1) return { ok: false, reason: "special" };
+  if (stat.size > maxBytes) return { ok: false, reason: "too-large" };
+  if ((await readlink(procPath(handle))) !== path) return { ok: false, reason: "outside-root" };
+  const bytes = await readBounded(handle, stat.size, maxBytes);
+  if (bytes === undefined) return { ok: false, reason: "too-large" };
+  return { ok: true, file: { rel, bytes } };
 }
