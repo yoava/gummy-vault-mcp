@@ -674,13 +674,18 @@ def check_settings(root: Path) -> list[str]:
 
 
 def check_makefile(root: Path) -> list[str]:
-    """Only Makefile may hold the targets: the names are compared as the folder spells them."""
-    present = {entry.name for entry in root.iterdir()}
+    """Only Makefile may hold the targets. Its spellings without case are reserved: on a case-insensitive file
+    system make may find GNUmakefile as GNUMAKEFILE. Names are read from the folder, not opened."""
+    present = sorted(entry.name for entry in root.iterdir())
+    shadowing = {name.casefold() for name in SHADOWING_MAKEFILES}
     errors = [
         f"{name}: make reads it before the protected Makefile; merge it into Makefile and remove it"
-        for name in SHADOWING_MAKEFILES
-        if name in present
+        for name in present
+        if name != "Makefile" and name.casefold() in shadowing and "Makefile" in present
     ]
+    if "Makefile" not in present:
+        spelled = [name for name in present if name.casefold() in shadowing | {"makefile"}]
+        return [f"{spelled[0]}: rename it to Makefile" if spelled else "Makefile: missing"]
     if not MAKEFILE_OWN_RULE.search((root / "Makefile").read_text(encoding="utf-8")):
         errors.append(
             "Makefile: missing the rule 'Makefile: ;'; without it make rebuilds the Makefile from a "

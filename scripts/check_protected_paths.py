@@ -22,6 +22,7 @@ import os
 import re
 import stat
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -207,9 +208,17 @@ def local_folders(project_dir: Path) -> list[Path]:
     return folders
 
 
+def fold(name: str) -> str:
+    """One spelling for names that a case- or normalization-insensitive file system (macOS, Windows) may treat
+    as one file, so MAKEFILE or Scripts/ cannot reach a protected file. On a case-sensitive file system the other
+    spellings are protected too, which fails closed. Exceptions stay exact: folding them would open other files."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
 def matches(normalized: str, entries: tuple[str, ...]) -> bool:
+    name = fold(normalized)
     return any(
-        normalized.startswith(entry) if entry.endswith("/") else normalized == entry
+        name.startswith(fold(entry)) if entry.endswith("/") else name == fold(entry)
         for entry in entries
     )
 

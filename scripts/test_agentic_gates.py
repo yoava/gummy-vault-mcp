@@ -231,6 +231,37 @@ class ProtectedPathTests(unittest.TestCase):
                     shadow.unlink()
         self.assertEqual(governance.check_makefile(ROOT), [])
 
+    def test_other_spellings_of_a_protected_path_are_protected(self) -> None:
+        # macOS and Windows file systems ignore case (and macOS ignores Unicode normalization), so these
+        # spellings reach the protected files (security review, 2026-12-16).
+        for name in (
+            "MAKEFILE", "GNUMakefile", "Scripts/new_gate.py", "docs/Current/Constitution.md",
+            ".GitHub/workflows/ci.yml", ".Claude/settings.json", ".AGENTIC/version", ".GIT/config",
+        ):
+            with self.subTest(name=name):
+                self.assertTrue(protected.is_protected(name, ROOT), f"an agent may write {name}")
+        self.assertTrue(protected.needs_confirmation(".Claude/settings.local.json", ROOT))
+        # The exception stays exact: on a case-sensitive file system scripts/Readme.md is another file.
+        self.assertTrue(protected.is_protected("scripts/Readme.md", ROOT))
+        self.assertFalse(protected.is_protected("scripts/README.md", ROOT))
+        self.assertFalse(protected.is_protected("src/Main.py", ROOT))
+
+    def test_a_makefile_spelled_in_another_case_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            write(root, "Makefile", "verify:\n\nMakefile: ;\n")
+            write(root, "GNUMAKEFILE", "verify:\n\t@echo agent\n")
+            self.assertEqual(
+                governance.check_makefile(root),
+                ["GNUMAKEFILE: make reads it before the protected Makefile; merge it into Makefile and remove it"],
+            )
+
+    def test_a_makefile_spelled_only_in_lowercase_is_renamed(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            write(root, "makefile", "verify:\n\nMakefile: ;\n")
+            self.assertEqual(governance.check_makefile(root), ["makefile: rename it to Makefile"])
+
     def test_make_never_rebuilds_the_makefile_from_a_neighbour(self) -> None:
         # Without its own rule make rebuilds Makefile from a newer Makefile.sh (also .c, .o, s.), then runs that (QA Q-R1).
         rule = "Makefile: ;\n"
