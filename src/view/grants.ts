@@ -25,12 +25,12 @@ interface Compiled {
 
 /**
  * Per-identity grants (R30). Each path glob is gitignore-style and matches
- * a path or any folder above it; the last glob to match decides, and a
- * "!" glob always subtracts, also beneath a folder an earlier glob granted
- * (unlike gitignore, where a negation cannot re-include under an excluded
- * folder, which here would silently widen a grant). A path is covered only
- * when the globs cover it both case-sensitively and after folding, so
- * neither a case variant nor a folded negation widens access.
+ * a path or any folder above it. Exclusions win: a path that any "!" glob
+ * of any of the caller's grants for the tool matches, case-sensitively or
+ * after folding, is never covered, whatever the order or another grant
+ * allows. Otherwise a path is covered when one grant's allow globs cover it
+ * both case-sensitively and after folding, so a case variant never widens
+ * access.
  */
 export class Grants {
   readonly #compiled: readonly Compiled[];
@@ -55,7 +55,11 @@ export class Grants {
     if (withTool.length === 0) return { allowed: false, reason: "tool-not-granted" };
     return {
       allowed: true,
-      scope: { covers: (rel) => withTool.some((compiled) => covers(compiled, rel)) },
+      scope: {
+        covers: (rel) =>
+          !withTool.some((compiled) => excludes(compiled, rel)) &&
+          withTool.some((compiled) => allows(compiled, rel)),
+      },
     };
   }
 
@@ -75,9 +79,25 @@ export class Grants {
 export function patternProblem(pattern: string): string | undefined {
   const body = pattern.startsWith("!") ? pattern.slice(1) : pattern;
   if (body.trim() === "") return "must not be empty";
+  // eslint-disable-next-line no-control-regex -- control characters are what this refuses
+  if (/[\u0000-\u001f\u007f\ufeff]/u.test(pattern)) return "must not contain control characters or a byte order mark";
   if (body.startsWith("#")) return 'must not start with "#"; escape a literal one as "\\#"';
   if (body.startsWith("!")) return 'must not start with "!!"; escape a literal "!" as "\\!"';
+  if (/(?<!\\)(?:\\\\)*\\$/u.test(body)) return "must not end with an unpaired backslash";
+  if (unclosedBracket(body)) return 'must close every "[" with "]"; escape a literal one as "\\["';
   return undefined;
+}
+
+/** True when an unescaped "[" has no "]" after it, which the matcher would treat as never matching. */
+function unclosedBracket(body: string): boolean {
+  let open = false;
+  for (let i = 0; i < body.length; i += 1) {
+    const char = body[i];
+    if (char === "\\") i += 1;
+    else if (char === "[" && !open) open = true;
+    else if (char === "]" && open) open = false;
+  }
+  return open;
 }
 
 function compileRule(pattern: string): Rule {
@@ -90,18 +110,23 @@ function compileRule(pattern: string): Rule {
   };
 }
 
-function covers({ exact, folded }: Compiled, rel: string): boolean {
-  return decide(exact, rel) && decide(folded, fold(rel));
+function excludes({ exact, folded }: Compiled, rel: string): boolean {
+  return matchesAny(exact, rel, true) || matchesAny(folded, fold(rel), true);
 }
 
-function decide(rules: readonly Rule[], rel: string): boolean {
-  let covered = false;
-  for (const { negative, matcher } of rules) {
+function allows({ exact, folded }: Compiled, rel: string): boolean {
+  return matchesAny(exact, rel, false) && matchesAny(folded, fold(rel), false);
+}
+
+/** True when a rule of the given polarity matches; a matcher error counts as an exclusion match, never an allow. */
+function matchesAny(rules: readonly Rule[], rel: string, negative: boolean): boolean {
+  for (const rule of rules) {
+    if (rule.negative !== negative) continue;
     try {
-      if (matcher.ignores(rel)) covered = !negative;
+      if (rule.matcher.ignores(rel)) return true;
     } catch {
-      return false;
+      return negative;
     }
   }
-  return covered;
+  return false;
 }

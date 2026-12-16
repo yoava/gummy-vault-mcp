@@ -67,3 +67,6 @@ grants:
     subject: user@example.com                      # token subject
     tools: [list, search, read]                    # any of list, search, read
     paths: ["**"]                                  # gitignore-style patterns
+    # A "!" pattern excludes, e.g. "!private/". An exclusion in any of a
+    # caller's grants wins over every allow, in any order. Malformed patterns
+    # (empty, unclosed "[", trailing "\\", control characters) stop startup.

@@ -24,7 +24,8 @@ describe("PRD-001.R30: grant path globs", () => {
     [["**", "!private/"], "private/sub/x.md", false],
     [["**", "!private/"], "public/x.md", true],
     [["notes/", "!notes/drafts/"], "notes/drafts/x.md", false],
-    [["notes/", "!notes/drafts/", "notes/drafts/ok.md"], "notes/drafts/ok.md", true],
+    [["notes/", "!notes/drafts/", "notes/drafts/ok.md"], "notes/drafts/ok.md", false],
+    [["!private/", "**"], "private/x.md", false],
     [["**", "!\\#private/"], "#private/x.md", false],
     [["**", "!\\#private/"], "private/x.md", true],
     [["**", "!\\!bang/"], "!bang/x.md", false],
@@ -36,7 +37,19 @@ describe("PRD-001.R30: grant path globs", () => {
     expect(covers(paths, rel)).toBe(expected);
   });
 
-  it.each(["", "  ", "!", "#private/", "!#private/", "!!private/"])(
+  it.each([
+    "",
+    "  ",
+    "!",
+    "#private/",
+    "!#private/",
+    "!!private/",
+    "!private\\",
+    "!priv[ate/",
+    "!private/\nsecret/",
+    "!\uFEFFprivate/",
+    "!pri\u0007vate/",
+  ])(
     "PRD-001.R30: refuses the malformed path pattern %j",
     (pattern) => {
       expect(patternProblem(pattern)).toBeDefined();
@@ -45,6 +58,18 @@ describe("PRD-001.R30: grant path globs", () => {
       );
     },
   );
+
+  it("PRD-001.R30: an exclusion in any of an identity's grants wins over another grant's allow", () => {
+    const grants = new Grants([
+      { issuer: ISSUER, subject: "alice", tools: ["read"], paths: ["**", "!private/"] },
+      { issuer: ISSUER, subject: "alice", tools: ["read"], paths: ["private/"] },
+    ]);
+    const read = grants.decide(caller, "read");
+    if (!read.allowed) throw new Error("expected a grant");
+    expect(read.scope.covers("private/x.md")).toBe(false);
+    expect(read.scope.covers("Private/x.md")).toBe(false);
+    expect(read.scope.covers("public/x.md")).toBe(true);
+  });
 
   it("PRD-001.R30: any of an identity's grants holding the tool may cover the path", () => {
     const grants = new Grants([
