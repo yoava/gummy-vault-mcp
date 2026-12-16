@@ -24,9 +24,10 @@ a human decision, never an autonomous agent edit.
   input, an unknown file type, a symlink, hardlink, or special file, or a rule
   it cannot evaluate denies the file.
 - A grant never overrides the deny policy.
-- No tool shall delete or move a file. Writes are off by default and atomic;
-  create never overwrites, and an update applies only if the file still has
-  the revision the caller read.
+- No tool shall remove file content or move onto an existing path: delete
+  moves to the vault's trash. Writes are off by default and atomic; create
+  never overwrites, and an update applies only if the file has the revision
+  the caller read when checked immediately before the atomic commit.
 - Every call shall be authorized per identity and recorded in the audit log
   with its outcome and reason. A call to a protected endpoint over a network
   listener, the admin UI included, shall also be authenticated, in every mode,
