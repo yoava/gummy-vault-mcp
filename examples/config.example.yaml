@@ -70,7 +70,7 @@ writes: false
 # A grant never makes a denied file servable.
 grants:
   - issuer: https://example.cloudflareaccess.com   # token issuer, https origin
-    subject: user@example.com                      # token subject
+    subject: 00000000-0000-0000-0000-000000000000  # token subject (Access user id)
     tools: [list, search, read]                    # actions: list, search, read, create, edit, move, delete, or "*"
     paths: ["**"]                                  # gitignore-style patterns
     # A "!" pattern excludes, e.g. "!private/". An exclusion in any of a
