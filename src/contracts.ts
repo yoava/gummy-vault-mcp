@@ -162,9 +162,44 @@ export interface Config {
     readonly teamDomain: string;
     readonly audience: string;
   };
+  /** 0.1 grants as written; empty when the file uses access rules. */
   readonly grants: readonly Grant[];
+  /** Compiled access rules (ADR-003); converted from `grants` when the file uses the 0.1 format (R30). */
+  readonly access: AccessRules;
+  /** The plain rules `access` was compiled from, compared by `diff` and `ack` (R64). */
+  readonly accessSource: RulesDocument;
+  /** Load warnings: a converted 0.1 file, a caller matching several entries of one limit (ADR-003). */
+  readonly warnings: readonly string[];
+  /** A rule uses a gitCrypt selector, so start must require the coverage probe (R9). */
+  readonly usesGitCrypt: boolean;
+  /** Absolute folder outside `root` keeping the last accepted configuration (R64). */
+  readonly stateDir?: string;
+  /** The `diff` hash that accepts a widening change (R64). */
+  readonly ack?: string;
   /** Offer the write tools (R33); false by default. */
   readonly writes: boolean;
+}
+
+/** A configured principal (ADR-003): an issuer and exactly one of email or subject. */
+export type PrincipalSpec =
+  | { readonly issuer: string; readonly email: string; readonly subject?: undefined }
+  | { readonly issuer: string; readonly subject: string; readonly email?: undefined };
+
+/** A configured rule: an id, a selector (inline or a name), and one effect mapping principal or role ids to actions. */
+export interface RuleSpec {
+  readonly id: string;
+  readonly files: unknown;
+  readonly allow?: Readonly<Record<PrincipalRef, readonly string[]>>;
+  readonly limit?: Readonly<Record<PrincipalRef, readonly string[]>>;
+  readonly deny?: Readonly<Record<PrincipalRef, readonly string[]>>;
+}
+
+/** The access rules of a configuration as plain data, absent roles and selectors empty (ADR-003). */
+export interface RulesDocument {
+  readonly principals: Readonly<Record<string, PrincipalSpec>>;
+  readonly roles: Readonly<Record<string, readonly PrincipalRef[]>>;
+  readonly selectors: Readonly<Record<string, unknown>>;
+  readonly rules: readonly RuleSpec[];
 }
 
 export interface ListEntry {
