@@ -22,8 +22,6 @@ chat or session state never constitutes approval.
   finished research, and `log.md` for events Git cannot show.
 - `.agentic/`: document templates and the scaffold version.
 - `scripts/`: deterministic governance checks and their tests.
-- `.claude/`: permissions and hooks.
-- `.github/`: pull-request and CI definitions.
 
 Load this guide, the constitution, your task, and what it cites; search
 `docs/current/` first. Only `docs/current/` governs; never treat a draft,
@@ -99,9 +97,10 @@ its slices (key, scope, status) and closes with the last. An implementer that
 finds its task too big stops and reports a slicing proposal.
 Release work uses an `<rNN-slug>` branch and a pull request into protected
 `main`. A code-landing task is one commit containing implementation, tests,
-documentation, and bookkeeping, with a `Task: NNN` trailer. Humans control all
-phase approvals and merge. A session that runs background agents or jobs
-unattended follows `docs/current/runbooks/orchestration.md`.
+documentation, and bookkeeping, with a `Task: NNN` trailer. The owner decides
+each phase approval, tag and merge; an agent runs it after the owner's yes in
+chat for that item. A session that runs background agents or jobs unattended
+follows `docs/current/runbooks/orchestration.md`.
 
 Commit messages follow Conventional Commits and drive SemVer:
 
@@ -193,7 +192,7 @@ evidence in `docs/records/verification/`.
 - Do not let shared repository configuration activate machine-local executable
   paths, credentials, or network endpoints.
 - Do not hand-type metrics or let an implementing agent be the only verifier.
-- Do not merge, force-push, rewrite shared history, or edit merged migrations.
+- Do not force-push, rewrite shared history, or edit merged migrations.
 - Do not run the full gate more than once per final tree, or outside
   `scripts/orchestrator/gate-slot.sh` in an unattended run.
 - Do not re-apply a branch whose files name its own commits (pins, locks):
@@ -204,9 +203,10 @@ evidence in `docs/records/verification/`.
   job list); change it through the tool or its declared inputs.
 - Do not accept an unknown SSH host key or otherwise trust a new host; report
   the failure and the fingerprint, and the owner verifies it.
-- Do not read, print or copy credential files, tokens or keys. The owner
-  runs credential steps in their own terminal; agents check only owner and
-  mode. Briefs carry no secrets; a secret in a diff stops the run.
+- Never read, print, copy, create or move credentials; check owner and mode.
+  Using one in place (a tunnel, a logged-in CLI) is fine. Sign-ins, one-time
+  codes, payments, terms and private files stay the owner's. Briefs carry no
+  secrets; a secret in a diff stops the run.
 - Do not edit protected governance with any tool. Write the change as a patch
   under `tmp/patches/`, list it in the task, and give the owner one
   paste-ready `git apply` command.
