@@ -4,11 +4,13 @@ const MAX_PATH_BYTES = 4096;
 const FORBIDDEN = /[\u0000-\u001f\u007f\\]/u;
 
 /**
- * Parses a caller path into a root-relative rel: NFC, "/"-separated, no
- * empty, "." or ".." segment. Undefined when invalid.
+ * Parses a caller path into a root-relative rel: well-formed Unicode, NFC,
+ * "/"-separated, no empty, "." or ".." segment. Undefined when invalid. A
+ * lone surrogate is refused: the filesystem would store it as U+FFFD, a
+ * different name from the one authorized.
  */
 export function parseRel(input: unknown): string | undefined {
-  if (typeof input !== "string" || input === "") return undefined;
+  if (typeof input !== "string" || input === "" || !input.isWellFormed()) return undefined;
   if (Buffer.byteLength(input, "utf8") > MAX_PATH_BYTES) return undefined;
   const rel = input.normalize("NFC");
   if (FORBIDDEN.test(rel)) return undefined;
