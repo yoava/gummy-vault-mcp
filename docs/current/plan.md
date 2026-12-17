@@ -10,7 +10,8 @@ A secure MCP server that lets AI agents read and use a folder of Markdown notes.
 ## Phases and roadmap
 
 0.1.0 shipped 2026-12-16 (tag `v0.1.0`). Current release: 0.2.0, access
-rules (ADR-003) first.
+rules (ADR-003) first. Next release (owner W19): cross-platform interim,
+ADR-004 M0 and W0.
 
 | Phase | 0.2.0 scope | Gate | Status |
 | --- | --- | --- | --- |
@@ -21,20 +22,31 @@ rules (ADR-003) first.
 | 5 Ship | release PR into protected `main`, tag `v0.2.0` | owner merge or standing yes | in progress |
 | 6 Learn | review ADR-003's prediction | 2027-03-01 | planned |
 
+| Phase | Next release (W19) scope | Gate | Status |
+| --- | --- | --- | --- |
+| 1 Requirements | backlog item 1, owner priority 2026-12-17; no PRD change | owner priority | done |
+| 2 Design | ADR-004 M0 and W0 | human ADR approval | done (2026-12-17) |
+| 3 Plan | TASK-005 cross-platform interim, three slices | plan review by another model family | in progress |
+| 4 Build | slices with evidence and independent review | per-slice acceptance | planned |
+| 5 Ship | recorded WSL 2 run, release PR into protected `main`, tag | WSL 2 run passes; owner merge or standing yes | planned |
+
 ## Backlog
 
 Highest first. An item leaves in the commit that does it.
 
 1. Runs on macOS, Linux and Windows (owner priority 2026-12-17: a
-   working product before another feature; the release after 0.2.0,
-   owner W19). Serving is Linux-only today
-   (ADR-001: the resolver anchors on `/proc/self/fd`); needs an ADR for a
-   macOS and a Windows resolver and writer with the same guarantees, then
-   CI on all three. Development on macOS also fails `make verify` in the
-   scaffold's gate scripts (upstream). On a case-insensitive Linux mount
-   (WSL drvfs `/mnt/c`) realpath keeps the given case, so the
-   outside-root checks for the configuration, `--prev-config`, audit
-   files and stateDir miss a differently cased path inside the root.
+   working product before another feature). ADR-004 accepted 2026-12-17:
+   macOS unsupported until a native addon (M0), Windows through WSL 2
+   (W0). TASK-005 (planned, next release W19) refuses macOS and native
+   Windows at start, adds the WSL root allowlist and the recorded WSL 2
+   run, and checks the configuration, `--prev-config`, audit files and
+   stateDir against the root by file identity, closing the
+   case-insensitive mount gap (WSL drvfs `/mnt/c`: realpath keeps the
+   given case, so a differently cased path inside the root passes).
+   After it: ADR-004 Order of work step 1 (platform-neutral fail-closed
+   fixes), then an ADR-004 revision for the native addon (M2, W2) and CI
+   on all three. Development on macOS also fails `make verify` in the
+   scaffold's gate scripts (upstream).
 2. Link scrubbing (R8) and attachment visibility (R49): denied targets
    leak through links once access rules hide files.
 3. Writes under git-crypt paths: require `filter.git-crypt.required` or
