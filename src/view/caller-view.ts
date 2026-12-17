@@ -208,8 +208,8 @@ export class CallerView {
    * Search over the files the caller may search and list (G10): a content
    * hit or snippet also needs read and a text file, and any other file
    * (no read, ciphertext, or not text) is found by name only (R56). Only
-   * those files count toward the search bounds; a folder no such file is
-   * in is not found.
+   * those files count toward the search bounds, each with every byte read;
+   * a folder no such file is in is not found.
    */
   async search(
     caller: Identity,
@@ -256,10 +256,11 @@ export class CallerView {
           seen.visible = true;
           seen.files++;
           if (seen.files > this.#bounds.searchFiles) throw new LimitError("search");
+          // Every byte read counts, a file found only by name too.
+          seen.bytes += file.bytes.length;
+          if (seen.bytes > this.#bounds.searchBytes) throw new LimitError("search");
           // Content is searched only in text the caller may read; any other file is found by name.
           if (allowed.read && file.text !== undefined && !isCiphertext(file.bytes)) {
-            seen.bytes += file.bytes.length;
-            if (seen.bytes > this.#bounds.searchBytes) throw new LimitError("search");
             collectHits(rel, file.text, needle, hits, limit);
           } else if (nameMatches(rel, needle)) {
             hits.push({ path: rel, line: 0, snippet: "" });
