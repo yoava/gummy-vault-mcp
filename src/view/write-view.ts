@@ -3,6 +3,7 @@ import type { Inspection, Touched, Writer, Written } from "../write/writer.js";
 import { isCiphertext, type FileAccess, type Judged } from "./access.js";
 import { invalid, refusedBy, unavailable, type Handled, type Trail } from "./caller-view.js";
 import { LimitError } from "./deadline.js";
+import { ACTIONS } from "../policy/rules.js";
 import { extensionOf } from "../policy/vault.js";
 import { base64Length, decodeBase64 } from "../upload/base64.js";
 import { checkUpload } from "../upload/check.js";
@@ -25,6 +26,8 @@ const REVISION = /^[0-9a-f]{64}$/u;
 const DENIED = "denied";
 /** The audit reason of a write refused because it would shed a restriction (R63). */
 const SHEDS = "sheds-restriction";
+/** The audit reason of a move refused because it would give its caller an action it lacked at the source (G7). */
+export const GAINS = "gains-action";
 
 type WriteAction = Extract<ToolName, "create" | "edit" | "move" | "delete">;
 
@@ -60,7 +63,8 @@ export interface WriteViewOptions {
  * touches must pass the built-in restrictions, the access rules must allow
  * the caller the write's action and `list` on each of them, and `read` for
  * an edit, judged on the state before and after (ADR-003 G7, G10); no
- * write may make a matching limit or deny stop matching a file (R63).
+ * write may make a matching limit or deny stop matching a file (R63), and
+ * no move may give its caller an action on a file it lacked at the source.
  * Every refusal leaves the vault unchanged. Writes run one at a time.
  */
 export class WriteView {
@@ -401,12 +405,26 @@ export class WriteView {
   }
 
   /**
+   * The allows that would give the caller an action on a moved file that it
+   * lacks at the source (G7), or undefined when its actions at the target
+   * are a subset. Other principals may gain through allows (G6).
+   */
+  #gained(caller: Identity, before: FileFacts, after: FileFacts): AccessDecision | undefined {
+    for (const action of ACTIONS) {
+      const at = this.#access.decide(caller, action, after);
+      if (at.allowed && !this.#access.decide(caller, action, before).allowed) return { allowed: false, rules: at.rules };
+    }
+    return undefined;
+  }
+
+  /**
    * Allows a move or delete when every touched path, at the source and at
    * `to`, and every folder the move would make, passes the built-in
    * restrictions; every source file, as the writer judged it, is servable;
    * the caller has every needed action on each path, a moved file judged
-   * at `to` with its own content; no moved file sheds a restriction (R63);
-   * and a moved file keeps its media type.
+   * at `to` with its own content; no moved file sheds a restriction (R63)
+   * or gives the caller an action it lacked at the source (G7); and a
+   * moved file keeps its media type.
    */
   async #approve(
     caller: Identity,
@@ -463,6 +481,8 @@ export class WriteView {
       const after = targetFacts[i];
       const shed = after === undefined ? [] : this.#shed(before, after);
       if (shed.length > 0) return { decision: { allowed: false, rules: shed }, reason: SHEDS };
+      const gained = after === undefined ? undefined : this.#gained(caller, before, after);
+      if (gained !== undefined) return { decision: gained, reason: GAINS };
     }
     // Checked last, so only a caller who may see both paths learns of it.
     if (to !== undefined && touched.kind === "file" && this.#mediaType(from) !== this.#mediaType(to)) return "type-change";

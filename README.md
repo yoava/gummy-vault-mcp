@@ -103,6 +103,10 @@ Off by default. With `writes: true` the server also offers `create`,
   `delete`) like the read ones; see the configuration below. The caller must
   be allowed the action on every path a call touches: both ends of a move,
   a folder with everything in it, and every folder the call would make.
+  No write may make a matching limit or deny stop matching a file, and no
+  move may give its caller an action on a moved file that it lacks at the
+  source. A move may still widen another principal's access through an
+  allow at the target: restrictions, not allows, protect sensitive files.
 - A write that committed but could not be audited is reported with
   `"auditFailed": true`; from then on every write is refused until the
   server restarts. One whose cleanup (temporary file, sync) failed after it

@@ -130,6 +130,23 @@ describe("PRD-001.R64 TASK-003 AC-10: explain on the ADR-003 fixture", () => {
     expect(retyped).toEqual(expect.arrayContaining(["decision: refused (type-change)", "type: a moved file keeps its file type"]));
   });
 
+  it("ADR-003 codex F1 (G7): a move that would give the caller an action it lacks at the source is refused", async () => {
+    const rules = `principals:
+  assistant: { issuer: ${ISSUER}, subject: assistant-1 }
+rules:
+  - { id: all, files: { path: ["**"] }, allow: { assistant: [list, move] } }
+  - { id: notes-read, files: { path: ["/notes/"] }, allow: { assistant: [read] } }
+`;
+    const own = fixtureConfig(root, rules);
+    const result = await explain(
+      { ...inspection(true), access: new FileAccess({ rules: own.access, source: new FactStore({ root, maxContentBytes: 1024 }), maxContentBytes: 1024 }) },
+      { caller: assistant, action: "move", path: "drafts/d.md", to: "notes/d.md" },
+    );
+    expect(formatExplanation(result, own.access.propertyKeys)).toEqual(
+      expect.arrayContaining(["decision: refused (gains-action)", "rules: notes-read", "G7: gives the caller read"]),
+    );
+  });
+
   it("AC-10: create judges an empty note at the path, and notes it", async () => {
     const lines = await explained(owner, "create", "notes/new.md");
     expect(lines).toEqual(expect.arrayContaining(["decision: allowed", "builtin: none", "fact property sensitive: absent"]));

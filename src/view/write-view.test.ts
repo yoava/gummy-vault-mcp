@@ -210,14 +210,15 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     // A write also needs list on every touched path and an edit read (ADR-003 G10), which 0.1 grants did not.
     const { writes, audit } = await setup([
       { issuer: ISSUER, subject: "alice", tools: ["create", "edit", "move", "list", "read"], paths: ["notes/**"] },
-      { issuer: ISSUER, subject: "alice", tools: ["move", "delete", "list"], paths: ["public/**", "!notes/private/"] },
+      { issuer: ISSUER, subject: "alice", tools: ["move", "list"], paths: ["public/**", "!notes/private/"] },
       { issuer: ISSUER, email: "bob@example.com", tools: ["*"], paths: ["notes/sub/**"] },
+      { issuer: ISSUER, subject: "alice", tools: ["delete", "list"], paths: ["archive/**"] },
     ]);
     const forbidden = { ok: false, outcome: "forbidden", message: "forbidden" };
     // Edit-only grants never delete; the delete grant does not cover notes/.
     expect(await writes.delete(alice, { path: "notes/a.md" })).toEqual(NOT_FOUND);
-    // Each touched path needs the action from some allow (ADR-003 G7), here two different grants;
-    // 0.1 required one grant covering both ends.
+    // Each touched path needs the action from some allow, here two different grants; 0.1 required
+    // one grant covering both ends. The target grant gives alice nothing she lacks at the source (G7).
     expect(await writes.move(alice, { path: "notes/a.md", to: "public/a.md" })).toMatchObject({ ok: true });
     // A folder move touches the folder itself and every descendant: "notes/**" covers only what
     // is inside notes, so the folder's own path refuses it before any descendant is read.
@@ -519,6 +520,36 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
       ["move", "unavailable", "sheds-restriction", ["private"]],
       ["move", "unavailable", "sheds-restriction", ["private"]],
       ["move", "unavailable", "deny", ["archive"]],
+      ["move", "ok", "ok", undefined],
+      ["move", "ok", "ok", undefined],
+    ]);
+  });
+
+  it("ADR-003 codex F1 (G7): a move never gives its caller an action on a file it lacked at the source", async () => {
+    await mkdir(join(root, "private"));
+    await mkdir(join(root, "shared"));
+    await writeFile(join(root, "private", "p.md"), "p");
+    await writeFile(join(root, "shared", "s.md"), "s");
+    const { writes, audit } = await setup(
+      rulesOf({
+        principals: { alice: { issuer: ISSUER, subject: "alice" }, bob: { issuer: ISSUER, subject: "bob" } },
+        rules: [
+          { id: "all", files: { path: ["**"] }, allow: { alice: ["list", "move"] } },
+          { id: "shared-read", files: { path: ["shared/"] }, allow: { alice: ["read"] } },
+          { id: "bob-read", files: { path: ["notes/"] }, allow: { bob: ["read"] } },
+        ],
+      }),
+    );
+    // Into shared/ would give alice read on a note she cannot read: refused, for a file and a folder holding one.
+    expect(await writes.move(alice, { path: "private/p.md", to: "shared/p.md" })).toEqual(NOT_FOUND);
+    expect(await writes.move(alice, { path: "private", to: "shared/private" })).toEqual(NOT_FOUND);
+    expect(await read("private/p.md")).toBe("p");
+    // Losing an action is allowed; widening another principal through an allow is too (G6).
+    expect(await writes.move(alice, { path: "shared/s.md", to: "private/s.md" })).toMatchObject({ ok: true });
+    expect(await writes.move(alice, { path: "private/p.md", to: "notes/p.md" })).toMatchObject({ ok: true });
+    expect(reasons(audit)).toEqual([
+      ["move", "unavailable", "gains-action", ["shared-read"]],
+      ["move", "unavailable", "gains-action", ["shared-read"]],
       ["move", "ok", "ok", undefined],
       ["move", "ok", "ok", undefined],
     ]);
