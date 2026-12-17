@@ -841,3 +841,86 @@ describe("PRD-001.R65 review: relationship kinds and VML", () => {
     );
   });
 });
+
+describe("PRD-001.R65 review: custom XML, link attributes and svg fragments", () => {
+  const item = (options: { type?: string; link?: string; name?: string; body?: string }): Buffer => {
+    const name = options.name ?? "customXml/item1.xml";
+    return zip([
+      {
+        name: "[Content_Types].xml",
+        data: contentTypes(DOCX_MAIN).replace("</Types>", options.type === undefined ? "</Types>" : `<Override PartName="/${name}" ContentType="${options.type}"/></Types>`),
+      },
+      { name: "word/document.xml", data: "<w:document/>" },
+      { name, data: options.body ?? '<data><link href="https://example.com/x"/></data>' },
+      {
+        name: "word/_rels/document.xml.rels",
+        data: `<Relationships><Relationship Id="r1" Type="http://example.com/relationships/${options.link ?? "customXml"}" Target="../${name}"/></Relationships>`,
+      },
+    ]);
+  };
+  const outside = "docx links a target outside the package";
+
+  it("PRD-001.R65 review: only plain custom XML data reached by custom XML relationships skips the link checks", () => {
+    expect(check("docx", item({}))).toBeUndefined();
+    expect(check("docx", item({ type: "text/xml" }))).toBeUndefined();
+    expect(check("docx", item({ name: "customXml/itemProps1.xml", type: "application/vnd.openxmlformats-officedocument.customXmlProperties+xml", link: "customXmlProps" }))).toBeUndefined();
+    expect(check("docx", item({ link: "drawing" }))).toBe(outside);
+    expect(check("docx", item({ link: "vmlDrawing" }))).toBe(outside);
+    expect(check("docx", item({ type: "application/vnd.openxmlformats-officedocument.drawing+xml" }))).toBe(outside);
+    expect(check("docx", item({ name: "customXml/item1.vml", type: "application/vnd.openxmlformats-officedocument.vmlDrawing" }))).toBe(outside);
+    expect(check("docx", item({ name: "word/item1.xml" }))).toBe(outside);
+  });
+
+  it("PRD-001.R65 review: every attribute ending in href or src is checked, and VML values that read as URLs or network paths refuse", () => {
+    const part = (body: string): Buffer => docx([{ name: "word/x.xml", data: body }]);
+    for (const attribute of ['althref="https://example.com/x"', 'o:althref="//host/x"', 'v:imgsrc="\\\\host\\x"', 'lowsrc="javascript:x"']) {
+      expect(check("docx", part(`<w:pict><v:shape ${attribute}/></w:pict>`)), attribute).toBe(outside);
+    }
+    const SHEET = "application/vnd.openxmlformats-officedocument.spreadsheetml";
+    const vml = (body: string): Buffer =>
+      zip([
+        {
+          name: "[Content_Types].xml",
+          data: contentTypes(`${SHEET}.sheet.main+xml`).replace("</Types>", '<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/></Types>'),
+        },
+        { name: "xl/workbook.xml", data: "<workbook/>" },
+        { name: "xl/drawings/vmlDrawing1.vml", data: `<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">${body}</xml>` },
+      ]);
+    for (const attribute of ['o:target="https://example.com/x"', 'v:file="\\\\host\\share\\x.png"', 'title="//host/x"', 'o:link="file:x"']) {
+      expect(check("xlsx", vml(`<v:shape ${attribute}/>`)), attribute).toBe("xlsx links a target outside the package");
+    }
+    expect(
+      check("xlsx", vml('<v:shape id="_x0000_s1025" type="#_x0000_t202" style="position:absolute;margin-left:59pt;visibility:hidden" fillcolor="#ffffe1" o:insetmode="auto"><v:path o:connecttype="none"/></v:shape>')),
+    ).toBeUndefined();
+  });
+
+  it("PRD-001.R65 review: an svg media part with internal fragments and a data: image passes, an external reference refuses", () => {
+    const svg = (body: string): string =>
+      `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><defs><linearGradient id="grad1"/></defs>${body}</svg>`;
+    const inside =
+      '<rect fill="url(#grad1)" href="#grad1"/><use xlink:href="#a"/><image href="data:image/png;base64,iVBORw0KGgo="/><image xlink:href="data:image/png;base64,iVBORw0KGgo="/>';
+    const docxSvg = (body: string): Buffer =>
+      zip([
+        { name: "[Content_Types].xml", data: contentTypes(DOCX_MAIN).replace("</Types>", '<Default Extension="svg" ContentType="image/svg+xml"/></Types>') },
+        { name: "word/document.xml", data: "<w:document/>" },
+        { name: "word/media/image1.svg", data: svg(body) },
+      ]);
+    const pptxSvg = (body: string): Buffer =>
+      zip([
+        {
+          name: "[Content_Types].xml",
+          data: contentTypes("application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml").replace(
+            "</Types>",
+            '<Default Extension="svg" ContentType="image/svg+xml"/></Types>',
+          ),
+        },
+        { name: "ppt/presentation.xml", data: "<p:presentation/>" },
+        { name: "ppt/media/image1.svg", data: svg(body) },
+        { name: "ppt/slides/_rels/slide1.xml.rels", data: '<Relationships><Relationship Id="r1" Type="http://example.com/relationships/image" Target="../media/image1.svg"/></Relationships>' },
+      ]);
+    expect(check("docx", docxSvg(inside))).toBeUndefined();
+    expect(check("pptx", pptxSvg(inside))).toBeUndefined();
+    expect(check("docx", docxSvg('<image href="https://example.com/x.png"/>'))).toBe(outside);
+    expect(check("pptx", pptxSvg('<use xlink:href="\\\\host\\x.svg#a"/>'))).toBe("pptx links a target outside the package");
+  });
+});
