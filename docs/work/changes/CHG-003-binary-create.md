@@ -34,8 +34,9 @@ refused, and no writes under `.obsidian/`. Canonical PRD: PRD-001.
     `bounds.uploadBytes` or `bounds.fileBytes` decoded, lack their type's
     signature, are not valid UTF-8 for svg, html or css, are an svg without
     an `<svg>` root element, are an Office package that is not a strictly
-    structured ZIP, has an XML part with a DTD, a part that is neither
-    declared XML nor a raster image, or a link outside the package,
+    structured ZIP, has an XML part with a DTD, a part that is not
+    declared XML, an image matching its signature, printer settings or an
+    embedded font in its folder, or a link outside the package,
     carries a macro, ActiveX, a
     non-image embedded part, an external non-hyperlink relationship, a DDE
     field, an external workbook link or an OpenDocument event listener or

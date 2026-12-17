@@ -546,9 +546,9 @@ describe("PRD-001.R65 review: round three", () => {
   }
   const hex = Buffer.from(objects(JS).toString("hex"), "latin1");
 
-  it("PRD-001.R65 review: a stream is an object stream by /N, /First or /Extends, or when a cross-reference stream names it one", () => {
-    expect(check("pdf", streamPdf("<< /N 1 /Filter /AHx >>", hex))).toBe(UNDECODABLE);
-    expect(check("pdf", streamPdf("<< /Extends 9 0 R /Filter /AHx >>", hex))).toBe(UNDECODABLE);
+  it("PRD-001.R65 review: a stream is an object stream by /Type, /First, or when a cross-reference stream names it one", () => {
+    expect(check("pdf", streamPdf("<< /First 6 /Filter /AHx >>", hex))).toBe(UNDECODABLE);
+    expect(check("pdf", streamPdf("<< /N 1 /Filter /AHx >>", hex))).toBeUndefined();
     expect(check("pdf", xrefPdf("<< /Filter /AHx >>", hex, false))).toBeUndefined();
     expect(check("pdf", xrefPdf("<< /Filter /AHx >>", hex, true))).toBe(UNDECODABLE);
   });
@@ -569,17 +569,17 @@ describe("PRD-001.R65 review: round three", () => {
 
   it("PRD-001.R65 review: Office parts are judged by declared content type: XML scanned, raster checked, anything else or undeclared refused", () => {
     expect(check("docx", docxWith([{ name: "word/x.foo", data: "x" }]))).toBe("docx holds a part with no declared content type");
-    expect(check("docx", docxWith([{ name: "word/media/i.emf", data: "x" }], '<Override PartName="/word/media/i.emf" ContentType="image/x-emf"/>'))).toBe(
-      "docx holds a part that is neither XML nor a raster image",
+    expect(check("docx", docxWith([{ name: "word/media/i.dat", data: "x" }], '<Override PartName="/word/media/i.dat" ContentType="image/x-emf"/>'))).toBe(
+      "docx holds a part that is neither XML, an image, printer settings nor a font",
     );
     expect(check("docx", docxWith([{ name: "word/media/i.png", data: "<w:instrText> DDE cmd </w:instrText>" }], '<Override PartName="/word/media/i.png" ContentType="application/xml"/>'))).toBe(
       "docx contains a DDE field",
     );
-    expect(check("docx", docxWith([{ name: "word/media/i.png", data: "MZ" }]))).toBe("docx embeds an object that is not a raster image");
+    expect(check("docx", docxWith([{ name: "word/media/i.png", data: "MZ" }]))).toBe("docx holds an image part its content does not match");
     expect(check("docx", docxWith([{ name: "word/media/i.png", data: SAMPLES.png ?? "" }]))).toBeUndefined();
   });
 
-  it("PRD-001.R65 review: a relationship target must be a relative reference to an XML part or raster image inside the package", () => {
+  it("PRD-001.R65 review: a relationship target must stay inside the package, as a relative or package-rooted reference", () => {
     const related = (target: string, kind = "styles"): Buffer =>
       docxWith([
         { name: "word/_rels/document.xml.rels", data: `<Relationships><Relationship Id="r1" Type="http://example.com/relationships/${kind}" Target="${target}"/></Relationships>` },
@@ -587,10 +587,12 @@ describe("PRD-001.R65 review: round three", () => {
         { name: "word/media/i.png", data: SAMPLES.png ?? "" },
       ]);
     const outside = "docx links a target outside the package";
-    for (const target of ["/word/styles.xml", "\\word\\styles.xml", "media\\i.png", "../../styles.xml", "https://example.com/x", "%2e%2e/%2e%2e/x.xml", "file:///etc/x"]) {
+    for (const target of ["//host/word/styles.xml", "\\word\\styles.xml", "media\\i.png", "../../styles.xml", "/../x.xml", "https://example.com/x", "%2e%2e/%2e%2e/x.xml", "file:///etc/x"]) {
       expect(check("docx", related(target)), target).toBe(outside);
     }
-    expect(check("docx", related("missing.xml"))).toBe("docx links a part that is neither XML nor a raster image");
+    expect(check("docx", related("/word/styles.xml"))).toBeUndefined();
+    expect(check("docx", related("missing.xml"))).toBeUndefined();
+    expect(check("docx", related("NULL"))).toBeUndefined();
     expect(check("docx", related("styles.xml"))).toBeUndefined();
     expect(check("docx", related("./media/i.png", "image"))).toBeUndefined();
     expect(check("docx", related("../word/styles.xml"))).toBeUndefined();
@@ -646,5 +648,125 @@ describe("PRD-001.R65 review: write target segments", () => {
   it("PRD-001.R65 review: the Arabic letter mark counts as a bidirectional control", async () => {
     expect(await view.create(alice, { path: "a؜.md", content: "x" })).toMatchObject({ ok: false });
     expect(writes).toEqual([]);
+  });
+});
+
+describe("PRD-001.R65 review: calibration on real files", () => {
+  const SHEET = "application/vnd.openxmlformats-officedocument.spreadsheetml";
+  const SLIDES = "application/vnd.openxmlformats-officedocument.presentationml";
+  const DRAWING = "application/vnd.openxmlformats-officedocument";
+  const EMF = Buffer.concat([Buffer.from([1, 0, 0, 0]), Buffer.alloc(36), Buffer.from(" EMF", "latin1"), Buffer.alloc(40)]);
+  const WMF = Buffer.concat([Buffer.from([0xd7, 0xcd, 0xc6, 0x9a]), Buffer.alloc(40)]);
+  const types = (main: string, ...overrides: string[]): string => contentTypes(main).replace("</Types>", `${overrides.join("")}</Types>`);
+
+  it("PRD-001.R65 review: an xlsx with comments, a VML drawing and printer settings passes", () => {
+    const xlsx = zip([
+      {
+        name: "[Content_Types].xml",
+        data: types(
+          `${SHEET}.sheet.main+xml`,
+          `<Default Extension="vml" ContentType="${DRAWING}.vmlDrawing"/>`,
+          `<Override PartName="/xl/workbook.xml" ContentType="${SHEET}.sheet.main+xml"/>`,
+          `<Override PartName="/xl/comments1.xml" ContentType="${SHEET}.comments+xml"/>`,
+          `<Override PartName="/xl/printerSettings/printerSettings1.bin" ContentType="${SHEET}.printerSettings"/>`,
+        ),
+      },
+      { name: "xl/workbook.xml", data: "<workbook/>" },
+      { name: "xl/worksheets/sheet1.xml", data: '<worksheet><legacyDrawing r:id="rId2"/></worksheet>' },
+      {
+        name: "xl/worksheets/_rels/sheet1.xml.rels",
+        data:
+          '<Relationships><Relationship Id="rId1" Type="http://example.com/printerSettings" Target="../printerSettings/printerSettings1.bin"/>' +
+          '<Relationship Id="rId2" Type="http://example.com/vmlDrawing" Target="/xl/drawings/vmlDrawing1.vml"/>' +
+          '<Relationship Id="rId3" Type="http://example.com/comments" Target="../comments1.xml"/></Relationships>',
+      },
+      { name: "xl/comments1.xml", data: "<comments><commentList/></comments>" },
+      { name: "xl/drawings/vmlDrawing1.vml", data: '<xml xmlns:v="urn:schemas-microsoft-com:vml"><v:shape id="_x0000_s1025"/></xml>' },
+      { name: "xl/printerSettings/printerSettings1.bin", data: Buffer.from([0x50, 0x00, 0x72, 0x00, 0x01, 0x04]) },
+    ]);
+    expect(check("xlsx", xlsx)).toBeUndefined();
+    const elsewhere = zip([
+      { name: "[Content_Types].xml", data: types(`${SHEET}.sheet.main+xml`, `<Override PartName="/xl/printerSettings1.bin" ContentType="${SHEET}.printerSettings"/>`) },
+      { name: "xl/printerSettings1.bin", data: "x" },
+    ]);
+    expect(check("xlsx", elsewhere)).toBe("xlsx holds a part that is neither XML, an image, printer settings nor a font");
+    const scanned = zip([
+      { name: "[Content_Types].xml", data: types(`${SHEET}.sheet.main+xml`, `<Default Extension="vml" ContentType="${DRAWING}.vmlDrawing"/>`) },
+      { name: "xl/drawings/vmlDrawing1.vml", data: '<!DOCTYPE x [<!ENTITY e "x">]><xml/>' },
+    ]);
+    expect(check("xlsx", scanned)).toBe("xlsx has an unreadable XML part");
+  });
+
+  it("PRD-001.R65 review: a docx with an emf, a wmf or an svg passes when its declared type and content match", () => {
+    const media = (name: string, type: string, data: string | Buffer): Buffer =>
+      zip([
+        { name: "[Content_Types].xml", data: types(DOCX_MAIN, `<Override PartName="/word/media/${name}" ContentType="${type}"/>`) },
+        { name: "word/document.xml", data: "<w:document/>" },
+        { name: `word/media/${name}`, data },
+      ]);
+    expect(check("docx", media("image1.emf", "image/x-emf", EMF))).toBeUndefined();
+    expect(check("docx", media("image1.wmf", "image/x-wmf", WMF))).toBeUndefined();
+    expect(check("docx", media("image1.svg", "image/svg+xml", '<svg xmlns="http://www.w3.org/2000/svg"/>'))).toBeUndefined();
+    expect(check("docx", media("image1.emf", "image/x-emf", "MZ not a metafile"))).toBe("docx holds an image part its content does not match");
+    expect(check("docx", media("image1.emf", "application/octet-stream", EMF))).toBe("docx holds a part that is neither XML, an image, printer settings nor a font");
+    expect(check("docx", media("image1.svg", "image/svg+xml", "<html/>"))).toBe("docx holds an image part its content does not match");
+    expect(check("docx", media("image1.svg", "image/svg+xml", '<svg><w:fldSimple w:instr="DDE x"/></svg>'))).toBe("docx contains a DDE field");
+  });
+
+  it("PRD-001.R65 review: a pptx with an embedded font passes, only under fonts/ with the font type", () => {
+    const font = (name: string, type: string): Buffer =>
+      zip([
+        { name: "[Content_Types].xml", data: types(`${SLIDES}.presentation.main+xml`, `<Override PartName="/${name}" ContentType="${type}"/>`) },
+        { name: "ppt/presentation.xml", data: "<p:presentation/>" },
+        { name, data: Buffer.from([0, 1, 0, 0, 0, 9]) },
+      ]);
+    expect(check("pptx", font("ppt/fonts/font1.fntdata", "application/x-fontdata"))).toBeUndefined();
+    expect(check("pptx", font("ppt/fonts/font1.odttf", `${DRAWING}.obfuscatedFont`))).toBeUndefined();
+    expect(check("pptx", font("ppt/media/font1.fntdata", "application/x-fontdata"))).toBe("pptx holds a part that is neither XML, an image, printer settings nor a font");
+    expect(check("pptx", font("ppt/fonts/font1.fntdata", `${DRAWING}.obfuscatedFont`))).toBe("pptx holds a part that is neither XML, an image, printer settings nor a font");
+  });
+
+  it("PRD-001.R65 review: an OpenDocument template link may be relative or a file URL with no host", () => {
+    const meta = (href: string): Buffer => odf(ODT, [{ name: "meta.xml", data: `<office:meta><meta:template xlink:href="${href}"/></office:meta>` }]);
+    for (const href of ["../../Templates/report.ott", "file:///home/x/report.ott", "file:///C:/Templates/report.ott"]) {
+      expect(check("odt", meta(href)), href).toBeUndefined();
+    }
+    for (const href of ["https://example.com/t.ott", "file://host.example.com/t.ott", "file:////host/t.ott", "//host/t.ott", "\\\\host\\t.ott", "/etc/t.ott"]) {
+      expect(check("odt", meta(href)), href).toBe("odt links a target outside the package");
+    }
+    expect(check("odt", odf(ODT, [{ name: "styles.xml", data: '<meta:template xlink:href="../t.ott"/>' }]))).toBe("odt links a target outside the package");
+  });
+
+  it("PRD-001.R65 review: a PDF with an ICC profile and a Type1C font whose bytes spell /AA passes", () => {
+    expect(check("pdf", streamPdf("<< /N 3 /Alternate /DeviceRGB /Filter /FlateDecode >>", Buffer.from([0x78, 0x9c, 0xff, 0xff])))).toBeUndefined();
+    const font = deflateSync(Buffer.from("\x01\x00\x04\x02/AA/x/JavaScript", "latin1"));
+    expect(check("pdf", streamPdf("<< /Subtype /Type1C /Filter /FlateDecode >>", font))).toBeUndefined();
+    expect(check("pdf", streamPdf("<< /Length1 9 /Filter /FlateDecode >>", font))).toBeUndefined();
+    expect(check("pdf", streamPdf("<< /Subtype /Image /Filter /FlateDecode >>", font))).toBeUndefined();
+    const described = Buffer.concat([
+      Buffer.from("%PDF-1.7\n1 0 obj\n<< /Type /FontDescriptor /FontFile3 2 0 R >>\nendobj\n2 0 obj\n<< /Filter /FlateDecode >>\nstream\n", "latin1"),
+      font,
+      Buffer.from("\nendstream\nendobj\n", "latin1"),
+    ]);
+    expect(check("pdf", described)).toBeUndefined();
+    expect(check("pdf", streamPdf("<< /Filter /FlateDecode >>", font))).toBe("pdf contains additional actions");
+    expect(check("pdf", streamPdf("<< /Subtype /Type1C /Type /ObjStm /Filter /FlateDecode >>", deflateSync(objects(JS))))).toBe("pdf contains JavaScript");
+  });
+
+  it("PRD-001.R65 review: a reference with a control character, edge white space or a colon before its first slash refuses", () => {
+    const related = (target: string): Buffer =>
+      zip([
+        { name: "[Content_Types].xml", data: contentTypes(DOCX_MAIN) },
+        { name: "word/document.xml", data: "<w:document/>" },
+        { name: "word/_rels/document.xml.rels", data: `<Relationships><Relationship Id="r1" Type="http://example.com/styles" Target="${target}"/></Relationships>` },
+      ]);
+    for (const target of ["&#9;javascript:alert(1)", "&#10;\\\\host\\x", " //host/x", "styles.xml ", "a&#127;.xml", "%09javascript:x", "%0a//host/x", "c:x.xml", "a:b/c.xml"]) {
+      expect(check("docx", related(target)), target).toBe("docx links a target outside the package");
+    }
+    expect(check("docx", related("a/b:c.xml"))).toBeUndefined();
+    for (const href of ["&#9;javascript:x", "%20../x", "x:y"]) {
+      expect(check("odt", odf(ODT, [{ name: "styles.xml", data: `<draw:image xlink:href="${href}"/>` }])), href).toBe("odt links a target outside the package");
+      expect(check("odt", odf(ODT, [{ name: "meta.xml", data: `<meta:template xlink:href="${href}"/>` }])), href).toBe("odt links a target outside the package");
+    }
   });
 });
