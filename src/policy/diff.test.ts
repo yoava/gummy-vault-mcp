@@ -409,7 +409,14 @@ describe("PRD-001.R64 review: upload set in the diff", () => {
 });
 
 describe("ADR-003 codex F25: bounds and origins in the diff", () => {
-  const base: AcceptedConfig = { ...EMPTY_CONFIG, fileBytes: 1000, uploadBytes: 500, origins: ["https://a.example.com"] };
+  const base: AcceptedConfig = {
+    ...EMPTY_CONFIG,
+    fileBytes: 1000,
+    uploadBytes: 500,
+    responseBytes: 2000,
+    requestBytes: 3000,
+    origins: ["https://a.example.com"],
+  };
 
   it("ADR-003 codex F25 (PRD-001.R64): a raised file or upload bound and an added origin widen; lowering or removing does not", () => {
     const wider = diffConfigs(base, { ...base, fileBytes: 2000, uploadBytes: 600, origins: ["https://a.example.com", "https://b.example.com"] });
@@ -421,6 +428,16 @@ describe("ADR-003 codex F25: bounds and origins in the diff", () => {
     expect(diffConfigs(base, { ...base, fileBytes: 900, uploadBytes: 400, origins: [] }).widenings).toEqual([]);
     // The ack binds the values, so one ack cannot be reused for another raise.
     expect(diffConfigs(base, { ...base, fileBytes: 3000 }).hash).not.toBe(diffConfigs(base, { ...base, fileBytes: 2000 }).hash);
+  });
+
+  it("ADR-003 fix A2 R3 (PRD-001.R64): a raised response or request bound widens, and its ack binds the value", () => {
+    const wider = diffConfigs(base, { ...base, responseBytes: 10_000, requestBytes: 4000 });
+    expect(wider.widenings.map((w) => w.text)).toEqual([
+      "request-bytes-raised: requestBytes 3000 is now 4000",
+      "response-bytes-raised: responseBytes 2000 is now 10000",
+    ]);
+    expect(diffConfigs(base, { ...base, responseBytes: 1000, requestBytes: 1000 }).widenings).toEqual([]);
+    expect(diffConfigs(base, { ...base, responseBytes: 20_000 }).hash).not.toBe(diffConfigs(base, { ...base, responseBytes: 10_000 }).hash);
   });
 });
 

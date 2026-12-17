@@ -147,6 +147,8 @@ function recordedFor(rules: string): unknown {
     uploads: [...uploadExtensions(DEFAULT_TYPES, undefined)].sort(),
     fileBytes: DEFAULT_BOUNDS.fileBytes,
     uploadBytes: Math.min(DEFAULT_BOUNDS.uploadBytes, DEFAULT_BOUNDS.fileBytes),
+    responseBytes: DEFAULT_BOUNDS.responseBytes,
+    requestBytes: DEFAULT_BOUNDS.requestBytes,
     origins: [],
     cloudflare: { teamDomain: "https://example.cloudflareaccess.com", audience: "example-audience" },
   };
@@ -259,6 +261,19 @@ describe("PRD-001.R64: start warnings and ack (AC-11, AC-15, AC-20)", () => {
     expect(JSON.parse(readFileSync(join(state, ACCEPTED_FILE), "utf8"))).toEqual(recordedFor(wide));
     // The acked rules are now the baseline: the same file starts again, and the stale ack is harmless.
     expect((await serve(configText(wide, extra))).code).toBe(0);
+  });
+
+  it("ADR-003 fix A2 R3 (PRD-001.R64): a raised responseBytes widens, and the ack that accepted the old bound is not reused", async () => {
+    const state = join(dir, "state");
+    const extra = `stateDir: ${state}\n`;
+    const bounds = (bytes: number): string => `bounds:\n  fileBytes: 10485760\n  responseBytes: ${String(bytes)}\n`;
+    const first = await serve(configText(narrow, `${extra}${bounds(1_048_576)}`));
+    const ack = hashOf(first.err);
+    expect((await serve(configText(narrow, `${extra}${bounds(1_048_576)}ack: "${ack}"\n`))).code).toBe(0);
+    const raised = await serve(configText(narrow, `${extra}${bounds(10_485_760)}ack: "${ack}"\n`));
+    expect(raised.code).toBe(WIDENED);
+    expect(raised.err).toContain("widening response-bytes-raised: responseBytes 1048576 is now 10485760");
+    expect(raised.calls).toEqual([]);
   });
 
   it("PRD-001.R64: the ack equals the hash diff prints", async () => {
