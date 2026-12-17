@@ -22,11 +22,22 @@ export const ALLOW_FORBIDDEN: readonly SelectorKind[] = ["property", "tag", "git
  */
 export interface Selector {
   match(facts: FileFacts, wide: boolean): Tri;
+  /** Nesting depth, through named selectors: 1 for a single test. */
+  readonly depth: number;
+  /** Tests and combinators with every name written out, so diff's inlined form stays bounded. */
+  readonly size: number;
   /** Every kind used, through named selectors too. */
   readonly uses: ReadonlySet<SelectorKind>;
   /** Case-folded frontmatter keys a property selector reads, through named selectors too; absent when none. */
   readonly properties?: ReadonlySet<string>;
 }
+
+/** Deepest selector nesting a configuration may use, through names. */
+export const MAX_SELECTOR_DEPTH = 32;
+/** Most tests and combinators one selector may expand to, through names. */
+export const MAX_SELECTOR_SIZE = 10_000;
+/** Paths one glob matcher tests before it is rebuilt; the matcher library caches every path it tested. */
+export const MATCHER_TESTS = 4096;
 
 const KEYS = ["path", "name", "extension", "property", "tag", "gitCrypt", "all", "any", "not"] as const;
 type Key = (typeof KEYS)[number];
@@ -84,15 +95,15 @@ export class Selectors {
     if (named !== undefined && !isRecord(named)) problems.push("selectors: must be a mapping of names to selectors");
     else if (named !== undefined) for (const [name, value] of Object.entries(named)) raw.set(name, value);
     this.#raw = raw;
-    for (const name of raw.keys()) this.#resolve(name, [], at("selectors", name));
+    for (const name of raw.keys()) this.#resolve(name, [], at("selectors", name), 0);
   }
 
   /** Parses a rule's `files`: an inline selector or the name of one. */
   parse(input: unknown, where: string): Selector | undefined {
-    return this.#parse(input, where, []);
+    return this.#parse(input, where, [], 0);
   }
 
-  #resolve(name: string, stack: readonly string[], where: string): Selector | undefined {
+  #resolve(name: string, stack: readonly string[], where: string, level: number): Selector | undefined {
     const state = this.#compiled.get(name);
     if (state === "failed") return undefined;
     if (state === "resolving") {
@@ -106,13 +117,20 @@ export class Selectors {
       return undefined;
     }
     this.#compiled.set(name, "resolving");
-    const selector = this.#parse(this.#raw.get(name), at("selectors", name), [...stack, name]);
+    const parsed = this.#parse(this.#raw.get(name), at("selectors", name), [...stack, name], level);
+    // A name used twice is evaluated once per file, so nested names never multiply the work.
+    const selector = parsed === undefined ? undefined : memoized(parsed);
     this.#compiled.set(name, selector ?? "failed");
     return selector;
   }
 
-  #parse(input: unknown, where: string, stack: readonly string[]): Selector | undefined {
-    if (typeof input === "string") return this.#resolve(input, stack, where);
+  /** `level` counts the selectors above this one, so recursion stops at the depth bound. */
+  #parse(input: unknown, where: string, stack: readonly string[], level: number): Selector | undefined {
+    if (level >= MAX_SELECTOR_DEPTH) {
+      this.#problems.push(`${where}: selectors nest deeper than ${String(MAX_SELECTOR_DEPTH)}, through names`);
+      return undefined;
+    }
+    if (typeof input === "string") return this.#resolve(input, stack, where, level);
     if (!isRecord(input)) {
       this.#problems.push(`${where}: must be a selector or the name of one`);
       return undefined;
@@ -130,11 +148,17 @@ export class Selectors {
     const [key] = known as [Key];
     const value = input[key];
     const inner = at(where, key);
-    const parsed = this.#parseKey(key, value, inner, stack);
+    const parsed = this.#parseKey(key, value, inner, stack, level);
+    if (parsed !== undefined && (parsed.depth > MAX_SELECTOR_DEPTH || parsed.size > MAX_SELECTOR_SIZE)) {
+      this.#problems.push(
+        `${where}: nests deeper than ${String(MAX_SELECTOR_DEPTH)} or expands to more than ${String(MAX_SELECTOR_SIZE)} selectors, through names`,
+      );
+      return undefined;
+    }
     return unknown.length === 0 ? parsed : undefined;
   }
 
-  #parseKey(key: Key, value: unknown, where: string, stack: readonly string[]): Selector | undefined {
+  #parseKey(key: Key, value: unknown, where: string, stack: readonly string[], level: number): Selector | undefined {
     switch (key) {
       case "path":
         return globSelector("path", value, where, this.#problems);
@@ -150,12 +174,14 @@ export class Selectors {
         return gitCryptSelector(value, where, this.#problems);
       case "all":
       case "any":
-        return this.#combine(key, value, where, stack);
+        return this.#combine(key, value, where, stack, level);
       case "not": {
-        const child = this.#parse(value, where, stack);
+        const child = this.#parse(value, where, stack, level + 1);
         if (child === undefined) return undefined;
         return {
           match: (facts, wide) => not(child.match(facts, !wide)),
+          depth: child.depth + 1,
+          size: child.size + 1,
           uses: new Set<SelectorKind>([...child.uses, "not"]),
           ...propertiesOf([child]),
         };
@@ -163,21 +189,47 @@ export class Selectors {
     }
   }
 
-  #combine(key: "all" | "any", value: unknown, where: string, stack: readonly string[]): Selector | undefined {
+  #combine(key: "all" | "any", value: unknown, where: string, stack: readonly string[], level: number): Selector | undefined {
     if (!Array.isArray(value) || value.length === 0) {
       this.#problems.push(`${where}: must be a non-empty list of selectors`);
       return undefined;
     }
-    const children = value.map((item, index) => this.#parse(item, at(where, index), stack));
+    const children = value.map((item, index) => this.#parse(item, at(where, index), stack, level + 1));
     if (children.some((child) => child === undefined)) return undefined;
     const parts = children as Selector[];
     const join = key === "all" ? and : or;
     return {
-      match: (facts, wide) => join(parts.map((part) => part.match(facts, wide))),
+      // Lazy, so the join stops at the first deciding part.
+      match: (facts, wide) => join(matches(parts, facts, wide)),
+      depth: 1 + Math.max(...parts.map((part) => part.depth)),
+      size: parts.reduce((sum, part) => sum + part.size, 1),
       uses: new Set(parts.flatMap((part) => [...part.uses])),
       ...propertiesOf(parts),
     };
   }
+}
+
+function* matches(parts: readonly Selector[], facts: FileFacts, wide: boolean): Generator<Tri> {
+  for (const part of parts) yield part.match(facts, wide);
+}
+
+/** The selector with its answers kept per facts object and mode, for as long as the facts live. */
+function memoized(selector: Selector): Selector {
+  const answers = new WeakMap<FileFacts, Map<boolean, Tri>>();
+  return {
+    ...selector,
+    match: (facts, wide) => {
+      let known = answers.get(facts);
+      if (known === undefined) {
+        known = new Map();
+        answers.set(facts, known);
+      }
+      if (known.has(wide)) return known.get(wide);
+      const answer = selector.match(facts, wide);
+      known.set(wide, answer);
+      return answer;
+    },
+  };
 }
 
 /** The property keys the parts read, as a spreadable field. */
@@ -200,11 +252,38 @@ function strings(value: unknown, where: string, problems: string[]): readonly st
   return problems.length > before ? undefined : (value as string[]);
 }
 
+/** A gitignore matcher; see boundedMatcher. */
+export interface Matcher {
+  ignores(rel: string): boolean;
+}
+
 interface Globs {
-  readonly exact: Ignore;
-  readonly folded: Ignore;
+  readonly exact: Matcher;
+  readonly folded: Matcher;
   /** Lowercase only: full folding expands "ß" to "ss", which a "?" cannot cover. */
-  readonly lower: Ignore;
+  readonly lower: Matcher;
+  /** The library's own case-insensitive match, whose "?" covers a letter that lowercases to two ("İ"). */
+  readonly caseless: Matcher;
+}
+
+/**
+ * A matcher from `make`, replaced by a fresh one after `limit` tests: the
+ * library caches every path and parent it tested for the matcher's life,
+ * and a selector lives as long as the server.
+ */
+export function boundedMatcher(make: () => Ignore, limit = MATCHER_TESTS): Matcher {
+  let current = make();
+  let tests = 0;
+  return {
+    ignores: (rel) => {
+      if (tests >= limit) {
+        current = make();
+        tests = 0;
+      }
+      tests++;
+      return current.ignores(rel);
+    },
+  };
 }
 
 /**
@@ -217,16 +296,22 @@ function globSelector(kind: "path" | "name", value: unknown, where: string, prob
   if (patterns === undefined) return undefined;
   const before = problems.length;
   patterns.forEach((pattern, index) => {
-    const problem = globProblem(kind, pattern);
+    // Each form the matchers compile is checked, so normalizing cannot uncover a "!" the raw pattern hid.
+    const problem = [pattern, exactForm(pattern), fold(pattern), lowerForm(pattern)]
+      .map((form) => globProblem(kind, form))
+      .find((found) => found !== undefined);
     if (problem !== undefined) {
       problems.push(`${at(where, index)}: ${JSON.stringify(pattern)} ${problem}`);
     }
   });
   if (problems.length > before) return undefined;
+  const matcher = (ignorecase: boolean, form: (text: string) => string): Matcher =>
+    boundedMatcher(() => ignore({ ignorecase }).add(patterns.map(form)));
   const globs: Globs = {
-    exact: ignore({ ignorecase: false }).add(patterns.map(exactForm)),
-    folded: ignore({ ignorecase: false }).add(patterns.map(fold)),
-    lower: ignore({ ignorecase: false }).add(patterns.map(lowerForm)),
+    exact: matcher(false, exactForm),
+    folded: matcher(false, fold),
+    lower: matcher(false, lowerForm),
+    caseless: matcher(true, exactForm),
   };
   const subject = kind === "path" ? pathSubject : nameSubject;
   return {
@@ -235,8 +320,10 @@ function globSelector(kind: "path" | "name", value: unknown, where: string, prob
       const exact = test(globs.exact, exactForm(rel));
       const folded = test(globs.folded, fold(rel));
       if (!wide) return and([exact, folded]);
-      return or([exact, folded, test(globs.lower, lowerForm(rel))]);
+      return or([exact, folded, test(globs.lower, lowerForm(rel)), test(globs.caseless, exactForm(rel))]);
     },
+    depth: 1,
+    size: 1,
     uses: new Set([kind]),
   };
 }
@@ -273,7 +360,7 @@ function nameSubject(facts: FileFacts): string {
 }
 
 /** A matcher error (the root, an invalid path) is unknown: it matches restrictions, never an allow. */
-function test(globs: Ignore, rel: string): Tri {
+function test(globs: Matcher, rel: string): Tri {
   try {
     return globs.ignores(rel);
   } catch {
@@ -307,6 +394,8 @@ function extensionSelector(value: unknown, where: string, problems: string[]): S
       const matches = [exact.has(exactForm(extension)), folded.has(fold(extension))];
       return wide ? or(matches) : and(matches);
     },
+    depth: 1,
+    size: 1,
     uses: new Set(["extension"]),
   };
 }
@@ -342,6 +431,11 @@ function propertySelector(value: unknown, where: string, problems: string[]): Se
       problems.push(`${at(where, key)}: must be a string, number, boolean or null`);
       continue;
     }
+    // JSON, and so diff and the accepted state, writes .inf, -.inf and .nan alike as null.
+    if (typeof expected === "number" && !Number.isFinite(expected)) {
+      problems.push(`${at(where, key)}: must be a finite number`);
+      continue;
+    }
     wanted.push([fold(key), expected as Scalar]);
   }
   if (problems.length > before) return undefined;
@@ -359,6 +453,8 @@ function propertySelector(value: unknown, where: string, problems: string[]): Se
         ),
       );
     },
+    depth: 1,
+    size: 1,
     uses: new Set(["property"]),
     properties: new Set(wanted.map(([key]) => key)),
   };
@@ -391,6 +487,8 @@ function tagSelector(value: unknown, where: string, problems: string[]): Selecto
       if (tags === "unknown") return undefined;
       return [...tags].some((tag) => wanted.has(tag) || parents.some((parent) => tag.startsWith(parent)));
     },
+    depth: 1,
+    size: 1,
     uses: new Set(["tag"]),
   };
 }
@@ -406,6 +504,8 @@ function gitCryptSelector(value: unknown, where: string, problems: string[]): Se
       const crypt = or([facts.gitCryptCovered, facts.encrypted]);
       return value ? crypt : not(crypt);
     },
+    depth: 1,
+    size: 1,
     uses: new Set(["gitCrypt"]),
   };
 }

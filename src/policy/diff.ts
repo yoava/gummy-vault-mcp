@@ -97,6 +97,14 @@ interface Model {
   readonly principals: ReadonlyMap<string, PrincipalSpec>;
   readonly roles: ReadonlyMap<string, ReadonlySet<string>>;
   readonly rules: ReadonlyMap<string, Rule>;
+  /** Principal ids by issuer, then by subject, exact email or folded email: `own` without a scan. */
+  readonly index: ReadonlyMap<string, Identities>;
+}
+
+interface Identities {
+  readonly subjects: Map<string, string[]>;
+  readonly emails: Map<string, string[]>;
+  readonly folded: Map<string, string[]>;
 }
 
 interface Caller {
@@ -305,20 +313,31 @@ interface Own {
 }
 
 function own(m: Model, caller: Caller): Own {
-  const exact = new Set<string>();
-  const wide = new Set<string>();
-  for (const [id, spec] of m.principals) {
-    if (spec.issuer !== caller.issuer) continue;
-    if (spec.subject !== undefined) {
-      if (spec.subject !== caller.subject) continue;
-      exact.add(id);
-      wide.add(id);
-    } else if (caller.email !== undefined) {
-      if (spec.email === caller.email) exact.add(id);
-      if (fold(spec.email) === fold(caller.email)) wide.add(id);
+  const found = m.index.get(caller.issuer);
+  const bySubject = caller.subject === undefined ? [] : (found?.subjects.get(caller.subject) ?? []);
+  const byEmail = caller.email === undefined ? [] : (found?.emails.get(caller.email) ?? []);
+  const byFolded = caller.email === undefined ? [] : (found?.folded.get(fold(caller.email)) ?? []);
+  return { exact: new Set([...bySubject, ...byEmail]), wide: new Set([...bySubject, ...byFolded]) };
+}
+
+function indexOf(principals: ReadonlyMap<string, PrincipalSpec>): ReadonlyMap<string, Identities> {
+  const index = new Map<string, Identities>();
+  const push = (map: Map<string, string[]>, key: string, id: string): void => {
+    map.set(key, [...(map.get(key) ?? []), id]);
+  };
+  for (const [id, spec] of principals) {
+    let entry = index.get(spec.issuer);
+    if (entry === undefined) {
+      entry = { subjects: new Map(), emails: new Map(), folded: new Map() };
+      index.set(spec.issuer, entry);
+    }
+    if (spec.subject !== undefined) push(entry.subjects, spec.subject, id);
+    else {
+      push(entry.emails, spec.email, id);
+      push(entry.folded, fold(spec.email), id);
     }
   }
-  return { exact, wide };
+  return index;
 }
 
 /**
@@ -353,14 +372,15 @@ function model(doc: RulesDocument): Model {
   const principals = new Map(Object.entries(doc.principals));
   const roles = new Map(Object.entries(doc.roles).map(([id, list]) => [id, new Set(list)]));
   const rules = new Map<string, Rule>();
+  const inlined = new Map<string, unknown>();
   for (const spec of doc.rules) {
     const effect = effectOf(spec);
     const entries = new Map(
       Object.entries(spec[effect] ?? {}).map(([ref, actions]) => [ref, new Set(expand(actions))] as const),
     );
-    rules.set(spec.id, { effect, selector: canonicalJson(normalizeSelector(spec.files, doc.selectors, [])), entries });
+    rules.set(spec.id, { effect, selector: canonicalJson(normalizeSelector(spec.files, doc.selectors, [], inlined)), entries });
   }
-  return { principals, roles, rules };
+  return { principals, roles, rules, index: indexOf(principals) };
 }
 
 function effectOf(spec: RuleSpec): Effect {
@@ -408,13 +428,22 @@ export function normalizeRules(doc: RulesDocument): RulesDocument {
 
 /**
  * A selector in canonical form; with `named`, names are replaced by their
- * definitions. A one-child `all` or `any` and a double `not` unwrap.
+ * definitions, each inlined once into `inlined`. A one-child `all` or `any`
+ * and a double `not` unwrap.
  */
-function normalizeSelector(selector: unknown, named: Readonly<Record<string, unknown>> | undefined, stack: readonly string[]): unknown {
+function normalizeSelector(
+  selector: unknown,
+  named: Readonly<Record<string, unknown>> | undefined,
+  stack: readonly string[],
+  inlined: Map<string, unknown> = new Map(),
+): unknown {
   if (typeof selector === "string") {
     if (named === undefined) return selector;
+    if (inlined.has(selector)) return inlined.get(selector);
     if (stack.includes(selector) || !Object.hasOwn(named, selector)) throw new Error(`selector ${q(selector)} does not resolve`);
-    return normalizeSelector(named[selector], named, [...stack, selector]);
+    const result = normalizeSelector(named[selector], named, [...stack, selector], inlined);
+    inlined.set(selector, result);
+    return result;
   }
   if (typeof selector !== "object" || selector === null || Array.isArray(selector)) return selector;
   const [key, value] = Object.entries(selector)[0] ?? [];
@@ -431,13 +460,13 @@ function normalizeSelector(selector: unknown, named: Readonly<Record<string, unk
       return { tag: sortedUnique(texts.map((item) => fold(item.startsWith("#") ? item.slice(1) : item))) };
     case "all":
     case "any": {
-      const parts = [...new Map(list.map((part) => normalizeSelector(part, named, stack)).map((part) => [canonicalJson(part), part])).entries()]
+      const parts = [...new Map(list.map((part) => normalizeSelector(part, named, stack, inlined)).map((part) => [canonicalJson(part), part])).entries()]
         .sort(([a], [b]) => compare(a, b))
         .map(([, part]) => part);
       return parts.length === 1 ? parts[0] : { [key]: parts };
     }
     case "not": {
-      const child = normalizeSelector(value, named, stack);
+      const child = normalizeSelector(value, named, stack, inlined);
       if (typeof child === "object" && child !== null && Object.keys(child).length === 1 && "not" in child) return child.not;
       return { not: child };
     }

@@ -407,3 +407,31 @@ describe("PRD-001.R64 review: upload set in the diff", () => {
     expect(diffConfigs(base, { ...base, uploads: ["png", "png"] }).hash).toBe(diffConfigs(base, base).hash);
   });
 });
+
+describe("ADR-003 codex F21: diff work stays bounded", () => {
+  it("ADR-003 codex F21 (PRD-001.R64): diff inlines each named selector once and indexes callers' principals", () => {
+    const selectors: Record<string, unknown> = { s0: { path: ["/notes/"] } };
+    for (let i = 1; i <= 11; i++) selectors[`s${String(i)}`] = { any: [`s${String(i - 1)}`, { not: `s${String(i - 1)}` }] };
+    const principals: Record<string, unknown> = {};
+    const names: string[] = [];
+    for (let i = 0; i < 300; i++) {
+      principals[`s${String(i)}`] = { issuer: ISSUER, subject: `subject-${String(i)}` };
+      principals[`e${String(i)}`] = { issuer: ISSUER, email: `user-${String(i)}@example.com` };
+      names.push(`s${String(i)}`, `e${String(i)}`);
+    }
+    const doc = (actions: string[]): RulesDocument =>
+      asDoc({
+        principals,
+        roles: { everyone: names },
+        selectors,
+        rules: [
+          { id: "all", files: { path: ["**"] }, allow: { everyone: actions } },
+          { id: "big", files: "s11", limit: { everyone: ["list", "read"] } },
+        ],
+      } as unknown as Doc);
+    const started = performance.now();
+    const result = diffRules(doc(["list"]), doc(["list", "read"]));
+    expect(performance.now() - started).toBeLessThan(5000);
+    expect(result.widenings.length).toBeGreaterThan(0);
+  });
+});
