@@ -129,6 +129,29 @@ describe("PRD-001.R65 review: Office remote-load fields", () => {
   });
 });
 
+describe("PRD-001.R65 review: an attribute the check reads may not appear under two prefixes", () => {
+  const TWO = "has an element naming one attribute twice";
+  const X = 'xmlns:x="urn:example:other"';
+
+  it("PRD-001.R65 review: a field's instr or fldCharType, a relationship's, a content type's or an ODF href named twice refuses", () => {
+    expect(check("docx", docx(document(`<w:fldSimple ${X} x:instr="PAGE" w:instr="DDEAUTO excel x y"/>`)))).toBe(`docx ${TWO}`);
+    expect(check("docx", docx(document(`<w:r><w:fldChar ${X} x:fldCharType="end" w:fldCharType="begin"/></w:r><w:r><w:instrText>DDEAUTO excel x y</w:instrText></w:r>`)))).toBe(`docx ${TWO}`);
+    const relationship = `<Relationship ${X} Id="rId9" Type="${R}/hyperlink" x:Target="https://example.com/" Target="file:///C:/x.exe" TargetMode="External"/>`;
+    expect(check("docx", docx(document('<w:hyperlink r:id="rId9" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/>'), [rels("word/_rels/document.xml.rels", relationship)]))).toBe(
+      "docx has an unreadable XML part",
+    );
+    expect(check("docx", docx(document(""), [], [`<Default ${X} Extension="bin" x:ContentType="image/png" ContentType="application/octet-stream"/>`]))).toBe(`docx ${TWO}`);
+    const odt = odf(ODT, [{ name: "styles.xml", data: `<office:document-styles xmlns:xlink="http://www.w3.org/1999/xlink" ${X}><text:a x:href="https://example.com/" xlink:href="macro:///Standard.Module1.Main">x</text:a></office:document-styles>` }]);
+    expect(check("odt", odt)).toBe(`odt ${TWO}`);
+  });
+
+  it("PRD-001.R65 review: a namespace declaration is never read as the attribute; another attribute sharing a local name still passes", () => {
+    expect(check("docx", docx(document(`<w:fldSimple xmlns:instr="PAGE" w:instr="DDEAUTO excel x y"/>`)))).toBe("docx contains a DDE field");
+    expect(check("docx", docx(document(`<w:fldSimple ${X} xmlns:instr="urn:example:i" w:instr=" PAGE "/>`)))).toBeUndefined();
+    expect(check("pptx", ooxml(PPTX_MAIN, "ppt/presentation.xml", [], [], '<p:presentation><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst></p:presentation>'))).toBeUndefined();
+  });
+});
+
 describe("PRD-001.R65 review: Word fields are allowed by name", () => {
   const FIELD = "docx contains a field that is not on the safe-field list";
   /** A field whose code is `outer`, with `inner` (a whole field) placed before its separate mark. */
