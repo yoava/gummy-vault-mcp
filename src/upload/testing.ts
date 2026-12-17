@@ -56,7 +56,27 @@ export function zip(entries: readonly TestEntry[]): Buffer {
 
 const OOXML = "application/vnd.openxmlformats-officedocument.";
 
-/** `[Content_Types].xml` declaring the given content types as overrides. */
+/** The part each OOXML main content type conventionally sits at. */
+const MAIN_PARTS: ReadonlyMap<string, string> = new Map([
+  ["wordprocessingml.document.main+xml", "word/document.xml"],
+  ["spreadsheetml.sheet.main+xml", "xl/workbook.xml"],
+  ["presentationml.presentation.main+xml", "ppt/presentation.xml"],
+]);
+
+/** Where a main content type's part sits: its conventional place, else `word/document.xml`. */
+export function mainPartOf(main: string): string {
+  return MAIN_PARTS.get(main.slice(OOXML.length)) ?? "word/document.xml";
+}
+
+/** `_rels/.rels` naming `target` as the package's main part. */
+export function packageRels(target: string): TestEntry {
+  return {
+    name: "_rels/.rels",
+    data: `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="${target}"/></Relationships>`,
+  };
+}
+
+/** `[Content_Types].xml` declaring xml, rels, png and bin defaults, the first type on its main part (see `mainPartOf`), the rest on `/partN.xml`. */
 export function contentTypes(...types: readonly string[]): string {
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -65,7 +85,7 @@ export function contentTypes(...types: readonly string[]): string {
     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>',
     '<Default Extension="png" ContentType="image/png"/>',
     '<Default Extension="bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject"/>',
-    ...types.map((type, i) => `<Override PartName="/part${String(i)}.xml" ContentType="${type}"/>`),
+    ...types.map((type, i) => `<Override PartName="/${i === 0 ? mainPartOf(type) : `part${String(i)}.xml`}" ContentType="${type}"/>`),
     "</Types>",
   ].join("");
 }
@@ -74,7 +94,8 @@ export function contentTypes(...types: readonly string[]): string {
 export function docx(extra: readonly TestEntry[] = [], main = `${OOXML}wordprocessingml.document.main+xml`): Buffer {
   return zip([
     { name: "[Content_Types].xml", data: contentTypes(main) },
-    { name: "word/document.xml", data: "<w:document/>" },
+    packageRels(mainPartOf(main)),
+    { name: mainPartOf(main), data: "<w:document/>" },
     ...extra,
   ]);
 }

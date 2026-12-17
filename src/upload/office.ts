@@ -282,6 +282,7 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
     return content.bytes;
   };
   // Relationships first, so each part knows which of its ids name external hyperlinks.
+  const mains: string[] = [];
   const hyperlinks = new Map<string, ReadonlySet<string>>();
   const targetedBy = new Map<string, Set<string>>();
   for (const [name, { entry }] of parts) {
@@ -294,7 +295,10 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
     const source = sourceOf(name) ?? name;
     const base = source.slice(0, source.lastIndexOf("/") + 1);
     const ids = new Set(hyperlinks.get(source));
+    const seenIds = new Set<string>();
     for (const relationship of relationships) {
+      if (seenIds.has(relationship.id)) return named(DUPLICATE);
+      seenIds.add(relationship.id);
       if (relationship.external && relationship.kind !== "hyperlink") return named(EXTERNAL_LINK);
       const object = OBJECT_TYPES.get(relationship.kind);
       if (object !== undefined) return named(object);
@@ -306,6 +310,7 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
       // A target inside the package loads a part checked here, or nothing when it dangles.
       const target = resolveInside(base, relationship.target, true);
       if (target === undefined) return named(OUTSIDE);
+      if (source === "" && relationship.kind === "officedocument") mains.push(target);
       if (parts.has(target) && !fitsLink(parts.get(target)?.kind, relationship.kind)) return named(LINK_KIND);
       targetedBy.set(target, (targetedBy.get(target) ?? new Set()).add(relationship.kind));
     }
@@ -351,10 +356,15 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
     hyperlinks.delete(name);
   }
   // A hyperlink from a part not scanned here could be used as anything.
-  return hyperlinks.size > 0 ? named(EXTERNAL_LINK) : undefined;
+  if (hyperlinks.size > 0) return named(EXTERNAL_LINK);
+  // Checked last, so a fixture missing its main part still shows any other refusal first.
+  if (!odf && (mains.length !== 1 || parts.get(mains[0] ?? "")?.type !== type.main?.toLowerCase())) return named(NO_MAIN);
+  return undefined;
 }
 
 const UNREADABLE: Refusal = { code: "malformed-package", message: "has an unreadable XML part" };
+const DUPLICATE: Refusal = { code: "malformed-package", message: "declares a content type or relationship id twice" };
+const NO_MAIN: Refusal = { code: "wrong-kind", message: "has no main part its package relationship names with its type" };
 /** An element naming an attribute the check reads twice, under two prefixes. */
 const TWO_NAMES: Refusal = { code: "malformed-package", message: "has an element naming one attribute twice" };
 const FIELD_ATTRIBUTES: ReadonlySet<string> = new Set(["instr", "fldchartype"]);
@@ -796,11 +806,12 @@ function checkContentTypes(bytes: Uint8Array, extension: string, type: UploadTyp
   for (const tag of tags(text)) {
     if (tag === undefined) return unreadable;
     if (tag.end) continue;
-    if ((tag.local === "default" || tag.local === "override") && repeatsLocal(tag.attributes, CONTENT_TYPE_ATTRIBUTES)) {
-      return { code: TWO_NAMES.code, message: `${extension} ${TWO_NAMES.message}` };
-    }
-    if (tag.local === "default") defaults.set((attribute(tag.attributes, "extension") ?? "").trim().toLowerCase(), contentType(tag.attributes));
-    if (tag.local === "override") overrides.set((attribute(tag.attributes, "partname") ?? "").trim().toLowerCase(), contentType(tag.attributes));
+    if (tag.local !== "default" && tag.local !== "override") continue;
+    if (repeatsLocal(tag.attributes, CONTENT_TYPE_ATTRIBUTES)) return { code: TWO_NAMES.code, message: `${extension} ${TWO_NAMES.message}` };
+    const declared = tag.local === "default" ? defaults : overrides;
+    const key = (attribute(tag.attributes, tag.local === "default" ? "extension" : "partname") ?? "").trim().toLowerCase();
+    if (declared.has(key)) return { code: DUPLICATE.code, message: `${extension} ${DUPLICATE.message}` };
+    declared.set(key, contentType(tag.attributes));
   }
   return { defaults, overrides };
 }
