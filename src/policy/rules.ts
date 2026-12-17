@@ -10,10 +10,13 @@
  */
 import type { AccessDecision, AccessRules, FileFacts, Identity, ToolName } from "../contracts.js";
 import { fold } from "../view/fold.js";
-import { ALLOW_FORBIDDEN, at, isRecord, type Selector, Selectors } from "./selectors.js";
+import { ALLOW_FORBIDDEN, at, isRecord, type Selector, type SelectorKind, Selectors } from "./selectors.js";
 
 /** Every action, in the order "*" expands to (G10). */
 export const ACTIONS: readonly ToolName[] = ["list", "search", "read", "create", "edit", "move", "delete"];
+
+/** Selector kinds that read a file's content or git-crypt coverage rather than its path. */
+const CONTENT_KINDS: readonly SelectorKind[] = ["property", "tag", "gitCrypt"];
 
 type Effect = "allow" | "limit" | "deny";
 const EFFECTS: readonly Effect[] = ["allow", "limit", "deny"];
@@ -301,17 +304,24 @@ class Rules implements AccessRules {
   readonly #principals: ReadonlyMap<string, Principal>;
   readonly #allows: readonly Rule[];
   readonly #restrictions: readonly Rule[];
+  readonly needsContent: boolean;
 
   constructor(principals: ReadonlyMap<string, Principal>, rules: readonly Rule[]) {
     this.#principals = principals;
     this.#allows = rules.filter((rule) => rule.effect === "allow");
     this.#restrictions = rules.filter((rule) => rule.effect !== "allow");
+    this.needsContent = rules.some((rule) => CONTENT_KINDS.some((kind) => rule.selector.uses.has(kind)));
   }
 
   /** A caller no allow names can do nothing, so it is refused before any tool runs. */
   known(caller: Identity): boolean {
     const own = this.#own(caller, false);
     return this.#allows.some((rule) => naming(rule, own).length > 0);
+  }
+
+  grantsAction(caller: Identity, action: ToolName): boolean {
+    const own = this.#own(caller, false);
+    return this.#allows.some((rule) => naming(rule, own).some((entry) => entry.actions.has(action)));
   }
 
   decide(caller: Identity, action: ToolName, facts: FileFacts): AccessDecision {

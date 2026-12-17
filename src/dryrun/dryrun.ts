@@ -1,6 +1,7 @@
 import type { Config, RuleType } from "../contracts.js";
 import { TypeVault } from "../policy/vault.js";
 import { LinuxResolver, type StatusResolver } from "../resolver/resolver.js";
+import { isCiphertext } from "../view/access.js";
 
 /** Dry-run result (R16): servable paths by name, denied files only as counts. */
 export interface DryRunReport {
@@ -31,7 +32,9 @@ export async function dryRun(config: Config, resolver?: StatusResolver): Promise
         deny("special");
       } else {
         const verdict = await vault.get(entry.rel, config.bounds.fileBytes);
-        if (verdict.servable) servable.push(entry.rel);
+        // A read refuses git-crypt ciphertext under any rules (ADR-003 AC-7).
+        if (verdict.servable && isCiphertext(verdict.bytes)) deny("git-crypt");
+        else if (verdict.servable) servable.push(entry.rel);
         else if (verdict.rule !== "missing") deny(verdict.rule);
       }
     }

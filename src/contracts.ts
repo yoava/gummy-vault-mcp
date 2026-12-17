@@ -18,11 +18,21 @@ export type RuleType =
   | "unparseable"
   | "too-large";
 
+/** The fstat fields that identify one version of a file (ADR-003 cache), from the descriptor its bytes were read through. */
+export interface FileStat {
+  readonly dev: bigint;
+  readonly ino: bigint;
+  readonly size: bigint;
+  readonly mtimeNs: bigint;
+  readonly ctimeNs: bigint;
+}
+
 /** A file opened by the resolver: the bytes the policy judged are the bytes served (R4). */
 export interface OpenedFile {
   /** Root-relative, "/"-separated, NFC, no "." or ".." or empty segment. */
   readonly rel: string;
   readonly bytes: Uint8Array;
+  readonly stat: FileStat;
 }
 
 /** The only code that touches vault files (R1-R3); Linux only, fails closed elsewhere. */
@@ -45,6 +55,7 @@ export type Verdict =
       /** Set for text media types. */
       readonly text?: string;
       readonly bytes: Uint8Array;
+      readonly stat: FileStat;
     }
   | { readonly servable: false; readonly rule: RuleType | "missing" };
 
@@ -107,6 +118,8 @@ export interface AuditRecord {
   /** HMAC of a refused write's second path, in place of `to`. */
   readonly toHash?: string;
   readonly rule?: RuleType;
+  /** Ids of the access rules that decided a denial (ADR-003, AC-14); empty when no allow matched. */
+  readonly rules?: readonly string[];
   readonly bytes: number;
   readonly outcome: Outcome;
   /** One of a fixed list, e.g. "bad-signature", "no-grant", "over-limit". */
@@ -162,8 +175,6 @@ export interface Config {
     readonly teamDomain: string;
     readonly audience: string;
   };
-  /** 0.1 grants as written; empty when the file uses access rules. */
-  readonly grants: readonly Grant[];
   /** Compiled access rules (ADR-003); converted from `grants` when the file uses the 0.1 format (R30). */
   readonly access: AccessRules;
   /** The plain rules `access` was compiled from, compared by `diff` and `ack` (R64). */
@@ -317,6 +328,10 @@ export interface AccessDecision {
 export interface AccessRules {
   /** Whether any allow names the identity (the 403 check, R30); a caller no allow names can do nothing. */
   known(caller: Identity): boolean;
+  /** Whether any allow grants the identity this action on some file; when none does, the tool is forbidden outright (R30). */
+  grantsAction(caller: Identity, action: ToolName): boolean;
+  /** A rule's selector reads content facts (property, tag, gitCrypt), so path facts alone cannot refuse through a limit or deny. */
+  readonly needsContent: boolean;
   decide(caller: Identity, action: ToolName, facts: FileFacts): AccessDecision;
   /** Ids of the limits and denies matching these facts (R63: a write may not shed one). */
   restrictions(facts: FileFacts): readonly string[];

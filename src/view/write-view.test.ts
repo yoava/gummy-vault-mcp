@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FakeAudit } from "../audit/testing.js";
 import { DEFAULT_BOUNDS, DEFAULT_TYPES } from "../config/config.js";
-import type { Grant, Identity, Tools, WriteTools } from "../contracts.js";
+import type { AccessRules, Grant, Identity, Tools, WriteTools } from "../contracts.js";
+import { FactStore } from "../policy/facts.js";
+import { rulesFromGrants } from "../policy/testing.js";
 import { isTextPath, mediaTypeOf, TypeVault } from "../policy/vault.js";
 import { LinuxResolver } from "../resolver/resolver.js";
 import { LinuxWriter, type WriterOptions } from "../write/writer.js";
@@ -39,8 +41,9 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     await rm(base, { recursive: true, force: true });
   });
 
+  /** 0.1 grants are converted as a 0.1 configuration is at load (AC-12); access rules pass through. */
   async function setup(
-    grants: Grant[] = [ALL],
+    grants: Grant[] | AccessRules = [ALL],
     options: { writes?: boolean; fileBytes?: number; writer?: WriterOptions } = {},
   ): Promise<{ tools: Tools; writes: WriteTools; audit: FakeAudit }> {
     const resolver = await LinuxResolver.create(root);
@@ -54,11 +57,13 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
       closers.push(() => writer.close());
       writes = { writer, textPath, mediaType };
     }
+    const fileBytes = options.fileBytes ?? DEFAULT_BOUNDS.fileBytes;
     const tools = createTools({
       vault: new TypeVault({ types: DEFAULT_TYPES }, resolver),
       audit,
-      grants,
-      bounds: { ...DEFAULT_BOUNDS, fileBytes: options.fileBytes ?? DEFAULT_BOUNDS.fileBytes },
+      access: Array.isArray(grants) ? rulesFromGrants(grants) : grants,
+      facts: new FactStore({ root, maxContentBytes: fileBytes }),
+      bounds: { ...DEFAULT_BOUNDS, fileBytes },
       searchable: textPath,
       now: () => new Date("2026-12-16T10:20:30.000Z"),
       ...(writes === undefined ? {} : { writes }),
@@ -193,8 +198,9 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     const forbidden = { ok: false, outcome: "forbidden", message: "forbidden" };
     // Edit-only grants never delete; the delete grant does not cover notes/.
     expect(await writes.delete(alice, { path: "notes/a.md" })).toEqual(NOT_FOUND);
-    // Both ends of a move need one grant: notes/ and public/ are in different grants.
-    expect(await writes.move(alice, { path: "notes/a.md", to: "public/a.md" })).toEqual(NOT_FOUND);
+    // Each touched path needs the action from some allow (ADR-003 G7), here two different grants;
+    // 0.1 required one grant covering both ends.
+    expect(await writes.move(alice, { path: "notes/a.md", to: "public/a.md" })).toMatchObject({ ok: true });
     // A folder move touches every descendant; one is excluded.
     expect(await writes.move(alice, { path: "notes", to: "public/notes" })).toEqual(NOT_FOUND);
     expect(await writes.move(alice, { path: "notes/sub", to: "notes/sub2" })).toMatchObject({ ok: true });
@@ -209,18 +215,19 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     expect(await writes.create({ issuer: ISSUER, subject: "bob@example.com" }, { path: "notes/sub/y.md", content: "y" })).toEqual(
       forbidden,
     );
-    expect(await read("notes/a.md")).toBe("alpha\nbeta\n");
+    expect(await read("public/a.md")).toBe("alpha\nbeta\n");
     expect(await read("notes/private/p.md")).toBe("secret");
-    expect(audit.records.map((r) => [r.event, r.outcome, r.reason])).toEqual([
-      ["delete", "unavailable", "outside-grant"],
-      ["move", "unavailable", "outside-grant"],
-      ["move", "unavailable", "outside-grant"],
-      ["move", "ok", "ok"],
-      ["create", "unavailable", "outside-grant"],
-      ["create", "ok", "ok"],
-      ["delete", "ok", "ok"],
-      ["create", "unavailable", "outside-grant"],
-      ["create", "forbidden", "no-grant"],
+    // Denials name the deciding rules: none for a missing allow, the converted exclusion for a limit.
+    expect(audit.records.map((r) => [r.event, r.outcome, r.reason, r.rules])).toEqual([
+      ["delete", "unavailable", "no-allow", []],
+      ["move", "ok", "ok", undefined],
+      ["move", "unavailable", "limit", ["grant-1-path-1"]],
+      ["move", "ok", "ok", undefined],
+      ["create", "unavailable", "no-allow", []],
+      ["create", "ok", "ok", undefined],
+      ["delete", "ok", "ok", undefined],
+      ["create", "unavailable", "no-allow", []],
+      ["create", "forbidden", "no-grant", []],
     ]);
   });
 

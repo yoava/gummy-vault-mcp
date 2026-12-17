@@ -61,8 +61,8 @@ export function createMcpServer(
     {
       title: "Search notes",
       description:
-        "Case-insensitive literal text search over the notes you may read, optionally under a folder. " +
-        "Returns path, line number and the matching line.",
+        "Case-insensitive literal text search over the notes you may search, optionally under a folder. " +
+        "Returns path, line number and the matching line; a note found by its name only has line 0 and an empty snippet.",
       inputSchema: {
         query: z.string().min(1).max(1024),
         path: PATH.optional(),

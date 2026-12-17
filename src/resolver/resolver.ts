@@ -120,7 +120,8 @@ export class LinuxResolver implements StatusResolver {
 
 /**
  * Reads an opened entry when it is a regular file with one link, at most
- * `maxBytes`, whose kernel path is `path`; otherwise the denial reason.
+ * `maxBytes`, whose kernel path is `path`; otherwise the denial reason. The
+ * stat comes from the same descriptor the bytes are read through.
  */
 export async function readChecked(
   handle: FileHandle,
@@ -128,12 +129,13 @@ export async function readChecked(
   rel: string,
   maxBytes: number,
 ): Promise<OpenStatus> {
-  const stat = await handle.stat();
+  const stat = await handle.stat({ bigint: true });
   if (stat.isDirectory()) return { ok: false, reason: "missing" };
-  if (!stat.isFile() || stat.nlink !== 1) return { ok: false, reason: "special" };
-  if (stat.size > maxBytes) return { ok: false, reason: "too-large" };
+  if (!stat.isFile() || stat.nlink !== 1n) return { ok: false, reason: "special" };
+  if (stat.size > BigInt(maxBytes)) return { ok: false, reason: "too-large" };
   if ((await readlink(procPath(handle))) !== path) return { ok: false, reason: "outside-root" };
-  const bytes = await readBounded(handle, stat.size, maxBytes);
+  const bytes = await readBounded(handle, Number(stat.size), maxBytes);
   if (bytes === undefined) return { ok: false, reason: "too-large" };
-  return { ok: true, file: { rel, bytes } };
+  const { dev, ino, size, mtimeNs, ctimeNs } = stat;
+  return { ok: true, file: { rel, bytes, stat: { dev, ino, size, mtimeNs, ctimeNs } } };
 }
