@@ -143,7 +143,7 @@ Rejected: a policy library (ADR-003 options D2, E); content facts on disk
 | S4b explain | `explain`, `audit` (`policy/explain.ts`); AC-10 | landed |
 | S5a bench | `bench/`, AC-13 measurement | landed; AC-13 met at the 5 s full-scan target (W21) |
 | S5b speed | batched facts and bounded concurrent opens in list and search; AC-13 | landed |
-| S5c ship | README and example config, deploy-host config | planned; deploy host converted and running (attachments, TASK-004) |
+| S5c ship | README and example config, deploy-host config, runbook upgrade steps | landed; deploy host converted and running |
 
 S1 and S2a run in parallel; S2b after S2a; S3a and S3b after S1, S2a and
 S2b; S4a and S4b after S2b; S5a after S3; S5b after the S3 fix round; S5c
