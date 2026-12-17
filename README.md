@@ -209,9 +209,13 @@ with that reason, never the content.
   TITLE, SUBJECT, FILENAME without `\p`, REF, PAGEREF, NOTEREF, SEQ, TOC,
   TOA, TC, XE, INDEX, STYLEREF, SYMBOL, EQ, FORMTEXT, FORMCHECKBOX,
   FORMDROPDOWN, IF, COMPARE, `=`, NUMWORDS, NUMCHARS, DOCPROPERTY,
-  BIBLIOGRAPHY, CITATION, ADDIN when empty or a Zotero, Mendeley, CSL or
-  EndNote payload naming no URL (so citations carrying item URIs refuse),
-  and HYPERLINK with only its `\l`, `\m`, `\n`, `\o` and `\t` switches
+  BIBLIOGRAPHY, CITATION, ADDIN whose payload, decoded (at most three
+  passes of XML references, JSON and percent escapes and NFKC, leaving no
+  reference), stripped of controls and zero-width characters and of its
+  http and https links, holds no `\\` or `//`, no scheme followed by `/` or `\`, and
+  no javascript, vbscript, file, data, mhtml, res, its, search-ms or `ms-`
+  scheme before `:` (Word never loads or runs the payload; only the add-in
+  reads it), and HYPERLINK with only its `\l`, `\m`, `\n`, `\o` and `\t` switches
   and an http, https or mailto target, or an empty one with a `\l`
   bookmark. A field (complex or simple) inside another's code before its
   separator passes only in IF, `=` or COMPARE once that name is complete;

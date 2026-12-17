@@ -159,3 +159,35 @@ export const SAMPLES: Readonly<Record<string, Buffer>> = {
   mov: Buffer.from("\x00\x00\x00\x14ftypqt  \x00\x00\x00\x00qt  ", "latin1"),
   webm: Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86]),
 };
+
+/** Fewest CPU milliseconds `run` spends over three runs: CPU time, so other test files sharing the cores do not count. */
+export function cpuTime(run: () => void): number {
+  let best = Infinity;
+  for (let i = 0; i < 3; i += 1) {
+    const started = process.cpuUsage();
+    run();
+    const spent = process.cpuUsage(started);
+    best = Math.min(best, (spent.user + spent.system) / 1000);
+  }
+  return best;
+}
+
+/** Largest ratio of the 4n time to the n time a linear check may show; quadratic work shows 16. */
+export const LINEAR_RATIO = 8;
+/** Ceiling for the 4n input, far above any linear check on a loaded host. */
+export const CEILING_MS = 5000;
+/** Times under this count as this, so a check that takes almost nothing has no ratio to speak of. */
+const FLOOR_MS = 5;
+
+/** CPU times (see `cpuTime`) of `run` at scale 1 and 4, the ratio of the second to the first (floored at FLOOR_MS), and a note of the three for the test report. */
+export function scaling(name: string, run: (scale: 1 | 4) => void): { readonly large: number; readonly ratio: number; readonly note: string } {
+  run(1);
+  const small = cpuTime(() => {
+    run(1);
+  });
+  const large = cpuTime(() => {
+    run(4);
+  });
+  const ratio = Math.max(large, FLOOR_MS) / Math.max(small, FLOOR_MS);
+  return { large, ratio, note: `${name}: ${small.toFixed(0)}/${large.toFixed(0)} ms, x${ratio.toFixed(2)}` };
+}

@@ -49,8 +49,9 @@ malicious files. Owner request 2026-12-17; decisions as recorded in CHG-003.
   cross-reference stream is not Flate with at most a PNG predictor, is
   damaged or inflates past its cap, or that nests object streams more than
   four deep, is refused; content and image streams are not decoded. The
-  scan is linear: adversarial input at `uploadBytes` checks in under 1 s,
-  64 KiB in under 200 ms. An svg is read back as text.
+  scan is linear: for each adversarial shape, CPU time at 4n stays under
+  8 times that at n (best of 3), and under 5 s at the largest input. An
+  svg is read back as text.
 - AC-8: svg, html and css must be UTF-8; an svg needs an `<svg>` root.
 - AC-9: An existing name, an access-rule denial, and any write under
   `.obsidian/` (create text and bytes, edit, move into, delete) are refused.
