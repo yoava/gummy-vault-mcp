@@ -1,5 +1,5 @@
 ---
-status: active
+status: closed
 release: r02-access-rules
 number: 003
 size: L
@@ -229,8 +229,77 @@ last.
 
 ## Independent review
 
-Pending
+Reviewer: Claude (independent reviews per slice and of fix round A); Codex (release review, another model family)
+Verdict: accepted
+
+Evidence, in the session workspace: `review-s1-s2a.md`, `review-s2b-s4a.md`,
+`review-s3.md`, `review-s3-verify.md`, `review-s5b.md`, Codex `p1.md`,
+`p2.md` and `v.md` triaged in `codex-triage.md`, and `review-fix-a.md`.
+Every finding is fixed or carries its decision in the run log; the
+accepted ones (A1, A3 to A6, A8, F21, F28, R4a, R5, N2) are plan backlog
+items. Gemini reviewed the plan.
+
+Not run: another model family's review of fix rounds A and A2 (Codex at
+its spend cap, Gemini out of quota until about 2026-12-23, Grok at its
+free limit). Claude reviewed round A; round A2 has its fail-first tests
+and the targeted gate only. The owner's merge decision covers this gap.
 
 ## Outcome
 
-Pending
+Accepted. Each item checked against `git diff 838d621..HEAD` and the
+tests named:
+
+- [x] AC-1: `src/policy/acceptance.test.ts` "ADR-003 AC-1", one case per
+  (principal, action, file) cell with its rule ids.
+- [x] AC-2: acceptance.test.ts "ADR-003 AC-2": R5 (NFC, folding, emoji
+  variation selectors), R6 (attribute and header), R7 (typed properties,
+  frontmatter and inline tags), R46, R56.
+- [x] AC-3: acceptance.test.ts "ADR-003 AC-3: shuffling random rule sets
+  keeps every decision and restriction list".
+- [x] AC-4: acceptance.test.ts "ADR-003 AC-4"; tools.test.ts
+  "PRD-001.R12".
+- [x] AC-5: acceptance.test.ts "ADR-003 AC-5" (unparseable frontmatter,
+  duplicate key, size bound, failed probe); a gitCrypt rule sets
+  `usesGitCrypt` (rules.test.ts, config.test.ts "AC-15") and
+  `src/wiring.ts` `factStore` refuses the start when the probe fails, a
+  path no test runs end to end.
+- [x] AC-6: acceptance.test.ts "ADR-003 AC-6"; rules.test.ts and
+  selectors.test.ts "PRD-001.R9" name every problem; config.test.ts
+  "AC-6".
+- [x] AC-7: tools.test.ts "ADR-003 AC-7"; dryrun.test.ts; codex F19
+  (non-UTF-8 ciphertext stays listable).
+- [x] AC-8: tools.test.ts "ADR-003 AC-8 ... paired vaults": list, search,
+  counts, cursors, limits and errors byte-identical.
+- [x] AC-9: write-view.test.ts "ADR-003 AC-9": edit before and after, move
+  at both ends of every descendant, held files only.
+- [x] AC-10: explain.test.ts and cli.explain.test.ts "AC-10"; diff.test.ts
+  one seeded case per rule widening kind, cli.commands.test.ts one per
+  setting kind, bounds and origins (codex F25, fix A2 R3).
+- [x] AC-11: cli.commands.test.ts "PRD-001.R64: start warnings and ack
+  (AC-11, AC-15, AC-20)".
+- [x] AC-12: migrate.test.ts "ADR-003 AC-12" and cli.commands.test.ts
+  migrate-config; the 0.1 suites in tools.test.ts and write-view.test.ts
+  run on converted grants. Accepted differences: write grants without
+  `list` or `read` convert narrower (S3), a move takes `move` on each end
+  from any grant (codex F26 warns), and one R60 test dropped a delete the
+  move would gain (codex F1).
+- [x] AC-13: `docs/records/verification/TASK-003-bench.md`, on Linux at
+  p95: warm list 0.5 s, early-stopping search 0.3 s, full scan 2.9 to
+  3.6 s, within the owner's 5 s target (W21); view/ahead.test.ts.
+- [x] AC-14: file-audit.test.ts and tools.test.ts "ADR-003 AC-14".
+- [x] AC-15: acceptance.test.ts "ADR-003 AC-15"; config.test.ts "AC-12
+  and AC-15"; cli.commands.test.ts AC-15 cases.
+- [x] AC-16: facts.test.ts and acceptance.test.ts "ADR-003 AC-16";
+  selectors.test.ts Kleene logic.
+- [x] AC-17: tools.test.ts "ADR-003 AC-17".
+- [x] AC-18: write-view.test.ts "ADR-003 AC-18"; tools.test.ts
+  "PRD-001.R13" and review3 F5 (a folder lists only with a listable
+  descendant).
+- [x] AC-19: facts.test.ts "ADR-003 AC-19": stat revalidation,
+  `.gitattributes` and `$GIT_DIR/info/attributes` invalidation, a cache
+  bounded by count and bytes.
+- [x] AC-20: cli.commands.test.ts "ADR-003 AC-20".
+
+Follow-ups: an end-to-end test of the start refused by a failed coverage
+probe; the write-view and end-to-end suites run on Linux only, so the
+release tree's Linux `make verify` belongs to Ship.
