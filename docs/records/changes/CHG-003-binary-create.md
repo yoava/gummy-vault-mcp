@@ -154,8 +154,8 @@ None.
   dot-segment built-in.
 - Public contract: the MCP `create` schema gains optional `bytes`, and
   `content` becomes optional; a client sending `content` sees no change.
-  AGENTS.md requires an accepted ADR for a public contract: owner decides
-  whether ADR-002 is amended or this change suffices.
+  AGENTS.md requires an accepted ADR for a public contract: settled in
+  ADR-002 (owner decision W20 A, 2026-12-17).
 - Configuration: new optional `uploadTypes`, new `bounds.uploadBytes`
   (default 2 MiB); the `bounds.requestBytes` default rises from 1 MiB to
   3 MiB so a maximal upload's base64 (2,796,204 bytes) and envelope fit.
