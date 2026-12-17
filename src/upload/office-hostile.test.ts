@@ -82,6 +82,8 @@ describe("PRD-001.R65 review: Office fields are checked in linear time", () => {
     const shapes: Record<string, string> = {
       "code runs between separate marks": fill('<w:instrText> PAGE</w:instrText><w:fldChar w:fldCharType="separate"/>'),
       "nested begins": fill('<w:fldChar w:fldCharType="begin"/><w:instrText> IF </w:instrText>'),
+      "fields in a row": fill('<w:fldChar w:fldCharType="begin"/><w:instrText> PAGE </w:instrText><w:fldChar w:fldCharType="separate"/><w:fldChar w:fldCharType="end"/>'),
+      "nesting fields in a row": fill('<w:fldChar w:fldCharType="begin"/><w:instrText> IF </w:instrText><w:fldChar w:fldCharType="begin"/><w:instrText> PAGE </w:instrText><w:fldChar w:fldCharType="end"/><w:fldChar w:fldCharType="separate"/><w:fldChar w:fldCharType="end"/>'),
       "hyperlink switches": `<w:fldChar w:fldCharType="begin"/><w:instrText>HYPERLINK ${fill("\\l x ")}</w:instrText><w:fldChar w:fldCharType="end"/>`,
       "simple fields": fill('<w:fldSimple w:instr=" HYPERLINK \\l x "/>'),
     };
@@ -150,6 +152,13 @@ describe("PRD-001.R65 review: Word fields are allowed by name", () => {
     }
     expect(check("docx", docx(nested(" HYPER", '<w:fldSimple w:instr=" QUOTE LINK "/>', " x ")))).toBe(NESTED);
     expect(check("docx", docx(nested(" IF ", '<w:fldSimple w:instr=" PRINT x "/>')))).toBe(FIELD);
+  });
+
+  it("PRD-001.R65 review: fields nest at most 16 deep", () => {
+    const deep = (depth: number): Buffer =>
+      docx(document(`${'<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> IF </w:instrText></w:r>'.repeat(depth)}${'<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>'.repeat(depth)}`));
+    expect(check("docx", deep(16))).toBeUndefined();
+    expect(check("docx", deep(17))).toBe("docx nests fields deeper than the check reads");
   });
 
   it("PRD-001.R65 review: only white space is an empty field; an empty first token refuses and still names the field", () => {
