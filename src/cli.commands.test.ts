@@ -189,7 +189,7 @@ describe("PRD-001.R30: migrate-config command (AC-12)", () => {
     const original = parseConfig(text);
     expect(migrated.warnings).not.toContain(CONVERTED_WARNING);
     expect(original.warnings).toContain(CONVERTED_WARNING);
-    const converted = migrateGrants(original.grants);
+    const converted = migrateGrants(original.legacyGrants ?? []);
     if (!converted.ok) throw new Error("conversion failed");
     expect(migrated.accessSource).toEqual(converted.rules);
     expect(migrated.http).toEqual(original.http);
