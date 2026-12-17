@@ -10,6 +10,7 @@ Proposed ADRs live in `docs/work/adr/`; unresolved questions in
 | [ADR-001](ADR-001-release-0-1-architecture.md) | Release 0.1 architecture and runtime dependencies | accepted (2026-12-16) |
 | [ADR-002](ADR-002-writes-and-permissions.md) | Writes, uploads, moves, deletes and per-action permissions | accepted (2026-12-17) |
 | [ADR-003](ADR-003-access-rules.md) | Access rules: allow, limit and deny over selectors | accepted (2026-12-17) |
+| [ADR-004](ADR-004-cross-platform.md) | Serving on macOS and Windows | accepted (2026-12-17) |
 
 ## Retired
 
