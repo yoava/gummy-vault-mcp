@@ -28,7 +28,8 @@ refused, and no writes under `.obsidian/`. Canonical PRD: PRD-001.
     target, whatever `types` or `uploadTypes` list; `uploadTypes` governs
     writes from `bytes` only.
   - The server shall refuse any write whose target name holds a
-    bidirectional control character.
+    bidirectional control character, or any of whose segments has a
+    never-written extension.
   - IF the bytes are not strict standard base64, exceed
     `bounds.uploadBytes` or `bounds.fileBytes` decoded, lack their type's
     signature, are not valid UTF-8 for svg, html or css, are an svg without
