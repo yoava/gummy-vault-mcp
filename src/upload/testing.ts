@@ -179,12 +179,19 @@ export const CEILING_MS = 5000;
 /** Times under this count as this, so a check that takes almost nothing has no ratio to speak of. */
 const FLOOR_MS = 5;
 
-/** CPU times (see `cpuTime`) of `run` at scale 1 and 4, the ratio of the second to the first (floored at FLOOR_MS), and a note of the three for the test report. */
+/**
+ * CPU times (see `cpuTime`) of `run` at scale 1 and 4, the ratio of the
+ * second to the first (floored at FLOOR_MS), and a note of the three for
+ * the test report. A scale-1 sample runs it four times and takes the mean,
+ * so both samples span the same work and a pause on a loaded host weighs
+ * the same in each.
+ */
 export function scaling(name: string, run: (scale: 1 | 4) => void): { readonly large: number; readonly ratio: number; readonly note: string } {
   run(1);
-  const small = cpuTime(() => {
-    run(1);
-  });
+  const small =
+    cpuTime(() => {
+      for (let i = 0; i < 4; i += 1) run(1);
+    }) / 4;
   const large = cpuTime(() => {
     run(4);
   });
