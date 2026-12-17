@@ -346,3 +346,17 @@ describe("PRD-001.R65 review: the check fails closed where PDF parsers disagree"
     expect(check(body(stream("<< /Subtype /Image /Width 1 /Height 1 /Filter /DCTDecode >>")))).toBeUndefined();
   });
 });
+
+describe("PRD-001.R65 codex: object streams decode under the default predictor (F35)", () => {
+  const member = Buffer.from("100 0\n<< /Type /Font >>", "latin1");
+  const objStm = (parms: string): Buffer => {
+    const data = deflateSync(member);
+    return Buffer.concat([Buffer.from(`<< /Type /ObjStm /N 1 /First 6 /Filter /FlateDecode${parms} /Length ${String(data.length)} >>\nstream\n`, "latin1"), data, Buffer.from("\nendstream", "latin1")]);
+  };
+
+  it("PRD-001.R65 codex: /Predictor 1 and an empty /DecodeParms mean no prediction; TIFF predictor 2 still refuses", () => {
+    expect(check(body(objStm(" /DecodeParms << /Predictor 1 >>")))).toBeUndefined();
+    expect(check(body(objStm(" /DecodeParms << >>")))).toBeUndefined();
+    expect(check(body(objStm(" /DecodeParms << /Predictor 2 /Columns 4 >>")))).toBe("pdf has an object stream the check cannot decode");
+  });
+});

@@ -7,8 +7,9 @@ const MAX_COLUMNS = 1 << 24;
 /**
  * `data` with the PNG predictor (10 to 15) its Flate `/DecodeParms` names
  * undone, as a PDF reader does after inflating; `data` itself without
- * `/DecodeParms`; undefined for any other predictor, parameters it cannot
- * read, or data that does not fit them.
+ * `/DecodeParms`, or under predictor 1 (no prediction), the default when
+ * `/Predictor` is absent; undefined for TIFF predictor 2 or any other,
+ * parameters it cannot read, or data that does not fit them.
  */
 export function unpredict(data: Buffer, parms: PdfValue | undefined): Buffer | undefined {
   if (parms === undefined || parms.kind === "null") return data;
@@ -18,7 +19,8 @@ export function unpredict(data: Buffer, parms: PdfValue | undefined): Buffer | u
     if (entry === undefined || entry.kind === "null") return fallback;
     return entry.kind === "number" && Number.isInteger(entry.value) ? entry.value : undefined;
   };
-  const predictor = value("Predictor", undefined);
+  const predictor = value("Predictor", 1);
+  if (predictor === 1) return data;
   const colors = value("Colors", 1);
   const bits = value("BitsPerComponent", 8);
   const columns = value("Columns", 1);
