@@ -415,3 +415,22 @@ describe("PRD-001.R65 codex: object stream offsets are read as a reader reads th
     expect(performance.now() - started).toBeLessThan(1000);
   });
 });
+
+describe("PRD-001.R65 codex: a stream that is both an object stream and a cross-reference stream refuses (S1)", () => {
+  const UNDECODABLE = "pdf has an object stream the check cannot decode";
+  /** Object 2: a Flate stream of `content` under `keys`. */
+  const stream = (keys: string, content: string): Buffer => {
+    const data = deflateSync(Buffer.from(content, "latin1"));
+    return Buffer.concat([Buffer.from(`<< ${keys} /Filter /FlateDecode /Length ${String(data.length)} >>\nstream\n`, "latin1"), data, Buffer.from("\nendstream", "latin1")]);
+  };
+  const LINK = "<< /S /URI /URI 101 0 R >>";
+  const MEMBERS = "100 0 101 19\n<< /Type /Annot >>\n(https://example.com/)\n";
+
+  it("PRD-001.R65 codex: refuses /W beside /N, /First or /Type /ObjStm, and reads an object stream by /Type alone", () => {
+    for (const keys of ["/Type /ObjStm /N 2 /First 13 /W [1 1 1]", "/N 2 /First 13 /W [1 1 1]", "/Type /XRef /First 13 /W [1 1 1]", "/Type /ObjStm /W [1 1 1]"]) {
+      expect(check(body(LINK, stream(keys, MEMBERS))), keys).toBe(UNDECODABLE);
+    }
+    expect(check(body(LINK, stream("/Type /ObjStm", MEMBERS)))).toBe(UNDECODABLE);
+    expect(check(body(LINK, stream("/Type /ObjStm /N 2 /First 13", MEMBERS)))).toBeUndefined();
+  });
+});

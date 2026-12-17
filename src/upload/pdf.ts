@@ -417,13 +417,17 @@ function count(value: PdfValue | undefined): number | undefined {
 /**
  * Where each object of a decoded object stream starts: exactly `/N` pairs
  * of object number and offset, read by the PDF lexer (comments allowed)
- * before `/First`, offsets ascending and inside the content. Refuses a
- * stream whose pairs do not read so, as readers then disagree on its
- * objects; none for a cross-reference stream, or a stream with neither
- * key, which no reader loads objects from.
+ * before `/First`, offsets ascending and inside the content. A stream is
+ * read so when it has `/N`, `/First` or `/Type /ObjStm`; one that also has
+ * `/W` refuses, as a reader may take it for either kind; so does one whose
+ * pairs do not read so, as readers then disagree on its objects. Any other
+ * stream has none: no reader loads objects from it.
  */
 function objectStreamMembers(content: string, dict: PdfDict, work: Work): ObjectStart[] | Refusal {
-  if (dict.entries.has("W") || (!dict.entries.has("N") && !dict.entries.has("First"))) return [];
+  const type = dict.entries.get("Type");
+  const objectStream = dict.entries.has("N") || dict.entries.has("First") || (type?.kind === "name" && type.name === "ObjStm");
+  if (!objectStream) return [];
+  if (dict.entries.has("W")) return UNDECODABLE;
   const n = count(dict.entries.get("N"));
   const first = count(dict.entries.get("First"));
   // A pair takes at least four characters ("1 0 "), so a count past that fails before anything is allocated.
