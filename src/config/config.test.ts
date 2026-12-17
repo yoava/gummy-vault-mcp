@@ -337,3 +337,29 @@ describe("ADR-003 stateDir location", () => {
     expect((await loadConfig(path)).stateDir).toBe(join(base, "state"));
   });
 });
+
+describe("ADR-003 codex F2: the configuration file lies outside the vault", () => {
+  let base: string;
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), "config-")));
+    await mkdir(join(base, "vault"));
+  });
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  it("ADR-003 codex F2 (PRD-001.R47): refuses a configuration file inside the root, also through a symlink, and accepts one outside", async () => {
+    const vault = join(base, "vault");
+    await symlink(join(base, "vault"), join(base, "alias"));
+    const text = rulesMinimal.replace("/srv/vault", vault);
+    for (const path of [join(vault, "config.yaml"), join(base, "alias", "config.yaml")]) {
+      await writeFile(path, text);
+      await expect(loadConfig(path)).rejects.toThrow("configuration file: must be outside root");
+    }
+    // A symlink outside the root to a file inside it is the file inside it.
+    await symlink(join(vault, "config.yaml"), join(base, "link.yaml"));
+    await expect(loadConfig(join(base, "link.yaml"))).rejects.toThrow("configuration file: must be outside root");
+    await writeFile(join(base, "config.yaml"), text);
+    expect((await loadConfig(join(base, "config.yaml"))).root).toBe(vault);
+  });
+});

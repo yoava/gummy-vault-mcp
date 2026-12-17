@@ -423,6 +423,8 @@ export async function loadConfig(path: string): Promise<Config> {
   const file = await resolveParent(config.audit.file);
   const keyFile = await resolveParent(config.audit.keyFile);
   const problems: string[] = [];
+  // A configuration a caller could edit through the vault could change its own access.
+  if (beneath(root, await realpath(path))) problems.push("configuration file: must be outside root");
   if (beneath(root, file)) problems.push("audit.file: must be outside root");
   if (beneath(root, keyFile)) problems.push("audit.keyFile: must be outside root");
   if (file === keyFile) problems.push("audit.keyFile: must differ from audit.file");
