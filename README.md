@@ -288,6 +288,9 @@ documents every option. Access is set by rules
   no matching `deny` removes it. Allows select by `path`, `name` and
   `extension` only; limits and denies may also select by frontmatter
   `property`, `tag` and `gitCrypt`, combined with `all`, `any` and `not`.
+  A selector nests at most 32 deep and expands to at most 10,000 tests,
+  counting named selectors as written out; a `property` value must be a
+  finite number, a string, a boolean or null.
 - `search` needs `search` and `list` on a file; it matches the content of
   a text file the caller may also `read`, and the name of any other file
   (no `read`, git-crypt ciphertext, an image or PDF).
