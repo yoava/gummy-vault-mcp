@@ -28,7 +28,8 @@ Highest first. An item leaves in the commit that does it.
 1. Access rules (ADR-003; R5-R7, R10-R12, R46, R51, R56, R61-R64):
    TASK-003. Today a `**` grant serves unlocked git-crypt notes.
 2. Runs on macOS, Linux and Windows (owner priority 2026-12-17: a
-   working product before another feature). Serving is Linux-only today
+   working product before another feature; the release after 0.2.0,
+   owner W19). Serving is Linux-only today
    (ADR-001: the resolver anchors on `/proc/self/fd`); needs an ADR for a
    macOS and a Windows resolver and writer with the same guarantees, then
    CI on all three. Development on macOS also fails `make verify` in the
