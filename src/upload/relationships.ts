@@ -43,9 +43,11 @@ const LINK_SCHEMES = new Set(["http", "https", "mailto"]);
  * before a ":" that precedes the first "/", "?" or "#", must be http,
  * https or mailto, so `javascript:`, `file:`, `macro:`, `.uno:` and
  * drive letters fail; a target without one must not start with a slash or
- * backslash, a network or root path. A fragment passes.
+ * backslash, a network or root path. A fragment passes. With `relative`
+ * false (an external relationship, which a reader resolves against the
+ * file's own location), only a fragment may lack a scheme.
  */
-export function isSafeLink(target: string): boolean {
+export function isSafeLink(target: string, relative = true): boolean {
   const forms = [target];
   try {
     forms.push(decodeURIComponent(target));
@@ -60,7 +62,7 @@ export function isSafeLink(target: string): boolean {
       return at === -1 ? first : Math.min(first, at);
     }, plain.length);
     if (colon !== -1 && colon < end) return LINK_SCHEMES.has(plain.slice(0, colon).toLowerCase());
-    return !plain.startsWith("/") && !plain.startsWith("\\");
+    return relative ? !plain.startsWith("/") && !plain.startsWith("\\") : plain.startsWith("#");
   });
 }
 

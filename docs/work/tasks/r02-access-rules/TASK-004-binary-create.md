@@ -191,6 +191,9 @@ their prefix (README says so).
     sources refuse, as do formulas calling external functions or using
     DDE's `|` form. Not done: an ODF external sheet reference
     (`'file:///...'#$Sheet1.A1`) is not refused.
+  - F9: PowerPoint hyperlink actions are allowlisted (show jumps,
+    custom shows, media, none); external relationships to relative paths
+    refuse, fragments apart.
 
 ## Outcome
 

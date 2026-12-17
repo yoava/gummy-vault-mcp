@@ -208,6 +208,20 @@ function formulaRefusal(text: string, tag: Tag): Refusal | undefined {
   return undefined;
 }
 
+/** PowerPoint hyperlink actions that only move within the show or play its media (before any `?`). */
+const SAFE_ACTIONS = new Set(["ppaction://hlinkshowjump", "ppaction://hlinksldjump", "ppaction://noaction", "ppaction://customshow", "ppaction://media"]);
+const UNSAFE_ACTION: Refusal = { code: "external-link", message: "has a hyperlink action that runs a program, macro, object or file" };
+const ACTION_ATTRIBUTES: ReadonlySet<string> = new Set(["action"]);
+
+/** The refusal for a PowerPoint hyperlink whose `action` is not in SAFE_ACTIONS; one without an action is a plain hyperlink. */
+function actionRefusal(tag: Tag): Refusal | undefined {
+  if (tag.local === "hyperlink" || !HYPERLINK_TAGS.has(tag.local)) return undefined;
+  if (repeatsLocal(tag.attributes, ACTION_ATTRIBUTES)) return TWO_NAMES;
+  const action = attribute(tag.attributes, "action");
+  if (action === undefined || action === "") return undefined;
+  return SAFE_ACTIONS.has(action.split("?")[0]?.toLowerCase() ?? "") ? undefined : UNSAFE_ACTION;
+}
+
 /** OOXML elements whose `id` attribute may name an external hyperlink relationship. */
 const HYPERLINK_TAGS = new Set(["hyperlink", "hlinkclick", "hlinkhover", "hlinkmouseover"]);
 
@@ -285,7 +299,7 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
       const object = OBJECT_TYPES.get(relationship.kind);
       if (object !== undefined) return named(object);
       if (relationship.external) {
-        if (!isSafeLink(relationship.target)) return named(UNSAFE_LINK);
+        if (!isSafeLink(relationship.target, false)) return named(UNSAFE_LINK);
         ids.add(relationship.id);
         continue;
       }
@@ -394,6 +408,8 @@ function ooxmlPart(text: string, name: string, mode: LinkMode, hyperlinks: Reado
       }
     }
     if (tag.local === "attachedtemplate") return EXTERNAL_LINK;
+    const action = actionRefusal(tag);
+    if (action !== undefined) return action;
     const formula = mode === "data" ? undefined : formulaRefusal(text, tag);
     if (formula !== undefined) return formula;
     if ((tag.local === "fldchar" || tag.local === "fldsimple") && repeatsLocal(tag.attributes, FIELD_ATTRIBUTES)) return TWO_NAMES;
