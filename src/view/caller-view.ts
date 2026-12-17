@@ -38,6 +38,8 @@ export interface Trail {
   readonly toHidden?: string;
   /** Bytes a write stored, in place of the response size. */
   readonly bytes?: number;
+  /** Media type of the file a create wrote. */
+  readonly mediaType?: string;
   readonly rule?: RuleType;
   /** Ids of the access rules that decided a denial (AC-14). */
   readonly rules?: readonly string[];

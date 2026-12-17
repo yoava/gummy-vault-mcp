@@ -279,7 +279,7 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     expect((await readdir(root)).sort()).toEqual(["linked", "notes"]);
   });
 
-  it("PRD-001.R19: every write is audited with path, target, bytes and outcome, never content", async () => {
+  it("PRD-001.R19, R65: every write is audited with path, target, bytes, a create's media type and outcome, never content", async () => {
     const { writes, audit } = await setup();
     await writes.create(alice, { path: "c.md", content: "gamma" });
     await writes.edit(alice, { path: "c.md", revision: sha("gamma"), append: "!" });
@@ -290,7 +290,7 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     const trash = trashed.ok ? trashed.value.trash : undefined;
     const base = { time: "2026-12-16T10:20:30.000Z", identity: `${ISSUER}#alice` };
     expect(audit.records).toEqual([
-      { ...base, event: "create", path: "c.md", bytes: 5, outcome: "ok", reason: "ok" },
+      { ...base, event: "create", path: "c.md", bytes: 5, mediaType: "text/markdown", outcome: "ok", reason: "ok" },
       { ...base, event: "edit", path: "c.md", bytes: 6, outcome: "ok", reason: "ok" },
       { ...base, event: "move", path: "c.md", to: "d.md", bytes: 0, outcome: "ok", reason: "ok" },
       { ...base, event: "delete", path: "d.md", to: trash, bytes: 0, outcome: "ok", reason: "ok" },

@@ -158,9 +158,43 @@ describe("example configuration", () => {
     expect(config.types).toEqual(DEFAULT_TYPES);
     expect(Object.hasOwn(config, "grants")).toBe(false);
     expect(config.warnings).toEqual([]);
-    for (const key of ["include", "exclude", "frontmatter", "tags", "socketMode", "host", "port", "allowNonLoopback", "origins", "keyFile", "teamDomain", "audience", "principals", "roles", "selectors", "rules", "issuer", "subject", "email", "stateDir", "ack", ...Object.keys(DEFAULT_BOUNDS)]) {
+    for (const key of ["include", "exclude", "frontmatter", "tags", "socketMode", "host", "port", "allowNonLoopback", "origins", "keyFile", "teamDomain", "audience", "principals", "roles", "selectors", "rules", "issuer", "subject", "email", "stateDir", "ack", "uploadTypes", ...Object.keys(DEFAULT_BOUNDS)]) {
       expect(text).toContain(`${key}:`);
     }
+  });
+});
+
+describe("PRD-001.R65 upload configuration", () => {
+  it("PRD-001.R65: uploads default to 2 MiB within a 3 MiB request, which a maximal upload's base64 fits", () => {
+    expect(DEFAULT_BOUNDS.uploadBytes).toBe(2 * 1024 * 1024);
+    expect(DEFAULT_BOUNDS.requestBytes).toBeGreaterThan(Math.ceil(DEFAULT_BOUNDS.uploadBytes / 3) * 4 + 64 * 1024);
+    expect(DEFAULT_BOUNDS.requestBytes).toBeLessThanOrEqual(DEFAULT_BOUNDS.fileBytes);
+    expect(parseConfig(`${minimal}bounds:\n  uploadBytes: 10\n`).bounds.uploadBytes).toBe(10);
+  });
+
+  it("PRD-001.R65: uploadTypes is absent by default and may only name allowlisted types mapped in types", () => {
+    expect(Object.hasOwn(parseConfig(minimal), "uploadTypes")).toBe(false);
+    expect(parseConfig(`${minimal}uploadTypes: [png, pdf]\n`).uploadTypes).toEqual(["png", "pdf"]);
+    expect(parseConfig(`${minimal}uploadTypes: []\n`).uploadTypes).toEqual([]);
+    expect(problemsOf(`${minimal}uploadTypes: png\n`)).toEqual(["uploadTypes: must be a list"]);
+    expect(problemsOf(`${minimal}uploadTypes: [js, mp4, foo]\n`)).toEqual([
+      "uploadTypes[0]: is never uploadable: it can run or carry other files",
+      "uploadTypes[1]: must also be listed in types",
+      "uploadTypes[2]: is not an uploadable type",
+    ]);
+    expect(problemsOf(`${minimal}types:\n  docx: application/zip\nuploadTypes: [docx]\n`)).toEqual([
+      "uploadTypes[0]: must be mapped in types to application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ]);
+  });
+
+  it("PRD-001.R65: the uploads example loads, with svg and html opt-in and agents creating in attachments/ only", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const text = await readFile(new URL("../../examples/uploads.example.yaml", import.meta.url), "utf8");
+    const config = parseConfig(text);
+    expect(config.writes).toBe(true);
+    expect(config.types).toMatchObject({ svg: "image/svg+xml", html: "text/html", css: "text/css" });
+    expect(config.uploadTypes).toContain("docx");
+    expect(config.warnings).toEqual([]);
   });
 });
 

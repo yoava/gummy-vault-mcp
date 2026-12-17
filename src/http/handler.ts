@@ -22,9 +22,14 @@ export interface HandlerOptions {
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => void;
 
-/** Origin check, authentication, then stateless MCP over POST (R22, R25). */
+/**
+ * Origin check, authentication, then stateless MCP over POST (R22, R25).
+ * Every response is JSON, never raw vault bytes; nosniff keeps a browser
+ * from treating it as anything else.
+ */
 export function createHandler(options: HandlerOptions): Handler {
   return (req, res) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
     handle(options, req, res).catch((error: unknown) => {
       options.log(`request failed: ${error instanceof Error ? error.name : "unknown"}`);
       if (!res.headersSent) sendJson(res, 500, { error: "internal" });

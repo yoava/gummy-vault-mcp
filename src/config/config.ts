@@ -4,6 +4,7 @@ import { parseDocument } from "yaml";
 import type { AccessRules, Bounds, Config, Grant, Permission, RulesDocument } from "../contracts.js";
 import { listenTarget } from "../http/listen.js";
 import { loadRules } from "../policy/rules.js";
+import { uploadProblem } from "../upload/types.js";
 import { patternProblem } from "../view/grants.js";
 import { CONVERTED_WARNING, migrateGrants } from "./migrate.js";
 
@@ -18,8 +19,10 @@ export class ConfigError extends Error {
 const MiB = 1024 * 1024;
 
 export const DEFAULT_BOUNDS: Bounds = {
-  requestBytes: MiB,
+  // Fits a maximal upload: base64 of 2 MiB is 2,796,204 bytes, leaving 349,524 for the JSON-RPC envelope and path.
+  requestBytes: 3 * MiB,
   fileBytes: 8 * MiB,
+  uploadBytes: 2 * MiB,
   responseBytes: 4 * MiB,
   searchFiles: 50_000,
   searchBytes: 512 * MiB,
@@ -157,6 +160,20 @@ function readTypes(r: Reader, value: unknown): Record<string, string> | undefine
   return out;
 }
 
+/** `uploadTypes`: extensions of the built-in upload allowlist that `types` maps to one of their media types; empty turns uploads off. */
+function readUploadTypes(r: Reader, value: unknown, types: Readonly<Record<string, string>> | undefined): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) {
+    r.problem("uploadTypes", "must be a list");
+    return undefined;
+  }
+  const items: unknown[] = value;
+  const out = items.map((item, index) =>
+    r.string(item, `uploadTypes[${String(index)}]`, (extension) => (types === undefined ? undefined : uploadProblem(types, extension))),
+  );
+  return out.every((item) => item !== undefined) ? out : undefined;
+}
+
 function readGrants(r: Reader, value: unknown): Grant[] | undefined {
   if (value === undefined) return [];
   if (!Array.isArray(value)) {
@@ -269,6 +286,7 @@ export function validateConfig(value: unknown): Config {
     "include",
     "exclude",
     "types",
+    "uploadTypes",
     "frontmatter",
     "tags",
     "bounds",
@@ -285,6 +303,7 @@ export function validateConfig(value: unknown): Config {
   const root = r.string(top.root, "root", absolute);
   for (const key of ["include", "exclude", "frontmatter", "tags"]) r.unsupported(top[key], key);
   const types = readTypes(r, top.types);
+  const uploadTypes = readUploadTypes(r, top.uploadTypes, types);
   const bounds = readBounds(r, top.bounds);
   const auditFields = r.object(top.audit, "audit", ["file", "keyFile"]);
   const audit = auditFields && {
@@ -330,6 +349,7 @@ export function validateConfig(value: unknown): Config {
     include: [],
     exclude: [],
     types,
+    ...(uploadTypes === undefined ? {} : { uploadTypes }),
     frontmatter: [],
     tags: [],
     bounds,

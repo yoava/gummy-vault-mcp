@@ -89,6 +89,7 @@ const stranger: Identity = { issuer: ISSUER, subject: "stranger" };
 const BOUNDS: Bounds = {
   requestBytes: 65536,
   fileBytes: 1_000_000,
+  uploadBytes: 1_000_000,
   responseBytes: 1_000_000,
   searchFiles: 10_000,
   searchBytes: 100_000_000,

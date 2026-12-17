@@ -6,6 +6,7 @@ import { dryRun, type DryRunReport } from "./dryrun/dryrun.js";
 import { FactStore } from "./policy/facts.js";
 import { isTextPath, mediaTypeOf, TypeVault } from "./policy/vault.js";
 import { LinuxResolver } from "./resolver/resolver.js";
+import { uploadExtensions } from "./upload/types.js";
 import type { FactsSource } from "./view/access.js";
 import { createTools } from "./view/tools.js";
 import { LinuxWriter } from "./write/writer.js";
@@ -61,7 +62,9 @@ export const wiring: Wiring = {
         facts,
         bounds: config.bounds,
         searchable: textPath,
-        ...(writer === undefined ? {} : { writes: { writer, textPath, mediaType } }),
+        ...(writer === undefined
+          ? {}
+          : { writes: { writer, textPath, mediaType, uploads: uploadExtensions(config.types, config.uploadTypes) } }),
       });
       return { tools, close };
     } catch (error) {

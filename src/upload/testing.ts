@@ -1,0 +1,135 @@
+import { crc32, deflateRawSync, deflateSync } from "node:zlib";
+
+/** One entry of a test ZIP. */
+export interface TestEntry {
+  readonly name: string;
+  readonly data: string | Uint8Array;
+  /** 0 stored, 8 deflated (default). */
+  readonly method?: 0 | 8;
+  readonly flags?: number;
+}
+
+/** A ZIP file of the given entries, laid out as a standard writer would. */
+export function zip(entries: readonly TestEntry[]): Buffer {
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const data = typeof entry.data === "string" ? Buffer.from(entry.data, "utf8") : Buffer.from(entry.data);
+    const method = entry.method ?? 8;
+    const stored = method === 8 ? deflateRawSync(data) : data;
+    const name = Buffer.from(entry.name, "utf8");
+    const flags = entry.flags ?? 0x0800;
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(flags, 6);
+    local.writeUInt16LE(method, 8);
+    local.writeUInt32LE(crc32(data), 14);
+    local.writeUInt32LE(stored.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(flags, 8);
+    central.writeUInt16LE(method, 10);
+    central.writeUInt32LE(crc32(data), 16);
+    central.writeUInt32LE(stored.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, name, stored);
+    centrals.push(central, name);
+    offset += local.length + name.length + stored.length;
+  }
+  const directory = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, directory, end]);
+}
+
+const OOXML = "application/vnd.openxmlformats-officedocument.";
+
+/** `[Content_Types].xml` declaring the given content types as overrides. */
+export function contentTypes(...types: readonly string[]): string {
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">',
+    '<Default Extension="xml" ContentType="application/xml"/>',
+    ...types.map((type, i) => `<Override PartName="/part${String(i)}.xml" ContentType="${type}"/>`),
+    "</Types>",
+  ].join("");
+}
+
+/** A minimal docx: content types, the main document part, and any extra entries. */
+export function docx(extra: readonly TestEntry[] = [], main = `${OOXML}wordprocessingml.document.main+xml`): Buffer {
+  return zip([
+    { name: "[Content_Types].xml", data: contentTypes(main) },
+    { name: "word/document.xml", data: "<w:document/>" },
+    ...extra,
+  ]);
+}
+
+export const XLSX_MAIN = `${OOXML}spreadsheetml.sheet.main+xml`;
+export const PPTX_MAIN = `${OOXML}presentationml.presentation.main+xml`;
+
+/** A minimal OpenDocument package with its stored `mimetype` entry first. */
+export function odf(mimetype: string, extra: readonly TestEntry[] = []): Buffer {
+  return zip([{ name: "mimetype", data: mimetype, method: 0 }, { name: "content.xml", data: "<office:document-content/>" }, ...extra]);
+}
+
+/** A PDF of the given objects; a Buffer object becomes a Flate stream of its bytes. */
+export function pdf(...objects: readonly (string | Buffer)[]): Buffer {
+  const parts: Buffer[] = [Buffer.from("%PDF-1.7\n", "latin1")];
+  objects.forEach((object, i) => {
+    const head = `${String(i + 1)} 0 obj\n`;
+    if (typeof object === "string") {
+      parts.push(Buffer.from(`${head}${object}\nendobj\n`, "latin1"));
+    } else {
+      const data = deflateSync(object);
+      parts.push(
+        Buffer.from(`${head}<< /Length ${String(data.length)} /Filter /FlateDecode >>\nstream\n`, "latin1"),
+        data,
+        Buffer.from("\nendstream\nendobj\n", "latin1"),
+      );
+    }
+  });
+  parts.push(Buffer.from("trailer\n<< /Root 1 0 R >>\n%%EOF\n", "latin1"));
+  return Buffer.concat(parts);
+}
+
+/** A clean one-page PDF with a compressed content stream. */
+export function cleanPdf(): Buffer {
+  return pdf(
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
+    Buffer.from("BT /F1 12 Tf (Hello) Tj ET", "latin1"),
+  );
+}
+
+/** Bytes that start with each type's signature, padded to look like a file. */
+export const SAMPLES: Readonly<Record<string, Buffer>> = {
+  png: Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("IHDR-sample")]),
+  jpg: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46]),
+  gif: Buffer.from("GIF89a-sample", "latin1"),
+  webp: Buffer.from("RIFF\x10\x00\x00\x00WEBPVP8 sample", "latin1"),
+  avif: Buffer.from("\x00\x00\x00\x18ftypavif\x00\x00\x00\x00mif1avif", "latin1"),
+  heic: Buffer.from("\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic", "latin1"),
+  bmp: Buffer.from("BM-sample", "latin1"),
+  tiff: Buffer.from("II*\x00-sample", "latin1"),
+  mp3: Buffer.from("ID3\x04\x00-sample", "latin1"),
+  m4a: Buffer.from("\x00\x00\x00\x14ftypM4A \x00\x00\x00\x00M4A ", "latin1"),
+  wav: Buffer.from("RIFF\x10\x00\x00\x00WAVEfmt sample", "latin1"),
+  ogg: Buffer.from("OggS-sample", "latin1"),
+  flac: Buffer.from("fLaC-sample", "latin1"),
+  mp4: Buffer.from("\x00\x00\x00\x14ftypisom\x00\x00\x00\x00isom", "latin1"),
+  mov: Buffer.from("\x00\x00\x00\x14ftypqt  \x00\x00\x00\x00qt  ", "latin1"),
+  webm: Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86]),
+};
