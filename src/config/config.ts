@@ -226,7 +226,7 @@ function readAccess(r: Reader, top: Fields, grants: readonly Grant[] | undefined
       return undefined;
     }
     source = migration.rules;
-    if (top.grants !== undefined) warnings.push(CONVERTED_WARNING);
+    if (top.grants !== undefined) warnings.push(CONVERTED_WARNING, ...migration.warnings);
   }
   const loaded = loadRules(source);
   if (!loaded.ok) {

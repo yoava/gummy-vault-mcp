@@ -20,12 +20,32 @@ import type { Grant, PrincipalSpec, RuleSpec, RulesDocument } from "../contracts
 import { ACTIONS } from "../policy/rules.js";
 
 export type Migration =
-  | { readonly ok: true; readonly rules: RulesDocument }
+  | { readonly ok: true; readonly rules: RulesDocument; readonly warnings: readonly string[] }
   | { readonly ok: false; readonly problems: readonly string[] };
 
 /** The warning a load gives when it converts a 0.1 file (ADR-003, R30). */
 export const CONVERTED_WARNING =
   'grants: the 0.1 grant format was converted to access rules; names that differ only by U+FE0F or Unicode normalization are one name (R62), so a converted grant also covers them; run "gummy-vault-mcp migrate-config" to rewrite the file';
+
+const WRITES = ["create", "edit", "move", "delete"] as const;
+
+/**
+ * 0.1 wrote without `list`; access rules need `list` on every touched path
+ * and `read` for edit (ADR-003 G10), so such a grant converts narrower.
+ * Converting it wider would show names 0.1 hid.
+ */
+function narrowed(grant: Grant, index: number): string[] {
+  if (grant.tools.includes("*")) return [];
+  const writes = WRITES.filter((tool) => grant.tools.includes(tool));
+  const missing = [
+    ...(writes.length > 0 && !grant.tools.includes("list") ? ["list"] : []),
+    ...(grant.tools.includes("edit") && !grant.tools.includes("read") ? ["read"] : []),
+  ];
+  if (missing.length === 0) return [];
+  return [
+    `grants[${String(index)}]: gives ${writes.join(", ")} without ${missing.join(" and ")}; access rules need list on every touched path and read for edit, so unless another grant gives them these writes are refused`,
+  ];
+}
 
 export function migrateGrants(grants: readonly Grant[]): Migration {
   const problems: string[] = [];
@@ -80,7 +100,7 @@ export function migrateGrants(grants: readonly Grant[]): Migration {
       });
     });
   });
-  return { ok: true, rules: { principals, roles: {}, selectors: {}, rules } };
+  return { ok: true, rules: { principals, roles: {}, selectors: {}, rules }, warnings: grants.flatMap(narrowed) };
 }
 
 /** Access rules compare paths after NFC and without U+FE0F; 0.1 matched the pattern as written, so such a pattern decides differently. */
