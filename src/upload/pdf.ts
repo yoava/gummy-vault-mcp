@@ -109,16 +109,18 @@ interface Stream {
 
 function checkText(text: string, inflateBytes: number, work: Work): Refusal | undefined {
   const uris = new Set<string>();
-  const found = scanNames(text, true, uris, work);
-  if (found !== undefined) return found;
   const headers = objectHeaders(text, work);
-  const body = ownedStreams(text, headers, 1, work);
+  const found = scanOutsideStrings(text, true, () => headers, uris, work);
+  if (found !== undefined) return found;
+  const fontFiles = new Set<string>();
+  const noteFonts = (dict: PdfDict): void => {
+    fontFilesOf(dict, fontFiles);
+  };
+  const body = ownedStreams(text, headers, 1, work, noteFonts);
   if (!Array.isArray(body)) return body;
   const budget: Budget = { remaining: inflateBytes };
   const compressed = new Map<string, Located[]>();
   const objectStreams = new Set<number>();
-  const fontFiles = new Set<number>();
-  noteFontFiles(text, fontFiles, work);
   const streams: Stream[] = [];
   const byNumber = new Map<number, Stream[]>();
   const decoded = new Set<Stream>();
@@ -147,9 +149,10 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
     const data = decodeContainer(Buffer.from(stream.text.slice(start, end), "latin1"), dict, budget, work);
     if (!Buffer.isBuffer(data)) return data;
     const content = data.toString("latin1");
-    const inside = scanNames(content, false, uris, work);
+    let read: ObjectStart[] | Refusal | undefined;
+    const membersOf = (): ObjectStart[] | Refusal => (read ??= objectStreamMembers(content, dict, work));
+    const inside = scanOutsideStrings(content, false, membersOf, uris, work);
     if (inside !== undefined) return inside;
-    noteFontFiles(content, fontFiles, work);
     if (dict.entries.has("W")) {
       const named = objectStreamsOf(data, dict);
       if (!(named instanceof Set)) return named;
@@ -159,10 +162,10 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
         for (const listed of byNumber.get(number) ?? []) pending.push(listed);
       }
     }
-    const members = objectStreamMembers(content, dict, work);
+    const members = membersOf();
     if (!Array.isArray(members)) return members;
     for (const { number, at } of members) append(compressed, `${String(number)} 0`, { text: content, at });
-    const inner = ownedStreams(content, members, stream.level + 1, work);
+    const inner = ownedStreams(content, members, stream.level + 1, work, noteFonts);
     if (!Array.isArray(inner)) return inner;
     for (const nested of inner) add(nested);
     return undefined;
@@ -174,7 +177,7 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
   }
   for (const stream of streams) {
     if (work.remaining < 0) return COMPLEX;
-    if (decoded.has(stream) || isFontOrImage(stream.owner.dict) || fontFiles.has(stream.owner.number)) continue;
+    if (decoded.has(stream) || isFontOrImage(stream.owner.dict) || fontFiles.has(stream.owner.key)) continue;
     const refusal = scanLoose(stream, budget, uris, work);
     if (refusal !== undefined) return refusal;
   }
@@ -185,10 +188,11 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
   return resolveUris(uris, objects, compressed, work);
 }
 
-/** An object's dictionary directly before a `stream` keyword, and its object number. */
+/** An object's dictionary directly before a `stream` keyword, its object number, and its reference key `N G`. */
 interface Owner {
   readonly dict: PdfDict;
   readonly number: number;
+  readonly key: string;
 }
 
 /** The object stream numbers a cross-reference stream's type 2 entries name; refuses a stream whose `/W` it cannot read. */
@@ -211,15 +215,25 @@ function objectStreamsOf(data: Buffer, dict: PdfDict): Set<number> | Refusal {
   return named;
 }
 
-/** Adds to `into` the object numbers a `/FontFile`, `/FontFile2` or `/FontFile3` key references. */
-function noteFontFiles(text: string, into: Set<number>, work: Work): void {
-  for (let at = text.indexOf("/FontFile"); at !== -1 && work.remaining >= 0; at = text.indexOf("/FontFile", at + 1)) {
-    let end = at + 1;
-    while (end < text.length && isRegular(text.charCodeAt(end))) end += 1;
-    work.remaining -= end - at;
-    if (!FONT_FILES.has(text.slice(at + 1, end))) continue;
-    const value = parseObject(text, end, work)?.value;
-    if (value?.kind === "ref") into.add(Number(value.key.slice(0, value.key.indexOf(" "))));
+/**
+ * Adds to `into` the reference keys (`N G`) of the font programs a font
+ * descriptor in `value` names: a dictionary of `/Type /FontDescriptor`,
+ * at any depth, whose `/FontFile`, `/FontFile2` or `/FontFile3` is a
+ * reference. Read from parsed objects, so names in strings and comments
+ * never count, and escaped names do.
+ */
+function fontFilesOf(value: PdfValue, into: Set<string>, depth = 0): void {
+  if (depth > MAX_NESTING * 8) return;
+  if (value.kind === "array") {
+    for (const item of value.items) fontFilesOf(item, into, depth + 1);
+    return;
+  }
+  if (value.kind !== "dict") return;
+  const type = value.entries.get("Type");
+  const descriptor = type?.kind === "name" && type.name === "FontDescriptor" && !value.conflicts.has("Type");
+  for (const [key, entry] of value.entries) {
+    if (descriptor && FONT_FILES.has(key) && entry.kind === "ref") into.add(entry.key);
+    else fontFilesOf(entry, into, depth + 1);
   }
 }
 
@@ -291,7 +305,7 @@ interface Located {
  * stream's first `endstream`, and, in the file body, an object header
  * after an object that did not close (see `closer`) before it.
  */
-function ownedStreams(text: string, starts: readonly ObjectStart[], level: number, work: Work): Stream[] | Refusal {
+function ownedStreams(text: string, starts: readonly ObjectStart[], level: number, work: Work, onDict: (dict: PdfDict) => void): Stream[] | Refusal {
   // Every claimed keyword also follows a `>>`, so before any dictionary is parsed a stream with no endstream after it refuses, and so does one inside another's data, up to its first endstream.
   const dictionaryBefore = new Set<number>();
   const afterDictionary = spaceSkipper(text, work);
@@ -313,13 +327,15 @@ function ownedStreams(text: string, starts: readonly ObjectStart[], level: numbe
   /** Where each object's value ends, by index in `sorted`; undefined when the strict parser could not read it. */
   const valueEnds: (number | undefined)[] = [];
   const afterObject = spaceSkipper(text, work);
-  sorted.forEach(({ number, at }, index) => {
+  sorted.forEach(({ number, generation = 0, at }, index) => {
     if (work.remaining < 0) return;
     const parsed = parseObject(text, at, work);
     valueEnds[index] = parsed?.end;
     if (parsed?.value.kind !== "dict") return;
+    onDict(parsed.value);
     const keyword = afterObject(parsed.end);
-    if (isStreamKeyword(text, keyword)) claims.set(keyword, claims.has(keyword) ? null : { owner: { dict: parsed.value, number }, index });
+    const owner = { dict: parsed.value, number, key: `${String(number)} ${String(generation)}` };
+    if (isStreamKeyword(text, keyword)) claims.set(keyword, claims.has(keyword) ? null : { owner, index });
   });
   const streams: Stream[] = [];
   let next = 0;
@@ -563,9 +579,15 @@ function isZlib(data: Uint8Array): boolean {
  * `/URI` string starting `javascript:`; `/Encrypt` only when `raw`. An
  * indirect `/URI` goes to `uris` to resolve.
  */
-function scanNames(text: string, raw: boolean, uris: Set<string>, work: Work): Refusal | undefined {
+function scanNames(text: string, raw: boolean, uris: Set<string>, work: Work, skip: readonly number[] = []): Refusal | undefined {
+  let span = 0;
   let i = text.indexOf("/");
   while (i !== -1) {
+    while (span < skip.length && (skip[span + 1] ?? 0) <= i) span += 2;
+    if (span < skip.length && (skip[span] ?? Infinity) <= i) {
+      i = text.indexOf("/", skip[span + 1]);
+      continue;
+    }
     let j = i + 1;
     while (j < text.length && isRegular(text.charCodeAt(j))) j += 1;
     // An escaped character takes three bytes, so a longer name cannot decode to a refused one.
@@ -577,6 +599,45 @@ function scanNames(text: string, raw: boolean, uris: Set<string>, work: Work): R
     i = text.indexOf("/", j);
   }
   return undefined;
+}
+
+/**
+ * `scanNames` over `text`, except inside the strings of the objects
+ * starting at `starts`, which a reader takes as text, not names: a title
+ * may say `(Paper /JS edition)`. The objects are parsed only when the
+ * whole text names something, as most files name nothing; everything
+ * outside their strings (stream data, text between objects) is still
+ * scanned byte by byte. Refuses with the whole-text finding when the
+ * objects cannot be read.
+ */
+function scanOutsideStrings(text: string, raw: boolean, starts: () => ObjectStart[] | Refusal, uris: Set<string>, work: Work): Refusal | undefined {
+  const named = new Set<string>();
+  const found = scanNames(text, raw, named, work);
+  if (found === undefined && named.size === 0) return undefined;
+  const objects = starts();
+  if (!Array.isArray(objects)) return found ?? objects;
+  named.clear();
+  const outside = scanNames(text, raw, named, work, stringSpans(text, objects, work));
+  for (const key of named) uris.add(key);
+  return outside;
+}
+
+/**
+ * The start and end of every string in the objects starting at `starts`,
+ * as flat pairs sorted by start. Only an object that parses whole and ends
+ * before the next one starts counts: a string running into another
+ * object would hide names a reader parsing that object sees.
+ */
+function stringSpans(text: string, starts: readonly ObjectStart[], work: Work): number[] {
+  const sorted = [...starts].sort((a, b) => a.at - b.at);
+  const spans: number[] = [];
+  sorted.forEach(({ at }, index) => {
+    if (work.remaining < 0) return;
+    const strings: number[] = [];
+    const parsed = parseObject(text, at, work, 0, strings);
+    if (parsed !== undefined && parsed.end <= (sorted[index + 1]?.at ?? Infinity)) spans.push(...strings);
+  });
+  return spans;
 }
 
 /** Characters after which no value follows a `/URI` name: it ends a dictionary or array, or the text. */

@@ -2,7 +2,7 @@ import { deflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_BOUNDS } from "../config/config.js";
 import { checkUpload } from "./check.js";
-import { CEILING_MS, LINEAR_RATIO, scaling } from "./testing.js";
+import { CEILING_MS, LINEAR_RATIO, pdf, scaling } from "./testing.js";
 
 /** The production limits at the default bounds: inflate budget four times the largest upload. */
 const LIMITS = { inflateBytes: 4 * DEFAULT_BOUNDS.uploadBytes };
@@ -432,5 +432,34 @@ describe("PRD-001.R65 codex: a stream that is both an object stream and a cross-
     }
     expect(check(body(LINK, stream("/Type /ObjStm", MEMBERS)))).toBe(UNDECODABLE);
     expect(check(body(LINK, stream("/Type /ObjStm /N 2 /First 13", MEMBERS)))).toBeUndefined();
+  });
+});
+
+describe("PRD-001.R65 codex: names are read as a reader reads them, outside strings, and font programs from real descriptors (F34)", () => {
+  it("PRD-001.R65 codex: a name inside an object's string does not refuse; one outside it, in an unclosed string or in stream data does", () => {
+    expect(check(body("<< /Title (Paper /JS edition) /Subject (see /URI (javascript:x)) >>"))).toBeUndefined();
+    expect(check(pdf({ objectStream: ["<< /Title (Paper /Launch edition) >>"] }))).toBeUndefined();
+    expect(check(body("<< /Title (Paper) /JS (x) >>"))).toBe("pdf contains JavaScript");
+    expect(check(body("<< /Title (Paper /JS edition >>"))).toBe("pdf contains JavaScript");
+    expect(check(body(Buffer.from("<< /Length 14 >>\nstream\nBT (/JS) Tj ET\nendstream", "latin1")))).toBe("pdf contains JavaScript");
+    // A string running past the next member's offset hides nothing from it.
+    const index = "100 0 101 8\n";
+    const members = "<< /T (x << /S /JavaScript >> ) >>";
+    const data = deflateSync(Buffer.from(index + members, "latin1"));
+    const overlapping = Buffer.concat([Buffer.from(`<< /Type /ObjStm /N 2 /First ${String(index.length)} /Filter /FlateDecode /Length ${String(data.length)} >>\nstream\n`, "latin1"), data, Buffer.from("\nendstream", "latin1")]);
+    expect(check(body(overlapping))).toBe("pdf contains JavaScript");
+  });
+
+  it("PRD-001.R65 codex: only a /FontDescriptor's own reference, generation included, exempts a font program", () => {
+    const font = deflateSync(Buffer.from("\x01\x00\x04\x02/AA/x", "latin1"));
+    const program = Buffer.concat([Buffer.from(`<< /Filter /FlateDecode /Length ${String(font.length)} >>\nstream\n`, "latin1"), font, Buffer.from("\nendstream", "latin1")]);
+    const AA = "pdf contains additional actions";
+    expect(check(body("<< /Type /FontDescriptor /FontFile3 2 0 R >>", program))).toBeUndefined();
+    expect(check(body("<< /Type /FontDescriptor /Font#46ile2 2 0 R >>", program))).toBeUndefined();
+    expect(check(body("<< /Type /Font /FontDescriptor << /Type /FontDescriptor /FontFile 2 0 R >> >>", program))).toBeUndefined();
+    expect(check(body("<< /Type /FontDescriptor % /FontFile2 2 0 R\n>>", program))).toBe(AA);
+    expect(check(body("<< /Type /FontDescriptor /Note (/FontFile2 2 0 R) >>", program))).toBe(AA);
+    expect(check(body("<< /Type /FontDescriptor /FontFile2 2 1 R >>", program))).toBe(AA);
+    expect(check(body("<< /Type /Font /FontFile2 2 0 R >>", program))).toBe(AA);
   });
 });
