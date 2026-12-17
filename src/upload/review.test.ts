@@ -68,7 +68,8 @@ describe("PRD-001.R65 review: PDF object streams decode completely", () => {
       "pdf contains JavaScript",
     );
     expect(check("pdf", streamPdf("<< /Type /ObjStm /Filter /Fl /DecodeParms << /Predictor 2 /Columns 16 >> >>", deflateSync(objects(JS))))).toBe(UNDECODABLE);
-    expect(check("pdf", streamPdf("<< /Type /ObjStm /Filter /FlateDecode /DecodeParms << /Columns 16 >> >>", deflateSync(objects(JS))))).toBe(UNDECODABLE);
+    // No /Predictor means predictor 1, no prediction (F35).
+    expect(check("pdf", streamPdf("<< /Type /ObjStm /Filter /FlateDecode /DecodeParms << /Columns 16 >> >>", deflateSync(objects(JS))))).toBe("pdf contains JavaScript");
     const xref = streamPdf("<< /Type /XRef /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 4 >> >>", deflateSync(Buffer.alloc(10)));
     expect(check("pdf", xref)).toBeUndefined();
   });
