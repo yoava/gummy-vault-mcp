@@ -85,9 +85,10 @@ Off by default. With `writes: true` the server also offers `create`,
   other mount anywhere on the path. A folder moves or is deleted only when
   every file in it is servable.
 - No write (create from `content` or `bytes`, edit, or move target) makes
-  a never-written type (see Uploads), whatever `types` lists, or a name
-  holding a bidirectional control character (U+200E, U+200F,
-  U+202A-U+202E, U+2066-U+2069), which can make `x.exe` read as `x.txt`.
+  a never-written type (see Uploads) in any path segment, whatever `types`
+  lists, since a folder named `x.app` runs as a program, or a name holding
+  a bidirectional control character (Unicode `Bidi_Control`), which can
+  make `x.exe` read as `x.txt`.
 - Access rules grant the write actions (`create`, `edit`, `move`,
   `delete`) like the read ones; see the configuration below. The caller must
   be allowed the action on every path a call touches: both ends of a move,

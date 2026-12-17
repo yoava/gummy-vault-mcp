@@ -29,7 +29,7 @@ export function parseFolder(input: unknown): string | undefined {
 }
 
 /** Bidirectional controls, which make a name read other than it is (an `.exe` shown as `.txt`). */
-const BIDI = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+const BIDI = /\p{Bidi_Control}/u;
 
 /** True when a path holds a bidirectional control character; no write may create such a name. */
 export function hasBidiControl(rel: string): boolean {
