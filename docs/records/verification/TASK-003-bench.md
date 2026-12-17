@@ -126,7 +126,7 @@ that is an owner decision. No content index or cache was added.
 
 ## Disposition
 
-Rework required: AC-13 is met for warm list and early-stopping search and
-missed for a full-scan search (2.9 to 3.6 s p95 with content rules, 1.9 to
-2.1 s path-only); the remaining cost is recorded above for the owner's
-decision.
+Accepted: AC-13 as revised by the owner (W21, 2026-12-17) is met: warm
+list and early-stopping search under 1 s, full-scan search (2.9 to 3.6 s
+p95 with content rules, 1.9 to 2.1 s path-only) under 5 s. The remaining
+speedups are plan backlog item 7.
