@@ -1,6 +1,6 @@
 # ADR-004 — Serving on macOS and Windows
 
-**Status:** proposed (research draft, second rework after review, 2026-12-17)
+**Status:** proposed (research draft, third rework after review, 2026-12-17)
 
 ## Context
 
@@ -34,9 +34,11 @@ Scales. Impact: 5 host compromise; 4 a file outside the root or outside
 policy read or changed; 3 service lost, or a recoverable in-vault change
 lost; 2 a request fails or degrades; 1 cosmetic. Probability, chance per
 deployment-year: 1 under 1%, 2 1-10%, 3 10-30%, 4 30-70%, 5 over 70%.
-Impact never changes with mitigation. Chances below combine impact-4+ rows
-as 1 − Π(1 − p), p at 0.5, 5, 20, 50 and 85%; rows overlap, so the sum Σp
-is given where it differs, as a bound that needs no independence.
+Impact never changes with mitigation. Impact-4+ chances are given as a
+range and a scenario: the range runs from the largest row's p to Σp
+(capped at 100%) and holds whatever the overlap between rows; the
+scenario, 1 − Π(1 − p), assumes the rows independent. p is 0.5, 5, 20,
+50 and 85% for P1-P5. Rankings rest on the ranges.
 
 ## Facts
 
@@ -200,7 +202,17 @@ https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/bsd/vfs/vfs_
   (vout:39-43).
 - F17 Firmlinks: `SF_FIRMLINK` 0x00800000 lies in `SF_SETTABLE` 0x3fff0000,
   the "superuser changeable flags" (SDK `sys/stat.h` 336, 351), so the
-  server's user cannot create one inside a vault.
+  server's user cannot create one inside a vault. The system's own
+  firmlinks join the system and Data volumes; `F_GETPATH` returns the
+  firmlinked path of an fd and `F_GETPATH_NOFIRMLINK` the other (local
+  `man 2 fcntl`). A path sample is not an identity: it reports the fd's
+  name at the time of the call.
+- F18 Directories have nlink above 1 on APFS (a folder with two
+  subfolders: 4, local `stat`), so a single-link rule applies to regular
+  files only.
+- F19 GitHub-hosted runners: "While nested virtualization is technically
+  possible while using runners, it is not officially supported"
+  (https://docs.github.com/en/actions/concepts/runners/github-hosted-runners).
 
 ## Options considered
 
@@ -211,37 +223,48 @@ descriptor-relative mutation, so every commit is a path walked again (F6,
 F7); no `renameatx_np`, so a no-replace move is two steps (F4, F9); and
 no way to see whether `fsync` reached stable storage (F2).
 
-#### M0. Stay Linux-only on macOS until M2 ships
+#### M0. Stay Linux-only on macOS until M2 ships (recommended)
 
 Nothing served, nothing at risk. Value lost: no macOS host; the owner cannot
 run the product end to end on the macOS machine he develops on until M2
 passes its acceptance suite.
 
-#### M2. Native addon: descriptor-relative calls (recommended)
+#### M2. Native addon: descriptor-relative calls (planned native path)
+
+Planned, not accepted: building it needs a revision of this ADR that
+defines trusted root acquisition, binds policy facts to that root or fails
+closed, and makes G1-G5 release gates (Decision).
+
 
 - N-API addon, the build W2 shares. Root opened once and held; each
   segment `openat(parent, seg, O_NOFOLLOW|O_RESOLVE_BENEATH)` from the held
   parent, one component per call, as on Linux (`fd.ts:66-75`); `..` and
   `..`-prefixed segments refused before lookup (F8); on the opened fd,
-  `fstat` type, nlink 1 and `st_dev` equal to the root's before any use
-  (G1, G5); read-back by `F_GETPATH` against the root (G2).
+  `fstat` type, nlink 1 for regular files (F18) and `st_dev` equal to the
+  root's before any use (G1, G5); read-back by `F_GETPATH` against the
+  root (G2), a path sample (F17).
 - Exact spelling: every segment, write leaves and move or delete sources
   included, must equal its on-disk name as `F_GETPATH` returns it, before
   policy runs; an on-disk name that is not NFC is refused and listed as
   skipped (F9). Policy facts, `git check-attr` included, are computed from
-  that spelling, and root identity is re-checked after git runs; a mismatch
-  refuses.
+  that spelling; git runs by path, so a re-check of the root around it can
+  miss a substitution that is undone in between (F17). The revision binds
+  git's input to the held root or fails closed.
 - Commits on held folder fds: `openat(O_CREAT|O_EXCL)` temporary file,
-  `fcntl(F_FULLFSYNC)` on it and on the folder with any failure refusing
-  the write (no silent fallback, F2), `linkat` for create,
+  `fcntl(F_FULLFSYNC)` on it before publication, a failure refusing the
+  write (no silent fallback, F2); `linkat` for create,
   `renameatx_np(RENAME_EXCL|RENAME_NOFOLLOW_ANY)` for moves and trash,
-  `renameat` for update (F4). Holds G1-G5 at Linux parity; the remaining
-  races are ADR-002's (an in-vault folder moved after G4 takes the write
-  with it; an update can overwrite a change made after the revision
-  check).
+  `renameat` for update (F4); then `F_FULLFSYNC` on every affected
+  folder, a failure reported as committed with durability unconfirmed,
+  never as a refusal. Expected to hold G1-G5 with only ADR-002's races (an
+  in-vault folder moved after G4 takes the write with it; an update can
+  overwrite a change made after the revision check) (inferred until the
+  release gates pass).
 - Same addon can carry Linux `openat2` (plan item 5). Floor macOS 15.4
   (`O_RESOLVE_BENEATH`, F5); acceptance on `macos-15`, `macos-26` and
-  `xcode-27` (F15), with the root on `/` and under `/Users` (F17).
+  `xcode-27` (F15), with roots on each side of the system/Data firmlink
+  boundary (F17); `F_FULLFSYNC` on an APFS folder fd is an unverified
+  release gate.
 - Costs: per-platform builds, prebuilt binaries, arm64 signing (inferred),
   memory-safety review; about 600 lines (inferred).
 
@@ -253,13 +276,13 @@ passes its acceptance suite.
 | Racer moves an ancestor out between open and read | 4 | 2 | 8 | `F_GETPATH` read-back | 1 | 4 |
 | Commit lands elsewhere after G4 | 4 | 2 | 8 | descriptor-relative commit (ADR-002 residual) | 1 | 4 |
 | A mount reached during traversal or commit | 4 | 2 | 8 | `st_dev` per opened fd before use; commits on held fds | 1 | 4 |
-| Policy facts read from another tree | 4 | 2 | 8 | root identity re-checked around git | 1 | 4 |
+| Policy facts read from another tree | 4 | 2 | 8 | git input bound to the held root, else fail closed | 1 | 4 |
 | Network, FUSE or non-APFS root | 4 | 2 | 8 | `fstatfs` type on the held root | 1 | 4 |
-| Durability lost without `F_FULLFSYNC` | 3 | 2 | 6 | explicit `F_FULLFSYNC`, failure refuses | 1 | 3 |
+| Durability lost without `F_FULLFSYNC` | 3 | 2 | 6 | staged file flushed before publication; folder flush failure reported | 1 | 3 |
 | Binary missing for a host | 3 | 3 | 9 | prebuilt per target; refuse start | 1 | 3 |
 
-Highest 12 inherent, 5 residual. Impact-4+ chance: 53% inherent, 4%
-residual.
+Highest 12 inherent, 5 residual. Impact-4+ chance: 20-70% inherent
+(independent: 53%), 0.5-4% residual (4%).
 
 #### M5. No-follow prefix over a volfs root anchor
 
@@ -286,8 +309,9 @@ residual.
   fallback (F2).
 - Rejected variants: plain M5 (`<root>/<rel>`), where a tree substituted
   between calls is served and passes every check (vout:5-6); M5 for reads
-  only, which keeps parity for reads but is about 200 lines on two private
-  interfaces that M2 replaces, for a read-only macOS host until then.
+  only, about 200 lines on two private interfaces that M2 replaces: its
+  open and each check are path walks through the volfs window (F7), so
+  reads are detection, not Linux's descriptor-relative opens.
 
 | Risk (M5) | I | Inh. P | Inh. | Mitigation | Res. P | Res. |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -311,8 +335,9 @@ residual.
 | Notes with an absolute path over 1024 bytes unservable (F16) | 2 | 2 | 4 | clean refusal; `ENAMETOOLONG` test | 2 | 4 |
 | FIFO or device stalls a read (F9) | 2 | 2 | 4 | `O_NONBLOCK`, `fstat` type | 1 | 2 |
 
-Highest 12 inherent, 8 residual. Impact-4+ chance: 66% inherent, 14%
-residual (plain M5 adds substitution between calls, 4×2=8: 18%).
+Highest 12 inherent, 8 residual. Impact-4+ chance: 20-100% inherent
+(independent: 66%), 5-15% residual (14%); plain M5 adds substitution
+between calls, 4×2=8: 5-19% (18%).
 
 #### M4. Per-folder volfs anchors
 
@@ -323,7 +348,8 @@ residual (plain M5 adds substitution between calls, 4×2=8: 18%).
   self-test as M5; about 400 lines (inferred).
 - Risk rows as M5, plus a reused inode naming another held folder, 4×1=4
   both (APFS reuse unverified). Highest 12 inherent, 8 residual; chance
-  66% inherent, 14% residual. More code than M5 for no closed row.
+  20-100% inherent (66%), 5-15% residual (14%). More code than M5 for no
+  closed row.
 
 #### M1. `chdir(root)` and relative opens with `O_RESOLVE_BENEATH`
 
@@ -337,12 +363,16 @@ residual (plain M5 adds substitution between calls, 4×2=8: 18%).
   `/.vol/<dev>/<folderIno>`, which the kernel binds to that inode (F7),
   then use one-component names. That binds create and update; cross-folder
   moves, no-replace moves and durability stay as M5 (writes inferred).
-- Costs: no worker threads (F11), one process per vault (one root per
-  config, `config.ts:396-401`), every other relative path in the process
-  asserted absolute (`config.ts:114`).
+- Costs: `chdir` runs only on the main thread (F11); Workers still run
+  and share the process cwd, so a cwd set once at start serves them, but
+  the per-commit variant changes the cwd under any concurrent Worker or
+  libuv request and serializes commits on the main thread. One process
+  per vault (one root per config, `config.ts:396-401`); every other
+  relative path in the process asserted absolute (`config.ts:114`).
 - Risk rows as M5, the commit substitution row widened from one syscall to
   between calls, plus "a dependency changes the cwd" 4×2=8 → 4×1=4.
-  Highest 12 inherent, 8 residual; chance 68% inherent, 14% residual.
+  Highest 12 inherent, 8 residual; chance 20-100% inherent (68%), 5-15%
+  residual (14%).
 
 #### M3. `@openclaw/fs-safe` 0.29.0
 
@@ -352,7 +382,7 @@ useful as a reference.
 
 ### Windows
 
-#### W0. Stay Linux-only; WSL 2 is the supported Windows setup
+#### W0. Stay Linux-only; WSL 2 is the supported Windows setup (interim, with M0)
 
 - Deployment profile: the vault in the distro's own ext4, the server
   inside WSL with Linux code unchanged (`/proc/self/fd`, `mnt_id`, GNU
@@ -363,9 +393,10 @@ useful as a reference.
   concurrent writer under ADR-002's residuals.
 - Acceptance: start with writes enabled inside WSL, so the GNU `mv` probe
   (`writer.ts:595-611`) and the attack suite run there; a native Windows
-  job proves only the clean refusal. GitHub-hosted runners cannot run
-  WSL 2 (inferred), so the WSL run is recorded under
-  `docs/records/verification/`.
+  job proves only the clean refusal. Nested virtualization, which WSL 2
+  needs, is unsupported on GitHub-hosted runners (F19), so a recorded WSL
+  run under `docs/records/verification/` is the release evidence and
+  gates the W0 release.
 - Cost: documentation, the allowlist, one WSL check. Value lost: no native
   Windows service; Windows-side vaults and cloud placeholders unserved.
 
@@ -376,7 +407,7 @@ useful as a reference.
 | Obsidian over `\\wsl.localhost` is slow or fails | 2 | 3 | 6 | documented | 3 | 6 |
 
 Highest 12 inherent, 6 residual. Impact-4+ chance: 20% inherent, 0.5%
-residual.
+residual (one row, so no range).
 
 #### W1. Pure Node: per-segment `lstat` checks
 
@@ -406,7 +437,12 @@ watcher, Explorer, indexer, antivirus). Rejected as a write candidate.
 | Pin fails while Obsidian watches the root: no service | 3 | 4 | 12 | bounded retry, then refuse | 4 | 12 |
 | ADS, 8.3 alias or reserved name | 4 | 3 | 12 | refusal, exact name | 1 | 4 |
 
-#### W2. Native helper: handle-relative opens (native path after W0)
+#### W2. Native helper: handle-relative opens (planned native path after W0)
+
+Planned, not accepted, on the same terms as M2: the revision defines how
+the root itself is opened without following a reparse point, since every
+handle-relative open starts from it (F13).
+
 
 - N-API addon (M2's build). Local NTFS only. Root and every ancestor held
   without `FILE_SHARE_DELETE`. Each segment: `NtCreateFile`,
@@ -418,7 +454,8 @@ watcher, Explorer, indexer, antivirus). Rejected as a write candidate.
   closed on refusal (F13). The directory-open flag set is outside the
   documented `FILE_DIRECTORY_FILE` list (F13): a `windows-2025` probe
   confirms it before W2 is built.
-- On the handle: `FileStandardInfo.NumberOfLinks` = 1, `FileIdInfo`
+- On the handle: `FileStandardInfo.NumberOfLinks` = 1 for regular files,
+  `FileIdInfo`
   identity and volume (not libuv `st_dev`, F12), spelling equal to the
   normalized `GetFinalPathNameByHandleW` name or the parent's directory
   entry, ordinal compare.
@@ -427,10 +464,13 @@ watcher, Explorer, indexer, antivirus). Rejected as a write candidate.
   held destination folder, a single-component name, and `Flags` without
   `FILE_RENAME_REPLACE_IF_EXISTS` for create, moves and trash; update sets
   it and first copies the target's DACL to the temporary file, refusing a
-  target with alternate streams (F13). Rename atomicity and crash
-  durability (`FlushFileBuffers` on file and folder) are separate
-  acceptance items; sharing conflicts are tested.
-- Holds G1-G5. About 800 lines of C++ (inferred), x64 and arm64, owner and
+  target with alternate streams (F13). The staged file is flushed
+  (`FlushFileBuffers`) before the rename, a failure refusing; the affected
+  folders after it, a failure reported as committed with durability
+  unconfirmed. Rename atomicity and crash durability are separate
+  acceptance items, NTFS folder flushing an unverified release gate;
+  sharing conflicts are tested.
+- Expected to hold G1-G5 (inferred until the release gates pass). About 800 lines of C++ (inferred), x64 and arm64, owner and
   ACL checks (Breaks 8). Value lost at launch: cloud placeholder vaults
   (OneDrive Files On-Demand), ReFS and network roots.
 
@@ -442,15 +482,15 @@ watcher, Explorer, indexer, antivirus). Rejected as a write candidate.
 | FileId collision (64-bit truncation on ReFS) | 4 | 2 | 8 | `FileIdInfo`; NTFS only | 1 | 4 |
 | Update replaces the target's DACL | 4 | 2 | 8 | DACL copied first; streams refuse | 1 | 4 |
 | Cloud placeholder vault refused | 2 | 4 | 8 | documented: keep the vault outside OneDrive | 3 | 6 |
-| Rename not durable after a crash | 3 | 2 | 6 | `FlushFileBuffers` file and folder; crash test | 1 | 3 |
+| Rename not durable after a crash | 3 | 2 | 6 | staged file flushed first; folder flush failure reported; crash test | 1 | 3 |
 | Oplock break mishandled or stalls the threadpool | 3 | 2 | 6 | alternate success handled; handle closed | 1 | 3 |
 | Binary missing for a host | 3 | 3 | 9 | prebuilt per target; refuse start | 1 | 3 |
 | Directory flag set rejected | 2 | 3 | 6 | `windows-2025` probe first; refuse start | 1 | 2 |
 | Pins make Obsidian's rename fail during a request | 2 | 3 | 6 | hold only for the request | 2 | 4 |
 | Antivirus or an open target causes sharing violations | 2 | 3 | 6 | bounded retry, then refuse | 2 | 4 |
 
-Highest 12 inherent, 6 residual. Impact-4+ chance: 45% inherent, 2.5%
-residual.
+Highest 12 inherent, 6 residual. Impact-4+ chance: 20-55% inherent
+(independent: 45%), 0.5-2.5% residual (2.5%).
 
 #### W3. FFI instead of an addon (`koffi` 3.5.0)
 
@@ -460,20 +500,27 @@ memory-safety risk out of the compiler's view. Not chosen.
 
 ## Decision (draft)
 
-- macOS: M0 now; M2 is the native path, floor 15.4. M2 beats M5, M4 and
-  M1 because only descriptor-relative commits and `renameatx_np` keep
-  G3-G5 at Linux parity: every pure-Node commit is a path walked again
-  from `/` (F6, F7), moves are two steps (F9), and durability failures are
-  invisible (F2); their residual highest is 8 against M2's 5 and their
-  impact-4+ chance 14% against 4%. M0 beats shipping M5 meanwhile because
-  M5's write rows score 8 with no mitigation and its reads-only variant is
-  code M2 replaces. M3 fails the screen.
-- Windows: W0 now, with the tested WSL profile; W2 next, narrowed to local
-  NTFS with every reparse tag refused. W1 and W1b only detect a junction
-  (F12).
-- Components: `src/fs/root-type.ts` (WSL root allowlist), later
-  `native/` (one addon, macOS and Windows), `src/resolver/darwin.ts` and
-  `src/write/darwin.ts` on it, `src/fs/platform.ts` (picks one).
+This ADR accepts M0 and W0 only.
+
+- macOS: M0. No pure-Node option reaches parity: every commit is a path
+  walked again from `/` (F6, F7), moves are two steps (F9), and durability
+  failures are invisible (F2). Their residual highest is 8 and their
+  impact-4+ residual 5-15%, against 0.5% for M0 and W0 together; the
+  reads-only M5 variant is detection on private interfaces that M2
+  replaces. M3 fails the screen.
+- Windows: W0, released once the recorded WSL run passes (F19). W1 and W1b
+  only detect a junction (F12).
+- Planned native paths, M2 and W2 (narrowed to local NTFS with every
+  reparse tag refused): their residual range, 0.5-4% and 0.5-2.5%, sits
+  below every pure-Node option's 5-15%, but nothing is built until a
+  revision of this ADR is accepted that defines trusted root acquisition
+  on both platforms, binds policy facts to that root or fails closed,
+  makes G1-G5 release gates, applies the single-link rule to regular
+  files only (F18), and adds the system/Data firmlink test (F17).
+- Components accepted: `src/fs/root-type.ts` (WSL root allowlist).
+  Planned: `native/` (one addon, macOS and Windows),
+  `src/resolver/darwin.ts` and `src/write/darwin.ts` on it,
+  `src/fs/platform.ts` (picks one).
 
 ## Order of work
 
@@ -482,6 +529,8 @@ memory-safety risk out of the compiler's view. Not chosen.
    test for the fork path.
 2. W0: WSL root allowlist, documentation, the recorded WSL run with writes
    enabled; `windows-2025` and `macos-26` prove the clean refusal.
+
+   Steps 3-7 wait for the revision of this ADR (Decision).
 3. Addon skeleton: build, sign, load by path; dependency screen passed
    for `node-addon-api` and `node-gyp`; ASan and fuzzing in CI.
 4. M2 resolver on `macos-15`, `macos-26`, `xcode-27`: list, search, read
@@ -527,10 +576,11 @@ package.
 
 ## Overall risk
 
-Recommended now (M0, W0): highest 12 inherent, 6 residual (W0's
+Accepted now (M0, W0): highest 12 inherent, 6 residual (W0's
 `\\wsl.localhost` rows). Impact-4+ chance per year: 20% inherent, 0.5%
-residual. With M2 and W2 later: highest 12 inherent, 6 residual
-(placeholder refusal); 79% inherent, 7% residual (Σp 7%). Value lost by
+residual (one row). With M2 and W2 later: highest 12 inherent, 6 residual
+(placeholder refusal); 20-100% inherent (independent: 79%), 0.5-7%
+residual (7%). Value lost by
 M0 until M2 ships: no macOS host, no end-to-end run on the owner's
 development machine; by W0: no native Windows service.
 
@@ -547,5 +597,5 @@ development machine; by W0: no native Windows service.
 - Open (unverified): whether 27.x removed the volfs window (F7; matters
   only if a pure-Node option returns); W2's directory flag set; NTFS
   rename atomicity and folder flush; `F_FULLFSYNC` on an APFS folder fd;
-  Node's Windows dangling-symlink create (F12); hosted runners and WSL 2;
-  `koffi` under `--ignore-scripts`.
+  Node's Windows dangling-symlink create (F12); `koffi` under
+  `--ignore-scripts`.
