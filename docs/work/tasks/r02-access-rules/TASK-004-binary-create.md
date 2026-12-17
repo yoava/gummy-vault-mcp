@@ -111,6 +111,13 @@ their prefix (README says so).
   OLE parts outside `embeddings/`, case folding gaps and quadratic parse
   paths; fixed the same way. Left as decided: the raw `/AA` scan and the
   DOCTYPE refusal, which refuses manifests naming a DTD.
+- The automated security review then required: containers also by
+  `/N`, `/Extends`, `/W` or a cross-reference pointer, every other Flate
+  stream scanned as far as it inflates; Office parts judged by declared
+  content type, only XML and raster parts, relationship targets relative
+  inside the package and naming such parts, `afChunk` refused; ODF links
+  inside the package; the never list on every path segment; bidi controls
+  by `\p{Bidi_Control}`. Each has a regression test that failed before.
 
 ## Outcome
 

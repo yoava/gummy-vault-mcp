@@ -89,7 +89,7 @@ describe("PRD-001.R65 review: PDF object streams decode completely", () => {
     expect(check("pdf", hidden)).toBe(UNDECODABLE);
   });
 
-  it("PRD-001.R65 review: does not decode content and image streams", () => {
+  it("PRD-001.R65 review: refuses no content or image stream for failing to decode", () => {
     expect(check("pdf", streamPdf("<< /Subtype /Image /Filter /RunLengthDecode >>", Buffer.from([0x02, 0x41, 0x42, 0x43, 0x80])))).toBeUndefined();
     expect(check("pdf", streamPdf("<< /Filter /FlateDecode >>", deflateRawSync(Buffer.from("BT (a stream) Tj ET"))))).toBeUndefined();
     expect(check("pdf", streamPdf("<< /Filter /FlateDecode /Filter /FlateDecode >>", deflateSync(Buffer.from("BT ET"))))).toBeUndefined();
@@ -209,7 +209,7 @@ describe("PRD-001.R65 review: Office XML parts", () => {
         { name: "word/settings.xml", data: document },
       ]);
     expect(check("docx", linked(`${type("hyperlink")} TargetMode="External"`, '<w:hyperlink r:id="r1"/>'))).toBeUndefined();
-    expect(check("docx", rels(`${type("attachedTemplate")} TargetMode="Internal"`))).toBeUndefined();
+    expect(check("docx", rels(`${type("attachedTemplate")} TargetMode="Internal"`))).toBe("docx links a target outside the package");
   });
 });
 
@@ -240,8 +240,8 @@ describe("PRD-001.R65 review: second opinion", () => {
   it("PRD-001.R65 review: refuses an OLE object, package, control or VBA relationship wherever its part sits", () => {
     const related = (kind: string): Buffer =>
       docx([
-        { name: "word/_rels/document.xml.rels", data: `<Relationships><Relationship Id="r1" Type="http://example.com/relationships/${kind}" Target="media/x.bin"/></Relationships>` },
-        { name: "word/media/x.bin", data: "x" },
+        { name: "word/_rels/document.xml.rels", data: `<Relationships><Relationship Id="r1" Type="http://example.com/relationships/${kind}" Target="media/x.png"/></Relationships>` },
+        { name: "word/media/x.png", data: SAMPLES.png ?? "" },
       ]);
     expect(check("docx", related("oleObject"))).toBe("docx embeds an object that is not a raster image");
     expect(check("docx", related("package"))).toBe("docx embeds an object that is not a raster image");
@@ -285,7 +285,7 @@ describe("PRD-001.R65 review: second opinion", () => {
       "odt embeds an object that is not a raster image",
     );
     expect(check("odt", odf(ODT, [{ name: "styles.xml", data: '<\u00e9:dde-link \u00e9:x="1"/>' }]))).toBe("odt contains a DDE field");
-    expect(check("odt", odf(ODT, [{ name: "styles.xml", data: '<draw:image xlink:href="https://example.com/i.png"/>' }]))).toBe("odt links an external template or object");
+    expect(check("odt", odf(ODT, [{ name: "styles.xml", data: '<draw:image xlink:href="https://example.com/i.png"/>' }]))).toBe("odt links a target outside the package");
     expect(check("odt", odf(ODT, [{ name: "styles.xml", data: '<text:a xlink:href="https://example.com/"/><draw:image xlink:href="Pictures/i.png"/>' }]))).toBeUndefined();
   });
 
@@ -530,5 +530,78 @@ describe("PRD-001.R65 review: write targets", () => {
     expect(writes).toEqual([]);
     expect(await view.create(alice, { path: "ok.md", content: "x" })).toMatchObject({ ok: true });
     expect(writes).toEqual(["create ok.md"]);
+  });
+});
+
+describe("PRD-001.R65 review: round three", () => {
+  /** Object 2: a stream of `dictionary` over `data`; object 3, when `xref` is set: a cross-reference stream naming object 2 an object stream. */
+  function xrefPdf(dictionary: string, data: Buffer, xref: boolean): Buffer {
+    const entries = deflateSync(Buffer.from([0, 0, 0, 1, 9, 0, 2, 2, 0]));
+    return Buffer.concat([
+      Buffer.from(`%PDF-1.7\n2 0 obj\n${dictionary}\nstream\n`, "latin1"),
+      data,
+      Buffer.from("\nendstream\nendobj\n", "latin1"),
+      ...(xref ? [Buffer.from("3 0 obj\n<< /Type /XRef /W [1 1 1] /Size 3 /Filter /FlateDecode >>\nstream\n", "latin1"), entries, Buffer.from("\nendstream\nendobj\n", "latin1")] : []),
+    ]);
+  }
+  const hex = Buffer.from(objects(JS).toString("hex"), "latin1");
+
+  it("PRD-001.R65 review: a stream is an object stream by /N, /First or /Extends, or when a cross-reference stream names it one", () => {
+    expect(check("pdf", streamPdf("<< /N 1 /Filter /AHx >>", hex))).toBe(UNDECODABLE);
+    expect(check("pdf", streamPdf("<< /Extends 9 0 R /Filter /AHx >>", hex))).toBe(UNDECODABLE);
+    expect(check("pdf", xrefPdf("<< /Filter /AHx >>", hex, false))).toBeUndefined();
+    expect(check("pdf", xrefPdf("<< /Filter /AHx >>", hex, true))).toBe(UNDECODABLE);
+  });
+
+  it("PRD-001.R65 review: inflates and scans every Flate stream within the budget, refusing only a container that does not decode", () => {
+    expect(check("pdf", streamPdf("<< /Filter /FlateDecode >>", deflateSync(Buffer.from(JS))))).toBe("pdf contains JavaScript");
+    expect(check("pdf", streamPdf("<< /Filter [/FlateDecode /FlateDecode] >>", deflateTimes(Buffer.from(JS), 2)))).toBe("pdf contains JavaScript");
+    expect(check("pdf", streamPdf("<< /Filter /FlateDecode >>", Buffer.from([0x78, 0x9c, 0xff, 0xff])))).toBeUndefined();
+    expect(check("pdf", streamPdf("<< /Filter /FlateDecode >>", deflateSync(Buffer.alloc(LIMITS.inflateBytes + 1))))).toBe("pdf expands past the check limit");
+  });
+
+  const docxWith = (extra: { name: string; data: string | Buffer }[], overrides = ""): Buffer =>
+    zip([
+      { name: "[Content_Types].xml", data: contentTypes(DOCX_MAIN).replace("</Types>", `${overrides}</Types>`) },
+      { name: "word/document.xml", data: "<w:document/>" },
+      ...extra,
+    ]);
+
+  it("PRD-001.R65 review: Office parts are judged by declared content type: XML scanned, raster checked, anything else or undeclared refused", () => {
+    expect(check("docx", docxWith([{ name: "word/x.foo", data: "x" }]))).toBe("docx holds a part with no declared content type");
+    expect(check("docx", docxWith([{ name: "word/media/i.emf", data: "x" }], '<Override PartName="/word/media/i.emf" ContentType="image/x-emf"/>'))).toBe(
+      "docx holds a part that is neither XML nor a raster image",
+    );
+    expect(check("docx", docxWith([{ name: "word/media/i.png", data: "<w:instrText> DDE cmd </w:instrText>" }], '<Override PartName="/word/media/i.png" ContentType="application/xml"/>'))).toBe(
+      "docx contains a DDE field",
+    );
+    expect(check("docx", docxWith([{ name: "word/media/i.png", data: "MZ" }]))).toBe("docx embeds an object that is not a raster image");
+    expect(check("docx", docxWith([{ name: "word/media/i.png", data: SAMPLES.png ?? "" }]))).toBeUndefined();
+  });
+
+  it("PRD-001.R65 review: a relationship target must be a relative reference to an XML part or raster image inside the package", () => {
+    const related = (target: string, kind = "styles"): Buffer =>
+      docxWith([
+        { name: "word/_rels/document.xml.rels", data: `<Relationships><Relationship Id="r1" Type="http://example.com/relationships/${kind}" Target="${target}"/></Relationships>` },
+        { name: "word/styles.xml", data: "<w:styles/>" },
+        { name: "word/media/i.png", data: SAMPLES.png ?? "" },
+      ]);
+    const outside = "docx links a target outside the package";
+    for (const target of ["/word/styles.xml", "\\word\\styles.xml", "media\\i.png", "../../styles.xml", "https://example.com/x", "%2e%2e/%2e%2e/x.xml", "file:///etc/x"]) {
+      expect(check("docx", related(target)), target).toBe(outside);
+    }
+    expect(check("docx", related("missing.xml"))).toBe("docx links a part that is neither XML nor a raster image");
+    expect(check("docx", related("styles.xml"))).toBeUndefined();
+    expect(check("docx", related("./media/i.png", "image"))).toBeUndefined();
+    expect(check("docx", related("../word/styles.xml"))).toBeUndefined();
+    expect(check("docx", related("styles.xml", "aFChunk"))).toBe("docx embeds an object that is not a raster image");
+  });
+
+  it("PRD-001.R65 review: an OpenDocument href outside a hyperlink stays a relative reference inside the package", () => {
+    const outside = "odt links a target outside the package";
+    for (const href of ["/etc/x.png", "..\\x.png", "../x.odt", "file:///x.png"]) {
+      expect(check("odt", odf(ODT, [{ name: "styles.xml", data: `<draw:image xlink:href="${href}"/>` }])), href).toBe(outside);
+    }
+    expect(check("odt", odf(ODT, [{ name: "styles.xml", data: '<draw:object xlink:href="./Object 1"/>' }]))).toBeUndefined();
   });
 });
