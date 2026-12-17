@@ -39,8 +39,10 @@ malicious files. Owner request 2026-12-17; decisions as recorded in CHG-003.
   embedded files, rich media, XFA or a `javascript:` URI (escapes decoded,
   indirect values resolved), that is encrypted, or whose object or
   cross-reference stream is not Flate with at most a PNG predictor, is
-  damaged or inflates past its cap, is refused; content and image streams
-  are not decoded. An svg is read back as text.
+  damaged or inflates past its cap, or that nests object streams more than
+  four deep, is refused; content and image streams are not decoded. The
+  scan is linear: adversarial input at `uploadBytes` checks in under 1 s,
+  64 KiB in under 200 ms. An svg is read back as text.
 - AC-8: svg, html and css must be UTF-8; an svg needs an `<svg>` root.
 - AC-9: An existing name, an access-rule denial, and any write under
   `.obsidian/` (create text and bytes, edit, move into, delete) are refused.
@@ -79,8 +81,8 @@ checks, measures size before and after decoding, judges content facts as a
 non-Markdown file, then runs the content check before the writer. No XML
 parser among the dependencies, so the svg root is a tested scan.
 
-Verification: `src/upload/upload.test.ts` and `src/upload/review.test.ts`
-(all platforms),
+Verification: `src/upload/upload.test.ts`, `src/upload/review.test.ts`
+and `src/upload/pdf-hostile.test.ts` (all platforms),
 `src/e2e.uploads.test.ts` (Linux, through the MCP server), config, explain
 and server tests; `make verify`; the Linux suite through the t14 helper.
 
@@ -135,6 +137,11 @@ their prefix (README says so).
   skips link checks only as plain data reached by custom XML
   relationships; every `*href`/`*src` attribute is checked, VML URL-like
   values refuse; svg `#id` fragments and `data:` images pass.
+- Review `review-s6b`: a backtracking header pattern (seconds on 66
+  bytes), object streams nested in object streams left unscanned. PDF
+  headers, dictionaries and font references are now found by linear
+  lexers; containers decode recursively to four levels. Each has a
+  regression test that failed before; the timing guards hung.
 
 ## Outcome
 

@@ -1,5 +1,5 @@
 import { inflateSync } from "node:zlib";
-import { decodeName, isRegular, parseObject, skipSpace, type PdfDict, type PdfValue, type Work } from "./pdf-object.js";
+import { decodeName, isRegular, objectHeaders, parseObject, spaceSkipper, type ObjectStart, type PdfDict, type PdfValue, type Work } from "./pdf-object.js";
 import { unpredict } from "./predictor.js";
 import { tooLarge, type Refusal } from "./refusal.js";
 
@@ -9,6 +9,8 @@ export const MAX_STREAMS = 50_000;
 const MAX_LAYERS = 4;
 /** Longest decoded name compared; every refused name is shorter. */
 const MAX_NAME = 32;
+/** Deepest object stream nesting decoded: an object stream in the file body is 1, one inside it 2. */
+const MAX_NESTING = 4;
 
 const javascript: Refusal = { code: "pdf-javascript", message: "pdf contains JavaScript" };
 const embedded: Refusal = { code: "pdf-embedded-file", message: "pdf contains embedded files" };
@@ -40,7 +42,9 @@ const DEEP: Refusal = { code: "pdf-layers", message: "pdf nests compression deep
 const UNDECODABLE: Refusal = { code: "pdf-undecodable", message: "pdf has an object stream the check cannot decode" };
 const MALFORMED: Refusal = { code: "pdf-malformed", message: "pdf has a malformed stream" };
 const COMPLEX: Refusal = { code: "pdf-complex", message: "pdf is too complex to check" };
-/** Characters the parser may examine per character of the file and of the inflate budget. */
+const NESTED: Refusal = { code: "pdf-nested", message: "pdf nests object streams deeper than the check decodes" };
+const TOO_MANY: Refusal = { code: "pdf-streams", message: "pdf has too many object streams to check" };
+/** Characters the parser may examine per character of the file and of inflated output. */
 const WORK_FACTOR = 4;
 
 const FLATE = new Set(["FlateDecode", "Fl"]);
@@ -50,10 +54,8 @@ const CONTAINERS = new Set(["ObjStm", "XRef"]);
 const CONTAINER_KEYS = ["First", "W"];
 /** Font program subtypes whose bytes are no PDF syntax. */
 const FONT_SUBTYPES = new Set(["Type1C", "CIDFontType0C", "OpenType"]);
-/** A font descriptor's reference to its font program stream. */
-const FONT_FILE = /\/FontFile[23]?[\0\t\n\f\r ]*(\d{1,10})[\0\t\n\f\r ]+\d{1,5}[\0\t\n\f\r ]+R/gu;
-/** An object header `N G obj`, white space or comments between its tokens. */
-const OBJECT_HEADER = /(\d{1,10})(?:[\0\t\n\f\r ]|%[^\r\n%]*)+(\d{1,5})(?:[\0\t\n\f\r ]|%[^\r\n%]*)+obj(?![^\0\t\n\f\r ()<>[\]{}/%])/gu;
+/** Font descriptor keys whose value references a font program stream. */
+const FONT_FILES = new Set(["FontFile", "FontFile2", "FontFile3"]);
 /** White space and control characters a URL parser drops from a scheme. */
 const URL_NOISE = /[\0-\x20]/gu;
 
@@ -71,64 +73,100 @@ interface Budget {
  * `/DecodeParms` or a PNG predictor, which is undone. Other streams
  * (content, images) need not decode, but each leading Flate layer that
  * does is scanned too; a dictionary followed by `stream`
- * that no object header claims, or two claim, refuses. Bounded: inflated
- * output totals at most `inflateBytes` over at most MAX_STREAMS such
- * streams, and parsing examines at most WORK_FACTOR characters per byte
- * of file and inflate budget.
+ * that no object header claims, or two claim, refuses. A stream inside a
+ * decoded object stream is placed the same way, by the object offsets, and
+ * checked the same way, to MAX_NESTING object streams deep. No regular
+ * expression runs over the file: headers and names are found by
+ * hand-written lexers, linear in the text. Bounded: inflated output totals
+ * at most `inflateBytes` over at most MAX_STREAMS such streams, and
+ * parsing examines at most WORK_FACTOR characters per byte of file and of
+ * inflated output.
  */
 export function checkPdf(bytes: Uint8Array, inflateBytes: number): Refusal | undefined {
   const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("latin1");
-  const work: Work = { remaining: WORK_FACTOR * (text.length + inflateBytes) };
+  const work: Work = { remaining: WORK_FACTOR * text.length };
   const refusal = checkText(text, inflateBytes, work);
   return work.remaining < 0 ? COMPLEX : refusal;
+}
+
+/** A stream an object's dictionary directly precedes, in the file body or in a decoded object stream. */
+interface Stream {
+  readonly text: string;
+  /** Offset of its `stream` keyword in `text`. */
+  readonly at: number;
+  readonly owner: Owner;
+  /** 1 in the file body, one more per object stream around it. */
+  readonly level: number;
 }
 
 function checkText(text: string, inflateBytes: number, work: Work): Refusal | undefined {
   const uris = new Set<string>();
   const found = scanNames(text, true, uris, work);
   if (found !== undefined) return found;
-  const index = indexObjects(text, work);
+  const headers = objectHeaders(text, work);
+  const objects = new Map<string, Located[]>();
+  for (const { number, generation, at } of headers) append(objects, `${String(number)} ${String(generation)}`, { text, at });
+  const body = ownedStreams(text, headers, 1, work);
+  if (!Array.isArray(body)) return body;
   const budget: Budget = { remaining: inflateBytes };
   const compressed = new Map<string, Located[]>();
-  const owned: { readonly owner: Owner; readonly at: number }[] = [];
-  for (let at = text.indexOf("stream"); at !== -1; at = text.indexOf("stream", at + 1)) {
-    if (!isStreamKeyword(text, at)) continue;
-    const owner = index.owners.get(at);
-    // A dictionary then `stream` no object header claims, or two claim, is a stream this check cannot place.
-    if (owner === null || (owner === undefined && index.dictionaryBefore.has(at))) return MALFORMED;
-    if (owner !== undefined) owned.push({ owner, at });
-  }
-  let containers = 0;
   const objectStreams = new Set<number>();
   const fontFiles = new Set<number>();
   noteFontFiles(text, fontFiles, work);
-  /** Decodes a container completely and scans it, noting the object streams a cross-reference stream points to. */
-  const container = ({ owner, at }: (typeof owned)[number]): Refusal | undefined => {
-    containers += 1;
-    if (containers > MAX_STREAMS) return { code: "pdf-streams", message: "pdf has too many object streams to check" };
-    const start = dataStart(text, at + "stream".length);
+  const streams: Stream[] = [];
+  const byNumber = new Map<number, Stream[]>();
+  const decoded = new Set<Stream>();
+  const pending: Stream[] = [];
+  /** Records a stream, queued to decode as a container when it is one. */
+  const add = (stream: Stream): void => {
+    streams.push(stream);
+    const same = byNumber.get(stream.owner.number);
+    if (same === undefined) byNumber.set(stream.owner.number, [stream]);
+    else same.push(stream);
+    if (isContainer(stream.owner.dict) || objectStreams.has(stream.owner.number)) pending.push(stream);
+  };
+  /** Decodes a container completely and scans it, then records the streams inside it and queues those its cross-reference entries name. */
+  const container = (stream: Stream): Refusal | undefined => {
+    if (decoded.has(stream)) return undefined;
+    decoded.add(stream);
+    if (decoded.size > MAX_STREAMS) return TOO_MANY;
+    if (stream.level > MAX_NESTING) return NESTED;
+    const { dict } = stream.owner;
+    const start = dataStart(stream.text, stream.at + "stream".length);
     if (start === undefined) return MALFORMED;
-    const decoded = decodeContainer(Buffer.from(text.slice(start, dataEnd(text, start, owner.dict)), "latin1"), owner.dict, budget);
-    if (!Buffer.isBuffer(decoded)) return decoded;
-    const content = decoded.toString("latin1");
+    const data = decodeContainer(Buffer.from(stream.text.slice(start, dataEnd(stream.text, start, dict)), "latin1"), dict, budget, work);
+    if (!Buffer.isBuffer(data)) return data;
+    const content = data.toString("latin1");
     const inside = scanNames(content, false, uris, work);
     if (inside !== undefined) return inside;
-    indexObjectStream(content, owner.dict, compressed);
     noteFontFiles(content, fontFiles, work);
-    return owner.dict.entries.has("W") ? objectStreamsOf(decoded, owner.dict, objectStreams) : undefined;
+    if (dict.entries.has("W")) {
+      const named = objectStreamsOf(data, dict);
+      if (!(named instanceof Set)) return named;
+      for (const number of named) {
+        if (objectStreams.has(number)) continue;
+        objectStreams.add(number);
+        for (const listed of byNumber.get(number) ?? []) pending.push(listed);
+      }
+    }
+    const members = objectStreamMembers(content, dict);
+    for (const { number, at } of members) append(compressed, `${String(number)} 0`, { text: content, at });
+    const inner = ownedStreams(content, members, stream.level + 1, work);
+    if (!Array.isArray(inner)) return inner;
+    for (const nested of inner) add(nested);
+    return undefined;
   };
-  for (const stream of owned) {
-    const refusal = isContainer(stream.owner.dict) ? container(stream) : undefined;
+  for (const stream of body) add(stream);
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const refusal = container(next);
     if (refusal !== undefined) return refusal;
   }
-  for (const stream of owned) {
-    if (isContainer(stream.owner.dict)) continue;
-    if (!objectStreams.has(stream.owner.number) && (isFontOrImage(stream.owner.dict) || fontFiles.has(stream.owner.number))) continue;
-    // An object stream by the cross-reference streams decodes strictly; any other Flate stream is scanned when it inflates.
-    const refusal = objectStreams.has(stream.owner.number) ? container(stream) : scanLoose(text, stream.at, stream.owner.dict, budget, uris, work);
+  for (const stream of streams) {
+    if (decoded.has(stream) || isFontOrImage(stream.owner.dict) || fontFiles.has(stream.owner.number)) continue;
+    const refusal = scanLoose(stream.text, stream.at, stream.owner.dict, budget, uris, work);
     if (refusal !== undefined) return refusal;
   }
-  return resolveUris(uris, index.objects, compressed, work);
+  return resolveUris(uris, objects, compressed, work);
 }
 
 /** An object's dictionary directly before a `stream` keyword, and its object number. */
@@ -137,8 +175,8 @@ interface Owner {
   readonly number: number;
 }
 
-/** Adds to `into` each object stream number a cross-reference stream's type 2 entries name; refuses a stream whose `/W` it cannot read. */
-function objectStreamsOf(data: Buffer, dict: PdfDict, into: Set<number>): Refusal | undefined {
+/** The object stream numbers a cross-reference stream's type 2 entries name; refuses a stream whose `/W` it cannot read. */
+function objectStreamsOf(data: Buffer, dict: PdfDict): Set<number> | Refusal {
   const widths = dict.entries.get("W");
   if (widths?.kind !== "array" || widths.items.length !== 3) return MALFORMED;
   const w = widths.items.map((item) => (item.kind === "number" && Number.isInteger(item.value) && item.value >= 0 && item.value <= 8 ? item.value : -1));
@@ -150,18 +188,28 @@ function objectStreamsOf(data: Buffer, dict: PdfDict, into: Set<number>): Refusa
     for (let i = 0; i < width; i += 1) value = value * 256 + (data[at + i] ?? 0);
     return value;
   };
+  const named = new Set<number>();
   for (let at = 0; at + size <= data.length; at += size) {
-    if ((w1 === 0 ? 1 : field(at, w1)) === 2) into.add(field(at + w1, w2));
+    if ((w1 === 0 ? 1 : field(at, w1)) === 2) named.add(field(at + w1, w2));
   }
-  return undefined;
+  return named;
 }
 
-/** Adds to `into` the object numbers `/FontFile`, `/FontFile2` and `/FontFile3` references name. */
+/** Adds to `into` the object numbers a `/FontFile`, `/FontFile2` or `/FontFile3` key references. */
 function noteFontFiles(text: string, into: Set<number>, work: Work): void {
-  for (const match of text.matchAll(FONT_FILE)) {
-    work.remaining -= 16;
-    into.add(Number(match[1]));
+  for (let at = text.indexOf("/FontFile"); at !== -1 && work.remaining >= 0; at = text.indexOf("/FontFile", at + 1)) {
+    let end = at + 1;
+    while (end < text.length && isRegular(text.charCodeAt(end))) end += 1;
+    work.remaining -= end - at;
+    if (!FONT_FILES.has(text.slice(at + 1, end))) continue;
+    const value = parseObject(text, end, work)?.value;
+    if (value?.kind === "ref") into.add(Number(value.key.slice(0, value.key.indexOf(" "))));
   }
+}
+
+/** Lets the parser examine WORK_FACTOR more characters per inflated byte, unless it already ran out. */
+function grant(work: Work, bytes: number): void {
+  if (work.remaining >= 0) work.remaining += WORK_FACTOR * bytes;
 }
 
 /** Whether a stream's dictionary marks it as image or font program data, which the loose scan skips. */
@@ -190,6 +238,7 @@ function scanLoose(text: string, at: number, dict: PdfDict, budget: Budget, uris
       return tooLarge(error) ? OVER_LIMIT : undefined;
     }
     budget.remaining -= inflated.length;
+    grant(work, inflated.length);
     const found = scanNames(inflated.toString("latin1"), false, uris, work);
     if (found !== undefined) return found;
     layer = inflated;
@@ -203,41 +252,36 @@ interface Located {
   readonly at: number;
 }
 
-interface ObjectIndex {
-  /** Every definition of each object, `"N G"`, in the file body. */
-  readonly objects: ReadonlyMap<string, readonly Located[]>;
-  /** Each `stream` keyword an object's dictionary directly precedes: the dictionary, or null when two objects claim it. */
-  readonly owners: ReadonlyMap<number, Owner | null>;
-  /** Each `stream` keyword a `>>` directly precedes, past white space and comments. */
-  readonly dictionaryBefore: ReadonlySet<number>;
-}
-
 /**
- * Parses the object after every `N G obj` header in the text, wherever it
- * sits (a stream hidden in another stream's data for a reader trusting
- * `/Length` is found too), and notes which `stream` keyword each
- * dictionary directly precedes.
+ * The streams of `text`, each with the object whose dictionary directly
+ * precedes its `stream` keyword, the objects starting at `starts`. A
+ * dictionary then `stream` that no start claims, or two claim, is a
+ * stream the check cannot place, so it refuses.
  */
-function indexObjects(text: string, work: Work): ObjectIndex {
-  const objects = new Map<string, Located[]>();
+function ownedStreams(text: string, starts: readonly ObjectStart[], level: number, work: Work): Stream[] | Refusal {
   const owners = new Map<number, Owner | null>();
-  for (const match of text.matchAll(OBJECT_HEADER)) {
+  const afterObject = spaceSkipper(text, work);
+  for (const { number, at } of starts) {
     if (work.remaining < 0) break;
-    if (isRegular(text.charCodeAt(match.index - 1))) continue;
-    const at = match.index + match[0].length;
-    const key = `${String(Number(match[1]))} ${String(Number(match[2]))}`;
-    append(objects, key, { text, at });
     const parsed = parseObject(text, at, work);
     if (parsed?.value.kind !== "dict") continue;
-    const keyword = skipSpace(text, parsed.end, work);
-    if (isStreamKeyword(text, keyword)) owners.set(keyword, owners.has(keyword) ? null : { dict: parsed.value, number: Number(match[1]) });
+    const keyword = afterObject(parsed.end);
+    if (isStreamKeyword(text, keyword)) owners.set(keyword, owners.has(keyword) ? null : { dict: parsed.value, number });
   }
   const dictionaryBefore = new Set<number>();
+  const afterDictionary = spaceSkipper(text, work);
   for (let at = text.indexOf(">>"); at !== -1 && work.remaining >= 0; at = text.indexOf(">>", at + 1)) {
-    const keyword = skipSpace(text, at + 2, work);
+    const keyword = afterDictionary(at + 2);
     if (isStreamKeyword(text, keyword)) dictionaryBefore.add(keyword);
   }
-  return { objects, owners, dictionaryBefore };
+  const streams: Stream[] = [];
+  for (let at = text.indexOf("stream"); at !== -1; at = text.indexOf("stream", at + 1)) {
+    if (!isStreamKeyword(text, at)) continue;
+    const owner = owners.get(at);
+    if (owner === null || (owner === undefined && dictionaryBefore.has(at))) return MALFORMED;
+    if (owner !== undefined) streams.push({ text, at, owner, level });
+  }
+  return streams;
 }
 
 function isStreamKeyword(text: string, at: number): boolean {
@@ -262,19 +306,19 @@ function dataEnd(text: string, start: number, dict: PdfDict): number {
   return close === -1 ? text.length : close;
 }
 
-/** Records where each object of a decoded object stream starts, from its `/N` pairs of number and offset past `/First`. */
-function indexObjectStream(content: string, dict: PdfDict, into: Map<string, Located[]>): void {
+/** Where each object of a decoded object stream starts, from its `/N` pairs of number and offset past `/First`. */
+function objectStreamMembers(content: string, dict: PdfDict): ObjectStart[] {
   const count = dict.entries.get("N");
   const first = dict.entries.get("First");
-  if (count?.kind !== "number" || first?.kind !== "number") return;
+  if (count?.kind !== "number" || first?.kind !== "number") return [];
   const numbers = content.slice(0, first.value).trim().split(/[\0\t\n\f\r ]+/u).map(Number);
+  const members: ObjectStart[] = [];
   for (let k = 0; k < count.value && 2 * k + 1 < numbers.length; k += 1) {
     const number = numbers[2 * k] ?? Number.NaN;
     const offset = numbers[2 * k + 1] ?? Number.NaN;
-    if (!Number.isInteger(number) || !Number.isInteger(offset)) continue;
-    const key = `${String(number)} 0`;
-    append(into, key, { text: content, at: first.value + offset });
+    if (Number.isInteger(number) && Number.isInteger(offset)) members.push({ number, at: first.value + offset });
   }
+  return members;
 }
 
 function append(map: Map<string, Located[]>, key: string, located: Located): void {
@@ -315,7 +359,7 @@ function isContainer(dict: PdfDict): boolean {
 }
 
 /** An object or cross-reference stream's data decoded completely, or the refusal. */
-function decodeContainer(data: Buffer, dict: PdfDict, budget: Budget): Buffer | Refusal {
+function decodeContainer(data: Buffer, dict: PdfDict, budget: Budget, work: Work): Buffer | Refusal {
   // `/F` and `/DP` are abbreviations some readers accept for the filter and its parameters.
   if (dict.conflicts.has("Filter") || dict.conflicts.has("DecodeParms") || dict.entries.has("F") || dict.entries.has("DP")) return UNDECODABLE;
   const filters = filterNames(dict.entries.get("Filter"));
@@ -335,6 +379,7 @@ function decodeContainer(data: Buffer, dict: PdfDict, budget: Budget): Buffer | 
       return tooLarge(error) ? OVER_LIMIT : DAMAGED;
     }
     budget.remaining -= inflated.length;
+    grant(work, inflated.length);
     const plain = unpredict(inflated, parm);
     if (plain === undefined) return UNDECODABLE;
     layer = plain;
