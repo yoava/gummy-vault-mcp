@@ -336,6 +336,8 @@ export interface AccessRules {
   grantsAction(caller: Identity, action: ToolName): boolean;
   /** A rule's selector reads content facts (property, tag, gitCrypt), so path facts alone cannot refuse through a limit or deny. */
   readonly needsContent: boolean;
+  /** Case-folded frontmatter keys some rule's property selector reads; `explain` shows their values (R64). */
+  readonly propertyKeys: ReadonlySet<string>;
   decide(caller: Identity, action: ToolName, facts: FileFacts): AccessDecision;
   /** Ids of the limits and denies matching these facts (R63: a write may not shed one). */
   restrictions(facts: FileFacts): readonly string[];

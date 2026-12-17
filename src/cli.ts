@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { Config } from "./contracts.js";
+import type { Config, ToolName } from "./contracts.js";
 import { acceptedOf, readAccepted, writeAccepted } from "./config/accepted.js";
 import { parseConfig, readConfigResolved, readConfigText } from "./config/config.js";
 import { migrateConfigText } from "./config/migrate.js";
 import { type AcceptedConfig, diffConfigs, EMPTY_CONFIG, type RulesDiff } from "./policy/diff.js";
+import { auditAccess, callerOf, explain, formatAudit, formatExplanation, type Inspection } from "./policy/explain.js";
+import { ACTIONS } from "./policy/rules.js";
+import { FileAccess } from "./view/access.js";
 import { startServer } from "./server.js";
 import { wiring, type Wiring } from "./wiring.js";
 import { packageVersion } from "./version.js";
@@ -27,6 +30,8 @@ export const USAGE = [
   "       gummy-vault-mcp dry-run --config <file> [--prev-config <file>]",
   "       gummy-vault-mcp diff --config [<old>] <new>   (no old: against an empty configuration, the first start's ack)",
   "       gummy-vault-mcp migrate-config --config <file>",
+  "       gummy-vault-mcp explain --config <file> --as <principal | issuer subject> --action <action> --path <file> [--to <file>]",
+  "       gummy-vault-mcp audit --config <file> --as <principal | issuer subject> [--list]",
   "exit: 0 ok; 1 error; 2 usage; 3 diff found widenings, or serve refused a widening without its ack",
 ].join("\n");
 
@@ -35,12 +40,72 @@ export const WIDENED = 3;
 
 type StartCommand = { readonly name: "serve" | "dry-run"; readonly config: string; readonly prev?: string };
 
+/** `--as`: a principal id, or an issuer and a subject. */
+type As = readonly [string] | readonly [string, string];
+
+type InspectCommand =
+  | {
+      readonly name: "explain";
+      readonly config: string;
+      readonly as: As;
+      readonly action: ToolName;
+      readonly path: string;
+      readonly to?: string;
+    }
+  | { readonly name: "audit"; readonly config: string; readonly as: As; readonly list: boolean };
+
 type Command =
   | StartCommand
+  | InspectCommand
   | { readonly name: "diff"; readonly old?: string; readonly new: string }
   | { readonly name: "migrate-config"; readonly config: string };
 
+/** Flags in any order, each once, each followed by its values up to the next flag; undefined on a stray value or a repeat. */
+function flagsOf(args: readonly string[]): ReadonlyMap<string, readonly string[]> | undefined {
+  const flags = new Map<string, string[]>();
+  let values: string[] | undefined;
+  for (const arg of args) {
+    if (arg.startsWith("--")) {
+      if (flags.has(arg)) return undefined;
+      values = [];
+      flags.set(arg, values);
+    } else if (values === undefined) {
+      return undefined;
+    } else {
+      values.push(arg);
+    }
+  }
+  return flags;
+}
+
+function parseInspect(name: InspectCommand["name"], args: readonly string[]): InspectCommand | undefined {
+  const flags = flagsOf(args);
+  const known = name === "explain" ? ["--config", "--as", "--action", "--path", "--to"] : ["--config", "--as", "--list"];
+  if (flags === undefined || [...flags.keys()].some((flag) => !known.includes(flag))) return undefined;
+  const one = (flag: string): string | undefined => {
+    const values = flags.get(flag);
+    return values?.length === 1 ? values[0] : undefined;
+  };
+  const config = one("--config");
+  const asValues = flags.get("--as") ?? [];
+  const [first, second] = asValues;
+  const as: As | undefined =
+    first === undefined || asValues.length > 2 ? undefined : second === undefined ? [first] : [first, second];
+  if (config === undefined || as === undefined) return undefined;
+  if (name === "audit") {
+    const list = flags.get("--list");
+    return list === undefined || list.length === 0 ? { name, config, as, list: list !== undefined } : undefined;
+  }
+  const action = one("--action");
+  const path = one("--path");
+  const to = one("--to");
+  if (action === undefined || path === undefined || !(ACTIONS as readonly string[]).includes(action)) return undefined;
+  if (flags.has("--to") !== (to !== undefined) || (to !== undefined && action !== "move")) return undefined;
+  return { name, config, as, action: action as ToolName, path, ...(to === undefined ? {} : { to }) };
+}
+
 function parse(args: readonly string[]): Command | undefined {
+  if (args[0] === "explain" || args[0] === "audit") return parseInspect(args[0], args.slice(1));
   const [name, flag, file, ...rest] = args;
   if (flag !== "--config" || file === undefined) return undefined;
   if (name === "serve" || name === "dry-run") {
@@ -75,6 +140,9 @@ export async function run(
         return await diff(command.old, command.new, io);
       case "migrate-config":
         return await migrate(command.config, io);
+      case "explain":
+      case "audit":
+        return await inspect(command, io, deps);
       case "dry-run":
       case "serve":
         return await start(command, io, deps);
@@ -109,6 +177,41 @@ async function migrate(file: string, io: Output): Promise<number> {
   if (legacyGrants === undefined) throw new Error("grants: absent; the file already uses access rules");
   io.out(migrateConfigText(text, legacyGrants).replace(/\n$/u, ""));
   return 0;
+}
+
+/**
+ * `explain` and `audit` (R64): the server's vault, facts and rules for one
+ * caller, read-only; no audit record, no accepted state, no network.
+ */
+async function inspect(command: InspectCommand, io: Output, deps: CliDeps): Promise<number> {
+  const config = await deps.wiring.loadConfig(command.config);
+  for (const warning of config.warnings) io.err(`warning: ${warning}`);
+  const caller = callerOf(config.accessSource, command.as);
+  const opened = await deps.wiring.inspect(config);
+  try {
+    const inspection = (allFacts: boolean): Inspection => ({
+      vault: opened.vault,
+      access: new FileAccess({ rules: config.access, source: opened.facts, maxContentBytes: config.bounds.fileBytes, allFacts }),
+      types: config.types,
+      fileBytes: config.bounds.fileBytes,
+    });
+    if (command.name === "explain") {
+      const explanation = await explain(inspection(true), {
+        caller,
+        action: command.action,
+        path: command.path,
+        ...(command.to === undefined ? {} : { to: command.to }),
+      });
+      for (const line of formatExplanation(explanation, config.access.propertyKeys)) io.out(line);
+    } else {
+      // The server's own facts: content only where a rule reads it.
+      const report = await auditAccess(inspection(false), { caller, doc: config.accessSource, writes: config.writes });
+      for (const line of formatAudit(report, caller, command.list)) io.out(line);
+    }
+    return 0;
+  } finally {
+    await opened.close();
+  }
 }
 
 /**

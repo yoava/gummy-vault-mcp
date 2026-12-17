@@ -112,6 +112,7 @@ function fake(text: string, options: { toolsFail?: boolean } = {}): Fake {
     },
     authenticate: () => () => Promise.resolve({ ok: false, reason: "missing-assertion" }),
     dryRun: () => Promise.resolve({ servable: ["a.md"], denied: {} }),
+    inspect: () => Promise.reject(new Error("unused")),
   };
   return { wiring, calls };
 }

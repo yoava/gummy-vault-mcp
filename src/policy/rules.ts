@@ -305,12 +305,14 @@ class Rules implements AccessRules {
   readonly #allows: readonly Rule[];
   readonly #restrictions: readonly Rule[];
   readonly needsContent: boolean;
+  readonly propertyKeys: ReadonlySet<string>;
 
   constructor(principals: ReadonlyMap<string, Principal>, rules: readonly Rule[]) {
     this.#principals = principals;
     this.#allows = rules.filter((rule) => rule.effect === "allow");
     this.#restrictions = rules.filter((rule) => rule.effect !== "allow");
     this.needsContent = rules.some((rule) => CONTENT_KINDS.some((kind) => rule.selector.uses.has(kind)));
+    this.propertyKeys = new Set(rules.flatMap((rule) => [...(rule.selector.properties ?? [])]));
   }
 
   /** A caller no allow names can do nothing, so it is refused before any tool runs. */
