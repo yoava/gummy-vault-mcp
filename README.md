@@ -114,8 +114,8 @@ an agent upload into `attachments/` only.
   type is uploadable only when `types` maps it to its media type (the
   defaults cover png, jpg, jpeg, gif, webp and pdf; the uploads example
   lists the rest) and, when set, `uploadTypes` names it.
-- Never written, from `bytes` or `content`, by edit or by move, as a file
-  or folder name, whatever the configuration: js, mjs, cjs, xhtml, svgz;
+- Never written as a file name, from `bytes` or `content`, by edit or by
+  move, whatever the configuration: js, mjs, cjs, xhtml, svgz;
   macro-enabled, add-in and legacy binary Office files (docm, xlsm, pptm,
   dotm, xltm, potm, xlsb, xlam, ppam, ppsm, sldm, xla, doc, xls, ppt, dot,
   xlt, pot); archives and disk images (zip, 7z, rar, tar, gz, cab, iso,
@@ -123,8 +123,11 @@ an agent upload into `attachments/` only.
   rpm, whl, dmg, pkg); executables, scripts and shortcuts (exe, dll, com,
   scr, pif, cpl, msc, app, jar, sh, bash, zsh, fish, bat, cmd, ps1, psm1,
   vbs, vbe, jse, wsf, wsh, hta, py, rb, pl, php, scpt, applescript,
-  workflow, terminal, command, lnk, url, reg, inf). A folder such as
-  `example.com/` is refused too.
+  workflow, terminal, command, lnk, url, reg, inf). A folder (one a create
+  makes, or a moved folder) is refused only when it ends in a macOS
+  bundle extension that runs code: app, workflow, action, bundle, plugin,
+  kext, prefpane, saver, qlgenerator, framework, scptd, mpkg, pkg, xpc or
+  appex; `example.com/` passes.
 - Size: at most `bounds.uploadBytes` decoded (default 2 MiB) and
   `bounds.fileBytes`. The request carries base64, 4/3 of the file, so
   `bounds.requestBytes` (default 3 MiB) must exceed 4/3 of `uploadBytes`
