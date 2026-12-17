@@ -6,6 +6,8 @@ const FORBIDDEN = /[\0-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/u;
 const ENCODING = /^\ufeff?<\?xml[^>]*?\sencoding\s*=\s*["']([^"']*)["']/u;
 const NAME = /[^\s=/>"'<]+/uy;
 const SPACE = /\s*/uy;
+/** Most tags one part may hold; a part with more is refused, as no real document part comes near. */
+export const MAX_TAGS = 1_000_000;
 
 /** A start or end tag of an XML part, in document order. */
 export interface Tag {
@@ -26,41 +28,45 @@ export interface Tag {
  * can define names this check would not expand; comments and processing
  * instructions removed and CDATA sections escaped in one pass, as a parser
  * sees the text. Undefined when the part is not that or a construct is
- * left open.
+ * left open. `prepare`, when given, maps the decoded text first (an svg
+ * part blanks its permitted DOCTYPE) or refuses it with undefined.
  */
-export function xmlText(bytes: Uint8Array): string | undefined {
-  let text: string;
+export function xmlText(bytes: Uint8Array, prepare?: (text: string) => string | undefined): string | undefined {
+  let text: string | undefined;
   try {
     text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
     return undefined;
   }
-  if (FORBIDDEN.test(text) || DECLARATION.test(text)) return undefined;
+  if (prepare !== undefined) text = prepare(text);
+  if (text === undefined || FORBIDDEN.test(text) || DECLARATION.test(text)) return undefined;
   const encoding = ENCODING.exec(text)?.[1];
   if (encoding !== undefined && !/^utf-?8$/iu.test(encoding.trim())) return undefined;
   return stripMarkup(text);
 }
 
+/** The text with comments and processing instructions removed and CDATA escaped; plain stretches are copied whole, never tag by tag. */
 function stripMarkup(text: string): string | undefined {
   const parts: string[] = [];
+  let copied = 0;
   let i = 0;
   for (;;) {
     const lt = text.indexOf("<", i);
     if (lt === -1) {
-      parts.push(text.slice(i));
+      parts.push(text.slice(copied));
       return parts.join("");
     }
-    parts.push(text.slice(i, lt));
     const [open, close] = text.startsWith("<!--", lt) ? ["<!--", "-->"] : text.startsWith("<?", lt) ? ["<?", "?>"] : text.startsWith("<![CDATA[", lt) ? ["<![CDATA[", "]]>"] : ["", ""];
     if (open === "") {
-      parts.push("<");
       i = lt + 1;
       continue;
     }
     const end = text.indexOf(close, lt + open.length);
     if (end === -1) return undefined;
+    parts.push(text.slice(copied, lt));
     if (open === "<![CDATA[") parts.push(text.slice(lt + open.length, end).replaceAll("&", "&amp;").replaceAll("<", "&lt;"));
     i = end + close.length;
+    copied = i;
   }
 }
 
@@ -76,27 +82,37 @@ export function decodeXml(text: string): string {
   });
 }
 
-/** Every tag of `xmlText` output in order; undefined when one does not parse or repeats an attribute. */
-export function tags(text: string): Tag[] | undefined {
-  const found: Tag[] = [];
+/**
+ * Every tag of `xmlText` output in order, read lazily so a large part
+ * never sits in memory as tags; yields undefined and stops when a tag does
+ * not parse or repeats an attribute, or past MAX_TAGS tags.
+ */
+export function* tags(text: string): Generator<Tag | undefined, void, undefined> {
+  let count = 0;
   let lt = text.indexOf("<");
   while (lt !== -1) {
+    count += 1;
     const end = text[lt + 1] === "/";
     NAME.lastIndex = lt + (end ? 2 : 1);
-    const name = NAME.exec(text)?.[0];
-    if (name === undefined) return undefined;
-    const local = localName(name).toLowerCase();
-    const read = readAttributes(text, NAME.lastIndex, end);
-    if (read === undefined) return undefined;
-    found.push({ local, end, attributes: read.attributes, empty: read.empty, after: read.after });
+    const name = count > MAX_TAGS ? undefined : NAME.exec(text)?.[0];
+    const read = name === undefined ? undefined : readAttributes(text, NAME.lastIndex, end);
+    if (name === undefined || read === undefined) {
+      yield undefined;
+      return;
+    }
+    yield { local: localName(name).toLowerCase(), end, attributes: read.attributes, empty: read.empty, after: read.after };
     lt = text.indexOf("<", read.after);
   }
-  return found;
 }
 
 /** The attributes of every start tag whose local name is `local` (lowercase); undefined as for `tags`. */
 export function startTags(text: string, local: string): ReadonlyMap<string, string>[] | undefined {
-  return tags(text)?.flatMap((tag) => (tag.local === local && !tag.end ? [tag.attributes] : []));
+  const found: ReadonlyMap<string, string>[] = [];
+  for (const tag of tags(text)) {
+    if (tag === undefined) return undefined;
+    if (tag.local === local && !tag.end) found.push(tag.attributes);
+  }
+  return found;
 }
 
 /** The first attribute value whose lowercased local name is `local`, any prefix. */

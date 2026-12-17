@@ -43,9 +43,12 @@ refused, and no writes under `.obsidian/`. Canonical PRD: PRD-001.
     declared XML, an image matching its signature, printer settings or an
     embedded font in its folder, a relationship to a part its type does
     not fit, a macro binding, or a link outside the package,
-    carries a macro, ActiveX, a
-    non-image embedded part, an external non-hyperlink relationship, a DDE
-    field, an external workbook link or an OpenDocument event listener or
+    carries a macro, a macro sheet, an add-in, an attached template,
+    ActiveX, an embedded part that is neither an image nor a passing xlsx
+    or docx one level deep, an external non-hyperlink relationship, a
+    hyperlink to a scheme other than http, https or mailto, a DDE or
+    remote-load field, an XML part over 1,000,000 tags, an external
+    workbook link or an OpenDocument event listener or
     script, or is not the kind its extension names, or are a PDF whose body
     or object streams name JavaScript, a launch, remote go-to, submit-form
     or import-data action, additional actions, embedded files, rich media,
@@ -84,7 +87,9 @@ None.
   html, htm, css. Images, audio and video get a signature check only.
   Office packages get a strict, bounded ZIP parse (one end record, local
   entries matching the central directory one to one, contiguous) and a
-  scan of every XML part with references decoded, no new dependency. PDFs
+  scan of every XML part with references decoded, no new dependency;
+  presentation media, HD Photo, signatures and a chart's embedded xlsx
+  pass under their declared types and places. PDFs
   get a name scan of the body and of object streams decoded completely
   (Flate with an optional PNG predictor), recursively to four levels;
   other streams are not decoded, since dictionaries live only in the body

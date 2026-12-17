@@ -4,10 +4,16 @@ import { attribute, startTags } from "./xml.js";
 const NOT_RASTER: Refusal = { code: "embedded-object", message: "embeds an object that is not a raster image" };
 const ACTIVEX: Refusal = { code: "activex", message: "contains ActiveX controls" };
 const MACRO: Refusal = { code: "macro", message: "contains a VBA macro project" };
-/** Relationship types (last segment, lowercase) whose target a reader runs or embeds, wherever the part sits. */
+const MACRO_SHEET: Refusal = { code: "macro", message: "contains Excel 4.0 macro sheets" };
+/** An Office add-in: a web extension or its task pane, which loads code from a store. */
+export const ADD_IN: Refusal = { code: "add-in", message: "contains an Office add-in" };
+/**
+ * Relationship types (last segment, lowercase) whose target a reader runs,
+ * embeds or loads from elsewhere, wherever the part sits. `package` is
+ * not one: an embedded workbook or document is checked in its own right.
+ */
 export const OBJECT_TYPES: ReadonlyMap<string, Refusal> = new Map([
   ["oleobject", NOT_RASTER],
-  ["package", NOT_RASTER],
   ["afchunk", NOT_RASTER],
   ["control", ACTIVEX],
   ["activexcontrol", ACTIVEX],
@@ -15,7 +21,43 @@ export const OBJECT_TYPES: ReadonlyMap<string, Refusal> = new Map([
   ["vbaproject", MACRO],
   ["vbaprojectsignature", MACRO],
   ["wordvbadata", MACRO],
+  ["xlmacrosheet", MACRO_SHEET],
+  ["xlintlmacrosheet", MACRO_SHEET],
+  ["webextension", ADD_IN],
+  ["webextensiontaskpanes", ADD_IN],
+  ["attachedtemplate", { code: "external-link", message: "links an external template or object" }],
 ]);
+
+/** Schemes a hyperlink may use: web pages and mail. */
+const LINK_SCHEMES = new Set(["http", "https", "mailto"]);
+
+/**
+ * Whether a hyperlink target is a web or mail link or stays local, in the
+ * raw text and with percent escapes decoded, once white space and control
+ * characters go (as a URL parser drops them): a scheme, whatever comes
+ * before a ":" that precedes the first "/", "?" or "#", must be http,
+ * https or mailto, so `javascript:`, `file:`, `macro:`, `.uno:` and
+ * drive letters fail; a target without one must not start with a slash or
+ * backslash, a network or root path. A fragment passes.
+ */
+export function isSafeLink(target: string): boolean {
+  const forms = [target];
+  try {
+    forms.push(decodeURIComponent(target));
+  } catch {
+    // A stray "%" leaves only the raw text to check.
+  }
+  return forms.every((form) => {
+    const plain = form.replace(/[\0-\x20\x7f]/gu, "");
+    const colon = plain.indexOf(":");
+    const end = ["/", "?", "#"].reduce((first, mark) => {
+      const at = plain.indexOf(mark);
+      return at === -1 ? first : Math.min(first, at);
+    }, plain.length);
+    if (colon !== -1 && colon < end) return LINK_SCHEMES.has(plain.slice(0, colon).toLowerCase());
+    return !plain.startsWith("/") && !plain.startsWith("\\");
+  });
+}
 
 /** One `Relationship` of an OPC `.rels` part. */
 export interface Relationship {
