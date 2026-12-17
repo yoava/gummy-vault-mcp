@@ -8,7 +8,7 @@ client (Claude, ChatGPT)
   -> https://mcp.example.com/mcp      Cloudflare Access: managed OAuth bearer token
   -> cloudflared tunnel              adds Cf-Access-Jwt-Assertion
   -> unix:/run/gummy-vault-mcp/mcp.sock
-  -> gummy-vault-mcp                 validates the assertion, grants, deny policy
+  -> gummy-vault-mcp                 validates the assertion, applies the access rules
 ```
 
 The server has no public listener. Cloudflare Access authenticates the user
@@ -17,7 +17,7 @@ every request and refuses anything else.
 
 ## 1. Server configuration
 
-Only the HTTP and Cloudflare parts are shown; see
+Only the HTTP, Cloudflare and access parts are shown; see
 `examples/config.example.yaml` for every option.
 
 ```yaml
@@ -28,11 +28,13 @@ http:
 cloudflare:
   teamDomain: https://example.cloudflareaccess.com
   audience: <Application Audience (AUD) tag of the Access application>
-grants:
-  - issuer: https://example.cloudflareaccess.com
+principals:
+  owner:
+    issuer: https://example.cloudflareaccess.com
     subject: <the user's Access subject, from the audit log of a refused call>
-    tools: [list, search, read]
-    paths: ["**"]
+rules:
+  - { id: owner-read, files: { path: ["**"] }, allow: { owner: [list, search, read] } }
+stateDir: /home/notes/.local/state/gummy-vault-mcp
 ```
 
 - `teamDomain` is the issuer and the only host the server calls: it fetches
@@ -50,6 +52,24 @@ Check what would be served before exposing anything:
 ```sh
 gummy-vault-mcp dry-run --config ~/.config/gummy-vault-mcp/config.yaml
 ```
+
+A start refuses any change that widens the last accepted configuration in
+`stateDir`, the first start included, until `ack` holds the hash dry-run
+prints (`start would refuse: set ack: "<hash>"`). Review the widenings it
+lists, set `ack` to that hash, and run dry-run again; it reports that start
+would accept. `gummy-vault-mcp explain --config <file> --as owner --action
+read --path <file>` shows which rules decide one call.
+
+### Upgrade from 0.1
+
+1. Back up the configuration file.
+2. `gummy-vault-mcp migrate-config --config <file>` rewrites `grants` as
+   `principals` and `rules`. A 0.1 file still loads unconverted, with a
+   warning per grant; a grant that lacks `list` (or `read` for edit)
+   converts narrower, as the warning says.
+3. Add `stateDir`, then take the ack from dry-run as above.
+4. To allow uploads, add the types and `uploadTypes` from
+   `examples/uploads.example.yaml` and raise `bounds.uploadBytes` if needed.
 
 ## 2. Socket directory
 
@@ -156,9 +176,10 @@ not affiliated with or endorsed by Anthropic, OpenAI, Cloudflare or Obsidian.
   URL `https://mcp.example.com/mcp` and OAuth authentication, then sign in
   through Access.
 
-The first call from a new user is refused with `forbidden` until a grant
-names that user's issuer and subject. The audit log records the refused
-identity, so the operator can add the grant and restart.
+The first call from a new user is refused with `forbidden` until a
+principal names that user's issuer and subject and a rule allows it. The
+audit log records the refused identity, so the operator can add both, set
+the new ack and restart.
 
 ## 7. Troubleshooting
 

@@ -32,7 +32,7 @@ types:
 
 # Files and folders whose name starts with "." are never served.
 
-# Reserved for a later release; must be absent or empty in 0.1:
+# Not supported; must be absent or empty (the access rules below do this):
 # include: []      gitignore-style patterns a path must match to be served
 # exclude: []      gitignore-style patterns that deny a path
 # frontmatter: []  property/values pairs that deny a note
@@ -74,7 +74,7 @@ cloudflare:
 # A refused create reveals that something exists at the name given.
 writes: false
 
-# Who may call# Access rules: who may do which action on which files. Optional; none means
+# Access rules: who may do which action on which files. Optional; none means
 # no access. A rule never makes a file servable that the built-in
 # restrictions above deny (dot segments, types not listed, .trash/).
 # A 0.1 "grants:" list still loads, converted to these rules with a warning;
