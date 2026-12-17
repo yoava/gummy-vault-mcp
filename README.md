@@ -210,8 +210,10 @@ with that reason, never the content.
   EndNote payload naming no URL (so citations carrying item URIs refuse),
   and HYPERLINK with only its `\l`, `\m`, `\n`, `\o` and `\t` switches
   and an http, https or mailto target, or an empty one with a `\l`
-  bookmark. Refused too: a field inside another's code before its
-  separator that supplies its name or sits in a HYPERLINK; an XML part
+  bookmark. A field (complex or simple) inside another's code before its
+  separator passes only in IF, `=` or COMPARE once that name is complete.
+  Only a code of white space is an empty field; an empty first token
+  refuses. Refused too: an XML part
   over 1,000,000 tags; external
   workbook links, and OpenDocument OLE objects, applets,
   plugins, DDE links, an `href` on anything but a hyperlink that is not a

@@ -140,6 +140,27 @@ describe("PRD-001.R65 review: Word fields are allowed by name", () => {
     expect(check("docx", docx(document(`<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> HYPERLINK "https://example.com/" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${field(" PAGE ")}<w:r><w:fldChar w:fldCharType="end"/></w:r>`)))).toBeUndefined();
   });
 
+  it("PRD-001.R65 review: only IF, = and COMPARE may hold a field before their separator, simple fields included", () => {
+    const NESTED = "docx builds a field's name or hyperlink from another field";
+    for (const outer of [" IF ", " = ", "=", " COMPARE "]) expect(check("docx", docx(nested(outer, field(" PAGE "), " = 1 ")))).toBeUndefined();
+    expect(check("docx", docx(nested(" IF ", '<w:fldSimple w:instr=" PAGE "/>', " = 1 ")))).toBeUndefined();
+    for (const outer of [" ADDIN ", " FILENAME ", " HYPERLINK ", " REF ", " DOCPROPERTY "]) {
+      expect(check("docx", docx(nested(outer, field(" PAGE ")))), outer).toBe(NESTED);
+      expect(check("docx", docx(nested(outer, '<w:fldSimple w:instr=" PAGE "/>'))), outer).toBe(NESTED);
+    }
+    expect(check("docx", docx(nested(" HYPER", '<w:fldSimple w:instr=" QUOTE LINK "/>', " x ")))).toBe(NESTED);
+    expect(check("docx", docx(nested(" IF ", '<w:fldSimple w:instr=" PRINT x "/>')))).toBe(FIELD);
+  });
+
+  it("PRD-001.R65 review: only white space is an empty field; an empty first token refuses and still names the field", () => {
+    expect(check("docx", docx(simple("   ")))).toBeUndefined();
+    expect(check("docx", docx(complex("   ")))).toBeUndefined();
+    expect(check("docx", docx(simple(" &quot;&quot; ")))).toBe(FIELD);
+    expect(check("docx", docx(simple(" &quot;&quot; HYPERLINK &quot;https://example.com/&quot; ")))).toBe(FIELD);
+    expect(check("docx", docx(complex('"" INCLUDETEXT x ')))).toBe(FIELD);
+    expect(check("docx", docx(nested('"" ', field(" PAGE "))))).toBe("docx builds a field's name or hyperlink from another field");
+  });
+
   it("PRD-001.R65 review: field codes are tokenized as Word does; HYPERLINK allows only its own switches and a real target", () => {
     expect(check("docx", docx(complex(' HYPERLINK "" \\l "section" ')))).toBeUndefined();
     expect(check("docx", docx(complex(' HYPERLINK \\l "section" \\o "tip" \\m \\n \\t "_blank" ')))).toBeUndefined();
