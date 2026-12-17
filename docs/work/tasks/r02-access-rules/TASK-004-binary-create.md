@@ -131,7 +131,10 @@ their prefix (README says so).
 - Review of the calibration: a relationship's existing target must fit
   its type (printer settings, fonts, images only under their own types);
   VML `src`/`href` stay inside the package and macro bindings (FmlaMacro,
-  any macro-named element or attribute, macro sheets) refuse.
+  any macro-named element or attribute, macro sheets) refuse. Custom XML
+  skips link checks only as plain data reached by custom XML
+  relationships; every `*href`/`*src` attribute is checked, VML URL-like
+  values refuse; svg `#id` fragments and `data:` images pass.
 
 ## Outcome
 
