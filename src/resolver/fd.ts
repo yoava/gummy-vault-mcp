@@ -10,10 +10,11 @@ export const FILE_FLAGS = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY;
 // eslint-disable-next-line no-control-regex
 const FORBIDDEN_IN_SEGMENT = /[\u0000-\u001f\u007f/\\�]/u;
 
-/** True for a name the resolver can serve: NFC, no control character (U+0000-U+001F, U+007F), slash, backslash or replacement character, not "." or "..". */
+/** True for a name the resolver can serve: well-formed Unicode, NFC, no control character (U+0000-U+001F, U+007F), slash, backslash or replacement character, not "." or "..". */
 export function validSegment(segment: string): boolean {
   return (
     segment !== "" &&
+    segment.isWellFormed() &&
     segment !== "." &&
     segment !== ".." &&
     !FORBIDDEN_IN_SEGMENT.test(segment) &&
