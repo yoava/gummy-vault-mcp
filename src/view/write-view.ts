@@ -21,7 +21,7 @@ const SHEDS = "sheds-restriction";
 type WriteAction = Extract<ToolName, "create" | "edit" | "move" | "delete">;
 
 /** Every action a write needs on each path it touches (G10): its own and `list`, and `read` for an edit. */
-const NEEDS: Readonly<Record<WriteAction, readonly ToolName[]>> = {
+export const NEEDS: Readonly<Record<WriteAction, readonly ToolName[]>> = {
   create: ["create", "list"],
   edit: ["edit", "list", "read"],
   move: ["move", "list"],

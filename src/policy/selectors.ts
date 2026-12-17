@@ -24,6 +24,8 @@ export interface Selector {
   match(facts: FileFacts, wide: boolean): Tri;
   /** Every kind used, through named selectors too. */
   readonly uses: ReadonlySet<SelectorKind>;
+  /** Case-folded frontmatter keys a property selector reads, through named selectors too; absent when none. */
+  readonly properties?: ReadonlySet<string>;
 }
 
 const KEYS = ["path", "name", "extension", "property", "tag", "gitCrypt", "all", "any", "not"] as const;
@@ -155,6 +157,7 @@ export class Selectors {
         return {
           match: (facts, wide) => not(child.match(facts, !wide)),
           uses: new Set<SelectorKind>([...child.uses, "not"]),
+          ...propertiesOf([child]),
         };
       }
     }
@@ -172,8 +175,15 @@ export class Selectors {
     return {
       match: (facts, wide) => join(parts.map((part) => part.match(facts, wide))),
       uses: new Set(parts.flatMap((part) => [...part.uses])),
+      ...propertiesOf(parts),
     };
   }
+}
+
+/** The property keys the parts read, as a spreadable field. */
+function propertiesOf(parts: readonly Selector[]): { properties?: ReadonlySet<string> } {
+  const keys = parts.flatMap((part) => [...(part.properties ?? [])]);
+  return keys.length === 0 ? {} : { properties: new Set(keys) };
 }
 
 function strings(value: unknown, where: string, problems: string[]): readonly string[] | undefined {
@@ -350,6 +360,7 @@ function propertySelector(value: unknown, where: string, problems: string[]): Se
       );
     },
     uses: new Set(["property"]),
+    properties: new Set(wanted.map(([key]) => key)),
   };
 }
 

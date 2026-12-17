@@ -1,5 +1,6 @@
 /** Test support: FileFacts literals, identities, compiled rules and a facts source. Not used by the server. */
-import type { AccessRules, FileFacts, Grant, Identity } from "../contracts.js";
+import type { AccessRules, Config, FileFacts, Grant, Identity } from "../contracts.js";
+import { parseConfig } from "../config/config.js";
 import { migrateGrants } from "../config/migrate.js";
 import type { FactsSource } from "../view/access.js";
 import { contentFacts, pathFacts, type Coverage, type FactsEntry, type FactsResult } from "./facts.js";
@@ -87,4 +88,54 @@ export class FakeFacts implements FactsSource {
   coverage(rels: readonly string[]): Promise<Coverage> {
     return Promise.resolve({ covered: new Map(rels.map((rel) => [rel, this.covered(rel)])), probeError: undefined });
   }
+}
+
+/** The ADR-003 example configuration, the `agents` role its deny names with an allow, and a deny for R63. */
+const FIXTURE_RULES = `principals:
+  owner-login: { issuer: ${ISSUER}, email: alice@example.com }
+  assistant: { issuer: ${ISSUER}, subject: assistant-1 }
+roles:
+  owner: [owner-login]
+  agents: [assistant]
+selectors:
+  sensitive:
+    any:
+      - { name: ["*sensitive*"] }
+      - { property: { sensitive: true } }
+rules:
+  - { id: owner-all, files: { path: ["**"] }, allow: { owner: ["*"] } }
+  - { id: sensitive-ro, files: sensitive, limit: { owner: [list, search, read] } }
+  - { id: archive-hidden, files: { path: ["/archive/"] }, limit: {} }
+  - { id: crypt-names, files: { gitCrypt: true }, limit: { owner: [list] } }
+  - { id: no-agent-moves, files: { path: ["**"] }, deny: { agents: [move, delete] } }
+  - { id: agents-notes, files: { path: ["/notes/"] }, allow: { agents: ["*"] } }
+  - { id: assistant-no-drafts, files: { path: ["/drafts/"] }, deny: { agents: [read] } }
+`;
+
+export function fixtureConfig(root: string, rules = FIXTURE_RULES): Config {
+  return parseConfig(`root: ${root}
+audit: { file: /var/log/audit.jsonl, keyFile: /etc/audit.key }
+http: { socket: /run/mcp.sock }
+cloudflare: { teamDomain: "https://example.cloudflareaccess.com", audience: example }
+writes: true
+${rules}`);
+}
+
+const text = (value: string): Uint8Array => new TextEncoder().encode(value);
+const CIPHERTEXT = new Uint8Array([0, 0x47, 0x49, 0x54, 0x43, 0x52, 0x59, 0x50, 0x54, 0, 1]);
+
+/** Bodies hold SECRET-BODY so a test can prove no content is printed. */
+export function fixtureFiles(): Record<string, Uint8Array> {
+  return {
+    "archive/x.md": text("SECRET-BODY-archive"),
+    "drafts/d.md": text("SECRET-BODY-draft"),
+    "img.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+    "notes/a.md": text("SECRET-BODY-plain #topic"),
+    "notes/b.md": text("---\nsensitive: true\ntitle: SECRET-TITLE\n---\nSECRET-BODY-b\n"),
+    "notes/bad.md": text("---\nsensitive: [\n---\nSECRET-BODY-bad\n"),
+    "notes/my-sensitive.md": text("SECRET-BODY-named"),
+    "vault.md": CIPHERTEXT,
+    ".obsidian/app.json": text("{}"),
+    "tool.exe": text("x"),
+  };
 }

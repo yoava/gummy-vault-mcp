@@ -27,6 +27,8 @@ export interface FileAccessOptions {
   readonly source?: FactsSource;
   /** Notes larger than this have unknown properties and tags; the FactStore's own bound. */
   readonly maxContentBytes: number;
+  /** Compute content facts and coverage even when no rule reads them, so `explain` can show each one; needs `source`. */
+  readonly allFacts?: boolean;
 }
 
 const MARKDOWN = "text/markdown";
@@ -48,12 +50,15 @@ export class FileAccess {
   readonly #rules: AccessRules;
   readonly #source: FactsSource | undefined;
   readonly #maxContentBytes: number;
+  /** Content facts are computed: a rule reads them, or every fact was asked for. */
+  readonly #content: boolean;
 
   constructor(options: FileAccessOptions) {
     this.#rules = options.rules;
     this.#source = options.source;
     this.#maxContentBytes = options.maxContentBytes;
-    if (this.#rules.needsContent && this.#source === undefined) throw new Error("access rules read content: a facts source is required");
+    this.#content = this.#rules.needsContent || options.allFacts === true;
+    if (this.#content && this.#source === undefined) throw new Error("content facts are needed: a facts source is required");
   }
 
   get rules(): AccessRules {
@@ -120,18 +125,18 @@ export class FileAccess {
    * `coverage` beforehand.
    */
   ofBytes(rel: string, mediaType: string | undefined, bytes: Uint8Array, covered: Tri): FileFacts {
-    if (!this.#rules.needsContent) return this.pathOnly(rel);
+    if (!this.#content) return this.pathOnly(rel);
     const content = contentFacts(bytes, mediaType === MARKDOWN, this.#maxContentBytes);
     return { ...pathFacts(rel, "file"), ...content, gitCryptCovered: covered };
   }
 
   /** A file's facts at another path (a move's target): its content facts, with the path facts and coverage of `to`. */
   moved(facts: FileFacts, to: string, covered: Tri): FileFacts {
-    if (!this.#rules.needsContent) return this.pathOnly(to);
+    if (!this.#content) return this.pathOnly(to);
     return { ...facts, ...pathFacts(to, "file"), gitCryptCovered: covered };
   }
 
   #needed(): FactsSource | undefined {
-    return this.#rules.needsContent ? this.#source : undefined;
+    return this.#content ? this.#source : undefined;
   }
 }
