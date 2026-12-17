@@ -35,7 +35,7 @@ describe("cli", () => {
       ["serve", "--config"],
       ["dry-run", "-c", "x"],
       ["serve", "--config", "x", "--prev-config"],
-      ["diff", "--config", "old"],
+      ["diff", "--config"],
       ["diff", "--config", "old", "new", "more"],
       ["migrate-config", "--config", "x", "y"],
     ]) {

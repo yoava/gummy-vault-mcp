@@ -222,8 +222,12 @@ Change safety: `gummy-vault-mcp diff OLD NEW` lists structural widenings:
 a removed or narrowed limit or deny, an entry or action added to a
 limit, a principal, role or action removed from a deny, a member added to
 a role a limit names or removed from a role a deny names, a changed
-selector a limit or deny uses, a new or wider allow. A reload whose config widens loads only if its `ack:` equals
-the hash `diff` prints. `explain --as P --action A --path F [--to G]`
+selector a limit or deny uses, a new or wider allow. `diff` and the ack
+also cover `writes` turned on, a type added to `types` or served as
+another media type, and any change of `root`, `cloudflare.teamDomain` or
+`cloudflare.audience`; with no accepted state the baseline is an empty
+configuration. A reload whose config widens loads only if its `ack:`
+equals the hash `diff` prints. `explain --as P --action A --path F [--to G]`
 prints the decision, the deciding rule ids and each fact's value; `audit
 --as P` counts files per action and per limit. All are local CLIs, never
 MCP tools. Every denial in the audit log carries the deciding rule ids.
@@ -232,7 +236,8 @@ Migration: 0.1 grants convert mechanically (`migrate-config`): each grant
 becomes an allow; each per-identity `!` exclusion becomes a limit that
 keeps every other principal's actions. 0.2 still loads the 0.1 format by
 converting it at load, with a warning; a test proves equal decisions on
-the 0.1 suite.
+the 0.1 suite, except that names differing only by U+FE0F or Unicode
+normalization are one name (R62), as the warning says.
 
 Components, one job each: `src/policy/facts` (compute and cache a file's
 facts), `src/policy/rules` (load, validate and evaluate rules),
