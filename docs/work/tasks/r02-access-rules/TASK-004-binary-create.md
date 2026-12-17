@@ -51,13 +51,17 @@ malicious files. Owner request 2026-12-17; decisions as recorded in CHG-003.
   four deep, or whose streams or object headers readers may place
   differently (an unparsed owning dictionary, a header inside another
   object, a stream with no `endstream` or inside another's data), is
-  refused; other zlib stream data is inflated and scanned whatever its
-  filter, image and font data excepted. The scan is linear: for each
+  refused, as is one without a cross-reference chain from its last
+  `startxref` whose in-use entries all resolve; other zlib stream data is
+  inflated and scanned whatever its filter, image and font data excepted.
+  Coverage stays the physical sweep: every byte scanned, every zlib
+  stream inflated, a superset of what any revision loads. The scan is linear: for each
   adversarial shape, CPU time at 4n stays under 8 times that at n (best
   of 3), and under 5 s at the largest input; the review's open streams
   take under 2 s of CPU at 8 MiB. An
   svg is read back as text.
-- AC-8: svg, html and css must be UTF-8; an svg needs an `<svg>` root.
+- AC-8: svg, html and css must be UTF-8; an svg needs an `<svg>` root;
+  none may hold what runs script in a browser, on any write route.
 - AC-9: An existing name, an access-rule denial, and any write under
   `.obsidian/` (create text and bytes, edit, move into, delete) are refused.
 - AC-10: The audit log never holds upload content; refusals carry the reason.
@@ -206,6 +210,29 @@ their prefix (README says so).
   - F16: the officeDocument relationship must name one existing part of
     the main type; duplicate content types and relationship ids refuse.
     Test helpers now build a real main part and `_rels/.rels`.
+  - F35: Flate containers accept `/Predictor 1` and an empty
+    `/DecodeParms`; TIFF predictor 2 still refuses.
+  - F31: a `/URI` value the check cannot read refuses; `+2 0 R` and
+    `2.0 0 R` resolve as pdf.js reads them.
+  - F33: object-stream pairs are read by the PDF lexer, exactly `/N`,
+    bounded, ascending, before `/First`; a mismatch refuses.
+  - S1 (security review): `/W` beside `/N`, `/First` or `/Type /ObjStm`
+    refuses; an object stream is read by `/Type` alone.
+  - F34: names inside strings of framed objects are text; font programs
+    are exempt only through a `/FontDescriptor` reference.
+  - sec-review 1-3: string spans come only from tokenizer-framed objects;
+    a span holding `endobj`, `xref` or `trailer` cancels skipping;
+    `/Encrypt` counts everywhere.
+  - F32: a failed inflate is re-measured under fourfold limits and its
+    output charged to the budget.
+  - F30: `endstream` and `endobj` count only as whole tokens; an indirect
+    `/Length` must place the framed `endstream`.
+  - F29/F36: the last `startxref` must lead to readable sections whose
+    in-use entries resolve; Quartz offset-0 entries are free; a file with
+    no readable section passes only with each object defined once and no
+    object or xref streams. 2292 system PDFs: results unchanged.
+  - Accepted (u2.8): AcroForm fields without actions are inert; AC-7's
+    enumerated names stay the rule.
 
 ## Outcome
 

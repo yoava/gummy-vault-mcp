@@ -295,17 +295,32 @@ with that reason, never the content.
   go-to action to another file (GoToR, GoToE), a form submit or import
   data action, additional actions (`/AA`), embedded files or attachments,
   rich media or an XFA form, or a `/URI` to `javascript:` (escapes
-  decoded, indirect values resolved); when it is encrypted; or when an
+  decoded, indirect values resolved; a `/URI` value the check cannot read
+  refuses); when it is encrypted (`/Encrypt` counts anywhere, strings
+  included); or when an
   object or cross-reference stream (by `/Type`, a `/First` or `/W` key, or
   named one by a cross-reference stream; `/N` alone does not count, as ICC
-  profiles carry it) cannot be decoded completely: only Flate (at most
-  four layers) with no parameters or a PNG predictor is accepted, under
-  the full key names. Every other stream whose data starts with a zlib
+  profiles carry it; `/W` beside `/N`, `/First` or `/Type /ObjStm`
+  refuses) cannot be decoded completely: only Flate (at most
+  four layers) with no parameters, predictor 1 or a PNG predictor is
+  accepted, under the full key names, and an object stream must hold
+  exactly `/N` ascending offset pairs before `/First`. Coverage is the
+  physical sweep: every byte scanned, every zlib stream inflated, a
+  superset of what any revision loads. A name inside a string of an
+  object a tokenizer frames is text. Every other stream whose data starts with a zlib
   header is inflated and scanned as far as it decodes, whatever filter it
   declares, except image and font program data (`/Subtype` Image, Type1C,
-  CIDFontType0C or OpenType, a `/Length1`-`3` key, or the target of a
-  `/FontFile` reference); one that does not decode is let through. All
-  inflating stays within four times the largest upload. Where PDF readers
+  CIDFontType0C or OpenType, a `/Length1`-`3` key, or a stream a
+  `/FontDescriptor` references, generation included); one that does not
+  decode is let through, charged for the output it produced. All
+  inflating stays within four times the largest upload. The file must
+  have a cross-reference chain from its last `startxref` (classic tables
+  or cross-reference streams, through `/Prev` and `/XRefStm`) whose
+  in-use entries all resolve to a header of that number and generation or
+  to a member of a decoded object stream; a file with no readable section
+  there passes only when every object is defined once and it has no
+  object or cross-reference streams. Streams end at a whole `endstream`
+  token, and an indirect `/Length` must agree with that framing. Where PDF readers
   may disagree the check refuses: a dictionary followed by `stream` that
   is not claimed by the object enclosing it (whose dictionary must parse),
   a stream with no `endstream` after it or starting inside another
