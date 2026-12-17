@@ -30,7 +30,6 @@ const WHITE = new Set([0x00, 0x09, 0x0a, 0x0c, 0x0d, 0x20]);
 /** PDF delimiters: ( ) < > [ ] { } / %. */
 const DELIMITERS = new Set([0x28, 0x29, 0x3c, 0x3e, 0x5b, 0x5d, 0x7b, 0x7d, 0x2f, 0x25]);
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/u;
-const INTEGER = /^\d+$/u;
 const HEX = /^[0-9a-fA-F]{2}$/u;
 
 /** Whether a character code is a regular PDF character: part of a name, number or keyword. */
@@ -302,17 +301,28 @@ function literalString(text: string, from: number, work: Work): Parsed | undefin
   return undefined;
 }
 
-/** A number, an indirect reference `N G R`, null, true or false; any other keyword is not an object. */
+/** Whether a word is a number with an integer value, as a reader takes the parts of a reference: `+2`, `2.0` and `-2` included. */
+function integral(word: string): boolean {
+  return NUMBER.test(word) && Number.isInteger(Number(word));
+}
+
+/**
+ * A number, an indirect reference `N G R`, null, true or false; any other
+ * keyword is not an object. A reference's parts are any numbers with
+ * integer values, as pdf.js reads `+2 0 R`; one naming no object a
+ * check can find (`-2 0 R`) is then unresolved.
+ */
 function parseWord(text: string, from: number, work: Work): Parsed | undefined {
   const end = regularRun(text, from, work);
   const word = text.slice(from, end);
-  if (INTEGER.test(word)) {
+  if (integral(word)) {
     const generationAt = skipSpace(text, end, work);
     const generationEnd = regularRun(text, generationAt, work);
-    if (generationEnd > generationAt && INTEGER.test(text.slice(generationAt, generationEnd))) {
+    const generation = text.slice(generationAt, generationEnd);
+    if (generationEnd > generationAt && integral(generation)) {
       const r = skipSpace(text, generationEnd, work);
       if (text[r] === "R" && !isRegular(text.charCodeAt(r + 1))) {
-        return { value: { kind: "ref", key: `${String(Number(word))} ${String(Number(text.slice(generationAt, generationEnd)))}` }, end: r + 1 };
+        return { value: { kind: "ref", key: `${String(Number(word) + 0)} ${String(Number(generation) + 0)}` }, end: r + 1 };
       }
     }
   }
