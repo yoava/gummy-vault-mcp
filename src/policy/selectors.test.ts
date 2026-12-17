@@ -1,8 +1,19 @@
+import ignore, { type Ignore } from "ignore";
 import { describe, expect, it } from "vitest";
 
 import type { FileFacts, Tri } from "../contracts.js";
 import { contentFacts } from "./facts.js";
-import { and, not, or, type Selector, Selectors } from "./selectors.js";
+import {
+  and,
+  boundedMatcher,
+  MATCHER_TESTS,
+  MAX_SELECTOR_DEPTH,
+  MAX_SELECTOR_SIZE,
+  not,
+  or,
+  type Selector,
+  Selectors,
+} from "./selectors.js";
 import { facts, props } from "./testing.js";
 
 function parse(input: unknown, named?: unknown): { selector: Selector | undefined; problems: string[] } {
@@ -301,5 +312,90 @@ describe("ADR-003 review fixes: selectors", () => {
 
   it("ADR-003 review F13 (PRD-001.R9): accepts every tag the facts can hold", () => {
     expect(parse({ tag: ["#private", "work/project", "a_b-c", "café", "❤️", "2024", "Ünïcode"] }).problems).toEqual([]);
+  });
+});
+
+describe("ADR-003 codex fixes: selectors", () => {
+  it("ADR-003 codex F3 (PRD-001.R52): a glob matcher is rebuilt after a bounded number of tests, so its path cache stays bounded", () => {
+    const made: Ignore[] = [];
+    const matcher = boundedMatcher(() => {
+      const created = ignore().add(["/secret/"]);
+      made.push(created);
+      return created;
+    }, 100);
+    for (let i = 0; i < 350; i++) expect(matcher.ignores(`missing-${String(i)}/x.md`)).toBe(false);
+    expect(matcher.ignores("secret/a.md")).toBe(true);
+    expect(made).toHaveLength(4);
+    // The library caches each tested path and its parents; no matcher holds more than its bound's worth.
+    for (const each of made) {
+      const cache = (each as unknown as { _ignoreCache: object })._ignoreCache;
+      expect(Object.keys(cache).length).toBeLessThanOrEqual(200);
+    }
+    expect(Object.keys((made[0] as unknown as { _ignoreCache: object })._ignoreCache).length).toBeGreaterThan(0);
+  });
+
+  it("ADR-003 codex F3 (PRD-001.R52): a path selector tested on many distinct paths keeps deciding correctly", () => {
+    const selector = compile({ path: ["/secret/"] });
+    for (let i = 0; i < 3 * MATCHER_TESTS; i++) expect(selector.match(facts(`n${String(i)}.md`), true)).toBe(false);
+    expect(selector.match(facts("Secret/a.md"), true)).toBe(true);
+    expect(selector.match(facts("Secret/a.md"), false)).toBe(false);
+  });
+
+  it("ADR-003 codex F21 (PRD-001.R62): a name used twice is evaluated once per file and mode", () => {
+    const named: Record<string, unknown> = { s0: { path: ["/notes/"] } };
+    for (let i = 1; i <= 11; i++) named[`s${String(i)}`] = { any: [`s${String(i - 1)}`, { not: `s${String(i - 1)}` }] };
+    const selector = compile("s11", named);
+    let reads = 0;
+    const file = { ...facts("other/a.md"), get path() {
+      reads++;
+      return "other/a.md";
+    } };
+    expect(selector.match(file, true)).toBe(true);
+    // Unshared, the leaf would run 2^11 times; shared, once in each mode.
+    expect(reads).toBeLessThanOrEqual(4);
+  });
+
+  it("ADR-003 codex F21 (PRD-001.R9): a selector nesting too deep or expanding too far is refused at load", () => {
+    const chain: Record<string, unknown> = { s0: { path: ["/notes/"] } };
+    for (let i = 1; i <= MAX_SELECTOR_DEPTH + 5; i++) chain[`s${String(i)}`] = { not: `s${String(i - 1)}` };
+    const deep = parse({ path: ["/x/"] }, chain);
+    expect(deep.problems.some((problem) => problem.includes("deeper than"))).toBe(true);
+    // Defined last-first, so resolution recurses through every name.
+    const reversed = Object.fromEntries(Object.entries(chain).reverse());
+    expect(parse({ path: ["/x/"] }, reversed).problems.some((problem) => problem.includes("deeper than"))).toBe(true);
+    const wide: Record<string, unknown> = { s0: { path: ["/notes/"] } };
+    for (let i = 1; i <= 20; i++) wide[`s${String(i)}`] = { all: [`s${String(i - 1)}`, `s${String(i - 1)}`] };
+    const big = parse("s20", wide);
+    expect(big.selector).toBeUndefined();
+    expect(big.problems.some((problem) => problem.includes(`more than ${String(MAX_SELECTOR_SIZE)}`))).toBe(true);
+    const fine: Record<string, unknown> = { s0: { path: ["/notes/"] } };
+    for (let i = 1; i < MAX_SELECTOR_DEPTH; i++) fine[`s${String(i)}`] = { not: `s${String(i - 1)}` };
+    expect(parse(`s${String(MAX_SELECTOR_DEPTH - 1)}`, fine).problems).toEqual([]);
+  });
+
+  it("ADR-003 codex F22 (PRD-001.R46): a restriction's ? covers a letter that lowercases to two, in every case", () => {
+    const selector = compile({ path: ["/X?Y/"] });
+    for (const path of ["XİY/a.md", "xİy/a.md", "xiy/a.md"]) expect(selector.match(facts(path), true)).toBe(true);
+    // An allow still needs the exact and folded forms.
+    expect(selector.match(facts("xİy/a.md"), false)).toBe(false);
+  });
+
+  it("ADR-003 codex F23 (PRD-001.R9): a property selector refuses infinite and NaN values", () => {
+    for (const value of [Infinity, -Infinity, NaN]) {
+      expect(parse({ property: { level: value } }).problems).toEqual(['files.property.level: must be a finite number']);
+    }
+    expect(parse({ property: { level: 1e308 } }).problems).toEqual([]);
+  });
+
+  it("ADR-003 codex F24 (PRD-001.R9): a pattern whose normalized form starts with ! is refused, so order never matters", () => {
+    for (const pattern of ["\uFE0F!secret/", "\uFE0F\uFE0F!x"]) {
+      const { problems } = parse({ path: ["**", pattern] });
+      expect(problems.some((problem) => problem.includes('must not start with "!"'))).toBe(true);
+    }
+    const ab = compile({ path: ["/a/", "/b/"] });
+    const ba = compile({ path: ["/b/", "/a/"] });
+    for (const path of ["a/x.md", "b/x.md", "c/x.md"]) {
+      for (const wide of [true, false]) expect(ab.match(facts(path), wide)).toBe(ba.match(facts(path), wide));
+    }
   });
 });
