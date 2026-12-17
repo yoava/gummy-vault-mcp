@@ -6,7 +6,8 @@ import { LimitError } from "./deadline.js";
 import { extensionOf } from "../policy/vault.js";
 import { base64Length, decodeBase64 } from "../upload/base64.js";
 import { checkUpload } from "../upload/check.js";
-import { parseRel, within } from "./path.js";
+import { NEVER_WRITE } from "../upload/types.js";
+import { hasBidiControl, parseRel, within } from "./path.js";
 
 export const EXISTS = "already exists";
 export const STALE = "revision does not match the file; read it again";
@@ -247,7 +248,7 @@ export class WriteView {
     return this.#serial(async () => {
       const from = parseRel(args.path);
       const to = parseRel(args.to);
-      if (from === undefined || to === undefined) return unavailable({ reason: "invalid-path" });
+      if (from === undefined || to === undefined || hasBidiControl(to)) return unavailable({ reason: "invalid-path" });
       if (within(from, to)) return invalid({ hidden: from, toHidden: to, reason: "into-itself" });
       let denied: Denied | undefined;
       const written = await this.#writer.move(
@@ -303,13 +304,19 @@ export class WriteView {
     return this.#target(input, (rel) => this.#uploads.has(this.#extension(rel)));
   }
 
+  /** A create or edit path, or the refusal: never a bidirectional control, a never-written type, or one `typed` rejects. */
   #target(input: unknown, typed: (rel: string) => boolean): string | Handled<WriteValue> {
     const rel = parseRel(input);
-    if (rel === undefined) return unavailable({ reason: "invalid-path" });
+    if (rel === undefined || hasBidiControl(rel)) return unavailable({ reason: "invalid-path" });
     const rule = this.#vault.pathRule(rel);
     if (rule !== undefined) return unavailable({ hidden: rel, rule, reason: "denied" });
-    if (!typed(rel)) return unavailable({ hidden: rel, rule: "type", reason: "denied" });
+    if (this.#neverWritten(rel) || !typed(rel)) return unavailable({ hidden: rel, rule: "type", reason: "denied" });
     return rel;
+  }
+
+  /** Whether a file path has a type no write may produce, whatever the configuration. */
+  #neverWritten(rel: string): boolean {
+    return NEVER_WRITE.includes(this.#extension(rel));
   }
 
   /** Lowercase extension of a path's last segment, "" for none. */
@@ -409,6 +416,8 @@ export class WriteView {
     for (const { rel, kind } of all) {
       const source = from + rel;
       const target = to === undefined ? undefined : to + rel;
+      // A move never makes a name with a bidirectional control or a file of a never-written type.
+      if (target !== undefined && (hasBidiControl(target) || (kind === "file" && this.#neverWritten(target)))) return DENIED;
       for (const path of target === undefined ? [source] : [source, target]) {
         if ((kind === "file" ? this.#vault.pathRule(path) : this.#vault.folderRule(path)) !== undefined) return DENIED;
       }
