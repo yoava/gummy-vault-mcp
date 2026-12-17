@@ -75,7 +75,7 @@ export interface Explanation {
   readonly caller: Identity;
   readonly action: ToolName;
   readonly allowed: boolean;
-  /** Why it was refused: builtin, no-allow, limit, deny, sheds-restriction or type-change. */
+  /** Why it was refused: builtin, no-allow, limit, deny, sheds-restriction, gains-action or type-change. */
   readonly reason?: string;
   /** The deciding rule ids: the granting allows, or the restrictions that refused. */
   readonly rules: readonly string[];
@@ -84,6 +84,8 @@ export interface Explanation {
   readonly to?: End;
   /** A move's restrictions matching the source that would not match the target (R63). */
   readonly shed?: readonly string[];
+  /** Actions a move would give the caller on the file that it lacks at the source (G7). */
+  readonly gained?: readonly ToolName[];
   readonly notes: readonly string[];
 }
 
@@ -124,7 +126,7 @@ export async function explain(
     }
   }
   const from: End = { path: rel, ...(builtin === undefined ? {} : { builtin }), needs: needs(access, caller, action, facts), facts };
-  if (args.to === undefined) return conclude(caller, action, from, undefined, undefined, false, notes);
+  if (args.to === undefined) return conclude(caller, action, from, undefined, undefined, notes);
 
   const target = vaultPath(args.to, "--to");
   const covered = (await access.coverage([target])).get(target);
@@ -138,8 +140,11 @@ export async function explain(
   };
   const kept = new Set(access.restrictions(moved));
   const shed = access.restrictions(facts).filter((id) => !kept.has(id));
+  const gained = ACTIONS.filter((each) => access.decide(caller, each, moved).allowed && !access.decide(caller, each, facts).allowed);
   const typeChange = mediaTypeOf(types, rel) !== mediaTypeOf(types, target);
-  return conclude(caller, action, from, to, shed, typeChange, notes);
+  const first = gained[0];
+  const gainedBy = first === undefined ? [] : access.decide(caller, first, moved).rules;
+  return conclude(caller, action, from, to, { shed, gained, gainedBy, typeChange }, notes);
 }
 
 /** The built-in restriction (ADR-003 step 1) an opened file's type or ciphertext puts on an action. */
@@ -166,22 +171,38 @@ function needs(access: FileAccess, caller: Identity, action: ToolName, facts: Fi
   return NEEDS[action].map((need) => ({ action: need, decision: access.decide(caller, need, facts) }));
 }
 
+/** What a move changes for the moved file, judged by the server after both ends' needed actions. */
+interface MoveCheck {
+  readonly shed: readonly string[];
+  readonly gained: readonly ToolName[];
+  /** The allows granting the first gained action at the target. */
+  readonly gainedBy: readonly string[];
+  readonly typeChange: boolean;
+}
+
 function conclude(
   caller: Identity,
   action: ToolName,
   from: End,
   to: End | undefined,
-  shed: readonly string[] | undefined,
-  typeChange: boolean,
+  move: MoveCheck | undefined,
   notes: readonly string[],
 ): Explanation {
-  const base = { caller, action, from, ...(to === undefined ? {} : { to }), ...(shed === undefined ? {} : { shed }), notes };
+  const base = {
+    caller,
+    action,
+    from,
+    ...(to === undefined ? {} : { to }),
+    ...(move === undefined ? {} : { shed: move.shed, gained: move.gained }),
+    notes,
+  };
   const ends = to === undefined ? [from] : [from, to];
   if (ends.some((end) => end.builtin !== undefined)) return { ...base, allowed: false, reason: "builtin", rules: [] };
   const refusal = ends.flatMap((end) => end.needs).find((need) => !need.decision.allowed)?.decision;
   if (refusal !== undefined) return { ...base, allowed: false, reason: refusal.reason ?? "denied", rules: refusal.rules };
-  if (shed !== undefined && shed.length > 0) return { ...base, allowed: false, reason: "sheds-restriction", rules: shed };
-  if (typeChange) return { ...base, allowed: false, reason: "type-change", rules: [] };
+  if (move !== undefined && move.shed.length > 0) return { ...base, allowed: false, reason: "sheds-restriction", rules: move.shed };
+  if (move !== undefined && move.gained.length > 0) return { ...base, allowed: false, reason: "gains-action", rules: move.gainedBy };
+  if (move?.typeChange === true) return { ...base, allowed: false, reason: "type-change", rules: [] };
   const granting = ends.flatMap((end) => end.needs.filter((need) => need.action === action).flatMap((need) => need.decision.rules));
   return { ...base, allowed: true, rules: [...new Set(granting)].sort() };
 }
@@ -200,6 +221,8 @@ export function formatExplanation(explanation: Explanation, propertyKeys: Readon
   if (to !== undefined) {
     lines.push(...formatEnd(to, "to ", propertyKeys));
     lines.push(`R63: ${shed === undefined || shed.length === 0 ? "keeps every restriction" : `sheds ${shed.join(", ")}`}`);
+    const { gained } = explanation;
+    lines.push(`G7: ${gained === undefined || gained.length === 0 ? "gives the caller no action" : `gives the caller ${gained.join(", ")}`}`);
   }
   if (reason === "type-change") lines.push("type: a moved file keeps its file type");
   for (const note of explanation.notes) lines.push(`note: ${note}`);
