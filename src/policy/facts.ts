@@ -348,8 +348,12 @@ export class FactStore {
     return { content: this.#content.size, coverage: this.#coverage.size };
   }
 
-  /** Facts for each entry, in order; coverage for all of them comes from one probe per batch. */
-  async facts(entries: readonly FactsEntry[]): Promise<FactsResult> {
+  /**
+   * Facts for each entry, in order; coverage comes from `known`, gathered
+   * earlier in the same request, and for any path it lacks from one probe
+   * per batch.
+   */
+  async facts(entries: readonly FactsEntry[], known?: ReadonlyMap<string, Tri>): Promise<FactsResult> {
     const paths = entries.map((entry) => pathFacts(entry.rel, entry.kind));
     const contents: ContentFacts[] = [];
     for (const [i, entry] of entries.entries()) {
@@ -360,10 +364,13 @@ export class FactStore {
           : await this.#contentOf(path, entry),
       );
     }
-    const { covered, probeError } = await this.coverage(paths.map(({ path }) => path));
+    const unknown = paths.map(({ path }) => path).filter((path) => known?.has(path) !== true);
+    const { covered, probeError } =
+      unknown.length === 0 ? { covered: new Map<string, Tri>(), probeError: undefined } : await this.coverage(unknown);
     const facts = paths.map((path, i): FileFacts => {
       const content = contents[i] ?? UNKNOWN;
-      return { ...path, ...content, gitCryptCovered: covered.get(path.path) };
+      const gitCryptCovered = known?.has(path.path) === true ? known.get(path.path) : covered.get(path.path);
+      return { ...path, ...content, gitCryptCovered };
     });
     return { facts, probeError };
   }
