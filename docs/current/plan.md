@@ -33,7 +33,10 @@ Highest first. An item leaves in the commit that does it.
    (ADR-001: the resolver anchors on `/proc/self/fd`); needs an ADR for a
    macOS and a Windows resolver and writer with the same guarantees, then
    CI on all three. Development on macOS also fails `make verify` in the
-   scaffold's gate scripts (upstream).
+   scaffold's gate scripts (upstream). On a case-insensitive Linux mount
+   (WSL drvfs `/mnt/c`) realpath keeps the given case, so the
+   outside-root checks for the configuration, `--prev-config`, audit
+   files and stateDir miss a differently cased path inside the root.
 3. Link scrubbing (R8) and attachment visibility (R49): denied targets
    leak through links once access rules hide files.
 4. Writes under git-crypt paths: require `filter.git-crypt.required` or

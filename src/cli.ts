@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Config, ToolName } from "./contracts.js";
 import { acceptedOf, readAccepted, writeAccepted } from "./config/accepted.js";
-import { parseConfig, readConfigResolved, readConfigText } from "./config/config.js";
+import { insideRoot, parseConfig, readConfigResolved, readConfigText } from "./config/config.js";
 import { migrateConfigText } from "./config/migrate.js";
 import { type AcceptedConfig, diffConfigs, EMPTY_CONFIG, type RulesDiff } from "./policy/diff.js";
 import { auditAccess, callerOf, explain, formatAudit, formatExplanation, type Inspection } from "./policy/explain.js";
@@ -234,7 +234,11 @@ async function baseline(config: Config, prev: string | undefined, io: Output): P
     const previous = await readAccepted(config.stateDir);
     return previous === undefined ? { previous: EMPTY_CONFIG, record: true, first: true } : { previous, record: true };
   }
-  if (prev !== undefined) return { previous: acceptedOf(await readConfigResolved(prev)), record: false };
+  if (prev !== undefined) {
+    const previous = acceptedOf(await readConfigResolved(prev));
+    if (await insideRoot(config.root, prev)) throw new Error("--prev-config: must be outside root");
+    return { previous, record: false };
+  }
   io.err("warning: no stateDir, so widening checks are off; set stateDir or pass --prev-config");
   return { record: false };
 }

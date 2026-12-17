@@ -424,8 +424,7 @@ export async function loadConfig(path: string): Promise<Config> {
   const file = await resolveParent(config.audit.file);
   const keyFile = await resolveParent(config.audit.keyFile);
   const problems: string[] = [];
-  // A configuration a caller could edit through the vault could change its own access.
-  if (beneath(root, await realpath(path))) problems.push("configuration file: must be outside root");
+  if (await insideRoot(root, path)) problems.push("configuration file: must be outside root");
   if (beneath(root, file)) problems.push("audit.file: must be outside root");
   if (beneath(root, keyFile)) problems.push("audit.keyFile: must be outside root");
   if (file === keyFile) problems.push("audit.keyFile: must differ from audit.file");
@@ -434,6 +433,15 @@ export async function loadConfig(path: string): Promise<Config> {
   }
   if (problems.length > 0) throw new ConfigError(problems);
   return { ...config, root };
+}
+
+/**
+ * True when the existing file at `path`, symlinks resolved, lies in the
+ * realpath'd `root`: a configuration or baseline a caller could edit
+ * through the vault could change its own access.
+ */
+export async function insideRoot(root: string, path: string): Promise<boolean> {
+  return beneath(root, await realpath(path));
 }
 
 /** `path` with its folder realpath'd when that folder exists, so a symlinked folder cannot hide the root. */
