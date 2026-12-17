@@ -152,32 +152,43 @@ with that reason, never the content.
   must be UTF-8 (by its bytes and any declaration) with only characters
   XML allows and no DOCTYPE or ENTITY declaration, so an OpenDocument file
   whose manifest names a DTD, as some older writers do, is refused;
-  character references are decoded before matching. Refused: a VBA
-  project, ActiveX controls, macro-enabled content types, any part under
-  `embeddings/` other than a raster image by extension and signature, an
-  OLE object, package, control or VBA relationship wherever its part sits,
+  character references are decoded before matching. In docx, xlsx and
+  pptx every part needs a declared content type and must be XML (by that
+  type or its extension, and then scanned) or a raster image (checked by
+  signature), so parts such as emf, wmf, vml, fonts and printer settings
+  refuse; every internal relationship must be a relative reference to such
+  a part inside the package (no leading `/` or `\`, backslash, scheme or
+  escape above the root). Refused: a VBA project, ActiveX controls,
+  macro-enabled content types, any part under `embeddings/` other than a
+  raster image by extension and signature, an OLE object, package, altChunk
+  (`afChunk`), control or VBA relationship wherever its part sits,
   a relationship to an external target other than a hyperlink (such as a
   remote template), an external hyperlink named by anything but a
   hyperlink element, fields whose code starts with DDE or DDEAUTO,
   external workbook links, and OpenDocument OLE objects, applets,
-  plugins, DDE links, links outside the package on anything but a
-  hyperlink, Basic or script folders, event listeners, scripts and
-  `vnd.sun.star.script:` links. The XML and embedded parts inflate within four times the largest
-  upload, `min(uploadBytes, fileBytes)`.
+  plugins, DDE links, an `href` on anything but a hyperlink that is not a
+  relative reference inside the package, Basic or script folders, event
+  listeners, scripts and `vnd.sun.star.script:` links. The parts read
+  inflate within four times the largest upload, `min(uploadBytes,
+  fileBytes)`.
 - PDF: dictionaries live in the file body or in object streams, so the
   check reads those. Refused when they name JavaScript, a launch action, a
   go-to action to another file (GoToR, GoToE), a form submit or import
   data action, additional actions (`/AA`), embedded files or attachments,
   rich media or an XFA form, or a `/URI` to `javascript:` (escapes
   decoded, indirect values resolved); when it is encrypted; or when an
-  object or cross-reference stream (by `/Type` or a `/First` key) cannot
+  object or cross-reference stream (by `/Type`, by an `/N`, `/First`,
+  `/Extends` or `/W` key, or named one by a cross-reference stream) cannot
   be decoded completely: only Flate (at most four layers) with no
-  parameters or a PNG predictor is accepted, under the full key names,
-  inflating within four times the largest upload. A dictionary followed by
+  parameters or a PNG predictor is accepted, under the full key names.
+  Every other Flate stream is inflated and scanned as far as it decodes,
+  so a font or image whose bytes happen to spell a refused name refuses
+  too; such a stream that does not decode is let through. All inflating
+  stays within four times the largest upload. A dictionary followed by
   `stream` that no object header claims refuses, as does a file the
-  parser cannot check within four characters examined per byte. Content
-  and image streams are not decoded. This is a heuristic, not antivirus:
-  a file that passes can still exploit a flawed viewer.
+  parser cannot check within four characters examined per byte. This is a
+  heuristic, not antivirus: a file that passes can still exploit a flawed
+  viewer.
 
 ## Configuration
 

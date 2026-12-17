@@ -1,4 +1,4 @@
-import { readRelationships, sourceOf } from "./relationships.js";
+import { OBJECT_TYPES, readRelationships, resolveInside, sourceOf } from "./relationships.js";
 import type { Refusal } from "./refusal.js";
 import { UPLOAD_TYPES, type UploadType } from "./types.js";
 import { attribute, decodeXml, localName, tags, xmlText } from "./xml.js";
@@ -17,6 +17,10 @@ const ODF_SCRIPTS = new Set(["basic", "scripts"]);
 
 const NOT_RASTER: Refusal = { code: "embedded-object", message: "embeds an object that is not a raster image" };
 const EXTERNAL_LINK: Refusal = { code: "external-link", message: "links an external template or object" };
+const OUTSIDE: Refusal = { code: "external-link", message: "links a target outside the package" };
+const PART_TYPE: Refusal = { code: "part-type", message: "holds a part that is neither XML nor a raster image" };
+const UNDECLARED: Refusal = { code: "part-type", message: "holds a part with no declared content type" };
+const LINKED_PART: Refusal = { code: "part-type", message: "links a part that is neither XML nor a raster image" };
 const EXTERNAL_WORKBOOK: Refusal = { code: "dde", message: "links external workbooks" };
 const DDE: Refusal = { code: "dde", message: "contains a DDE field" };
 const EVENTS: Refusal = { code: "macro", message: "contains event listeners or scripts" };
@@ -35,8 +39,6 @@ const ODF_ELEMENTS: ReadonlyMap<string, Refusal> = new Map([
   ["applet", NOT_RASTER],
   ["plugin", NOT_RASTER],
 ]);
-/** A URL with a scheme, so outside the package. */
-const SCHEME = /^\s*[a-z][a-z0-9+.-]*:/iu;
 /** OOXML elements whose `id` attribute may name an external hyperlink relationship. */
 const HYPERLINK_TAGS = new Set(["hyperlink", "hlinkclick", "hlinkhover", "hlinkmouseover"]);
 
@@ -62,8 +64,23 @@ export function checkOffice(bytes: Uint8Array, extension: string, type: UploadTy
     const active = activePart(entry, odf);
     if (active !== undefined) return named(active);
   }
-  const kind = odf ? checkMimetype(bytes, extension, type, entries) : checkContentTypes(bytes, extension, type, entries);
-  if (kind !== undefined) return kind;
+  const declared = odf ? checkMimetype(bytes, extension, type, entries) : checkContentTypes(bytes, extension, type, entries);
+  if (declared !== undefined && "code" in declared) return declared;
+  // What each part is: XML by declared content type or extension, raster by extension.
+  const parts = new Map<string, { readonly entry: ZipEntry; readonly xml: boolean; readonly raster: boolean }>();
+  for (const entry of entries) {
+    const part = partOf(entry);
+    if (part.folder) continue;
+    const name = entry.name.toLowerCase();
+    let xml = part.ext === "xml" || part.ext === "rels";
+    if (declared !== undefined && name !== "[content_types].xml") {
+      const contentType = declared.overrides.get(`/${name}`) ?? declared.defaults.get(part.ext);
+      if (contentType === undefined) return named(UNDECLARED);
+      xml ||= /[/+]xml$/u.test(contentType);
+      if (!part.embedded && !xml && !RASTER.has(part.ext)) return named(PART_TYPE);
+    }
+    parts.set(name, { entry, xml, raster: RASTER.has(part.ext) && !xml });
+  }
   let budget = inflateBytes;
   const read = (entry: ZipEntry): Uint8Array | Refusal => {
     const content = readEntry(bytes, entry, budget);
@@ -77,29 +94,41 @@ export function checkOffice(bytes: Uint8Array, extension: string, type: UploadTy
   };
   // Relationships first, so each part knows which of its ids name external hyperlinks.
   const hyperlinks = new Map<string, ReadonlySet<string>>();
-  for (const entry of entries) {
+  for (const [name, { entry }] of parts) {
     if (partOf(entry).ext !== "rels") continue;
     const content = read(entry);
     if (!(content instanceof Uint8Array)) return content;
     const text = xmlText(content);
-    const relationships = text === undefined ? UNREADABLE : readRelationships(text);
-    if ("code" in relationships) return named(relationships);
-    const source = sourceOf(entry.name);
-    if (source !== undefined && source !== "" && relationships.hyperlinks.size > 0) {
-      hyperlinks.set(source, new Set([...(hyperlinks.get(source) ?? []), ...relationships.hyperlinks]));
+    const relationships = text === undefined ? undefined : readRelationships(text);
+    if (relationships === undefined) return named(UNREADABLE);
+    const source = sourceOf(name) ?? name;
+    const base = source.slice(0, source.lastIndexOf("/") + 1);
+    const ids = new Set(hyperlinks.get(source));
+    for (const relationship of relationships) {
+      if (relationship.external && relationship.kind !== "hyperlink") return named(EXTERNAL_LINK);
+      const object = OBJECT_TYPES.get(relationship.kind);
+      if (object !== undefined) return named(object);
+      if (relationship.external) {
+        ids.add(relationship.id);
+        continue;
+      }
+      const target = resolveInside(base, relationship.target);
+      if (target === undefined) return named(OUTSIDE);
+      const linked = parts.get(target);
+      if (linked === undefined || !(linked.xml || linked.raster)) return named(LINKED_PART);
     }
+    if (source !== "" && ids.size > 0) hyperlinks.set(source, ids);
   }
-  for (const entry of entries) {
-    const part = partOf(entry);
-    if (!part.embedded && part.ext !== "xml") continue;
+  for (const [name, { entry, xml, raster }] of parts) {
+    if (!xml && !raster) continue;
     const content = read(entry);
     if (!(content instanceof Uint8Array)) return content;
-    if (part.embedded) {
-      if (UPLOAD_TYPES[part.ext]?.signature?.(content) !== true) return named(NOT_RASTER);
+    if (raster) {
+      if (UPLOAD_TYPES[partOf(entry).ext]?.signature?.(content) !== true) return named(NOT_RASTER);
       continue;
     }
+    if (partOf(entry).ext === "rels") continue;
     const text = xmlText(content);
-    const name = entry.name.toLowerCase();
     const refusal = text === undefined ? UNREADABLE : odf ? odfPart(text) : ooxmlPart(text, hyperlinks.get(name));
     if (refusal !== undefined) return named(refusal);
     hyperlinks.delete(name);
@@ -155,7 +184,8 @@ function odfPart(text: string): Refusal | undefined {
     if (tag.end) continue;
     const refusal = ODF_ELEMENTS.get(tag.local);
     if (refusal !== undefined) return refusal;
-    if (tag.local !== "a" && SCHEME.test(attribute(tag.attributes, "href") ?? "")) return EXTERNAL_LINK;
+    const href = attribute(tag.attributes, "href");
+    if (tag.local !== "a" && href !== undefined && resolveInside("", href) === undefined) return OUTSIDE;
   }
   const decoded = decodeXml(text).toLowerCase();
   if (decoded.includes("vnd.sun.star.oleobject")) return NOT_RASTER;
@@ -163,12 +193,12 @@ function odfPart(text: string): Refusal | undefined {
 }
 
 /** An entry's lowercased path segments and extension, and whether it is a file under `embeddings/`. */
-function partOf(entry: ZipEntry): { readonly segments: readonly string[]; readonly ext: string; readonly embedded: boolean } {
+function partOf(entry: ZipEntry): { readonly segments: readonly string[]; readonly ext: string; readonly embedded: boolean; readonly folder: boolean } {
   const segments = entry.name.toLowerCase().split("/");
   const base = segments.at(-1) ?? "";
   const dot = base.lastIndexOf(".");
   const folder = base === "" && entry.size === 0;
-  return { segments, ext: dot === -1 ? "" : base.slice(dot + 1), embedded: !folder && segments.slice(0, -1).includes("embeddings") };
+  return { segments, ext: dot === -1 ? "" : base.slice(dot + 1), embedded: !folder && segments.slice(0, -1).includes("embeddings"), folder };
 }
 
 /** The macro, ActiveX, external-workbook or non-raster embedded part an entry is, if any; the message omits the extension. */
@@ -188,9 +218,16 @@ function activePart(entry: ZipEntry, odf: boolean): Refusal | undefined {
   return undefined;
 }
 
-function checkContentTypes(bytes: Uint8Array, extension: string, type: UploadType, entries: readonly ZipEntry[]): Refusal | undefined {
+/** Content types a `[Content_Types].xml` declares, lowercased: by extension, and by part name (with its leading `/`). */
+interface Declared {
+  readonly defaults: ReadonlyMap<string, string>;
+  readonly overrides: ReadonlyMap<string, string>;
+}
+
+function checkContentTypes(bytes: Uint8Array, extension: string, type: UploadType, entries: readonly ZipEntry[]): Declared | Refusal {
   const text = entryText(bytes, entries, "[Content_Types].xml", MAX_CONTENT_TYPES_BYTES);
-  if (typeof text !== "string") return { code: "malformed-package", message: `${extension} ${text.missing ? "has no [Content_Types].xml" : "has an unreadable [Content_Types].xml"}` };
+  const unreadable: Refusal = { code: "malformed-package", message: `${extension} has an unreadable [Content_Types].xml` };
+  if (typeof text !== "string") return text.missing ? { code: "malformed-package", message: `${extension} has no [Content_Types].xml` } : unreadable;
   const folded = decodeXml(text).toLowerCase();
   if (folded.includes("macroenabled") || folded.includes("vbaproject")) {
     return { code: "macro", message: `${extension} declares macro-enabled content` };
@@ -200,7 +237,17 @@ function checkContentTypes(bytes: Uint8Array, extension: string, type: UploadTyp
   if (type.main === undefined || !folded.includes(type.main.toLowerCase())) {
     return { code: "wrong-kind", message: `${extension} does not declare a ${extension} main part` };
   }
-  return undefined;
+  const found = tags(text);
+  if (found === undefined) return unreadable;
+  const defaults = new Map<string, string>();
+  const overrides = new Map<string, string>();
+  const contentType = (attributes: ReadonlyMap<string, string>): string => (attribute(attributes, "contenttype") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  for (const tag of found) {
+    if (tag.end) continue;
+    if (tag.local === "default") defaults.set((attribute(tag.attributes, "extension") ?? "").trim().toLowerCase(), contentType(tag.attributes));
+    if (tag.local === "override") overrides.set((attribute(tag.attributes, "partname") ?? "").trim().toLowerCase(), contentType(tag.attributes));
+  }
+  return { defaults, overrides };
 }
 
 function checkMimetype(bytes: Uint8Array, extension: string, type: UploadType, entries: readonly ZipEntry[]): Refusal | undefined {
