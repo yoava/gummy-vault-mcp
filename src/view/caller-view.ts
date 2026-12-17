@@ -8,6 +8,7 @@ import type {
   RuleType,
   SearchHit,
   ToolName,
+  Tri,
   Vault,
   Verdict,
 } from "../contracts.js";
@@ -15,7 +16,8 @@ import { isCiphertext, type FileAccess, type Judged } from "./access.js";
 import { decodeCursor, encodeCursor } from "./cursor.js";
 import { beforeDeadline, LimitError, untilDeadline } from "./deadline.js";
 import { fold } from "./fold.js";
-import { HeldBatch } from "./held.js";
+import { InOrder } from "./ahead.js";
+import { FACTS_BATCH, HeldBatch } from "./held.js";
 import { revisionOf } from "../write/revision.js";
 import { comparePaths, parseFolder, parseRel, within } from "./path.js";
 
@@ -110,23 +112,43 @@ export class CallerView {
       if (earlier) seen.earlier = true;
       else entries.set(entry.path, entry);
     };
-    // A folder entry needs one listable descendant (R13): its files waiting
-    // for content facts are judged `quota` at a time, doubled each round it
-    // stays unlisted, and the rest wait as paths until then.
-    const folders = new Map<string, { readonly earlier: boolean; quota: number; inFlight: number; waiting: string[] }>();
-    const batch = new HeldBatch<{ readonly entry: ListEntry; readonly earlier: boolean; readonly file: Servable }>(
-      async (items) => {
-        const facts = await beforeDeadline(this.#access.opened(items.map(({ file }) => file)), signal);
-        items.forEach(({ entry, earlier }, i) => {
-          const fileFacts = facts[i];
-          if (fileFacts !== undefined && this.#access.decide(caller, "list", fileFacts).allowed) show(entry, earlier);
-        });
-        for (const [path, state] of folders) {
-          if (state.inFlight > 0 && !entries.has(path)) state.quota *= 2;
-          state.inFlight = 0;
-        }
-      },
-    );
+    // A folder entry needs one listable descendant (R13): its files are
+    // opened `quota` at a time, doubled each facts call it stays unlisted
+    // in, and the rest wait as paths until then.
+    type Folder = { readonly earlier: boolean; quota: number; inFlight: number; waiting: string[] };
+    const folders = new Map<string, Folder>();
+    type Claim = { readonly entry: ListEntry; readonly earlier: boolean; readonly state: Folder | undefined };
+    const batch = new HeldBatch<Claim & { readonly file: Servable }>(async (items) => {
+      const facts = await beforeDeadline(this.#access.opened(items.map(({ file }) => file)), signal);
+      items.forEach(({ entry, earlier }, i) => {
+        const fileFacts = facts[i];
+        if (fileFacts !== undefined && this.#access.decide(caller, "list", fileFacts).allowed) show(entry, earlier);
+      });
+      const judged = new Set<Folder>();
+      for (const { entry, state } of items) {
+        if (state === undefined) continue;
+        state.inFlight -= 1;
+        if (!judged.has(state) && !entries.has(entry.path)) state.quota *= 2;
+        judged.add(state);
+      }
+    });
+    // Opened OPEN_CONCURRENCY at a time, settled in walk order.
+    const opens = new InOrder<Claim & { readonly judged: Judged; readonly verdict: Verdict }>();
+    const settle = async (): Promise<void> => {
+      const { verdict, judged, ...claim } = await opens.next();
+      if (!verdict.servable) {
+        if (claim.state !== undefined) claim.state.inFlight -= 1;
+      } else if (judged.final) {
+        if (claim.state !== undefined) claim.state.inFlight -= 1;
+        show(claim.entry, claim.earlier);
+      } else {
+        await batch.add({ ...claim, file: verdict });
+      }
+    };
+    const drain = async (): Promise<void> => {
+      while (opens.size > 0) await settle();
+      await batch.flush();
+    };
     const visit = async (rel: string): Promise<void> => {
       const rest = rel.slice(prefix.length);
       const slash = rest.indexOf("/");
@@ -140,27 +162,22 @@ export class CallerView {
       const judged = this.#access.byPath(caller, "list", rel);
       if (judged.final && !judged.decision.allowed) return;
       let state = folders.get(entry.path);
-      if (!judged.final && entry.kind === "folder" && state === undefined) {
+      if (entry.kind === "folder" && state === undefined) {
         state = { earlier, quota: 1, inFlight: 0, waiting: [] };
         folders.set(entry.path, state);
       }
-      if (!judged.final && state !== undefined && state.inFlight >= state.quota) {
+      if (state !== undefined && state.inFlight >= state.quota) {
         state.waiting.push(rel);
         return;
       }
-      const verdict = await this.#get(rel, signal);
-      if (!verdict.servable) return;
-      if (judged.final) {
-        show(entry, earlier);
-        return;
-      }
       if (state !== undefined) state.inFlight += 1;
-      await batch.add({ entry, earlier, file: verdict });
+      opens.add(this.#get(rel, signal).then((verdict) => ({ entry, earlier, state, judged, verdict })));
+      if (opens.full) await settle();
     };
     for await (const rel of untilDeadline(this.#vault.candidates(), signal)) {
       if (rel.startsWith(prefix)) await visit(rel);
     }
-    await batch.flush();
+    await drain();
     // Rounds over the folders still unlisted, each ending in one facts call.
     while (folders.size > 0) {
       for (const [path, state] of folders) {
@@ -168,9 +185,9 @@ export class CallerView {
           folders.delete(path);
           continue;
         }
-        for (const rel of state.waiting.splice(0, state.quota)) await visit(rel);
+        for (const rel of state.waiting.splice(0, state.quota - state.inFlight)) await visit(rel);
       }
-      await batch.flush();
+      await drain();
     }
     if (folder !== "" && entries.size === 0 && !seen.earlier) {
       return unavailable({ hidden: folder, reason: "not-found" });
@@ -207,27 +224,19 @@ export class CallerView {
     const folder = parseFolder(args.path);
     if (folder === undefined) return unavailable({ reason: "invalid-path" });
 
-    const candidates: { readonly rel: string; readonly judged: Judgments }[] = [];
+    const rels: string[] = [];
     for await (const rel of untilDeadline(this.#vault.candidates(), signal)) {
-      if (!within(folder, rel) || !this.#searchable(rel)) continue;
-      const judged = {
-        search: this.#access.byPath(caller, "search", rel),
-        list: this.#access.byPath(caller, "list", rel),
-        read: this.#access.byPath(caller, "read", rel),
-      };
-      if ([judged.search, judged.list].some(({ final, decision }) => final && !decision.allowed)) continue;
-      candidates.push({ rel, judged });
+      if (within(folder, rel) && this.#searchable(rel)) rels.push(rel);
     }
-    candidates.sort((a, b) => comparePaths(a.rel, b.rel));
-    // One coverage probe for every file whose decision may need content
-    // facts, reused by each facts call of this request.
-    const undecided = candidates.filter(({ judged }) => !allFinal(judged));
-    const covered = await beforeDeadline(this.#access.coverage(undecided.map(({ rel }) => rel)), signal);
+    rels.sort(comparePaths);
 
     const needle = fold(query);
     const hits: SearchHit[] = [];
     // Updated by the batch's callback, which TypeScript does not follow.
     const seen = { visible: false, files: 0, bytes: 0 };
+    // Coverage of every file whose decision may need content facts, probed
+    // once per chunk and reused by each facts call of this request.
+    const covered = new Map<string, Tri>();
     // Files are settled in path order, those needing content facts in batches.
     const batch = new HeldBatch<{ readonly rel: string; readonly judged: Judgments; readonly file: Servable }>(
       async (items) => {
@@ -253,11 +262,34 @@ export class CallerView {
         }
       },
     );
-    for (const { rel, judged } of candidates) {
-      if (hits.length >= limit) break;
-      const verdict = await this.#get(rel, signal);
-      if (!verdict.servable) continue;
-      await batch.add({ rel, judged, file: verdict }, !allFinal(judged));
+    // Candidates are judged by path and probed in chunks that double from
+    // FACTS_BATCH, so a search that reaches its limit early skips the rest
+    // and a full scan still makes only a few probes.
+    for (let start = 0, size = FACTS_BATCH; start < rels.length && hits.length < limit; start += size, size *= 2) {
+      const chunk: { readonly rel: string; readonly judged: Judgments }[] = [];
+      for (const rel of rels.slice(start, start + size)) {
+        const judged = {
+          search: this.#access.byPath(caller, "search", rel),
+          list: this.#access.byPath(caller, "list", rel),
+          read: this.#access.byPath(caller, "read", rel),
+        };
+        if ([judged.search, judged.list].some(({ final, decision }) => final && !decision.allowed)) continue;
+        chunk.push({ rel, judged });
+      }
+      const undecided = chunk.filter(({ judged }) => !allFinal(judged)).map(({ rel }) => rel);
+      for (const [rel, tri] of await beforeDeadline(this.#access.coverage(undecided), signal)) covered.set(rel, tri);
+      // Opened OPEN_CONCURRENCY at a time, settled in path order.
+      const opens = new InOrder<{ readonly rel: string; readonly judged: Judgments; readonly verdict: Verdict }>();
+      const settle = async (): Promise<void> => {
+        const { rel, judged, verdict } = await opens.next();
+        if (verdict.servable) await batch.add({ rel, judged, file: verdict }, !allFinal(judged));
+      };
+      for (const { rel, judged } of chunk) {
+        if (hits.length >= limit) break;
+        opens.add(this.#get(rel, signal).then((verdict) => ({ rel, judged, verdict })));
+        if (opens.full) await settle();
+      }
+      while (opens.size > 0 && hits.length < limit) await settle();
     }
     await batch.flush();
     if (folder !== "" && !seen.visible) return unavailable({ hidden: folder, reason: "not-found" });
