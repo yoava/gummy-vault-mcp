@@ -48,7 +48,8 @@ Each requirement carries a priority for release slicing:
   server, admin UI, packaging.
 
 Planned releases (owner, 2026-12-16): 0.1 ships P1 except uploads over
-HTTP behind Cloudflare Access; 0.2 adds uploads and P2; 1.0 adds P3.
+HTTP behind Cloudflare Access; 0.2 adds uploads and access rules, and
+later 0.x releases the rest of P2 (plan backlog); 1.0 adds P3.
 
 "Servable" means inside a configured root, allowed by the include and
 exclude patterns and by the file-type rule, and not denied by the deny
