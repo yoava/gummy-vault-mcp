@@ -1,5 +1,5 @@
 import type { AccessDecision, Bounds, FileFacts, Identity, ToolName, Vault, WriteValue } from "../contracts.js";
-import type { Touched, Writer, Written } from "../write/writer.js";
+import type { Inspection, Touched, Writer, Written } from "../write/writer.js";
 import { isCiphertext, type FileAccess, type Judged, type Opened } from "./access.js";
 import { invalid, refusedBy, unavailable, type Handled, type Trail } from "./caller-view.js";
 import { LimitError } from "./deadline.js";
@@ -125,55 +125,75 @@ export class WriteView {
         return invalid({ hidden: rel, reason: "invalid-edit" });
       }
       // Content facts of the bytes before and after are judged inside the
-      // writer's synchronous callback, on the bytes it holds; coverage, a
-      // path fact, is probed first, since the callback may not await.
+      // writer's synchronous callbacks, on the bytes it holds; coverage, a
+      // path fact, is probed first, since the callbacks may not await. The
+      // bytes before are judged ahead of the revision check, so a file the
+      // caller may not see answers as a missing one whatever revision is given.
       const content = this.#access.rules.needsContent;
       const covered = content ? (await this.#access.coverage([rel])).get(rel) : undefined;
       const mediaType = this.#mediaType(rel);
       let denial: Handled<WriteValue> | undefined;
-      let size = 0;
-      const written = await this.#writer.update(rel, args.revision, this.#bounds.fileBytes, (current) => {
+      // Set by the callbacks, which TypeScript does not follow.
+      const state: { judged: boolean; before?: FileFacts; size: number } = { judged: false, size: 0 };
+      const judge = (current: Uint8Array): string | undefined => {
         // Ciphertext on disk is never edited, whatever the rules (R6).
         if (isCiphertext(current)) {
           denial = unavailable({ hidden: rel, rule: "git-crypt", reason: "denied" });
           return DENIED;
         }
-        const before = content ? this.#access.ofBytes(rel, mediaType, current, covered) : undefined;
-        const refusedBefore = before === undefined ? undefined : this.#denial(caller, needed, before);
-        if (refusedBefore !== undefined) {
-          denial = refusedBy(rel, refusedBefore);
-          return DENIED;
-        }
-        let text: string;
-        try {
-          text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(current);
-        } catch {
-          return "unparseable";
-        }
-        const next = change(text);
-        if (next === "absent" || next === "several") return next;
-        const bytes = Buffer.from(next, "utf8");
-        if (before !== undefined) {
-          const after = this.#access.ofBytes(rel, mediaType, bytes, covered);
-          const refusedAfter = this.#denial(caller, needed, after);
-          if (refusedAfter !== undefined) {
-            denial = refusedBy(rel, refusedAfter);
-            return DENIED;
+        state.judged = true;
+        if (!content) return undefined;
+        const before = this.#access.ofBytes(rel, mediaType, current, covered);
+        state.before = before;
+        const refusedBefore = this.#denial(caller, needed, before);
+        if (refusedBefore === undefined) return undefined;
+        denial = refusedBy(rel, refusedBefore);
+        return DENIED;
+      };
+      const written = await this.#writer.update(
+        rel,
+        args.revision,
+        this.#bounds.fileBytes,
+        (current) => {
+          let text: string;
+          try {
+            text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(current);
+          } catch {
+            return "unparseable";
           }
-          const shed = this.#shed(before, after);
-          if (shed.length > 0) {
-            denial = unavailable({ hidden: rel, rules: shed, reason: SHEDS });
-            return DENIED;
+          const next = change(text);
+          if (next === "absent" || next === "several") return next;
+          const bytes = Buffer.from(next, "utf8");
+          const { before } = state;
+          if (before !== undefined) {
+            const after = this.#access.ofBytes(rel, mediaType, bytes, covered);
+            const refusedAfter = this.#denial(caller, needed, after);
+            if (refusedAfter !== undefined) {
+              denial = refusedBy(rel, refusedAfter);
+              return DENIED;
+            }
+            const shed = this.#shed(before, after);
+            if (shed.length > 0) {
+              denial = unavailable({ hidden: rel, rules: shed, reason: SHEDS });
+              return DENIED;
+            }
           }
-        }
-        size = bytes.length;
-        return bytes;
-      });
+          state.size = bytes.length;
+          return bytes;
+        },
+        judge,
+      );
+      // A file too large to read has unknown content: one the caller may not
+      // see with unknown content answers as missing, not as a limit.
+      if (!written.ok && written.reason === "too-large" && !state.judged) {
+        const hidden = this.#denial(caller, needed, this.#access.pathOnly(rel));
+        if (hidden !== undefined) return refusedBy(rel, hidden);
+      }
       if (!written.ok) return denial ?? refused(written, rel);
       return {
         ok: true,
         value: { path: rel, revision: written.revision, ...cleanup(written) },
-        trail: { path: rel, bytes: size, reason: reasonOf(written) },
+        trail: { path: rel, bytes: state.size, reason: reasonOf(written) },
       };
     });
   }
@@ -197,7 +217,7 @@ export class WriteView {
           if (typeof outcome === "object") denied = outcome;
           return typeof outcome === "object" ? DENIED : outcome;
         },
-        this.#bounds.fileBytes,
+        this.#inspection(caller, "move", from, signal, (decision) => (denied = { decision })),
       );
       if (!written.ok) return denied === undefined ? refused(written, from, to) : deniedAnswer(denied, from, to);
       return {
@@ -221,7 +241,7 @@ export class WriteView {
           return typeof outcome === "object" ? DENIED : outcome;
         },
         undefined,
-        this.#bounds.fileBytes,
+        this.#inspection(caller, "delete", rel, signal, (decision) => (denied = { decision })),
       );
       if (!written.ok) return denied === undefined ? refused(written, rel) : deniedAnswer(denied, rel);
       return {
@@ -252,6 +272,36 @@ export class WriteView {
     const facts = await this.#access.folders(made);
     const decision = firstOf(needed.map((n, i) => this.#denialAt(caller, n, facts[i])));
     return decision === undefined ? undefined : refusedBy(rel, decision);
+  }
+
+  /**
+   * What the writer inspects for a move or delete. The source is refused
+   * from its path alone, by the built-in restrictions or a final access-rule
+   * denial (given to `deny`) for the kind it is, before anything beneath it
+   * is read; otherwise every source file is held for judging, bounded in
+   * entries and bytes, and the walk stops at the deadline.
+   */
+  #inspection(
+    caller: Identity,
+    action: Extract<WriteAction, "move" | "delete">,
+    from: string,
+    signal: AbortSignal,
+    deny: (decision: AccessDecision) => void,
+  ): Inspection {
+    return {
+      hold: this.#bounds.fileBytes,
+      maxEntries: this.#bounds.searchFiles,
+      checkpoint: () => {
+        if (signal.aborted) throw new LimitError("time");
+      },
+      source: (kind) => {
+        if ((kind === "file" ? this.#vault.pathRule(from) : this.#vault.folderRule(from)) !== undefined) return DENIED;
+        const settled = settledDenial(this.#needed(caller, action, from, kind));
+        if (settled === undefined) return undefined;
+        deny(settled);
+        return DENIED;
+      },
+    };
   }
 
   /** Path decisions of every action `action` needs on one path. */

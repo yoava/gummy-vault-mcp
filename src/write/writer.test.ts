@@ -227,8 +227,8 @@ describe.skipIf(!linux)("writer on Linux", () => {
       seen.push(touched);
       return Promise.resolve("refused");
     };
-    await w.move("notes", "else", deny, 4);
-    await w.trash("notes/sub/b.md", deny, undefined, 100);
+    await w.move("notes", "else", deny, { hold: 4 });
+    await w.trash("notes/sub/b.md", deny, undefined, { hold: 100 });
     await w.move("notes/a.md", "x.md", deny);
     const held = seen.map((touched) =>
       touched.held === undefined ? undefined : [...touched.held].map(([rel, status]) => [rel, status.ok ? status.file : status.reason]),
@@ -246,6 +246,53 @@ describe.skipIf(!linux)("writer on Linux", () => {
       [["notes/sub/b.md", file("notes/sub/b.md", "beta")]],
       undefined,
     ]);
+  });
+
+  it("ADR-003 review3 F6 (PRD-001.R52): a move or delete inspects at most maxEntries entries and maxHeldBytes held bytes", async () => {
+    const w = await make();
+    const asked: string[] = [];
+    const deny: Approve = (touched) => {
+      asked.push(touched.kind);
+      return Promise.resolve("refused");
+    };
+    const before = await tree();
+    // notes holds a.md, sub and sub/b.md: 3 entries, 9 bytes ("alpha", "beta").
+    const tooLarge = { ok: false, reason: "too-large" };
+    expect(await w.move("notes", "else", deny, { hold: 100, maxEntries: 2 })).toEqual(tooLarge);
+    expect(await w.trash("notes", deny, undefined, { maxEntries: 2 })).toEqual(tooLarge);
+    expect(await w.move("notes", "else", deny, { hold: 100, maxHeldBytes: 8 })).toEqual(tooLarge);
+    expect(await w.trash("notes/a.md", deny, undefined, { hold: 100, maxHeldBytes: 4 })).toEqual(tooLarge);
+    expect(asked).toEqual([]);
+    const refused = { ok: false, reason: "refused", refusal: "refused" };
+    expect(await w.move("notes", "else", deny, { hold: 100, maxEntries: 3, maxHeldBytes: 9 })).toEqual(refused);
+    expect(await w.trash("notes/a.md", deny, undefined, { hold: 100, maxHeldBytes: 5 })).toEqual(refused);
+    expect(asked).toEqual(["folder", "file"]);
+    expect(await tree()).toEqual(before);
+  });
+
+  it("ADR-003 review3 F6 (PRD-001.R52): a move or delete runs the checkpoint before each inspected entry and stops when it throws", async () => {
+    const w = await make();
+    let calls = 0;
+    const counting = { hold: 100, checkpoint: () => void (calls += 1) };
+    expect(await w.move("notes", "else", () => Promise.resolve("refused"), counting)).toMatchObject({ ok: false });
+    // The source itself, then a.md, sub and sub/b.md.
+    expect(calls).toBe(4);
+    let approved = false;
+    const late = new Error("deadline");
+    const stop = {
+      hold: 100,
+      checkpoint: () => {
+        calls += 1;
+        if (calls > 5) throw late;
+      },
+    };
+    const approve: Approve = () => {
+      approved = true;
+      return Promise.resolve(undefined);
+    };
+    await expect(w.trash("notes", approve, undefined, stop)).rejects.toBe(late);
+    expect(approved).toBe(false);
+    expect(await read("notes/a.md")).toBe("alpha");
   });
 
   it("PRD-001.R59: trash moves a file or folder under .trash/<UTC time>-<random>/<path>, keeping its content", async () => {

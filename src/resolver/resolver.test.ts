@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { link, lstat, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, open, realpath, rename, rm, symlink, utimes, writeFile, type FileHandle } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { LinuxResolver, type WalkEntry } from "./resolver.js";
+import { LinuxResolver, readChecked, type WalkEntry } from "./resolver.js";
 
 const linux = process.platform === "linux";
 
@@ -170,5 +170,60 @@ describe.skipIf(!linux)("resolver on Linux", () => {
     const entries: WalkEntry[] = [];
     for await (const entry of r.entries(() => false)) entries.push(entry);
     expect(entries.filter((e) => e.kind === "special").map((e) => e.rel)).toEqual(["link", "ln.md", "pipe.md"]);
+  });
+
+  /** A handle on `rel` whose first `times` reads (a read of the whole file takes two) first rewrite it in place: same size, a new mtime. */
+  async function rewrittenOnRead(rel: string, text: string, times: number): Promise<FileHandle> {
+    const handle = await open(join(root, rel), "r");
+    let rewrites = 0;
+    const read = handle.read.bind(handle);
+    const wrapped = {
+      fd: handle.fd,
+      stat: handle.stat.bind(handle),
+      close: handle.close.bind(handle),
+      read: async (...args: Parameters<FileHandle["read"]>) => {
+        if (rewrites < times) {
+          rewrites += 1;
+          await writeFile(join(root, rel), text);
+          // A distinct mtime, whatever the kernel's timestamp granularity.
+          const seconds = 1_000_000 + rewrites;
+          await utimes(join(root, rel), seconds, seconds);
+        }
+        return read(...args);
+      },
+    };
+    return wrapped as unknown as FileHandle;
+  }
+
+  it("ADR-003 review3 F2 (PRD-001.R4): a file rewritten in place during the read is read again, so its bytes match its stat", async () => {
+    const path = join(root, "note.md");
+    const handle = await rewrittenOnRead("note.md", "HELLO", 1);
+    try {
+      const status = await readChecked(handle, path, "note.md", 100);
+      if (!status.ok) throw new Error(`expected a read, got ${status.reason}`);
+      expect(new TextDecoder().decode(status.file.bytes)).toBe("HELLO");
+      const now = await lstat(path, { bigint: true });
+      expect(status.file.stat).toEqual({ dev: now.dev, ino: now.ino, size: now.size, mtimeNs: now.mtimeNs, ctimeNs: now.ctimeNs });
+    } finally {
+      await handle.close();
+    }
+  });
+
+  it("ADR-003 review3 F2 (PRD-001.R4): a file that keeps changing while read is refused", async () => {
+    const handle = await rewrittenOnRead("note.md", "HELLO", Infinity);
+    try {
+      expect(await readChecked(handle, join(root, "note.md"), "note.md", 100)).toEqual({ ok: false, reason: "unparseable" });
+    } finally {
+      await handle.close();
+    }
+  });
+
+  it("ADR-003 review3 F3 (PRD-001.R51): a name with a control character walks as special, never as a file", async () => {
+    for (const name of ["tab\tname.md", "bell\u0007.md", "del\u007f.md", "nl\nx.md"]) await writeFile(join(root, "a", name), "x");
+    const r = await make();
+    const entries: WalkEntry[] = [];
+    for await (const entry of r.entries(() => false)) entries.push(entry);
+    expect(entries.filter((e) => e.kind === "file").map((e) => e.rel)).toEqual(["a/b/deep.md", "note.md"]);
+    expect(entries.filter((e) => e.kind === "special")).toHaveLength(4);
   });
 });

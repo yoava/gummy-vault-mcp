@@ -46,6 +46,23 @@ export interface Touched {
   readonly held?: ReadonlyMap<string, OpenStatus>;
 }
 
+/** Most file bytes a move or delete holds for its policy at once (64 MiB); past it the call fails "too-large". */
+export const MAX_HELD_BYTES = 64 * 1024 * 1024;
+
+/** What a move or delete inspects before `approve`, and its bounds. */
+export interface Inspection {
+  /** Read every source file for `approve`, at most this many bytes each. */
+  readonly hold?: number;
+  /** Most entries beneath a folder source; past it the call fails "too-large". */
+  readonly maxEntries?: number;
+  /** Most bytes held at once; defaults to MAX_HELD_BYTES. */
+  readonly maxHeldBytes?: number;
+  /** Called before each entry is inspected; throws to stop the call (a deadline). */
+  readonly checkpoint?: () => void;
+  /** Judges the source once its kind is known, before anything beneath it is read: a string refuses with that code. */
+  readonly source?: (kind: "file" | "folder") => string | undefined;
+}
+
 /** The writer as the caller view uses it. */
 export type Writer = Pick<LinuxWriter, "create" | "update" | "move" | "trash">;
 
@@ -89,6 +106,13 @@ const allowAll: ApproveFolders = () => Promise.resolve(undefined);
 /** A mount other than the root's at some segment or target. */
 class OtherMount extends Error {
   readonly code = "EXDEV";
+}
+
+/** A policy refusal raised inside an inspection, with the policy's code. */
+class Refused extends Error {
+  constructor(readonly refusal: string) {
+    super(refusal);
+  }
 }
 
 /** A typed write refusal raised inside a held-folder operation. */
@@ -208,19 +232,24 @@ export class LinuxWriter {
   /**
    * Replaces a file's bytes with `change(current)` when its revision is
    * `revision`, re-checked immediately before the rename; a string from
-   * `change` refuses with that code.
+   * `judge` or `change` refuses with that code. `judge` sees the current
+   * bytes before the revision is compared, so a file it refuses answers
+   * the same whatever revision is given.
    */
   async update(
     rel: string,
     revision: string,
     maxBytes: number,
     change: (current: Uint8Array) => Uint8Array | string,
+    judge: (current: Uint8Array) => string | undefined = () => undefined,
   ): Promise<Written<{ revision: string }>> {
     return this.#attempt<{ revision: string }>(async () => {
       const { folders, name } = split(rel);
       const parent = await this.#openFolders(this.rootHandle, folders);
       try {
         const current = await this.#readFile(parent, name, rel, maxBytes);
+        const refusal = judge(current.bytes);
+        if (refusal !== undefined) return { ok: false, reason: "refused", refusal };
         if (revisionOf(current.bytes) !== revision) throw new Refusal("conflict");
         const next = change(current.bytes);
         if (typeof next === "string") return { ok: false, reason: "refused", refusal: next };
@@ -246,15 +275,18 @@ export class LinuxWriter {
     });
   }
 
-  /** Moves a file or folder to `to`, where nothing may exist; missing target parents are made once approved. */
-  /** Moves `from` to `to` after `approve`; with `hold`, every source file is read for it, at most `hold` bytes each. */
-  async move(from: string, to: string, approve: Approve, hold?: number): Promise<Written<object>> {
+  /**
+   * Moves a file or folder to `to`, where nothing may exist, after
+   * `approve`; missing target parents are made once approved. With
+   * `inspection.hold`, every source file is read for `approve`.
+   */
+  async move(from: string, to: string, approve: Approve, inspection: Inspection = {}): Promise<Written<object>> {
     return this.#attempt<object>(async () => {
       const source = split(from);
       const target = split(to);
       const sourceParent = await this.#openFolders(this.rootHandle, source.folders);
       try {
-        const inspected = await this.#inspect(sourceParent, source.name, from, hold);
+        const inspected = await this.#inspect(sourceParent, source.name, from, inspection);
         const firstMissing = await this.#firstMissing(this.rootHandle, target.folders);
         const refusal = await approve({ ...inspected.touched, made: prefixes(target.folders, firstMissing) });
         if (refusal !== undefined) return { ok: false, reason: "refused", refusal };
@@ -283,12 +315,17 @@ export class LinuxWriter {
   }
 
   /** Moves a file or folder into `.trash/<UTC time>-<random>/<rel>`, a folder made for this call. */
-  async trash(rel: string, approve: Approve, now: Date = new Date(), hold?: number): Promise<Written<{ trash: string }>> {
+  async trash(
+    rel: string,
+    approve: Approve,
+    now: Date = new Date(),
+    inspection: Inspection = {},
+  ): Promise<Written<{ trash: string }>> {
     return this.#attempt<{ trash: string }>(async () => {
       const source = split(rel);
       const sourceParent = await this.#openFolders(this.rootHandle, source.folders);
       try {
-        const inspected = await this.#inspect(sourceParent, source.name, rel, hold);
+        const inspected = await this.#inspect(sourceParent, source.name, rel, inspection);
         const refusal = await approve({ ...inspected.touched, made: [] });
         if (refusal !== undefined) return { ok: false, reason: "refused", refusal };
         const stamp = `${now.toISOString().replace(/[-:]|\.\d+/gu, "")}-${randomBytes(4).toString("hex")}`;
@@ -329,6 +366,7 @@ export class LinuxWriter {
       return await operation();
     } catch (error) {
       if (error instanceof Refusal) return { ok: false, reason: error.reason };
+      if (error instanceof Refused) return { ok: false, reason: "refused", refusal: error.refusal };
       const reason = failureOf(error);
       if (reason === undefined) throw error;
       return { ok: false, reason };
@@ -456,20 +494,41 @@ export class LinuxWriter {
     }
   }
 
-  /** The source's kind, identity and, for a folder, every entry beneath it; refuses anything not a regular single-link file or a folder on the root's mount. */
-  async #inspect(parent: FileHandle, name: string, rel: string, hold: number | undefined): Promise<Inspected> {
+  /**
+   * The source's kind, identity and, for a folder, every entry beneath it;
+   * refuses anything not a regular single-link file or a folder on the
+   * root's mount. `source` judges the source's kind before anything is
+   * read; the walk fails "too-large" past `maxEntries` entries or
+   * `maxHeldBytes` held bytes, and runs `checkpoint` before each entry.
+   */
+  async #inspect(parent: FileHandle, name: string, rel: string, inspection: Inspection): Promise<Inspected> {
+    const { hold, maxEntries = Infinity, maxHeldBytes = MAX_HELD_BYTES, checkpoint, source } = inspection;
+    checkpoint?.();
     const handle = await open(procPath(parent, name), FILE_FLAGS);
     try {
       await this.#sameMount(handle);
       const { dev, ino } = await handle.stat({ bigint: true });
       const held = hold === undefined ? undefined : new Map<string, OpenStatus>();
-      const keep = held === undefined ? undefined : { held };
-      if (await this.#isFile(handle)) {
-        if (held !== undefined && hold !== undefined) held.set(rel, await readChecked(handle, `${this.root}/${rel}`, rel, hold));
-        return { touched: { kind: "file", entries: [], ...keep }, dev, ino, folder: false };
+      let heldBytes = 0;
+      const keep = async (file: FileHandle, path: string): Promise<void> => {
+        if (held === undefined || hold === undefined) return;
+        const status = await readChecked(file, `${this.root}/${path}`, path, hold);
+        if (status.ok) heldBytes += status.file.bytes.length;
+        if (heldBytes > maxHeldBytes) throw new Refusal("too-large");
+        held.set(path, status);
+      };
+      const touched = held === undefined ? {} : { held };
+      const regular = await this.#isFile(handle);
+      const refusal = source?.(regular ? "file" : "folder");
+      if (refusal !== undefined) throw new Refused(refusal);
+      if (regular) {
+        await keep(handle, rel);
+        return { touched: { kind: "file", entries: [], ...touched }, dev, ino, folder: false };
       }
       const entries: { rel: string; kind: "file" | "folder" }[] = [];
       for await (const entry of heldEntries(handle, "", () => true)) {
+        checkpoint?.();
+        if (entries.length >= maxEntries) throw new Refusal("too-large");
         if (entry.kind === "special") throw new Refusal("special");
         if (entry.kind === "folder" && entry.handle !== undefined) {
           await this.#sameMount(entry.handle);
@@ -478,17 +537,14 @@ export class LinuxWriter {
           try {
             await this.#sameMount(file);
             if (!(await this.#isFile(file))) throw new Refusal("special");
-            if (held !== undefined && hold !== undefined) {
-              const path = `${rel}/${entry.rel}`;
-              held.set(path, await readChecked(file, `${this.root}/${path}`, path, hold));
-            }
+            await keep(file, `${rel}/${entry.rel}`);
           } finally {
             await closeQuietly(file);
           }
         }
         entries.push({ rel: entry.rel, kind: entry.kind === "folder" ? "folder" : "file" });
       }
-      return { touched: { kind: "folder", entries, ...keep }, dev, ino, folder: true };
+      return { touched: { kind: "folder", entries, ...touched }, dev, ino, folder: true };
     } finally {
       await closeQuietly(handle);
     }
