@@ -1,5 +1,6 @@
 import type { Config, OpenedFile, RuleType, Vault, Verdict } from "../contracts.js";
 import { segmentsOf, type StatusResolver } from "../resolver/resolver.js";
+import { parseRel } from "../view/path.js";
 
 /** Media types served as decoded text; every other configured type is served as bytes. */
 export function isTextType(mediaType: string): boolean {
@@ -78,7 +79,8 @@ export class TypeVault implements Vault {
 
   async *candidates(): AsyncIterable<string> {
     for await (const rel of this.resolver.walk(() => false)) {
-      if (this.pathRule(rel) === undefined) yield rel;
+      // A name the caller could never ask for (parseRel refuses it) is never a candidate.
+      if (parseRel(rel) === rel && this.pathRule(rel) === undefined) yield rel;
     }
   }
 }

@@ -304,6 +304,8 @@ class Rules implements AccessRules {
   readonly #principals: ReadonlyMap<string, Principal>;
   readonly #allows: readonly Rule[];
   readonly #restrictions: readonly Rule[];
+  /** Restrictions whose selectors read no content facts. */
+  readonly #pathRestrictions: readonly Rule[];
   readonly needsContent: boolean;
   readonly propertyKeys: ReadonlySet<string>;
 
@@ -311,7 +313,9 @@ class Rules implements AccessRules {
     this.#principals = principals;
     this.#allows = rules.filter((rule) => rule.effect === "allow");
     this.#restrictions = rules.filter((rule) => rule.effect !== "allow");
-    this.needsContent = rules.some((rule) => CONTENT_KINDS.some((kind) => rule.selector.uses.has(kind)));
+    const readsContent = (rule: Rule): boolean => CONTENT_KINDS.some((kind) => rule.selector.uses.has(kind));
+    this.#pathRestrictions = this.#restrictions.filter((rule) => !readsContent(rule));
+    this.needsContent = rules.some(readsContent);
     this.propertyKeys = new Set(rules.flatMap((rule) => [...(rule.selector.properties ?? [])]));
   }
 
@@ -333,18 +337,25 @@ class Rules implements AccessRules {
       .filter((rule) => naming(rule, own).some((entry) => entry.actions.has(action)))
       .map((rule) => rule.id);
     if (granting.length === 0) return { allowed: false, rules: [], reason: "no-allow" };
+    return this.#veto(this.#restrictions, caller, action, facts) ?? { allowed: true, rules: sorted(granting) };
+  }
+
+  pathVeto(caller: Identity, action: ToolName, facts: FileFacts): AccessDecision | undefined {
+    return this.#veto(this.#pathRestrictions, caller, action, facts);
+  }
+
+  /** The denial by those of `restrictions` that match and remove the action, or undefined when none does. */
+  #veto(restrictions: readonly Rule[], caller: Identity, action: ToolName, facts: FileFacts): AccessDecision | undefined {
     const restricted = this.#own(caller, true);
-    const vetoes = this.#restrictions
+    const vetoes = restrictions
       .filter((rule) => rule.selector.match(facts, true) !== false)
       .filter((rule) => removes(rule, naming(rule, restricted), action));
-    if (vetoes.length > 0) {
-      return {
-        allowed: false,
-        rules: sorted(vetoes.map((rule) => rule.id)),
-        reason: vetoes.some((rule) => rule.effect === "deny") ? "deny" : "limit",
-      };
-    }
-    return { allowed: true, rules: sorted(granting) };
+    if (vetoes.length === 0) return undefined;
+    return {
+      allowed: false,
+      rules: sorted(vetoes.map((rule) => rule.id)),
+      reason: vetoes.some((rule) => rule.effect === "deny") ? "deny" : "limit",
+    };
   }
 
   restrictions(facts: FileFacts): readonly string[] {

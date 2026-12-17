@@ -339,6 +339,12 @@ export interface AccessRules {
   /** Case-folded frontmatter keys some rule's property selector reads; `explain` shows their values (R64). */
   readonly propertyKeys: ReadonlySet<string>;
   decide(caller: Identity, action: ToolName, facts: FileFacts): AccessDecision;
+  /**
+   * The denial by the limits and denies whose selectors read no content
+   * facts, or undefined when none removes the action: such a denial holds
+   * whatever the content (ADR-003 step 2).
+   */
+  pathVeto(caller: Identity, action: ToolName, facts: FileFacts): AccessDecision | undefined;
   /** Ids of the limits and denies matching these facts (R63: a write may not shed one). */
   restrictions(facts: FileFacts): readonly string[];
 }
