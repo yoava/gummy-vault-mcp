@@ -288,6 +288,9 @@ documents every option. Access is set by rules
   no matching `deny` removes it. Allows select by `path`, `name` and
   `extension` only; limits and denies may also select by frontmatter
   `property`, `tag` and `gitCrypt`, combined with `all`, `any` and `not`.
+- `search` needs `search` and `list` on a file; it matches the content of
+  a text file the caller may also `read`, and the name of any other file
+  (no `read`, git-crypt ciphertext, an image or PDF).
 - A 0.1 `grants` list still loads, converted to rules with a warning; run
   `migrate-config` to rewrite it. A pattern the rules cannot express exactly
   refuses the start.
