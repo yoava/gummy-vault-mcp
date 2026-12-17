@@ -1,0 +1,87 @@
+# gummy-vault-mcp configuration with attachment uploads: create with
+# "bytes" (base64) writes an image, PDF, Office document, audio or video
+# file that a note can embed with ![[name.png]].
+# See config.example.yaml for every other option.
+
+root: /srv/vault
+
+# Uploads are limited to a built-in allowlist of safe types; a type must
+# also be listed here, with the media type shown, to be served or uploaded.
+# The defaults (md, txt, canvas, json, png, jpg, jpeg, gif, webp, pdf) are
+# repeated because setting types replaces the whole default list.
+types:
+  md: text/markdown
+  txt: text/plain
+  canvas: application/json
+  json: application/json
+  png: image/png
+  jpg: image/jpeg
+  jpeg: image/jpeg
+  gif: image/gif
+  webp: image/webp
+  pdf: application/pdf
+  avif: image/avif
+  heic: image/heic
+  bmp: image/bmp
+  tiff: image/tiff
+  docx: application/vnd.openxmlformats-officedocument.wordprocessingml.document
+  xlsx: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+  pptx: application/vnd.openxmlformats-officedocument.presentationml.presentation
+  odt: application/vnd.oasis.opendocument.text
+  ods: application/vnd.oasis.opendocument.spreadsheet
+  odp: application/vnd.oasis.opendocument.presentation
+  mp3: audio/mpeg
+  m4a: audio/mp4
+  wav: audio/wav
+  ogg: audio/ogg
+  flac: audio/flac
+  mp4: video/mp4
+  mov: video/quicktime
+  webm: video/webm
+  # Stored and returned as data, never rendered by the server; an svg must
+  # have an <svg> root element. Opt-in: they can carry script once opened
+  # elsewhere.
+  svg: image/svg+xml
+  html: text/html
+  css: text/css
+
+# Optional: the extensions create may write from bytes. Absent: every
+# allowlisted type listed in types. Empty: no uploads. Naming a type
+# outside the allowlist (js, zip, docm, exe, ...) refuses the start.
+uploadTypes: [png, jpg, jpeg, gif, webp, avif, heic, pdf, docx, xlsx, pptx, odt, ods, odp, mp3, m4a, mp4, svg, html, css]
+
+bounds:
+  uploadBytes: 2097152    # largest decoded upload (2 MiB); fileBytes caps it too
+  requestBytes: 3145728   # must fit the upload's base64 (4/3 of uploadBytes) plus about 64 KiB
+
+audit:
+  file: /var/log/gummy-vault-mcp/audit.jsonl
+  keyFile: /etc/gummy-vault-mcp/audit.key
+
+http:
+  socket: /run/gummy-vault-mcp/mcp.sock
+
+cloudflare:
+  teamDomain: https://example.cloudflareaccess.com
+  audience: example-application-audience-tag
+
+writes: true
+
+principals:
+  owner:
+    issuer: https://example.cloudflareaccess.com
+    subject: 00000000-0000-0000-0000-000000000000
+  agent:
+    issuer: https://example.cloudflareaccess.com
+    email: agent@example.com
+
+# The agent reads everything, writes notes in /inbox/ and attachments in
+# /attachments/ only, and may not upload svg, html or css; the owner may do
+# anything. Files under .obsidian/ and every other dot folder stay
+# unwritable whatever the rules.
+rules:
+  - { id: owner-all,         files: { path: ["**"] },                                    allow: { owner: ["*"] } }
+  - { id: agent-read,        files: { path: ["**"] },                                    allow: { agent: [list, search, read] } }
+  - { id: agent-notes,       files: { all: [{ path: ["/inbox/"] }, { extension: [md] }] }, allow: { agent: [create, edit] } }
+  - { id: agent-attachments, files: { path: ["/attachments/"] },                         allow: { agent: [create] } }
+  - { id: agent-no-markup,   files: { extension: [svg, html, css] },                     deny: { agent: [create, edit] } }

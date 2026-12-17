@@ -7,6 +7,7 @@ import { parseConfig, readConfigResolved, readConfigText } from "./config/config
 import { migrateConfigText } from "./config/migrate.js";
 import { type AcceptedConfig, diffConfigs, EMPTY_CONFIG, type RulesDiff } from "./policy/diff.js";
 import { auditAccess, callerOf, explain, formatAudit, formatExplanation, type Inspection } from "./policy/explain.js";
+import { uploadExtensions } from "./upload/types.js";
 import { ACTIONS } from "./policy/rules.js";
 import { FileAccess } from "./view/access.js";
 import { startServer } from "./server.js";
@@ -193,6 +194,7 @@ async function inspect(command: InspectCommand, io: Output, deps: CliDeps): Prom
       vault: opened.vault,
       access: new FileAccess({ rules: config.access, source: opened.facts, maxContentBytes: config.bounds.fileBytes, allFacts }),
       types: config.types,
+      uploads: uploadExtensions(config.types, config.uploadTypes),
       fileBytes: config.bounds.fileBytes,
     });
     if (command.name === "explain") {

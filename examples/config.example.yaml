@@ -23,6 +23,13 @@ types:
   webp: image/webp
   pdf: application/pdf
 
+# Extensions create may write from bytes (base64), with writes on. Absent:
+# every type of the built-in upload allowlist that types maps to its media
+# type (with the list above: png, jpg, jpeg, gif, webp, pdf). Empty: none.
+# The allowlist and how to add docx, xlsx, audio, video, svg or html:
+# examples/uploads.example.yaml.
+# uploadTypes: [png, jpg, pdf]
+
 # Files and folders whose name starts with "." are never served.
 
 # Reserved for a later release; must be absent or empty in 0.1:
@@ -33,8 +40,9 @@ types:
 
 # Limits on each request. All optional; the defaults are shown.
 bounds:
-  requestBytes: 1048576      # largest request body (1 MiB)
+  requestBytes: 3145728      # largest request body (3 MiB; fits a maximal upload's base64)
   fileBytes: 8388608         # largest file served or searched (8 MiB)
+  uploadBytes: 2097152       # largest file create writes from bytes, decoded (2 MiB)
   responseBytes: 4194304     # largest response body (4 MiB)
   searchFiles: 50000         # most files one search may visit
   searchBytes: 536870912     # most bytes one search may read (512 MiB)

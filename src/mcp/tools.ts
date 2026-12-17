@@ -161,14 +161,26 @@ function registerWrites(server: McpServer, writes: WriteTools, caller: Identity,
   server.registerTool(
     "create",
     {
-      title: "Create a note",
+      title: "Create a note or attachment",
       description:
-        "Create a new text file at a vault-relative path; missing folders are made. " +
+        "Create a new file at a vault-relative path; missing folders are made. Give exactly one of: " +
+        "content (the text of a text file, such as a .md note) or bytes (standard base64 of an attachment, " +
+        "such as an image, PDF or Office document, which a note can then embed with ![[name.png]]). " +
+        "Uploads are limited to safe types and checked: a file whose content does not match its extension, " +
+        "or that carries macros, scripts or embedded files, is refused with the reason. " +
         "Refuses if anything already exists there. Returns the file's revision.",
-      inputSchema: { path: PATH, content: z.string() },
+      inputSchema: { path: PATH, content: z.string().optional(), bytes: z.string().optional() },
       annotations: WRITES,
     },
-    guarded(log, "create", async ({ path, content }) => asWrite(await writes.create(caller, { path, content }))),
+    guarded(log, "create", async ({ path, content, bytes }) =>
+      asWrite(
+        await writes.create(caller, {
+          path,
+          ...(content === undefined ? {} : { content }),
+          ...(bytes === undefined ? {} : { bytes }),
+        }),
+      ),
+    ),
   );
 
   server.registerTool(
