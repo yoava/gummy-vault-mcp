@@ -629,3 +629,72 @@ describe("ADR-003 review fixes: coverage", () => {
     expect(note("---\nkey: \"<<\"\n---\n").properties).not.toBe("unknown");
   });
 });
+
+describe("ADR-003 codex fixes: the fact store", () => {
+  it("ADR-003 codex F4 (AC-5, AC-19): a vault that becomes a git-crypt repository is covered without a restart", async () => {
+    const dir = await freshDir("becomes-repo");
+    await mkdir(join(dir, "secret"), { recursive: true });
+    const store = new FactStore({ root: dir, maxContentBytes: BOUND, git: scratch.git, now: later });
+    expect((await store.coverage(["secret/a.md"])).covered.get("secret/a.md")).toBe(false);
+    git(dir, "init", "-q");
+    await writeFile(join(dir, ".gitattributes"), "secret/** filter=git-crypt\n");
+    expect(await store.coverage(["secret/a.md"])).toEqual({ covered: new Map([["secret/a.md", true]]), probeError: undefined });
+  });
+
+  it("ADR-003 codex F4 (AC-5, AC-19): a .gitattributes mentioning git-crypt added outside a repository makes coverage unknown", async () => {
+    const dir = await freshDir("gains-mention");
+    await mkdir(join(dir, "notes", "secret"), { recursive: true });
+    await writeFile(join(dir, "notes", ".gitattributes"), "*.bin filter=lfs\n");
+    const store = new FactStore({ root: dir, maxContentBytes: BOUND, git: scratch.git, now: later });
+    expect((await store.coverage(["notes/secret/a.md"])).covered.get("notes/secret/a.md")).toBe(false);
+    // A new file in a folder above the probed path.
+    await writeFile(join(dir, "notes", "secret", ".gitattributes"), "* filter=git-crypt\n");
+    const nested = await store.coverage(["notes/secret/a.md"]);
+    expect(nested.covered.get("notes/secret/a.md")).toBeUndefined();
+    expect(nested.probeError).toMatch(/notes\/secret\/\.gitattributes mentions git-crypt/u);
+  });
+
+  it("ADR-003 codex F4 (AC-5): an edit to a .gitattributes the walk read is seen", async () => {
+    const dir = await freshDir("edits-mention");
+    await writeFile(join(dir, ".gitattributes"), "*.bin filter=lfs\n");
+    const store = new FactStore({ root: dir, maxContentBytes: BOUND, git: scratch.git, now: later });
+    expect((await store.coverage(["a.md"])).probeError).toBeUndefined();
+    await writeFile(join(dir, ".gitattributes"), "*.md filter=git-crypt diff=git-crypt\n");
+    expect((await store.coverage(["a.md"])).covered.get("a.md")).toBeUndefined();
+  });
+
+  it("ADR-003 codex F28 (AC-5): a .gitattributes over 1 MiB is not read and, outside a repository, counts as a mention", async () => {
+    const dir = await freshDir("huge-attributes");
+    await writeFile(join(dir, ".gitattributes"), "#".repeat(1024 * 1024 + 1));
+    const store = new FactStore({ root: dir, maxContentBytes: BOUND, git: scratch.git, now: later });
+    const result = await store.coverage(["a.md"]);
+    expect(result.covered.get("a.md")).toBeUndefined();
+    expect(result.probeError).toMatch(/\.gitattributes mentions git-crypt/u);
+  });
+
+  it("ADR-003 codex F28 (AC-19): a probe touching more attribute files than the bound tracks none and caches nothing", async () => {
+    const top = await freshDir("many-attributes");
+    git(top, "init", "-q");
+    const rels = ["a/b/c/d/x.md", "e/f/g/h/y.md"];
+    const store = new FactStore({ root: top, maxContentBytes: BOUND, maxEntries: 4, git: scratch.git, now: later });
+    expect((await store.coverage(rels)).covered).toEqual(new Map(rels.map((rel) => [rel, false])));
+    expect(store.size.attributes).toBeLessThanOrEqual(4);
+    expect(store.size.coverage).toBe(0);
+  });
+
+  it("ADR-003 codex F3 (p2.8, AC-19): cached content facts are bounded by the summed size of their files", async () => {
+    const store = new FactStore({ root: await freshDir("byte-budget"), maxContentBytes: BOUND, maxCachedBytes: 25, git: scratch.git, now: later });
+    const entry = (i: number, size = 10): FactsEntry => ({
+      kind: "file",
+      rel: `${String(i)}.md`,
+      stat: stat({ size: BigInt(size), ino: BigInt(i) }),
+      markdown: true,
+      read: () => Promise.resolve(new Uint8Array(size)),
+    });
+    await store.facts([entry(0), entry(1), entry(2), entry(3)]);
+    expect(store.size.content).toBe(2);
+    // A file over the whole budget is not cached and evicts nothing.
+    await store.facts([entry(4, 26)]);
+    expect(store.size.content).toBe(2);
+  });
+});

@@ -51,6 +51,8 @@ export interface FactStoreOptions {
   readonly maxContentBytes: number;
   /** Bound on cached paths; the default matches the default `bounds.searchFiles`, so one full search pass stays cached. */
   readonly maxEntries?: number;
+  /** Bound on the summed size of the files whose content facts are cached, which bounds the facts' size. */
+  readonly maxCachedBytes?: number;
   /** The git executable. */
   readonly git?: string;
   /** Paths per `git check-attr` process. */
@@ -60,6 +62,9 @@ export interface FactStoreOptions {
 }
 
 const DEFAULT_MAX_ENTRIES = 50_000;
+const DEFAULT_MAX_CACHED_BYTES = 256 * 1024 * 1024;
+/** A .gitattributes larger than this is not read: without a repository it counts as mentioning git-crypt. */
+const MAX_ATTRIBUTES_BYTES = 1024 * 1024;
 const DEFAULT_BATCH = 5_000;
 const PROBE_TIMEOUT_MS = 30_000;
 /** Coarsest common timestamp granularity (FAT): a file changed this recently may change again with the same stat. */
@@ -201,10 +206,15 @@ function inlineTags(body: string): string[] {
   return tags;
 }
 
-/** A Map in least-recently-used order, bounded to `max` entries. */
+/** A Map in least-recently-used order, bounded to `max` entries and to `maxWeight` summed over `weigh`. */
 class Lru<V> {
   readonly #map = new Map<string, V>();
-  constructor(private readonly max: number) {}
+  #weight = 0;
+  constructor(
+    private readonly max: number,
+    private readonly weigh: (value: V) => number = () => 0,
+    private readonly maxWeight = Infinity,
+  ) {}
 
   get(key: string): V | undefined {
     const value = this.#map.get(key);
@@ -216,16 +226,27 @@ class Lru<V> {
   }
 
   set(key: string, value: V): void {
-    this.#map.delete(key);
+    this.#delete(key);
+    if (this.weigh(value) > this.maxWeight) return;
     this.#map.set(key, value);
-    if (this.#map.size > this.max) {
+    this.#weight += this.weigh(value);
+    while (this.#map.size > this.max || this.#weight > this.maxWeight) {
       const oldest = this.#map.keys().next();
-      if (oldest.done !== true) this.#map.delete(oldest.value);
+      if (oldest.done === true) break;
+      this.#delete(oldest.value);
     }
+  }
+
+  #delete(key: string): void {
+    const value = this.#map.get(key);
+    if (value === undefined) return;
+    this.#map.delete(key);
+    this.#weight -= this.weigh(value);
   }
 
   clear(): void {
     this.#map.clear();
+    this.#weight = 0;
   }
 
   get size(): number {
@@ -248,6 +269,15 @@ interface NoRepo {
   readonly kind: "none";
   /** A vault-relative .gitattributes that mentions git-crypt, which a copy without its repository may still mean. */
   readonly crypt: string | undefined;
+  /**
+   * Stat keys, taken before discovery, of `.git` in the root and every
+   * folder above it and of every .gitattributes the mention walk read: a
+   * change to any of them, or to an unseen .gitattributes above a probed
+   * path, means discovery must run again.
+   */
+  readonly keys: ReadonlyMap<string, string>;
+  /** A key was too fresh to detect a same-stat change, so discovery runs again on the next probe. */
+  readonly racy: boolean;
 }
 
 interface CachedContent {
@@ -289,9 +319,11 @@ function ancestors(rel: string): string[] {
 
 /**
  * The first .gitattributes under `root` that mentions git-crypt, walking as
- * the resolver does: dot folders skipped, symlinks never followed.
+ * the resolver does: dot folders skipped, symlinks never followed. Each
+ * file's stat key goes into `keys` before it is read, and its racy state
+ * into `racy`.
  */
-async function gitCryptMention(root: string): Promise<string | undefined> {
+async function gitCryptMention(root: string, keys: Map<string, string>, now: bigint, racy: { value: boolean }): Promise<string | undefined> {
   const pending = [""];
   for (let rel = pending.pop(); rel !== undefined; rel = pending.pop()) {
     let children: Dirent[];
@@ -305,7 +337,10 @@ async function gitCryptMention(root: string): Promise<string | undefined> {
     for (const child of children) {
       const path = rel === "" ? child.name : `${rel}/${child.name}`;
       if (child.name === ".gitattributes" && child.isFile()) {
-        if ((await readNoFollow(join(root, path))).includes("git-crypt")) return path;
+        const key = await statKey(join(root, path), now);
+        keys.set(join(root, path), key.key);
+        if (key.racy) racy.value = true;
+        if (await mentionsGitCrypt(join(root, path))) return path;
       } else if (child.isDirectory() && !child.name.startsWith(".")) {
         pending.push(path);
       }
@@ -326,10 +361,19 @@ function noRepoError(repo: NoRepo): string | undefined {
     : `no git repository found, but ${repo.crypt} mentions git-crypt: coverage is unknown`;
 }
 
-async function readNoFollow(path: string): Promise<string> {
+/** True when the file names git-crypt, or is too large to read whole: unknown counts as a mention. */
+async function mentionsGitCrypt(path: string): Promise<boolean> {
   const handle = await open(path, FILE_FLAGS);
   try {
-    return await handle.readFile("utf8");
+    const buffer = Buffer.alloc(MAX_ATTRIBUTES_BYTES + 1);
+    let length = 0;
+    for (;;) {
+      const { bytesRead } = await handle.read(buffer, length, buffer.length - length, null);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+      if (length > MAX_ATTRIBUTES_BYTES) return true;
+    }
+    return buffer.subarray(0, length).toString("utf8").includes("git-crypt");
   } finally {
     await closeQuietly(handle);
   }
@@ -343,7 +387,9 @@ async function readNoFollow(path: string): Promise<string> {
  * per batch, with system and global git config disabled; it is cached per
  * path and dropped whenever an input check-attr reads changes: a
  * `.gitattributes` above a probed path, info/attributes, the config, the
- * index, or a configured core.attributesFile. Both caches are LRU bounded.
+ * index, or a configured core.attributesFile. Both caches are LRU bounded,
+ * content facts also by the summed size of their files. "No repository" is
+ * rechecked on each probe against `.git` and the .gitattributes it saw.
  * Facts survive a rules reload; decisions are not cached here.
  */
 export class FactStore {
@@ -368,13 +414,17 @@ export class FactStore {
     this.#batchSize = options.batchSize ?? DEFAULT_BATCH;
     this.#maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES;
     this.#now = options.now ?? (() => BigInt(Date.now()) * 1_000_000n);
-    this.#content = new Lru(this.#maxEntries);
+    this.#content = new Lru(
+      this.#maxEntries,
+      (cached) => Number(cached.stat.size),
+      options.maxCachedBytes ?? DEFAULT_MAX_CACHED_BYTES,
+    );
     this.#coverage = new Lru(this.#maxEntries);
   }
 
-  /** Cached paths, for tests and diagnostics. */
-  get size(): { readonly content: number; readonly coverage: number } {
-    return { content: this.#content.size, coverage: this.#coverage.size };
+  /** Cached paths and tracked attribute files, for tests and diagnostics. */
+  get size(): { readonly content: number; readonly coverage: number; readonly attributes: number } {
+    return { content: this.#content.size, coverage: this.#coverage.size, attributes: this.#attributeKeys.size };
   }
 
   /**
@@ -431,7 +481,7 @@ export class FactStore {
     }
     try {
       let repo = await this.#discover();
-      if (repo.kind === "repo" && (await this.#configChanged(repo))) {
+      if (repo.kind === "repo" ? await this.#configChanged(repo) : await this.#noRepoChanged(repo, rels)) {
         this.#repo = undefined;
         repo = await this.#discover();
       }
@@ -484,6 +534,16 @@ export class FactStore {
   }
 
   async #findRepo(): Promise<Repo | NoRepo> {
+    // Keyed before git looks, so a repository made during discovery shows as a change next time.
+    const keys = new Map<string, string>();
+    let keysRacy = false;
+    const now = this.#now();
+    for (let dir = this.#root; ; dir = dirname(dir)) {
+      const key = await statKey(join(dir, ".git"), now);
+      keys.set(join(dir, ".git"), key.key);
+      if (key.racy) keysRacy = true;
+      if (dir === dirname(dir)) break;
+    }
     let stdout: string;
     try {
       ({ stdout } = await this.#runGit(
@@ -495,7 +555,9 @@ export class FactStore {
       // Only git's plain no-repository answer means none; a broken gitlink or a
       // filesystem boundary leaves coverage unknown.
       if (/^fatal: not a git repository \(or any of the parent directories\): \.git$/mu.test(stderr)) {
-        return { kind: "none", crypt: await gitCryptMention(this.#root) };
+        const racy = { value: keysRacy };
+        const crypt = await gitCryptMention(this.#root, keys, now, racy);
+        return { kind: "none", crypt, keys, racy: racy.value };
       }
       throw error;
     }
@@ -533,6 +595,28 @@ export class FactStore {
     return isAbsolute(value) ? value : join(top, value);
   }
 
+  /**
+   * True when "no repository" may be stale: a key was racy, `.git` or a
+   * .gitattributes the walk read changed, or a .gitattributes above a
+   * probed path appeared since.
+   */
+  async #noRepoChanged(repo: NoRepo, rels: readonly string[]): Promise<boolean> {
+    if (repo.racy) return true;
+    const now = this.#now();
+    const files = new Map(repo.keys);
+    for (const rel of rels) {
+      for (const folder of ancestors(rel)) {
+        const file = join(this.#root, folder, ".gitattributes");
+        if (!files.has(file)) files.set(file, "absent");
+      }
+    }
+    for (const [file, key] of files) {
+      const seen = await statKey(file, now);
+      if (seen.racy || seen.key !== key) return true;
+    }
+    return false;
+  }
+
   /** True when the config changed since discovery read core.attributesFile from it. */
   async #configChanged(repo: Repo): Promise<boolean> {
     if (repo.configKey === undefined) return true;
@@ -567,6 +651,8 @@ export class FactStore {
       this.#attributeKeys.clear();
       this.#generation += 1;
     }
+    // More attribute files than the bound: track none, so this probe's answers are not cached either.
+    if (keys.size > this.#maxEntries) return true;
     for (const [file, key] of keys) this.#attributeKeys.set(file, key);
     return racy;
   }
