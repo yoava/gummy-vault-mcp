@@ -185,10 +185,10 @@ rules:
   for reuse; `diff` and `explain` identify rules by `id` either way.
   Paths compare after NFC; a limit matches the exact or the case-folded
   path, an allow must match both (0.1 rule, `src/view/grants.ts` 107-113).
-- Facts are three-valued. Unparseable frontmatter, duplicate keys,
-  frontmatter over 64 KiB or a note over the size bound make property
-  and tag facts unknown; notes
-  without frontmatter and non-Markdown files have known-empty properties.
+- Facts are three-valued. Unparseable frontmatter, duplicate keys, a
+  YAML merge key (`<<`), frontmatter over 64 KiB of UTF-8 or a note over
+  the size bound make property and tag facts unknown; notes without
+  frontmatter and non-Markdown files have known-empty properties.
   Values compare typed (`true` is not `"true"`); a mismatch is unknown.
   Unknown matches a limit, never an allow; `not unknown` is unknown.
 - `allow` selectors may use only `path`, `name` and `extension`, without
