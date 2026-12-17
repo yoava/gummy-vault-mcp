@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { Tri } from "../contracts.js";
-import { contentFacts, FactStore, pathFacts, type FactsEntry, type FileStat } from "./facts.js";
+import { contentFacts, FactStore, MAX_FRONTMATTER_CHARS, pathFacts, type FactsEntry, type FileStat } from "./facts.js";
 
 const BOUND = 4096;
 const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
@@ -592,5 +592,17 @@ describe("ADR-003 review fixes: coverage", () => {
     expect(await covered()).toBe(true);
     git(top, "rm", "--cached", "-q", ".gitattributes");
     expect(await covered()).toBe(false);
+  });
+
+  it("ADR-003 review s5b N1: frontmatter over the bound is unknown and not parsed", () => {
+    const line = (i: number) => `k${String(i)}: [a${String(i)}, b, c]\n`;
+    let yaml = "";
+    for (let i = 0; yaml.length <= MAX_FRONTMATTER_CHARS; i++) yaml += line(i);
+    const started = performance.now();
+    const facts = contentFacts(utf8(`---\nsensitive: true\n${yaml}---\nbody\n`), true, 16 * 1024 * 1024);
+    expect(performance.now() - started).toBeLessThan(200);
+    expect(facts.properties).toBe("unknown");
+    expect(facts.tags).toBe("unknown");
+    expect(note(`---\n${line(0)}---\n`).properties).not.toBe("unknown");
   });
 });

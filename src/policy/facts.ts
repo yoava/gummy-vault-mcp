@@ -66,6 +66,13 @@ const PROBE_TIMEOUT_MS = 30_000;
 const RACY_NS = 2_000_000_000n;
 const GITCRYPT_HEADER = new Uint8Array([0, 0x47, 0x49, 0x54, 0x43, 0x52, 0x59, 0x50, 0x54, 0]);
 const EMPTY_PROPERTIES: ReadonlyMap<string, unknown> = new Map();
+
+/**
+ * Frontmatter longer than this, in UTF-16 code units, is not parsed: its
+ * properties and tags are unknown. YAML parsing grows faster than linearly
+ * and runs synchronously, so one large note would stall every request.
+ */
+export const MAX_FRONTMATTER_CHARS = 64 * 1024;
 const EMPTY_TAGS: ReadonlySet<string> = new Set();
 const UNKNOWN: ContentFacts = { properties: "unknown", tags: "unknown", encrypted: undefined };
 const run = promisify(execFile);
@@ -84,7 +91,7 @@ export function pathFacts(rel: string, kind: "file" | "folder"): Pick<FileFacts,
  * file's configured media type is text/markdown. Non-Markdown files and
  * notes without frontmatter have known-empty properties; unreadable bytes,
  * ciphertext, invalid UTF-8, unparseable frontmatter, a duplicate or
- * non-string top-level key, and notes over `maxBytes` make properties and
+ * non-string top-level key, frontmatter over MAX_FRONTMATTER_CHARS, and notes over `maxBytes` make properties and
  * tags unknown (ADR-003).
  */
 export function contentFacts(bytes: Uint8Array | undefined, markdown: boolean, maxBytes: number): ContentFacts {
@@ -100,6 +107,7 @@ export function contentFacts(bytes: Uint8Array | undefined, markdown: boolean, m
   const split = splitFrontmatter(text);
   if (split === undefined) return { ...UNKNOWN, encrypted };
   const { yaml, body } = split;
+  if (yaml !== undefined && yaml.length > MAX_FRONTMATTER_CHARS) return { ...UNKNOWN, encrypted };
   const properties = yaml === undefined ? EMPTY_PROPERTIES : parseProperties(yaml);
   if (properties === undefined) return { ...UNKNOWN, encrypted };
   const declared = declaredTags(properties);
