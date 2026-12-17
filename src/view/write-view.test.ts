@@ -5,12 +5,12 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FakeAudit } from "../audit/testing.js";
 import { DEFAULT_BOUNDS, DEFAULT_TYPES } from "../config/config.js";
-import type { AccessRules, Grant, Identity, Tools, Verdict, WriteTools } from "../contracts.js";
+import type { AccessRules, Bounds, Grant, Identity, Tools, Verdict, WriteTools } from "../contracts.js";
 import { FactStore } from "../policy/facts.js";
 import { rulesFromGrants, rulesOf } from "../policy/testing.js";
 import { isTextPath, mediaTypeOf, TypeVault } from "../policy/vault.js";
 import { LinuxResolver } from "../resolver/resolver.js";
-import { LinuxWriter, type WriterOptions } from "../write/writer.js";
+import { LinuxWriter, type Approve, type Inspection, type Writer, type WriterOptions } from "../write/writer.js";
 import { createTools } from "./tools.js";
 import { WRITES_STOPPED } from "./tools.js";
 import { EXISTS, FILE_LIMIT, OLD_ABSENT, OLD_SEVERAL, STALE, TYPE_CHANGE } from "./write-view.js";
@@ -53,18 +53,25 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
   /** 0.1 grants are converted as a 0.1 configuration is at load (AC-12); access rules pass through. */
   async function setup(
     grants: Grant[] | AccessRules = [ALL],
-    options: { writes?: boolean; fileBytes?: number; writer?: WriterOptions } = {},
+    options: {
+      writes?: boolean;
+      fileBytes?: number;
+      writer?: WriterOptions;
+      bounds?: Partial<Bounds>;
+      /** Wraps the writer the view gets, to observe its calls. */
+      wrap?: (writer: Writer) => Writer;
+    } = {},
   ): Promise<{ tools: Tools; writes: WriteTools; audit: FakeAudit; vault: CountingVault }> {
     const resolver = await LinuxResolver.create(root);
     closers.push(() => resolver.close());
     const textPath = (rel: string): boolean => isTextPath(DEFAULT_TYPES, rel);
     const audit = new FakeAudit();
     const mediaType = (rel: string): string | undefined => mediaTypeOf(DEFAULT_TYPES, rel);
-    let writes: { writer: LinuxWriter; textPath: typeof textPath; mediaType: typeof mediaType } | undefined;
+    let writes: { writer: Writer; textPath: typeof textPath; mediaType: typeof mediaType } | undefined;
     if (options.writes !== false) {
       const writer = await LinuxWriter.create(root, options.writer);
       closers.push(() => writer.close());
-      writes = { writer, textPath, mediaType };
+      writes = { writer: options.wrap?.(writer) ?? writer, textPath, mediaType };
     }
     const fileBytes = options.fileBytes ?? DEFAULT_BOUNDS.fileBytes;
     const vault = new CountingVault({ types: DEFAULT_TYPES }, resolver);
@@ -73,7 +80,7 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
       audit,
       access: Array.isArray(grants) ? rulesFromGrants(grants) : grants,
       facts: new FactStore({ root, maxContentBytes: fileBytes }),
-      bounds: { ...DEFAULT_BOUNDS, fileBytes },
+      bounds: { ...DEFAULT_BOUNDS, ...options.bounds, fileBytes },
       searchable: textPath,
       now: () => new Date("2026-12-16T10:20:30.000Z"),
       ...(writes === undefined ? {} : { writes }),
@@ -212,8 +219,11 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     // Each touched path needs the action from some allow (ADR-003 G7), here two different grants;
     // 0.1 required one grant covering both ends.
     expect(await writes.move(alice, { path: "notes/a.md", to: "public/a.md" })).toMatchObject({ ok: true });
-    // A folder move touches every descendant; one is excluded.
+    // A folder move touches the folder itself and every descendant: "notes/**" covers only what
+    // is inside notes, so the folder's own path refuses it before any descendant is read.
     expect(await writes.move(alice, { path: "notes", to: "public/notes" })).toEqual(NOT_FOUND);
+    // The exclusion wins over the other grant's move.
+    expect(await writes.move(alice, { path: "notes/private/p.md", to: "public/p.md" })).toEqual(NOT_FOUND);
     expect(await writes.move(alice, { path: "notes/sub", to: "notes/sub2" })).toMatchObject({ ok: true });
     // A grant may name the token's email; "*" allows every action inside its paths only.
     const bob: Identity = { issuer: ISSUER, subject: "opaque", email: "bob@example.com" };
@@ -232,6 +242,7 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     expect(audit.records.map((r) => [r.event, r.outcome, r.reason, r.rules])).toEqual([
       ["delete", "unavailable", "no-allow", []],
       ["move", "ok", "ok", undefined],
+      ["move", "unavailable", "no-allow", []],
       ["move", "unavailable", "limit", ["grant-1-path-1"]],
       ["move", "ok", "ok", undefined],
       ["create", "unavailable", "no-allow", []],
@@ -521,5 +532,117 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     expect(await writes.move(alice, { path: "notes/a.md", to: "a.md" })).toMatchObject({ ok: true });
     expect(await writes.delete(alice, { path: "notes/sub/b.md" })).toMatchObject({ ok: true });
     expect(vault.gets).toEqual([]);
+  });
+
+  const SECRET = "---\nsensitive: true\n---\nPIN 4711\n";
+  /** alice may do everything; a note with `sensitive: true` keeps nothing for her. */
+  const sensitive = (): AccessRules => rules([{ id: "sensitive", files: { property: { sensitive: true } }, limit: { bob: ["list", "read"] } }]);
+
+  it("ADR-003 review3 F1 (PRD-001.R10, R56): an edit of a content-hidden file answers as a missing one, whatever revision is given", async () => {
+    await writeFile(join(root, "notes", "secret.md"), SECRET);
+    const { tools, writes } = await setup(sensitive());
+    expect(await tools.read(alice, { path: "notes/secret.md" })).toEqual(NOT_FOUND);
+    const edit = (path: string, revision: string): Promise<unknown> => writes.edit(alice, { path, revision, append: "x" });
+    expect(await edit("notes/nothing.md", "0".repeat(64))).toEqual(NOT_FOUND);
+    for (const revision of ["0".repeat(64), sha(SECRET), sha(SECRET.replace("4711", "4712"))]) {
+      expect(await edit("notes/secret.md", revision)).toEqual(NOT_FOUND);
+    }
+    expect(await read("notes/secret.md")).toBe(SECRET);
+    // A file the caller sees still tells a stale revision apart.
+    expect(await edit("notes/a.md", "0".repeat(64))).toEqual({ ok: false, outcome: "conflict", message: STALE });
+  });
+
+  it("ADR-003 review3 F1 (PRD-001.R10, R52): an edit of a file too large to judge answers as missing when its unknown content would hide it", async () => {
+    await writeFile(join(root, "notes", "big.md"), "x".repeat(64));
+    const { tools, writes } = await setup(sensitive(), { fileBytes: 32 });
+    expect(await tools.read(alice, { path: "notes/big.md" })).toEqual(NOT_FOUND);
+    expect(await writes.edit(alice, { path: "notes/big.md", revision: "0".repeat(64), append: "x" })).toEqual(NOT_FOUND);
+    // Without a content rule the bound still answers.
+    const plain = await setup([ALL], { fileBytes: 32 });
+    expect(await plain.writes.edit(alice, { path: "notes/big.md", revision: "0".repeat(64), append: "x" })).toMatchObject({
+      ok: false,
+      outcome: "limit",
+      message: FILE_LIMIT,
+    });
+  });
+
+  it("ADR-003 review3 F3 (PRD-001.R51): a hidden file with a control character in its name changes no answer", async () => {
+    await mkdir(join(root, "private"));
+    await writeFile(join(root, "private", "p.md"), "hello\n");
+    await writeFile(join(root, "notes", "hello.md"), "hello\n");
+    const { tools, writes } = await setup(rules([{ id: "private", files: { path: ["private/"] }, limit: { bob: ["list", "read"] } }]));
+    const answers = async (): Promise<unknown[]> => [
+      await tools.search(alice, { query: "hello" }),
+      await tools.list(alice, {}),
+      await tools.list(alice, { path: "notes" }),
+    ];
+    const plain = await answers();
+    expect(plain[0]).toMatchObject({ ok: true });
+    await writeFile(join(root, "private", "a\tb.md"), "hello\n");
+    await writeFile(join(root, "notes", "c\u0001d.md"), "hello\n");
+    expect(await answers()).toEqual(plain);
+    // A folder holding such a name is refused as not found, never an internal error.
+    expect(await writes.delete(alice, { path: "notes" })).toEqual(NOT_FOUND);
+    expect(await writes.move(alice, { path: "notes", to: "moved" })).toEqual(NOT_FOUND);
+    expect(await read("notes/hello.md")).toBe("hello\n");
+  });
+
+  it("ADR-003 review3 F6 (PRD-001.R10, R52): a move or delete whose source path alone is denied reads nothing beneath it", async () => {
+    await mkdir(join(root, "private", "deep"), { recursive: true });
+    await writeFile(join(root, "private", "deep", "p.md"), "p");
+    await mkdir(join(root, ".obsidian"));
+    await writeFile(join(root, ".obsidian", "app.json"), "{}");
+    const approved: string[] = [];
+    let checkpoints = 0;
+    const watched = (path: string, approve: Approve, inspection?: Inspection): [Approve, Inspection] => [
+      (touched) => {
+        approved.push(path);
+        return approve(touched);
+      },
+      {
+        ...inspection,
+        checkpoint: () => {
+          checkpoints += 1;
+          inspection?.checkpoint?.();
+        },
+      },
+    ];
+    const wrap = (writer: Writer): Writer => ({
+      create: writer.create.bind(writer),
+      update: writer.update.bind(writer),
+      move: (from, to, approve, inspection) => writer.move(from, to, ...watched(from, approve, inspection)),
+      trash: (rel, approve, now, inspection) => {
+        const [approval, inspected] = watched(rel, approve, inspection);
+        return writer.trash(rel, approval, now, inspected);
+      },
+    });
+    const { writes, audit } = await setup(rules([{ id: "private", files: { path: ["private/"] }, limit: { alice: ["read"] } }]), { wrap });
+    expect(await writes.move(alice, { path: "private", to: "out" })).toEqual(NOT_FOUND);
+    expect(await writes.delete(alice, { path: "private/deep" })).toEqual(NOT_FOUND);
+    expect(await writes.delete(alice, { path: "private/deep/p.md" })).toEqual(NOT_FOUND);
+    expect(await writes.move(alice, { path: ".obsidian", to: "obsidian" })).toEqual(NOT_FOUND);
+    expect(approved).toEqual([]);
+    // Each call checks the deadline once, before opening the source, and reads nothing beneath it.
+    expect(checkpoints).toBe(4);
+    expect(reasons(audit)).toEqual([
+      ["move", "unavailable", "limit", ["private"]],
+      ["delete", "unavailable", "limit", ["private"]],
+      ["delete", "unavailable", "limit", ["private"]],
+      ["move", "unavailable", "denied", undefined],
+    ]);
+    expect(await read("private/deep/p.md")).toBe("p");
+    // A source its path does not settle is inspected and approved.
+    expect(await writes.delete(alice, { path: "notes/a.md" })).toMatchObject({ ok: true });
+    expect(approved).toEqual(["notes/a.md"]);
+  });
+
+  it("ADR-003 review3 F6 (PRD-001.R52): a move or delete inspects at most bounds.searchFiles entries", async () => {
+    const { writes } = await setup([ALL], { bounds: { searchFiles: 1 } });
+    const limited = { ok: false, outcome: "limit", message: FILE_LIMIT };
+    // notes holds a.md, sub and sub/b.md.
+    expect(await writes.move(alice, { path: "notes", to: "moved" })).toEqual(limited);
+    expect(await writes.delete(alice, { path: "notes" })).toEqual(limited);
+    expect(await read("notes/a.md")).toBe("alpha\nbeta\n");
+    expect(await writes.move(alice, { path: "notes/sub", to: "moved" })).toMatchObject({ ok: true });
   });
 });

@@ -1,5 +1,9 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { chmod, mkdtemp, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type {
   AccessRules,
@@ -12,9 +16,11 @@ import type {
   Verdict,
 } from "../contracts.js";
 import { FakeAudit } from "../audit/testing.js";
+import { FactStore, type FactsEntry } from "../policy/facts.js";
 import { FakeFacts, rulesFromGrants, rulesOf } from "../policy/testing.js";
 import { TypeVault } from "../policy/vault.js";
 import { FakeResolver, statOf } from "../resolver/testing.js";
+import { MAX_HELD_BYTES } from "../write/writer.js";
 import { createTools } from "./tools.js";
 
 type FakeFile =
@@ -833,5 +839,108 @@ describe("ADR-003 AC-17: built-in restrictions hold under any rules", () => {
       expect(await tools.read(alice, { path })).toEqual(NOT_FOUND);
     }
     for (const path of [".obsidian", ".trash"]) expect(await tools.list(alice, { path })).toEqual(NOT_FOUND);
+  });
+});
+
+describe("ADR-003 review3: bounded work per list or search", () => {
+  /** alice may list, search and read everything; a note with `sensitive: true` keeps nothing for her. */
+  const SENSITIVE = rulesOf({
+    principals: { alice: { issuer: ISSUER, subject: "alice" }, bob: { issuer: ISSUER, subject: "bob" } },
+    rules: [
+      { id: "all", files: { path: ["**"] }, allow: { alice: ["list", "search", "read"] } },
+      { id: "sensitive", files: { property: { sensitive: true } }, limit: { bob: ["list", "read"] } },
+    ],
+  });
+  const numbered = (count: number, name: (i: number) => string, file: (i: number) => FakeFile): Record<string, FakeFile> =>
+    Object.fromEntries(Array.from({ length: count }, (_, i) => [name(i), file(i)]));
+  const pad = (i: number): string => String(i).padStart(4, "0");
+
+  /** FakeFacts that records, per facts call, the files and bytes it was handed. */
+  class RecordingFacts extends FakeFacts {
+    readonly batches: { files: number; bytes: number }[] = [];
+    override facts(entries: readonly FactsEntry[]): ReturnType<FakeFacts["facts"]> {
+      const files = entries.filter((entry) => entry.kind === "file");
+      this.batches.push({ files: files.length, bytes: files.reduce((sum, entry) => sum + Number(entry.stat.size), 0) });
+      return super.facts(entries);
+    }
+  }
+
+  let dir: string;
+  beforeAll(async () => {
+    dir = await realpath(await mkdtemp(join(tmpdir(), "review3-")));
+  });
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("ADR-003 review3 F4 (PRD-001.R52): search probes git-crypt coverage once per request, even right after the index changed", async () => {
+    const realGit = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+    const git = (...args: string[]): void => {
+      execFileSync(realGit, ["-c", "core.hooksPath=/dev/null", ...args], { cwd: dir, env, stdio: "ignore" });
+    };
+    git("init", "-q");
+    await writeFile(join(dir, "seed.txt"), "x");
+    git("add", "seed.txt");
+    const log = join(dir, "git.log");
+    const wrapper = join(dir, "git-wrapper");
+    // Logs each git invocation's first argument, then runs the real git.
+    await writeFile(wrapper, `#!/bin/sh\necho "$1" >> '${log}'\nexec '${realGit}' "$@"\n`);
+    await chmod(wrapper, 0o755);
+    const files = numbered(200, (i) => `notes/n${pad(i)}.md`, (i) => ({ text: `note ${String(i)}\n` }));
+    const tools = createTools({
+      vault: new FakeVault(files),
+      audit: new FakeAudit(),
+      access: SENSITIVE,
+      facts: new FactStore({ root: dir, maxContentBytes: BOUNDS.fileBytes, git: wrapper }),
+      bounds: BOUNDS,
+    });
+    for (let round = 0; round < 2; round++) {
+      // Written in the last 2 s, as a git status or commit does: coverage is answered but not cached.
+      const now = new Date();
+      await utimes(join(dir, ".git", "index"), now, now);
+      await writeFile(log, "");
+      expect(await tools.search(alice, { query: "zzz" })).toMatchObject({ ok: true, value: { hits: [] } });
+      const spawned = (await readFile(log, "utf8")).split("\n").filter((line) => line === "check-attr");
+      expect(spawned).toHaveLength(1);
+    }
+  });
+
+  it("ADR-003 review3 F5 (PRD-001.R52): list holds at most MAX_HELD_BYTES of opened files for one facts call", async () => {
+    const shared = new Uint8Array(900_000);
+    const files = numbered(300, (i) => `f${pad(i)}.pdf`, () => ({ bytes: shared, mediaType: "application/pdf" }));
+    const facts = new RecordingFacts();
+    const tools = createTools({ vault: new FakeVault(files), audit: new FakeAudit(), access: SENSITIVE, facts, bounds: BOUNDS });
+    const result = await tools.list(alice, {});
+    if (!result.ok) throw new Error("expected a listing");
+    expect(result.value.entries).toHaveLength(300);
+    expect(facts.batches.reduce((sum, batch) => sum + batch.files, 0)).toBe(300);
+    expect(Math.max(...facts.batches.map((batch) => batch.bytes))).toBeLessThanOrEqual(MAX_HELD_BYTES);
+  });
+
+  it("ADR-003 review3 F5 (PRD-001.R13, R52): list stops judging a folder's files once one is listable", async () => {
+    const hidden = { text: "---\nsensitive: true\n---\nx\n" };
+    const files = {
+      ...numbered(300, (i) => `a/n${pad(i)}.md`, () => ({ text: "open\n" })),
+      ...numbered(300, (i) => `b/n${pad(i)}.md`, (i) => (i === 299 ? { text: "open\n" } : hidden)),
+      ...numbered(50, (i) => `c/n${pad(i)}.md`, () => hidden),
+    };
+    const facts = new RecordingFacts();
+    const vault = new FakeVault(files);
+    const tools = createTools({ vault, audit: new FakeAudit(), access: SENSITIVE, facts, bounds: BOUNDS });
+    expect(await tools.list(alice, {})).toMatchObject({
+      ok: true,
+      value: {
+        entries: [
+          { path: "a", kind: "folder" },
+          { path: "b", kind: "folder" },
+        ],
+      },
+    });
+    // One file of a/, every file of b/ and c/ (none of them listable until the last of b/).
+    expect(facts.batches.reduce((sum, batch) => sum + batch.files, 0)).toBe(1 + 300 + 50);
+    expect(vault.gets).toHaveLength(1 + 300 + 50);
+    // Rounds double per folder: far fewer facts calls than files.
+    expect(facts.batches.length).toBeLessThanOrEqual(12);
   });
 });

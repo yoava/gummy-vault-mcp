@@ -118,10 +118,16 @@ export class LinuxResolver implements StatusResolver {
   }
 }
 
+/** Reads of a file that changed in place while being read, before it is refused (ADR-003 cache: facts are keyed by stat). */
+const READ_ATTEMPTS = 2;
+
 /**
  * Reads an opened entry when it is a regular file with one link, at most
  * `maxBytes`, whose kernel path is `path`; otherwise the denial reason. The
- * stat comes from the same descriptor the bytes are read through.
+ * stat comes from the same descriptor the bytes are read through, taken
+ * before and after the read: a file whose device, inode, size, mtime or
+ * ctime changed meanwhile is read once more, then refused as "unparseable",
+ * so the bytes returned are the bytes the stat describes.
  */
 export async function readChecked(
   handle: FileHandle,
@@ -129,13 +135,19 @@ export async function readChecked(
   rel: string,
   maxBytes: number,
 ): Promise<OpenStatus> {
-  const stat = await handle.stat({ bigint: true });
-  if (stat.isDirectory()) return { ok: false, reason: "missing" };
-  if (!stat.isFile() || stat.nlink !== 1n) return { ok: false, reason: "special" };
-  if (stat.size > BigInt(maxBytes)) return { ok: false, reason: "too-large" };
-  if ((await readlink(procPath(handle))) !== path) return { ok: false, reason: "outside-root" };
-  const bytes = await readBounded(handle, Number(stat.size), maxBytes);
-  if (bytes === undefined) return { ok: false, reason: "too-large" };
-  const { dev, ino, size, mtimeNs, ctimeNs } = stat;
-  return { ok: true, file: { rel, bytes, stat: { dev, ino, size, mtimeNs, ctimeNs } } };
+  for (let attempt = 0; attempt < READ_ATTEMPTS; attempt += 1) {
+    const stat = await handle.stat({ bigint: true });
+    if (stat.isDirectory()) return { ok: false, reason: "missing" };
+    if (!stat.isFile() || stat.nlink !== 1n) return { ok: false, reason: "special" };
+    if (stat.size > BigInt(maxBytes)) return { ok: false, reason: "too-large" };
+    if ((await readlink(procPath(handle))) !== path) return { ok: false, reason: "outside-root" };
+    const bytes = await readBounded(handle, Number(stat.size), maxBytes);
+    if (bytes === undefined) return { ok: false, reason: "too-large" };
+    const { dev, ino, size, mtimeNs, ctimeNs } = stat;
+    const after = await handle.stat({ bigint: true });
+    if (after.dev === dev && after.ino === ino && after.size === size && after.mtimeNs === mtimeNs && after.ctimeNs === ctimeNs) {
+      return { ok: true, file: { rel, bytes, stat: { dev, ino, size, mtimeNs, ctimeNs } } };
+    }
+  }
+  return { ok: false, reason: "unparseable" };
 }

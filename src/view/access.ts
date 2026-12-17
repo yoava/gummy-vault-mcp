@@ -3,7 +3,8 @@ import { contentFacts, pathFacts, type Coverage, type FactsEntry, type FactsResu
 
 /** Where content facts and git-crypt coverage come from: the FactStore, or a test fake. */
 export interface FactsSource {
-  facts(entries: readonly FactsEntry[]): Promise<FactsResult>;
+  /** `known`: coverage already probed in the same request, reused for the paths it holds. */
+  facts(entries: readonly FactsEntry[], known?: ReadonlyMap<string, Tri>): Promise<FactsResult>;
   coverage(rels: readonly string[]): Promise<Coverage>;
 }
 
@@ -88,8 +89,13 @@ export class FileAccess {
     return this.#rules.restrictions(facts);
   }
 
-  /** Facts of opened files, in order, from one facts call; content is parsed only when a rule reads it, and the cache answers when the stat is unchanged. */
-  async opened(files: readonly Opened[]): Promise<readonly FileFacts[]> {
+  /**
+   * Facts of opened files, in order, from one facts call; content is parsed
+   * only when a rule reads it, and the cache answers when the stat is
+   * unchanged. `covered`, from `coverage` earlier in the request, spares a
+   * second probe.
+   */
+  async opened(files: readonly Opened[], covered?: ReadonlyMap<string, Tri>): Promise<readonly FileFacts[]> {
     const source = this.#needed();
     if (source === undefined || files.length === 0) return files.map((file) => this.pathOnly(file.rel));
     const { facts } = await source.facts(
@@ -100,6 +106,7 @@ export class FileAccess {
         markdown: file.mediaType === MARKDOWN,
         read: () => Promise.resolve(file.bytes),
       })),
+      covered,
     );
     return facts;
   }
