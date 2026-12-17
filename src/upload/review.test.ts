@@ -605,3 +605,46 @@ describe("PRD-001.R65 review: round three", () => {
     expect(check("odt", odf(ODT, [{ name: "styles.xml", data: '<draw:object xlink:href="./Object 1"/>' }]))).toBeUndefined();
   });
 });
+
+describe("PRD-001.R65 review: write target segments", () => {
+  const writes: string[] = [];
+  const writer = {
+    create: (rel: string) => {
+      writes.push(`create ${rel}`);
+      return Promise.resolve({ ok: true as const, revision: "r" });
+    },
+    update: () => Promise.reject(new Error("unused")),
+    move: async (from: string, to: string, approve: (touched: object) => Promise<string | undefined>) => {
+      const outcome = await approve({ kind: "folder", entries: [{ rel: "a.md", kind: "file" }], made: [] });
+      if (outcome !== undefined) return { ok: false as const, reason: "refused" as const, refusal: outcome };
+      writes.push(`move ${from} ${to}`);
+      return { ok: true as const };
+    },
+    trash: () => Promise.reject(new Error("unused")),
+  };
+  const types = { md: "text/markdown" };
+  const tools = createTools({
+    vault: new TypeVault({ types }, {} as never),
+    audit: new FakeAudit(),
+    access: rulesFromGrants([{ issuer: "https://x.example", subject: "alice", tools: ["*"], paths: ["**"] }]),
+    facts: new FactStore({ root: "/private/tmp", maxContentBytes: 1024 }),
+    bounds: DEFAULT_BOUNDS,
+    writes: { writer: writer as never, textPath: () => true, mediaType: (rel) => mediaTypeOf(types, rel), uploads: new Set<string>() },
+  });
+  const alice: Identity = { issuer: "https://x.example", subject: "alice", email: "a@example.com" };
+  const view = tools.writes as WriteTools;
+
+  it("PRD-001.R65 review: no write makes a folder of a never-written type, such as an x.app bundle", async () => {
+    for (const path of ["tools/x.app/run.md", "x.command/a.md", "a/b.APP/c/d.md"]) {
+      expect(await view.create(alice, { path, content: "x" }), path).toMatchObject({ ok: false });
+    }
+    expect(await view.move(alice, { path: "notes", to: "y.app" })).toMatchObject({ ok: false });
+    expect(await view.move(alice, { path: "notes", to: "z.app/notes" })).toMatchObject({ ok: false });
+    expect(writes).toEqual([]);
+  });
+
+  it("PRD-001.R65 review: the Arabic letter mark counts as a bidirectional control", async () => {
+    expect(await view.create(alice, { path: "a؜.md", content: "x" })).toMatchObject({ ok: false });
+    expect(writes).toEqual([]);
+  });
+});

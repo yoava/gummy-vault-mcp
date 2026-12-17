@@ -314,9 +314,9 @@ export class WriteView {
     return rel;
   }
 
-  /** Whether a file path has a type no write may produce, whatever the configuration. */
+  /** Whether any segment of a path has a type no write may produce, whatever the configuration: a folder named `x.app` runs as a program. */
   #neverWritten(rel: string): boolean {
-    return NEVER_WRITE.includes(this.#extension(rel));
+    return rel.split("/").some((segment) => NEVER_WRITE.includes(extensionOf(segment) ?? ""));
   }
 
   /** Lowercase extension of a path's last segment, "" for none. */
@@ -416,8 +416,8 @@ export class WriteView {
     for (const { rel, kind } of all) {
       const source = from + rel;
       const target = to === undefined ? undefined : to + rel;
-      // A move never makes a name with a bidirectional control or a file of a never-written type.
-      if (target !== undefined && (hasBidiControl(target) || (kind === "file" && this.#neverWritten(target)))) return DENIED;
+      // A move never makes a name with a bidirectional control or a never-written type in any segment.
+      if (target !== undefined && (hasBidiControl(target) || this.#neverWritten(target))) return DENIED;
       for (const path of target === undefined ? [source] : [source, target]) {
         if ((kind === "file" ? this.#vault.pathRule(path) : this.#vault.folderRule(path)) !== undefined) return DENIED;
       }
