@@ -152,6 +152,44 @@ describe("PRD-001.R65 review: an attribute the check reads may not appear under 
   });
 });
 
+describe("PRD-001.R65 review: spreadsheet external data", () => {
+  const DATA = "connects to external data";
+  const FORMULA = "has a formula that fetches, runs or links outside the file";
+  const SHEET = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+  const ODS = "application/vnd.oasis.opendocument.spreadsheet";
+  const sheet = (body: string): Buffer => xlsx([{ name: "xl/worksheets/sheet1.xml", data: `<worksheet xmlns="${SHEET}"><sheetData><row r="1">${body}</row></sheetData></worksheet>` }]);
+  const cell = (formula: string): Buffer => sheet(`<c r="A1"><f>${formula}</f><v>0</v></c>`);
+  const odsOf = (content: string): Buffer => zip([{ name: "mimetype", data: ODS, method: 0 }, { name: "content.xml", data: `<office:document-content>${content}</office:document-content>` }]);
+  const ods = (attributes: string): Buffer => odsOf(`<table:table-cell ${attributes}/>`);
+
+  it("PRD-001.R65 review: refuses connection and query-table parts, by part, relationship and content type", () => {
+    expect(check("xlsx", xlsx([{ name: "xl/connections.xml", data: "<connections/>" }]))).toBe(`xlsx ${DATA}`);
+    expect(check("xlsx", xlsx([{ name: "xl/queryTables/queryTable1.xml", data: "<queryTable/>" }]))).toBe(`xlsx ${DATA}`);
+    expect(check("xlsx", xlsx([rels("xl/_rels/workbook.xml.rels", `<Relationship Id="rId1" Type="${R}/connections" Target="c.xml"/>`)]))).toBe(`xlsx ${DATA}`);
+    expect(check("xlsx", xlsx([rels("xl/worksheets/_rels/sheet1.xml.rels", `<Relationship Id="rId1" Type="${R}/queryTable" Target="q.xml"/>`)]))).toBe(`xlsx ${DATA}`);
+    expect(check("xlsx", xlsx([], ['<Override PartName="/xl/c.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.connections+xml"/>']))).toBe(`xlsx ${DATA}`);
+    expect(check("ods", ods(""))).toBeUndefined();
+    expect(check("ods", odsOf('<table:cell-range-source xlink:href="https://example.com/d.ods"/>'))).toBe(`ods ${DATA}`);
+    expect(check("ods", odsOf('<table:database-range><table:database-source-sql table:sql-statement="select 1"/></table:database-range>'))).toBe(`ods ${DATA}`);
+  });
+
+  it("PRD-001.R65 review: refuses formulas that fetch, call code or link, and DDE's app|topic form, in xlsx and ods", () => {
+    for (const formula of ['WEBSERVICE("https://example.com/")', "_xlfn.WEBSERVICE(A1)", 'rtd("x",,"y")', 'CALL("kernel32","x","J")', "REGISTER.ID(A1,A2)", 'HYPERLINK("https://example.com/")', "_xlfn.IMAGE(A1)", "cmd|' /c calc'!A0", "SUM(1)+ DDE (A1)"]) {
+      expect(check("xlsx", cell(formula)), formula).toBe(`xlsx ${FORMULA}`);
+    }
+    const named = ooxml(XLSX_MAIN, "xl/workbook.xml", [], [], `<workbook xmlns="${SHEET}"><definedNames><definedName name="x">WEBSERVICE(A1)</definedName></definedNames></workbook>`);
+    expect(check("xlsx", named)).toBe(`xlsx ${FORMULA}`);
+    expect(check("ods", ods('table:formula="of:=COM.MICROSOFT.WEBSERVICE(&quot;https://example.com/&quot;)"'))).toBe(`ods ${FORMULA}`);
+    expect(check("ods", ods('table:formula="of:=DDE(&quot;soffice&quot;;&quot;x&quot;;&quot;y&quot;)"'))).toBe(`ods ${FORMULA}`);
+  });
+
+  it("PRD-001.R65 review: ordinary formulas and text naming those functions pass", () => {
+    for (const formula of ["SUM(A1:A3)", 'IF(A1="IMAGE(x)",1,2)', "IMAGESIZE(A1)", 'CONCAT("a|b")', "RECALL(A1)", "Sheet1!A1*2"]) expect(check("xlsx", cell(formula)), formula).toBeUndefined();
+    expect(check("xlsx", sheet('<c r="A1" t="inlineStr"><is><t>=WEBSERVICE("x") and a|b</t></is></c>'))).toBeUndefined();
+    expect(check("ods", ods('table:formula="of:=SUM([.A1:.A3])" office:value-type="float" calcext:value-type="float"'))).toBeUndefined();
+  });
+});
+
 describe("PRD-001.R65 review: Word fields are allowed by name", () => {
   const FIELD = "docx contains a field that is not on the safe-field list";
   /** A field whose code is `outer`, with `inner` (a whole field) placed before its separate mark. */
