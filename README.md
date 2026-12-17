@@ -200,7 +200,12 @@ with that reason, never the content.
   XML allows and no DOCTYPE (an svg part's follows the svg rule) or ENTITY
   declaration, so an OpenDocument file
   whose manifest names a DTD, as some older writers do, is refused;
-  character references are decoded before matching. In docx, xlsx and
+  character references are decoded before matching. An attribute the
+  check reads (a field's `instr` or `fldCharType`, a relationship's `Id`,
+  `Type`, `Target` or `TargetMode`, a content type's `Extension`,
+  `PartName` or `ContentType`, an OpenDocument `href`) named twice on one
+  element under two prefixes refuses; a namespace declaration is never
+  read as one. In docx, xlsx and
   pptx every part needs a declared content type and must be one of: XML
   (by that type or its extension, or a `.vml` drawing declared
   `vmlDrawing`), scanned; a raster image, or an emf, wmf or svg declared
