@@ -341,9 +341,14 @@ describe("PRD-001.R65 review: second opinion", () => {
 });
 
 interface LocalOptions {
+  /** Flags in both headers, unless `centralFlags` sets the directory's. */
   readonly flags?: number;
+  readonly centralFlags?: number;
   readonly method?: number;
   readonly descriptor?: Buffer;
+  /** Extra fields of the local header and of the directory record. */
+  readonly localExtra?: Buffer;
+  readonly centralExtra?: Buffer;
 }
 
 /** One deflated ZIP entry: its local record (header, name, data, descriptor) and its central directory record. */
@@ -359,18 +364,22 @@ function entry(name: string, data: Buffer, offset: number, local: LocalOptions =
   head.writeUInt32LE(packed.length, 18);
   head.writeUInt32LE(data.length, 22);
   head.writeUInt16LE(n.length, 26);
+  const localExtra = local.localExtra ?? Buffer.alloc(0);
+  const centralExtra = local.centralExtra ?? Buffer.alloc(0);
+  head.writeUInt16LE(localExtra.length, 28);
   const central = Buffer.alloc(46);
   central.writeUInt32LE(0x02014b50, 0);
   central.writeUInt16LE(20, 4);
   central.writeUInt16LE(20, 6);
-  central.writeUInt16LE(local.flags ?? 0, 8);
+  central.writeUInt16LE(local.centralFlags ?? local.flags ?? 0, 8);
   central.writeUInt16LE(8, 10);
   central.writeUInt32LE(crc32(data), 16);
   central.writeUInt32LE(packed.length, 20);
   central.writeUInt32LE(data.length, 24);
   central.writeUInt16LE(n.length, 28);
+  central.writeUInt16LE(centralExtra.length, 30);
   central.writeUInt32LE(offset, 42);
-  return { local: Buffer.concat([head, n, packed, local.descriptor ?? Buffer.alloc(0)]), central: Buffer.concat([central, n]) };
+  return { local: Buffer.concat([head, n, localExtra, packed, local.descriptor ?? Buffer.alloc(0)]), central: Buffer.concat([central, n, centralExtra]) };
 }
 
 function endRecord(count: number, size: number, offset: number, comment: number): Buffer {
@@ -410,15 +419,12 @@ describe("PRD-001.R65 review: strict ZIP structure", () => {
     const { locals, directory, offset, extra } = records({}, Buffer.from("VBA"));
     if (extra === undefined) throw new Error("no hidden entry");
     const clean = Buffer.concat(directory);
-    const evil = Buffer.concat([...directory, extra]);
-    const twoDirectories = Buffer.concat([
-      ...locals,
-      clean,
-      endRecord(2, clean.length, offset, evil.length + 22),
-      evil,
-      endRecord(3, evil.length, offset + clean.length + 22, 1),
-    ]);
-    expect(check("docx", twoDirectories)).toMatch(/^docx is not a well-formed package: /u);
+    // One defect: a second end record inside the first's comment; the entries and directory are otherwise exact.
+    const plain = records();
+    const plainDirectory = Buffer.concat(plain.directory);
+    const inner = endRecord(2, plainDirectory.length, plain.offset, 5);
+    const twoEnds = Buffer.concat([...plain.locals, plainDirectory, endRecord(2, plainDirectory.length, plain.offset, inner.length), inner]);
+    expect(check("docx", twoEnds)).toBe("docx is not a well-formed package: more than one end of central directory record");
     const gap = Buffer.concat([...locals, clean, endRecord(2, clean.length, offset, 0)]);
     expect(check("docx", gap)).toBe("docx is not a well-formed package: unlisted bytes between entries");
   });
@@ -431,9 +437,39 @@ describe("PRD-001.R65 review: strict ZIP structure", () => {
     };
     expect(check("docx", build({}))).toBeUndefined();
     expect(check("docx", build({ method: 0 }))).toBe("docx is not a well-formed package: local header flags or method differ from the central directory");
+    expect(check("docx", build({ flags: 0x0800, centralFlags: 0 }))).toBe("docx is not a well-formed package: local header flags or method differ from the central directory");
     const descriptor = Buffer.alloc(16);
     descriptor.writeUInt32LE(0x08074b50, 0);
     expect(check("docx", build({ flags: 0x0008, descriptor }))).toBe("docx is not a well-formed package: data descriptor differs from the central directory");
+  });
+
+  it("PRD-001.R65 review: refuses a Unicode Path extra field and extra fields that differ between the headers", () => {
+    const build = (options: LocalOptions): Buffer => {
+      const { locals, directory, offset } = records(options);
+      const all = Buffer.concat(directory);
+      return Buffer.concat([...locals, all, endRecord(2, all.length, offset, 0)]);
+    };
+    const field = (id: number, data: Buffer): Buffer => {
+      const head = Buffer.alloc(4);
+      head.writeUInt16LE(id, 0);
+      head.writeUInt16LE(data.length, 2);
+      return Buffer.concat([head, data]);
+    };
+    const timestamp = field(0x5455, Buffer.from([1, 0, 0, 0, 0]));
+    const other = field(0xcafe, Buffer.from([1, 2]));
+    expect(check("docx", build({ localExtra: other, centralExtra: other }))).toBeUndefined();
+    // Office and Apple pad local headers (0xa220); Info-ZIP writes a longer local timestamp.
+    const padding = field(0xa220, Buffer.alloc(8));
+    expect(check("docx", build({ localExtra: Buffer.concat([padding, timestamp, other]), centralExtra: Buffer.concat([other, field(0x5455, Buffer.from([1]))]) }))).toBeUndefined();
+    const unicodePath = field(0x7075, Buffer.concat([Buffer.from([1, 0, 0, 0, 0]), Buffer.from("word/vbaProject.bin")]));
+    expect(check("docx", build({ localExtra: unicodePath, centralExtra: unicodePath }))).toBe("docx is not a well-formed package: Unicode Path extra fields are not supported");
+    expect(check("docx", build({ localExtra: unicodePath }))).toBe("docx is not a well-formed package: Unicode Path extra fields are not supported");
+    expect(check("docx", build({ localExtra: other }))).toBe("docx is not a well-formed package: local header extra fields differ from the central directory");
+    expect(check("docx", build({ localExtra: other, centralExtra: field(0xcafe, Buffer.from([1, 3])) }))).toBe(
+      "docx is not a well-formed package: local header extra fields differ from the central directory",
+    );
+    expect(check("docx", build({ localExtra: other, centralExtra: other.subarray(0, 5) }))).toBe("docx is not a well-formed package: damaged extra field");
+    expect(check("docx", build({ localExtra: other.subarray(0, 5), centralExtra: other }))).toBe("docx is not a well-formed package: damaged extra field");
   });
 
   it("PRD-001.R65 review: refuses names equal after NFC and case folding", () => {

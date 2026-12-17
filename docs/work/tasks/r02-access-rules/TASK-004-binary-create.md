@@ -196,6 +196,13 @@ their prefix (README says so).
     refuse, fragments apart.
   - F17: an ADDIN payload refuses any scheme but http and https
     (`mailto:` included); a colon followed by white space is prose.
+  - F12: a Unicode Path extra field refuses, as do extra fields that
+    differ between the headers; Microsoft padding (0xa220, local only in
+    the Apple-written xlsx calibration files), NTFS, Info-ZIP time and
+    owner fields are ignored in that comparison.
+  - F18: the ZIP fixtures carry one defect each (flags differing only in
+    the directory; a second end record in the comment, no gap) and assert
+    the specific refusal.
 
 ## Outcome
 

@@ -19,6 +19,15 @@ const ENCRYPTED = 0x0001 | 0x0040 | 0x2000;
 /** Sizes and CRC follow the data in a data descriptor (bit 3). */
 const DESCRIPTOR = 0x0008;
 const DESCRIPTOR_SIGNATURE = 0x08074b50;
+/** Info-ZIP Unicode Path: a second name some readers prefer to the one checked. */
+const UNICODE_PATH = 0x7075;
+/**
+ * Extra fields that only pad or date an entry, which writers set
+ * differently in the two headers: Microsoft's growth-hint padding (local
+ * only, in Office and Apple files), NTFS times, Info-ZIP extended
+ * timestamp and Unix owner.
+ */
+const METADATA_FIELDS = new Set([0xa220, 0x000a, 0x5455, 0x7875]);
 const STORED = 0;
 const DEFLATED = 8;
 
@@ -49,7 +58,9 @@ const bad = (problem: string): ZipListing => ({ ok: false, problem });
  * end record, the directory ending exactly at it, and local entries
  * running from offset 0 to the directory one to one with the directory, in
  * its order, with no gap or overlap, each local header (and data
- * descriptor) agreeing on name, flags, method, CRC and sizes; any other
+ * descriptor) agreeing on name, flags, method, CRC, sizes and extra
+ * fields byte for byte (padding and time fields apart), with no Unicode
+ * Path extra field; any other
  * layout is refused rather than guessed, since readers that walk local
  * headers or pick another end record would see other entries. Bounded: at most
  * MAX_ENTRIES entries of MAX_NAME_BYTES-byte names, one pass, no inflation.
@@ -97,6 +108,9 @@ export function listZip(bytes: Uint8Array): ZipListing {
     const next = at + CENTRAL_BYTES + nameBytes + extraBytes + commentBytes;
     if (next > end) return bad("damaged central directory");
     const rawName = bytes.subarray(at + CENTRAL_BYTES, at + CENTRAL_BYTES + nameBytes);
+    const extra = bytes.subarray(at + CENTRAL_BYTES + nameBytes, at + CENTRAL_BYTES + nameBytes + extraBytes);
+    const extraProblem = extraFieldProblem(extra);
+    if (extraProblem !== undefined) return bad(extraProblem);
     let name: string;
     try {
       name = utf8.decode(rawName);
@@ -111,7 +125,7 @@ export function listZip(bytes: Uint8Array): ZipListing {
     seen.add(folded);
     if (localOffset !== expected) return bad(localOffset < expected ? "entries overlap" : "unlisted bytes between entries");
     const entry: ZipEntry = { name, method, crc, compressedSize, size, dataOffset: 0 };
-    const local = localData(bytes, view, localOffset, rawName, directoryOffset, flags, entry);
+    const local = localData(bytes, view, localOffset, { rawName, extra }, directoryOffset, flags, entry);
     if (typeof local === "string") return bad(local);
     if (local + compressedSize > directoryOffset) return bad("entry data overruns the central directory");
     if (method === STORED && compressedSize !== size) return bad("stored entry sizes differ");
@@ -177,7 +191,7 @@ function localData(
   bytes: Uint8Array,
   view: DataView,
   offset: number,
-  rawName: Uint8Array,
+  central: { readonly rawName: Uint8Array; readonly extra: Uint8Array },
   limit: number,
   flags: number,
   entry: ZipEntry,
@@ -199,6 +213,41 @@ function localData(
   const start = offset + LOCAL_BYTES;
   if (start + nameBytes + extraBytes > limit) return "damaged local header";
   const name = bytes.subarray(start, start + nameBytes);
-  if (name.length !== rawName.length || !name.every((byte, i) => byte === rawName[i])) return "local header names another entry";
+  if (!sameBytes(name, central.rawName)) return "local header names another entry";
+  const localExtra = bytes.subarray(start + nameBytes, start + nameBytes + extraBytes);
+  const problem = extraFieldProblem(localExtra);
+  if (problem !== undefined) return problem;
+  if (!sameBytes(significant(localExtra), significant(central.extra))) return "local header extra fields differ from the central directory";
   return start + nameBytes + extraBytes;
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
+
+/** The fields of an extra-field block, in order; undefined when one overruns it. */
+function extraFields(extra: Uint8Array): { readonly id: number; readonly bytes: Uint8Array }[] | undefined {
+  const view = new DataView(extra.buffer, extra.byteOffset, extra.byteLength);
+  const fields: { id: number; bytes: Uint8Array }[] = [];
+  let at = 0;
+  while (at < extra.length) {
+    if (at + 4 > extra.length) return undefined;
+    const size = view.getUint16(at + 2, true);
+    if (at + 4 + size > extra.length) return undefined;
+    fields.push({ id: view.getUint16(at, true), bytes: extra.subarray(at, at + 4 + size) });
+    at += 4 + size;
+  }
+  return fields;
+}
+
+/** Why an extra-field block is refused: a field that overruns it, or a Unicode Path field. */
+function extraFieldProblem(extra: Uint8Array): string | undefined {
+  const fields = extraFields(extra);
+  if (fields === undefined) return "damaged extra field";
+  return fields.some((field) => field.id === UNICODE_PATH) ? "Unicode Path extra fields are not supported" : undefined;
+}
+
+/** An extra-field block (already checked by `extraFieldProblem`) without its METADATA_FIELDS. */
+function significant(extra: Uint8Array): Uint8Array {
+  return Buffer.concat((extraFields(extra) ?? []).filter((field) => !METADATA_FIELDS.has(field.id)).map((field) => field.bytes));
 }
