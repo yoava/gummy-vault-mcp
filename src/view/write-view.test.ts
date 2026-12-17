@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FakeAudit } from "../audit/testing.js";
 import { DEFAULT_BOUNDS, DEFAULT_TYPES } from "../config/config.js";
-import type { AccessRules, Grant, Identity, Tools, WriteTools } from "../contracts.js";
+import type { AccessRules, Grant, Identity, Tools, Verdict, WriteTools } from "../contracts.js";
 import { FactStore } from "../policy/facts.js";
-import { rulesFromGrants } from "../policy/testing.js";
+import { rulesFromGrants, rulesOf } from "../policy/testing.js";
 import { isTextPath, mediaTypeOf, TypeVault } from "../policy/vault.js";
 import { LinuxResolver } from "../resolver/resolver.js";
 import { LinuxWriter, type WriterOptions } from "../write/writer.js";
@@ -21,6 +21,15 @@ const alice: Identity = { issuer: ISSUER, subject: "alice", email: "alice@exampl
 const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
 const ALL: Grant = { issuer: ISSUER, subject: "alice", tools: ["*"], paths: ["**"] };
 const NOT_FOUND = { ok: false, outcome: "unavailable", message: "not found" };
+
+/** The type vault, recording every path it opens by name. */
+class CountingVault extends TypeVault {
+  readonly gets: string[] = [];
+  override get(rel: string, maxBytes: number): Promise<Verdict> {
+    this.gets.push(rel);
+    return super.get(rel, maxBytes);
+  }
+}
 
 describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller view", () => {
   let base: string;
@@ -45,7 +54,7 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
   async function setup(
     grants: Grant[] | AccessRules = [ALL],
     options: { writes?: boolean; fileBytes?: number; writer?: WriterOptions } = {},
-  ): Promise<{ tools: Tools; writes: WriteTools; audit: FakeAudit }> {
+  ): Promise<{ tools: Tools; writes: WriteTools; audit: FakeAudit; vault: CountingVault }> {
     const resolver = await LinuxResolver.create(root);
     closers.push(() => resolver.close());
     const textPath = (rel: string): boolean => isTextPath(DEFAULT_TYPES, rel);
@@ -58,8 +67,9 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
       writes = { writer, textPath, mediaType };
     }
     const fileBytes = options.fileBytes ?? DEFAULT_BOUNDS.fileBytes;
+    const vault = new CountingVault({ types: DEFAULT_TYPES }, resolver);
     const tools = createTools({
-      vault: new TypeVault({ types: DEFAULT_TYPES }, resolver),
+      vault,
       audit,
       access: Array.isArray(grants) ? rulesFromGrants(grants) : grants,
       facts: new FactStore({ root, maxContentBytes: fileBytes }),
@@ -68,7 +78,7 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
       now: () => new Date("2026-12-16T10:20:30.000Z"),
       ...(writes === undefined ? {} : { writes }),
     });
-    return { tools, writes: tools.writes as WriteTools, audit };
+    return { tools, writes: tools.writes as WriteTools, audit, vault };
   }
 
   const read = (rel: string): Promise<string> => readFile(join(root, rel), "utf8");
@@ -190,9 +200,10 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     await mkdir(join(root, "public"));
     await mkdir(join(root, "notes", "private"));
     await writeFile(join(root, "notes", "private", "p.md"), "secret");
+    // A write also needs list on every touched path and an edit read (ADR-003 G10), which 0.1 grants did not.
     const { writes, audit } = await setup([
-      { issuer: ISSUER, subject: "alice", tools: ["create", "edit", "move"], paths: ["notes/**"] },
-      { issuer: ISSUER, subject: "alice", tools: ["move", "delete"], paths: ["public/**", "!notes/private/"] },
+      { issuer: ISSUER, subject: "alice", tools: ["create", "edit", "move", "list", "read"], paths: ["notes/**"] },
+      { issuer: ISSUER, subject: "alice", tools: ["move", "delete", "list"], paths: ["public/**", "!notes/private/"] },
       { issuer: ISSUER, email: "bob@example.com", tools: ["*"], paths: ["notes/sub/**"] },
     ]);
     const forbidden = { ok: false, outcome: "forbidden", message: "forbidden" };
@@ -344,13 +355,13 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
   });
 
   it("PRD-001.R60: a folder a create or move would make must be inside the same grant; refused, nothing is made", async () => {
-    const { writes } = await setup([{ issuer: ISSUER, subject: "alice", tools: ["create", "move"], paths: ["*.md"] }]);
+    const { writes } = await setup([{ issuer: ISSUER, subject: "alice", tools: ["create", "move", "list"], paths: ["*.md"] }]);
     expect(await writes.create(alice, { path: "fresh/x.md", content: "x" })).toEqual(NOT_FOUND);
     expect(await writes.move(alice, { path: "notes/a.md", to: "fresh/deep/a.md" })).toEqual(NOT_FOUND);
     expect((await readdir(root)).sort()).toEqual(["notes"]);
     expect(await writes.create(alice, { path: "notes/y.md", content: "y" })).toMatchObject({ ok: true });
     expect(await writes.move(alice, { path: "notes/a.md", to: "notes/sub/a.md" })).toMatchObject({ ok: true });
-    const { writes: wide } = await setup([{ issuer: ISSUER, subject: "alice", tools: ["create", "move"], paths: ["**", "!fresh/deep/"] }]);
+    const { writes: wide } = await setup([{ issuer: ISSUER, subject: "alice", tools: ["create", "move", "list"], paths: ["**", "!fresh/deep/"] }]);
     expect(await wide.create(alice, { path: "fresh/deep/x.md", content: "x" })).toEqual(NOT_FOUND);
     expect(await wide.create(alice, { path: "fresh/x.md", content: "x" })).toMatchObject({ ok: true });
   });
@@ -365,5 +376,150 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     expect(await read("notes/image.png")).toBe("png");
     expect(await writes.move(alice, { path: "notes/a.md", to: "notes/b.md" })).toMatchObject({ ok: true });
     expect(await writes.move(alice, { path: "notes", to: "archive" })).toMatchObject({ ok: true });
+  });
+
+  const reasons = (audit: FakeAudit): unknown[] => audit.records.map((r) => [r.event, r.outcome, r.reason, r.rules]);
+
+  /** Alice may do everything everywhere except where a test's restrictions say otherwise. */
+  const rules = (restrictions: unknown[]): AccessRules =>
+    rulesOf({
+      principals: { alice: { issuer: ISSUER, subject: "alice" }, bob: { issuer: ISSUER, subject: "bob" } },
+      rules: [{ id: "all", files: { path: ["**"] }, allow: { alice: ["*"], bob: ["list", "read"] } }, ...restrictions],
+    });
+
+  it("ADR-003 AC-18: a write needs list on every touched path, and an edit also read", async () => {
+    await mkdir(join(root, "dark"));
+    const { writes, audit } = await setup(
+      rulesOf({
+        principals: { alice: { issuer: ISSUER, subject: "alice" } },
+        rules: [
+          { id: "write-only", files: { path: ["notes/"] }, allow: { alice: ["create", "edit", "move", "delete"] } },
+          { id: "listed", files: { path: ["notes/sub/", "notes/listed/"] }, allow: { alice: ["list"] } },
+          { id: "readable", files: { path: ["notes/sub/"] }, allow: { alice: ["read"] } },
+          { id: "dark", files: { path: ["dark/"] }, allow: { alice: ["create", "move", "edit", "delete"] } },
+        ],
+      }),
+    );
+    // No list on notes/: nothing there can be written, however many write actions are allowed.
+    expect(await writes.create(alice, { path: "notes/new.md", content: "x" })).toEqual(NOT_FOUND);
+    expect(await writes.delete(alice, { path: "notes/a.md" })).toEqual(NOT_FOUND);
+    expect(await writes.edit(alice, { path: "notes/a.md", revision: sha("alpha\nbeta\n"), append: "x" })).toEqual(NOT_FOUND);
+    // list without read: an edit is still refused; a create and a move are not.
+    await mkdir(join(root, "notes", "listed"));
+    expect(await writes.create(alice, { path: "notes/listed/l.md", content: "l" })).toMatchObject({ ok: true });
+    expect(await writes.edit(alice, { path: "notes/listed/l.md", revision: sha("l"), append: "x" })).toEqual(NOT_FOUND);
+    expect(await writes.edit(alice, { path: "notes/sub/b.md", revision: sha("beta"), append: "!" })).toMatchObject({ ok: true });
+    // A move needs list at both ends, and a folder the move would make is a touched path too.
+    expect(await writes.move(alice, { path: "notes/sub/b.md", to: "dark/b.md" })).toEqual(NOT_FOUND);
+    expect(await writes.move(alice, { path: "notes/sub/b.md", to: "notes/listed/b.md" })).toMatchObject({ ok: true });
+    expect(await writes.create(alice, { path: "notes/sub/deeper/x.md", content: "x" })).toMatchObject({ ok: true });
+    expect(await writes.create(alice, { path: "notes/fresh/x.md", content: "x" })).toEqual(NOT_FOUND);
+    expect(await read("notes/listed/b.md")).toBe("beta!");
+    expect(await read("notes/listed/l.md")).toBe("l");
+    expect(await readdir(join(root, "dark"))).toEqual([]);
+    expect(reasons(audit)).toEqual([
+      ["create", "unavailable", "no-allow", []],
+      ["delete", "unavailable", "no-allow", []],
+      ["edit", "unavailable", "no-allow", []],
+      ["create", "ok", "ok", undefined],
+      ["edit", "unavailable", "no-allow", []],
+      ["edit", "ok", "ok", undefined],
+      ["move", "unavailable", "no-allow", []],
+      ["move", "ok", "ok", undefined],
+      ["create", "ok", "ok", undefined],
+      ["create", "unavailable", "no-allow", []],
+    ]);
+  });
+
+  it("ADR-003 AC-18: a delete is checked on the whole source tree; one child without list refuses it, nothing moved", async () => {
+    await writeFile(join(root, "notes", "sub", "hidden.md"), "h");
+    const { writes, audit } = await setup(rules([{ id: "unlisted", files: { name: ["hidden.md"] }, limit: { alice: ["read", "edit"] } }]));
+    expect(await writes.delete(alice, { path: "notes" })).toEqual(NOT_FOUND);
+    expect(await writes.move(alice, { path: "notes/sub", to: "moved" })).toEqual(NOT_FOUND);
+    expect((await readdir(root)).sort()).toEqual(["notes"]);
+    expect(await read("notes/sub/hidden.md")).toBe("h");
+    expect(reasons(audit)).toEqual([
+      ["delete", "unavailable", "limit", ["unlisted"]],
+      ["move", "unavailable", "limit", ["unlisted"]],
+    ]);
+    expect(await writes.delete(alice, { path: "notes/a.md" })).toMatchObject({ ok: true });
+  });
+
+  it("ADR-003 AC-9 and PRD-001.R63: an edit is checked on the bytes before and after, and may not shed a restriction", async () => {
+    await writeFile(join(root, "notes", "secret.md"), "---\nsecret: true\n---\nbody\n");
+    await writeFile(join(root, "notes", "locked.md"), "keep out #locked\n");
+    const { writes, audit } = await setup(
+      rules([
+        { id: "secret", files: { property: { secret: true } }, limit: { alice: ["*"] } },
+        { id: "locked", files: { tag: ["locked"] }, deny: { alice: ["edit", "create"] } },
+      ]),
+    );
+    const secret = "---\nsecret: true\n---\nbody\n";
+    // Clearing the property would make the "secret" limit stop matching: refused, unchanged.
+    expect(await writes.edit(alice, { path: "notes/secret.md", revision: sha(secret), old: "secret: true", new: "secret: false" })).toEqual(
+      NOT_FOUND,
+    );
+    expect(await writes.edit(alice, { path: "notes/secret.md", revision: sha(secret), content: "body only\n" })).toEqual(NOT_FOUND);
+    expect(await read("notes/secret.md")).toBe(secret);
+    // Keeping it, or adding it to another note, is allowed.
+    expect(await writes.edit(alice, { path: "notes/secret.md", revision: sha(secret), append: "more\n" })).toMatchObject({ ok: true });
+    expect(await writes.edit(alice, { path: "notes/a.md", revision: sha("alpha\nbeta\n"), content: "---\nsecret: true\n---\n" })).toMatchObject({
+      ok: true,
+    });
+    // A deny on the bytes before refuses an edit that would remove the tag; on the bytes after, one that adds it.
+    expect(await writes.edit(alice, { path: "notes/locked.md", revision: sha("keep out #locked\n"), content: "open\n" })).toEqual(NOT_FOUND);
+    expect(await writes.edit(alice, { path: "notes/sub/b.md", revision: sha("beta"), append: " #locked" })).toEqual(NOT_FOUND);
+    expect(await writes.create(alice, { path: "notes/new.md", content: "#locked" })).toEqual(NOT_FOUND);
+    expect(await read("notes/locked.md")).toBe("keep out #locked\n");
+    expect(await read("notes/sub/b.md")).toBe("beta");
+    expect((await readdir(join(root, "notes"))).sort()).toEqual(["a.md", "locked.md", "secret.md", "sub"]);
+    expect(reasons(audit)).toEqual([
+      ["edit", "unavailable", "sheds-restriction", ["secret"]],
+      ["edit", "unavailable", "sheds-restriction", ["secret"]],
+      ["edit", "ok", "ok", undefined],
+      ["edit", "ok", "ok", undefined],
+      ["edit", "unavailable", "deny", ["locked"]],
+      ["edit", "unavailable", "deny", ["locked"]],
+      ["create", "unavailable", "deny", ["locked"]],
+    ]);
+  });
+
+  it("ADR-003 AC-9 and PRD-001.R63: a move is checked at both ends of every descendant and may not shed a restriction", async () => {
+    await mkdir(join(root, "private", "deep"), { recursive: true });
+    await writeFile(join(root, "private", "deep", "p.md"), "p");
+    await writeFile(join(root, "notes", "sub", "tagged.md"), "#archive\n");
+    const { writes, audit } = await setup(
+      rules([
+        { id: "private", files: { path: ["private/"] }, limit: { alice: ["*"] } },
+        { id: "archive", files: { tag: ["archive"] }, deny: { alice: ["move"] } },
+      ]),
+    );
+    // Out of private/ sheds its path limit, for a file and for a folder holding one.
+    expect(await writes.move(alice, { path: "private/deep/p.md", to: "notes/p.md" })).toEqual(NOT_FOUND);
+    expect(await writes.move(alice, { path: "private/deep", to: "notes/deep" })).toEqual(NOT_FOUND);
+    // A descendant's content decides too: notes/sub holds a file alice may not move.
+    expect(await writes.move(alice, { path: "notes/sub", to: "other" })).toEqual(NOT_FOUND);
+    expect(await read("private/deep/p.md")).toBe("p");
+    expect(await read("notes/sub/tagged.md")).toBe("#archive\n");
+    // Into private/ adds a restriction: allowed; moving inside it keeps it: allowed.
+    expect(await writes.move(alice, { path: "notes/a.md", to: "private/a.md" })).toMatchObject({ ok: true });
+    expect(await writes.move(alice, { path: "private/deep", to: "private/deeper" })).toMatchObject({ ok: true });
+    expect(reasons(audit)).toEqual([
+      ["move", "unavailable", "sheds-restriction", ["private"]],
+      ["move", "unavailable", "sheds-restriction", ["private"]],
+      ["move", "unavailable", "deny", ["archive"]],
+      ["move", "ok", "ok", undefined],
+      ["move", "ok", "ok", undefined],
+    ]);
+  });
+
+  it("ADR-003 AC-9: a move or delete judges the files the writer held, never reopening a path by name", async () => {
+    await writeFile(join(root, "notes", "sub", "tagged.md"), "#archive\n");
+    const { writes, vault } = await setup(rules([{ id: "archive", files: { tag: ["archive"] }, deny: { alice: ["move", "delete"] } }]));
+    expect(await writes.move(alice, { path: "notes", to: "moved" })).toEqual(NOT_FOUND);
+    expect(await writes.delete(alice, { path: "notes" })).toEqual(NOT_FOUND);
+    expect(await writes.move(alice, { path: "notes/a.md", to: "a.md" })).toMatchObject({ ok: true });
+    expect(await writes.delete(alice, { path: "notes/sub/b.md" })).toMatchObject({ ok: true });
+    expect(vault.gets).toEqual([]);
   });
 });
