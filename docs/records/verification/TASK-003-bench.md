@@ -1,7 +1,7 @@
 # Verification — TASK-003 AC-13 benchmark
 
-**Verifier:** implementing agent (S5); numbers from `npm run bench` on the Linux test host
-**Subject:** 053a3f3 plus the `bench/` files of the commit adding this record
+**Verifier:** implementing agent (S5b); numbers from `npm run bench` on the Linux test host
+**Subject:** the S5b commit revising this record (4490a7c plus its changes); first measured by S5 on 053a3f3
 **Date:** 2026-12-17
 
 ## Scope
@@ -34,20 +34,20 @@ notes; scans the whole vault).
 
 ## Evidence
 
-Content rules, 30 runs:
+Content rules, 30 runs (S5 figures on 053a3f3 in brackets):
 
 | Caller | Call | p50 ms | p95 ms | max ms |
 | --- | --- | --- | --- | --- |
-| owner | list `/` (cold, 1 run) | 2931 | 2931 | 2931 |
-| owner | list `/` | 1749 | 2971 | 2994 |
-| owner | search `the` | 918 | 1164 | 1231 |
-| owner | search `quokkaberry` | 6088 | 9518 | 12865 |
-| agent | list `/` (first call, 1 run) | 1691 | 1691 | 1691 |
-| agent | list `/` | 1639 | 1820 | 2016 |
-| agent | search `the` | 874 | 1009 | 1205 |
-| agent | search `quokkaberry` | 6078 | 9580 | 9720 |
+| owner | list `/` (cold, 1 run) | 657 [2931] | 657 | 657 |
+| owner | list `/` | 342 [1749] | 457 [2971] | 531 |
+| owner | search `the` | 222 [918] | 284 [1164] | 341 |
+| owner | search `quokkaberry` | 2449 [6088] | 2880 [9518] | 4031 |
+| agent | list `/` (first call, 1 run) | 567 [1691] | 567 | 567 |
+| agent | list `/` | 438 [1639] | 511 [1820] | 572 |
+| agent | search `the` | 228 [874] | 280 [1009] | 282 |
+| agent | search `quokkaberry` | 2610 [6078] | 3634 [9580] | 3815 |
 
-Memory with caches warm, after gc: RSS 263 MiB, heap 39 MiB, external 16
+Memory with caches warm, after gc: RSS 266 MiB, heap 38 MiB, external 23
 MiB. Results were as the rules require: owner lists 19 top folders
 (`archive` hidden), agent 18 (`crypt` also hidden); `quokkaberry` 3 hits
 for owner, 2 for agent (one is a draft).
@@ -57,79 +57,76 @@ content selector; the 0.1 shape), 30 runs:
 
 | Caller | Call | p50 ms | p95 ms | max ms |
 | --- | --- | --- | --- | --- |
-| owner | list `/` (cold, 1 run) | 212 | 212 | 212 |
-| owner | list `/` | 139 | 169 | 172 |
-| owner | search `the` | 377 | 449 | 464 |
-| owner | search `quokkaberry` | 2959 | 4623 | 4712 |
-| agent | list `/` | 140 | 158 | 162 |
-| agent | search `the` | 393 | 474 | 516 |
-| agent | search `quokkaberry` | 2993 | 5087 | 7798 |
+| owner | list `/` (cold, 1 run) | 408 [212] | 408 | 408 |
+| owner | list `/` | 245 [139] | 282 [169] | 289 |
+| owner | search `the` | 180 [377] | 214 [449] | 251 |
+| owner | search `quokkaberry` | 1748 [2959] | 2134 [4623] | 2222 |
+| agent | list `/` | 236 [140] | 289 [158] | 292 |
+| agent | search `the` | 170 [393] | 191 [474] | 202 |
+| agent | search `quokkaberry` | 1752 [2993] | 1943 [5087] | 2042 |
 
-Memory: RSS 183 MiB, heap 12 MiB. Even without content rules a full-scan
-search misses 1 s at 10,000 notes; the base read path's opens dominate.
+Memory: RSS 204 MiB, heap 12 MiB. The path-only list is slower than S5
+measured; not traced, as it stays far under the target.
 
 Stage breakdown (`--profile`), each stage alone over all 10,000 notes:
 
 | Stage | ms | us per note |
 | --- | --- | --- |
-| walk candidates | 131 | 13 |
-| open and judge each through the resolver, one at a time | 2569 | 257 |
-| same, 16 at a time | 1066 | 107 |
-| facts, cold, one batch | 1506 | 151 |
-| facts, warm, one batch | 115 | 12 |
-| coverage, warm, one batch | 138 | 14 |
-| facts, warm, one call per note | 2253 | 225 |
+| walk candidates | 148 | 15 |
+| open and judge each through the resolver, one at a time | 2486 | 249 |
+| same, 16 at a time | 1180 | 118 |
+| facts, cold, one batch | 1699 | 170 |
+| facts, warm, one batch | 154 | 15 |
+| coverage, warm, one batch | 109 | 11 |
+| facts, warm, one call per note | 2324 | 232 |
 
-CPU profile: about 35% idle (waiting on file I/O through the thread pool)
-in every call; for the rare search a further 9% in `lstat` and its error
-path, from `FactStore.#revalidate` statting absent `.gitattributes` files.
+CPU profile of one owner search `quokkaberry` (3067 ms sampled, profiler
+on): idle 6.5%, so the full scan is now CPU bound. Self time: access
+decisions 0.7 s (selectors 369 ms, `ignore` globs 168 ms, rules 161 ms:
+three path decisions per candidate, then up to three on full facts);
+case folding for matching 380 ms (`fold`, once per line of 13.6 MiB);
+file opens and reads about 0.6 s (descriptor open, close, read, fstat and
+the resolver around them); program and garbage collection about 0.4 s.
 
 | Requirement | Evidence | Result | Notes |
 | --- | --- | --- | --- |
-| TASK-003 AC-13 | `npm run bench` on Linux, tables above | fail | every warm p95 is over 1 s; see Findings |
+| TASK-003 AC-13 | `npm run bench` on Linux, tables above | fail | warm list and early-stopping search pass; a full-scan search misses; see Findings |
 
 ## Findings
 
-Where the time goes, from the breakdown and profiles:
+What changed since S5, in measured order:
 
-1. Search settles facts one note at a time
-   (`CallerView.#decideAll` calls `FileAccess.opened([file])`), and each
-   `FactStore.facts` call revalidates coverage by statting every attribute
-   input and each ancestor's `.gitattributes`: 225 us per note against 12
-   in one batch, about 2.1 s of the rare search.
-2. Every candidate is opened through the resolver one at a time, each
-   open re-walking its folders by descriptor: 257 us per note, about 2.5 s
-   per full scan. Sixteen opens at a time take 107 us per note.
-3. List defers every file whose decision needs content facts to a batch of
-   256 before showing its folder, so the folder short-circuit
-   (`entries.has`) never fires and list `/` opens nearly every note. With
-   path-only rules the same list takes 169 ms p95.
-4. Search judges every candidate by path for three actions and probes
-   coverage for all of them before scanning, so a search that stops after
-   50 hits still costs about 0.9 s (0.4 s with path-only rules).
+1. The S3 fix round already settled search facts in batches with one
+   coverage probe per request and judged a list folder's files one at
+   first, doubling per round (b113b24: list `/` 531 and 671 ms p95, search
+   `the` 849 and 982 ms, `quokkaberry` about 4.0 s).
+2. A denial by restrictions that read no content is final from the path
+   (review 3 V2), so `archive/` is never opened: list `/` 430 and 593 ms.
+3. Search judges and probes candidates in path-ordered chunks doubling
+   from 256, so an early stop skips the rest: search `the` 331 and 313 ms.
+4. List and search keep up to 16 opens in flight (`OPEN_CONCURRENCY`),
+   settled in order; the window starts at one and doubles per result, so
+   a call stopping after its first file opens no other: `quokkaberry` 2.9
+   and 3.6 s p95, list `/` 457 and 511 ms.
 
-Proposed fix, in one follow-up slice touching `src/view/caller-view.ts`,
-`src/view/access.ts` and `src/resolver/` (outside S5's scope, which
-excludes the views):
+List keeps the doubling quota rather than strictly one file per folder
+entry at a time: one at a time costs a facts call per hidden file (500
+rounds for `crypt` as agent), and the review 3 F5 test bounds those calls.
 
-- Search: settle facts in batches of 256 as list does, and judge and probe
-  candidates in sorted chunks so an early stop skips the rest (findings 1
-  and 4; about -2.1 s on a full scan, most of the 0.9 s on an early stop).
-- List: keep at most one pending file per entry and test the next file of
-  that entry only when the pending one is refused (finding 3; list `/`
-  falls to the path-only figure).
-- Opens: a bounded pool of concurrent opens in list and search, and the
-  walk's held folder descriptors reused for the file open (finding 2;
-  about -1.5 s per full scan).
-
-Estimated full-scan search after all three: walk 0.13 s, opens about 1.1
-s at 16-way, facts 0.12 s, matching and path judging about 0.4 s: about
-1.7 s, still over 1 s. Warm list `/` and early-stopping searches should
-fall under 1 s. Meeting AC-13 for a full scan at 10,000 notes also needs cheaper
-opens (fewer syscalls per file) or a different target; that is an owner
-decision.
+A full-scan search still misses 1 s. Remaining cost per stage, from the
+profile above: decisions 0.7 s, folding 0.4 s, opens and reads 0.6 s,
+runtime 0.4 s. Reusing the walk's folder descriptors for the file open
+removes two opens and two closes of about ten calls per file: at most
+about 0.25 s of the 0.6 s, not enough to close a gap of 1.5 s or more, so
+it was not done. Meeting AC-13 for a full scan at 10,000 notes needs
+cheaper decisions (path facts folded once per path rather than per
+selector, in `selectors.ts`), a whole-text pre-check before per-line
+folding, and fewer syscalls per open together, or a different target;
+that is an owner decision. No content index or cache was added.
 
 ## Disposition
 
-Rework required: AC-13 is not met. The benchmark and these numbers are
-recorded; the fix needs its own slice.
+Rework required: AC-13 is met for warm list and early-stopping search and
+missed for a full-scan search (2.9 to 3.6 s p95 with content rules, 1.9 to
+2.1 s path-only); the remaining cost is recorded above for the owner's
+decision.
