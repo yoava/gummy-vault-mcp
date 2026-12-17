@@ -177,6 +177,9 @@ their prefix (README says so).
   - F6: svg, html, htm and css that run script are refused on every
     write route (create from bytes or content, edit result) and as svg
     parts of Office files; every `<` and `=` is read wherever it stands.
+  - F11: every OpenDocument member inflates within the budget, svg
+    members checked as svg; the template-link half was already enforced
+    (`isTemplateHref`, tested in review.test.ts).
 
 ## Outcome
 

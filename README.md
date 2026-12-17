@@ -260,9 +260,10 @@ with that reason, never the content.
   relative reference inside the package (a `meta:template` in `meta.xml`
   may also climb above it or be a `file:///` URL with no host), Basic or
   Scripts folders at any depth, event
-  listeners, scripts and `vnd.sun.star.script:` links. The parts read
-  inflate within four times the largest upload, `min(uploadBytes,
-  fileBytes)`.
+  listeners, scripts and `vnd.sun.star.script:` links. An OpenDocument
+  svg member follows the svg rule and the script check. Every
+  OpenDocument member and every OOXML part read inflates within four
+  times the largest upload, `min(uploadBytes, fileBytes)`.
 - PDF: dictionaries live in the file body or in object streams, so the
   check reads those, including object streams inside object streams up to
   four levels deep; a deeper one refuses. Refused when they name JavaScript, a launch action, a
