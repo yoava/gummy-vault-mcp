@@ -84,6 +84,7 @@ describe("cli", () => {
         }),
       authenticate: () => () => Promise.resolve({ ok: false, reason: "missing-assertion" }),
       dryRun: () => Promise.reject(new Error("unused")),
+      inspect: () => Promise.reject(new Error("unused")),
     };
     const err: string[] = [];
     try {

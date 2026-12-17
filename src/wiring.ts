@@ -1,4 +1,4 @@
-import type { Audit, Config, Tools } from "./contracts.js";
+import type { Audit, Config, Tools, Vault } from "./contracts.js";
 import { openFileAudit } from "./audit/file-audit.js";
 import { createAccessAuthenticator, type Authenticate } from "./auth/access.js";
 import { loadConfig } from "./config/config.js";
@@ -6,6 +6,7 @@ import { dryRun, type DryRunReport } from "./dryrun/dryrun.js";
 import { FactStore } from "./policy/facts.js";
 import { isTextPath, mediaTypeOf, TypeVault } from "./policy/vault.js";
 import { LinuxResolver } from "./resolver/resolver.js";
+import type { FactsSource } from "./view/access.js";
 import { createTools } from "./view/tools.js";
 import { LinuxWriter } from "./write/writer.js";
 
@@ -22,6 +23,18 @@ export interface Wiring {
   tools(config: Config, audit: Audit): Promise<{ readonly tools: Tools } & Closable>;
   authenticate(config: Config): Authenticate;
   dryRun(config: Config): Promise<DryRunReport>;
+  /** The vault and facts the server would use, for `explain` and `audit`; read-only, holds the pinned root open until closed. */
+  inspect(config: Config): Promise<{ readonly vault: Vault; readonly facts: FactsSource } & Closable>;
+}
+
+/** The facts store; a rule over git-crypt coverage needs a working probe (ADR-003, R9). */
+async function factStore(config: Config): Promise<FactStore> {
+  const facts = new FactStore({ root: config.root, maxContentBytes: config.bounds.fileBytes });
+  if (config.usesGitCrypt) {
+    const problem = await facts.probe();
+    if (problem !== undefined) throw new Error(`git-crypt coverage probe failed: ${problem}`);
+  }
+  return facts;
 }
 
 /** The release components. */
@@ -39,12 +52,7 @@ export const wiring: Wiring = {
     try {
       const textPath = (rel: string): boolean => isTextPath(config.types, rel);
       const mediaType = (rel: string): string | undefined => mediaTypeOf(config.types, rel);
-      const facts = new FactStore({ root: config.root, maxContentBytes: config.bounds.fileBytes });
-      // A rule over git-crypt coverage needs a working probe (ADR-003, R9).
-      if (config.usesGitCrypt) {
-        const problem = await facts.probe();
-        if (problem !== undefined) throw new Error(`git-crypt coverage probe failed: ${problem}`);
-      }
+      const facts = await factStore(config);
       if (config.writes) writer = await LinuxWriter.create(config.root);
       const tools = createTools({
         vault: new TypeVault(config, resolver),
@@ -67,4 +75,13 @@ export const wiring: Wiring = {
       audience: config.cloudflare.audience,
     }),
   dryRun: (config) => dryRun(config),
+  inspect: async (config) => {
+    const resolver = await LinuxResolver.create(config.root);
+    try {
+      return { vault: new TypeVault(config, resolver), facts: await factStore(config), close: () => resolver.close() };
+    } catch (error) {
+      await resolver.close();
+      throw error;
+    }
+  },
 };
