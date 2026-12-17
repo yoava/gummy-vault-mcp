@@ -1,5 +1,5 @@
 import { inflateSync } from "node:zlib";
-import { decodeName, isRegular, objectHeaders, parseObject, skipSpace, spaceSkipper, type ObjectStart, type PdfDict, type PdfValue, type Work } from "./pdf-object.js";
+import { decodeName, headerAt, isRegular, objectHeaders, parseObject, skipSpace, spaceSkipper, type ObjectStart, type PdfDict, type PdfValue, type Work } from "./pdf-object.js";
 import { unpredict } from "./predictor.js";
 import { tooLarge, type Refusal } from "./refusal.js";
 
@@ -115,7 +115,9 @@ interface Stream {
 function checkText(text: string, inflateBytes: number, work: Work): Refusal | undefined {
   const uris = new Set<string>();
   const headers = objectHeaders(text, work);
-  const found = scanOutsideStrings(text, true, () => bodySpans(text, work), uris, work);
+  /** The body strings the sweep skipped as text, as flat pairs sorted by start. */
+  let skipped: readonly number[] = [];
+  const found = scanOutsideStrings(text, true, () => (skipped = bodySpans(text, work)), uris, work);
   if (found !== undefined) return found;
   const fontFiles = new Set<string>();
   const noteFonts = (dict: PdfDict): void => {
@@ -216,8 +218,9 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
     if (refusal !== undefined) return refusal;
   }
   const unresolved = uris.size === 0 ? undefined : resolveUris(uris, objects(), compressed, work);
-  const rebuildable = (): boolean => decoded.size === 0 && headers.length > 0 && new Set(headers.map(({ number, generation }) => `${String(number)} ${String(generation)}`)).size === headers.length;
-  return unresolved ?? checkXref(text, xrefData, memberCounts, work, rebuildable);
+  const rebuildable = (): boolean =>
+    decoded.size === 0 && headers.length > 0 && new Set(headers.map(({ number, generation }) => `${String(number)} ${String(generation)}`)).size === headers.length && !holdsWord(text, skipped, ["obj"], work);
+  return unresolved ?? checkXref(text, xrefData, memberCounts, skipped, work, rebuildable);
 }
 
 /**
@@ -227,14 +230,18 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
  * from there. Every in-use entry must resolve: an offset to a header of
  * that object number and generation, or an object stream and an index
  * within it. The names are checked elsewhere, by the physical sweep; this
- * only proves a reader has one well-formed revision chain to follow.
+ * only proves a reader has one well-formed revision chain to follow, so
+ * no section or in-use entry may start inside a string the sweep skipped
+ * (`skipped`): a reader seeking there parses the string's bytes as an
+ * object whose names the sweep took as text.
  * One exception: when no `xref` keyword or object header starts at the
  * `startxref` offset, a reader rebuilds the table by scanning for
- * headers, so a file passes if its body has objects, defines each once
- * and has no object or cross-reference stream (`rebuildable`): the
- * rebuilt table can then only load the definitions the sweep saw.
+ * headers, so a file passes if its body has objects, defines each once,
+ * has no object or cross-reference stream and no skipped string holding
+ * `obj` (`rebuildable`): the rebuilt table can then only load the
+ * definitions the sweep saw.
  */
-function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberCounts: ReadonlyMap<number, number>, work: Work, rebuildable: () => boolean): Refusal | undefined {
+function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberCounts: ReadonlyMap<number, number>, skipped: readonly number[], work: Work, rebuildable: () => boolean): Refusal | undefined {
   const last = text.lastIndexOf("startxref");
   if (last === -1) return NO_XREF;
   const first = parseObject(text, last + "startxref".length, work)?.value;
@@ -244,10 +251,11 @@ function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberCo
     return rebuildable() ? undefined : NO_XREF;
   }
   const headers = new Map<number, string | undefined>();
-  /** Whether a header `N G obj` for `key` starts at `offset`, past white space. */
+  /** Whether a header `N G obj` for `key` starts at `offset`, past white space, outside the skipped strings. */
   const resolves = (offset: number, key: string): boolean => {
     if (!headers.has(offset)) {
-      const header = offset < text.length ? headerAt(text, skipSpace(text, offset, work), work) : undefined;
+      const start = offset < text.length ? skipSpace(text, offset, work) : undefined;
+      const header = start === undefined || insideSpan(skipped, start) ? undefined : headerAt(text, start, work);
       headers.set(offset, header === undefined ? undefined : `${String(header.number)} ${String(header.generation)}`);
     }
     return headers.get(offset) === key;
@@ -257,7 +265,7 @@ function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberCo
   for (let offset = pending.pop(); offset !== undefined; offset = pending.pop()) {
     if (seen.has(offset)) continue;
     seen.add(offset);
-    if (!Number.isInteger(offset) || offset < 0 || offset >= text.length || work.remaining < 0) return NO_XREF;
+    if (!Number.isInteger(offset) || offset < 0 || offset >= text.length || insideSpan(skipped, skipSpace(text, offset, work)) || work.remaining < 0) return NO_XREF;
     const section = readSection(text, offset, xrefData, work);
     if (section === undefined) return NO_XREF;
     for (const entry of section.entries) {
@@ -888,15 +896,32 @@ function scanOutsideStrings(text: string, raw: boolean, spans: () => number[] | 
 /** Words that end an object or start a cross-reference section: a string holding one may be text a reader takes as structure. */
 const STRUCTURE_WORDS = ["endobj", "xref", "trailer"];
 
-/** `spans`, or none when one of them holds a STRUCTURE_WORDS word. */
-function plainSpans(text: string, spans: number[], work: Work): number[] {
+/** Whether `at` lies inside one of `spans` (flat pairs sorted by start), past its opening delimiter. */
+function insideSpan(spans: readonly number[], at: number): boolean {
+  let low = 0;
+  let high = spans.length / 2;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((spans[2 * middle + 1] ?? 0) <= at) low = middle + 1;
+    else high = middle;
+  }
+  return (spans[2 * low] ?? Infinity) < at;
+}
+
+/** Whether one of `spans` holds one of `words`. */
+function holdsWord(text: string, spans: readonly number[], words: readonly string[], work: Work): boolean {
   for (let k = 0; k + 1 < spans.length; k += 2) {
     const [from = 0, to = 0] = [spans[k], spans[k + 1]];
     work.remaining -= to - from;
     const inside = text.slice(from, to);
-    if (STRUCTURE_WORDS.some((word) => inside.includes(word))) return [];
+    if (words.some((word) => inside.includes(word))) return true;
   }
-  return spans;
+  return false;
+}
+
+/** `spans`, or none when one of them holds a STRUCTURE_WORDS word. */
+function plainSpans(text: string, spans: number[], work: Work): number[] {
+  return holdsWord(text, spans, STRUCTURE_WORDS, work) ? [] : spans;
 }
 
 /**
@@ -943,24 +968,6 @@ function bodySpans(text: string, work: Work): number[] {
     spans.push(...strings);
   }
   return plainSpans(text, spans, work);
-}
-
-/** The header `N G obj` starting at `at`, with the offset past it; undefined when none starts there. */
-function headerAt(text: string, at: number, work: Work): { number: number; generation: number; at: number } | undefined {
-  const integer = (from: number): number => {
-    let end = from;
-    while (end < text.length && text.charCodeAt(end) >= 0x30 && text.charCodeAt(end) <= 0x39) end += 1;
-    work.remaining -= end - from;
-    return end > from && !isRegular(text.charCodeAt(end)) ? end : -1;
-  };
-  const numberEnd = integer(at);
-  if (numberEnd < 0) return undefined;
-  const generationAt = skipSpace(text, numberEnd, work);
-  const generationEnd = integer(generationAt);
-  if (generationEnd < 0) return undefined;
-  const objAt = skipSpace(text, generationEnd, work);
-  if (!text.startsWith("obj", objAt) || isRegular(text.charCodeAt(objAt + "obj".length))) return undefined;
-  return { number: Number(text.slice(at, numberEnd)), generation: Number(text.slice(generationAt, generationEnd)), at: objAt + "obj".length };
 }
 
 /**
