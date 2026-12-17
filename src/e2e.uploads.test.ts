@@ -17,7 +17,7 @@ const b64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString("base64")
 const sha = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 const NOT_FOUND = { isError: true, content: [{ type: "text", text: "not found" }] };
 const SVG = Buffer.from('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"><circle r="1"/></svg>');
-const HTML = Buffer.from("<!doctype html><title>page</title><script>alert(1)</script>");
+const HTML = Buffer.from("<!doctype html><title>page</title><p>text</p>");
 const ODT = "application/vnd.oasis.opendocument.text";
 
 interface Reply {
@@ -194,11 +194,12 @@ describe.skipIf(process.platform !== "linux")("PRD-001.R65 uploads end to end ov
     for (const path of ["bad.png", "png.jpg", "big.png"]) expect(() => readFileSync(join(root, "attachments", path))).toThrow();
   });
 
-  it("PRD-001.R65: refuses macros, PDF JavaScript in an object stream and an svg without an <svg> root, with the reason", async () => {
+  it("PRD-001.R65: refuses macros, PDF JavaScript in an object stream, an svg without an <svg> root and html with a script, with the reason", async () => {
     const cases: [string, Buffer, string, string][] = [
       ["attachments/macro.docx", docx([{ name: "word/vbaProject.bin", data: "x" }]), "docx contains a VBA macro project", "upload-macro"],
       ["attachments/script.pdf", pdf({ objectStream: ["<< /S /JavaScript /JS (app.alert(1)) >>"] }), "pdf contains JavaScript", "upload-pdf-javascript"],
       ["attachments/fake.svg", Buffer.from("<html><svg/></html>"), "svg must have an <svg> root element", "upload-svg-root"],
+      ["attachments/run.html", Buffer.from("<p>x</p><script>alert(1)</script>"), "html contains a script element", "upload-active-content"],
     ];
     for (const [path, bytes, message, reason] of cases) {
       const reply = await call("create", { path, bytes: b64(bytes) });

@@ -1,8 +1,9 @@
+import { activeContent } from "./active.js";
 import { checkOffice } from "./office.js";
 import { checkPdf } from "./pdf.js";
 import type { Refusal } from "./refusal.js";
 import { hasSvgRoot } from "./svg.js";
-import { UPLOAD_TYPES } from "./types.js";
+import { UPLOAD_TYPES, type UploadType } from "./types.js";
 
 export type { Refusal } from "./refusal.js";
 
@@ -15,7 +16,8 @@ export interface UploadLimits {
  * Why the content of an upload named with `extension` is refused, or
  * undefined when it may be written (PRD-001.R65, R50 at upload): text
  * types must be valid UTF-8, every other type must carry its signature,
- * and PDF, OOXML, OpenDocument and svg files pass their deeper check.
+ * PDF, OOXML, OpenDocument and svg files pass their deeper check, and
+ * svg, html and css hold nothing that runs script (see `activeContent`).
  */
 export function checkUpload(extension: string, bytes: Uint8Array, limits: UploadLimits): Refusal | undefined {
   const type = Object.hasOwn(UPLOAD_TYPES, extension) ? UPLOAD_TYPES[extension] : undefined;
@@ -31,6 +33,11 @@ export function checkUpload(extension: string, bytes: Uint8Array, limits: Upload
       return { code: "not-utf8", message: `${extension} content must be valid UTF-8` };
     }
   }
+  const deep = deepCheck(extension, bytes, type, text, limits);
+  return deep ?? (text === undefined ? undefined : activeContent(extension, text));
+}
+
+function deepCheck(extension: string, bytes: Uint8Array, type: UploadType, text: string | undefined, limits: UploadLimits): Refusal | undefined {
   switch (type.deep) {
     case "pdf":
       return checkPdf(bytes, limits.inflateBytes);

@@ -121,7 +121,8 @@ create: [examples/uploads.example.yaml](examples/uploads.example.yaml) lets
 an agent upload into `attachments/` only.
 
 - Types: `uploadTypes` governs writes from `bytes` only; svg, html and css
-  written from `content` follow the text-type rule like any text file. A
+  written from `content` follow the text-type rule like any text file,
+  plus the script check below. A
   built-in allowlist that configuration can only narrow: png, jpg,
   jpeg, gif, webp, avif, heic, bmp, tiff, pdf, docx, xlsx, pptx, odt, ods,
   odp, mp3, m4a, wav, ogg, flac, mp4, mov, webm, svg, html, htm and css. A
@@ -148,7 +149,10 @@ an agent upload into `attachments/` only.
   plus about 64 KiB.
 - svg and html are stored and returned as data, never rendered by the
   server: it serves no pages, only JSON MCP responses marked `nosniff`.
-  They can carry script once opened elsewhere, so they are opt-in.
+  They are opt-in, and every write of svg, html, htm or css (from
+  `bytes`, from `content`, or an edit's result) is refused when it holds
+  something that runs script once the file is opened in a browser (see
+  Upload safety).
 
 ### Upload safety
 
@@ -165,8 +169,26 @@ with that reason, never the content.
 - svg, html and css must be valid UTF-8; an svg must have an `<svg>` root
   element (a scan of the prolog, not an XML parse; a byte order mark is
   skipped; a DOCTYPE passes only as `<!DOCTYPE svg>` or naming a DTD at
-  `http(s)://www.w3.org/`, with no internal subset). They are not sanitized. `read` returns an
+  `http(s)://www.w3.org/`, with no internal subset). `read` returns an
   svg as text, never as an image for the client to render.
+- svg, html and htm, on every write and as svg parts of Office files, are
+  refused, never sanitized, when they hold: a control character other
+  than tab, line feed, form feed or carriage return; a script, iframe,
+  frame, frameset, object, embed, applet, base, foreignObject, handler or
+  portal element (any prefix or case); an xml-stylesheet instruction; an
+  `on*` event handler, `action` or `formaction` attribute; `http-equiv`
+  naming refresh; `attributeName` naming href or an `on*` attribute; an
+  attribute value starting with a `javascript:`, `vbscript:`,
+  `data:text/html` or `data:application/xhtml` URL (character references
+  decoded, controls and white space dropped); or a style attribute or
+  element refused as css. css is refused for `expression(`, `behavior:`,
+  `-moz-binding`, `javascript:` or `vbscript:`, any case, after escapes
+  are undone, with comments kept and removed, white space dropped. The
+  check reads every `<` and `=` wherever it stands, comments and quoted
+  values included, so text shaped like such markup (` onload=` in prose,
+  `<script` in a comment) refuses too; escaped markup (`&lt;script&gt;`)
+  passes. Editors that write labels as `foreignObject` (such as
+  diagram exports) produce svg that refuses.
 - docx, xlsx, pptx, odt, ods and odp must be strictly structured ZIP files:
   one end record, one disk, no ZIP64, no encryption, stored or deflated
   entries, safe names unique after NFC and full case folding, at most 10,000

@@ -1,3 +1,4 @@
+import { markupRefusal } from "./active.js";
 import { ADD_IN, isSafeLink, OBJECT_TYPES, readRelationships, resolveInside, sourceOf, unsafeReference } from "./relationships.js";
 import { blankDoctype, hasSvgRoot } from "./svg.js";
 import type { Refusal } from "./refusal.js";
@@ -285,7 +286,10 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
       continue;
     }
     if (part.ext === "rels") continue;
-    if (kind === "svg" && !hasSvgRoot(Buffer.from(content).toString("utf8"))) return named(BAD_IMAGE);
+    if (kind === "svg") {
+      const refusal = svgPartRefusal(content);
+      if (refusal !== undefined) return named(refusal);
+    }
     const text = xmlText(content, kind === "svg" ? blankDoctype : undefined);
     const mode: LinkMode = kind === "vml" || kind === "svg" ? kind : isCustomData(name, kind, type, targetedBy.get(name)) ? "data" : "xml";
     const refusal = text === undefined ? UNREADABLE : odf ? odfPart(text, name) : ooxmlPart(text, name, mode, hyperlinks.get(name));
@@ -297,6 +301,14 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
 }
 
 const UNREADABLE: Refusal = { code: "malformed-package", message: "has an unreadable XML part" };
+
+/** An svg part without an `<svg>` root, or one holding what runs script in a browser (see `markupRefusal`). */
+function svgPartRefusal(content: Uint8Array): Refusal | undefined {
+  const text = Buffer.from(content).toString("utf8");
+  if (!hasSvgRoot(text)) return BAD_IMAGE;
+  const active = markupRefusal(text);
+  return active === undefined ? undefined : { code: "active-content", message: `has an svg part that contains ${active}` };
+}
 
 /**
  * A complex field being read: its code so far, whether it was checked
