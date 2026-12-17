@@ -61,7 +61,7 @@ describe("PRD-001.R65 signatures (R50 at upload)", () => {
   });
 
   it("PRD-001.R65: svg, html and css must be UTF-8; svg must have an <svg> root", () => {
-    expect(check("html", Buffer.from("<!doctype html><script>alert(1)</script>"))).toBeUndefined();
+    expect(check("html", Buffer.from("<!doctype html><title>page</title><p>text</p>"))).toBeUndefined();
     expect(check("css", Buffer.from("body { color: red }"))).toBeUndefined();
     expect(code("html", Buffer.from([0xc3, 0x28]))).toBe("not-utf8");
     expect(code("svg", Buffer.from([0x3c, 0x73, 0x76, 0x67, 0xff]))).toBe("not-utf8");

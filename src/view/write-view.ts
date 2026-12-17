@@ -6,7 +6,8 @@ import { LimitError } from "./deadline.js";
 import { ACTIONS } from "../policy/rules.js";
 import { extensionOf } from "../policy/vault.js";
 import { base64Length, decodeBase64 } from "../upload/base64.js";
-import { checkUpload } from "../upload/check.js";
+import { activeContent } from "../upload/active.js";
+import { checkUpload, type Refusal } from "../upload/check.js";
 import { CODE_BUNDLES, NEVER_WRITE } from "../upload/types.js";
 import { hasBidiControl, parseRel, within } from "./path.js";
 
@@ -107,12 +108,13 @@ export class WriteView {
         const denial = this.#denial(caller, needed, this.#access.ofBytes(rel, mediaType, bytes, covered));
         if (denial !== undefined) return refusedBy(rel, denial);
       }
+      // The caller's own bytes or text: the reason reveals nothing it did not send.
       if (upload) {
-        // The caller's own bytes: the reason reveals nothing it did not send.
         const refusal = checkUpload(this.#extension(rel), bytes, { inflateBytes: INFLATE_FACTOR * this.#largestUpload() });
-        if (refusal !== undefined) {
-          return { ok: false, outcome: "invalid", message: refusal.message, trail: { hidden: rel, reason: `upload-${refusal.code}` } };
-        }
+        if (refusal !== undefined) return contentRefused(rel, refusal, `upload-${refusal.code}`);
+      } else {
+        const refusal = activeContent(this.#extension(rel), Buffer.from(bytes).toString("utf8"));
+        if (refusal !== undefined) return contentRefused(rel, refusal, refusal.code);
       }
       let denial: Handled<WriteValue> | undefined;
       const written = await this.#writer.create(rel, bytes, async (made) => {
@@ -209,6 +211,12 @@ export class WriteView {
           }
           const next = change(text);
           if (next === "absent" || next === "several") return next;
+          // The caller's own edit: the reason reveals nothing it did not send.
+          const active = activeContent(this.#extension(rel), next);
+          if (active !== undefined) {
+            denial = contentRefused(rel, active, active.code);
+            return DENIED;
+          }
           const bytes = Buffer.from(next, "utf8");
           const { before } = state;
           if (before !== undefined) {
@@ -571,6 +579,11 @@ function limit(rel: string): Handled<WriteValue> {
 }
 
 /** Maps a writer refusal to the caller's answer; paths stay hashed in the audit. */
+/** A write refused for content the caller sent: invalid, with the check's message, audited with `reason`. */
+function contentRefused(rel: string, refusal: Refusal, reason: string): Handled<WriteValue> {
+  return { ok: false, outcome: "invalid", message: refusal.message, trail: { hidden: rel, reason } };
+}
+
 function refused(written: Exclude<Written<object>, { ok: true }>, rel: string, to?: string): Handled<WriteValue> {
   const trail = (reason: string): Trail => ({ hidden: rel, ...(to === undefined ? {} : { toHidden: to }), reason });
   switch (written.reason) {

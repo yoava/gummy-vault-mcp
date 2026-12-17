@@ -60,13 +60,15 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
       bounds?: Partial<Bounds>;
       /** Wraps the writer the view gets, to observe its calls. */
       wrap?: (writer: Writer) => Writer;
+      types?: Readonly<Record<string, string>>;
     } = {},
   ): Promise<{ tools: Tools; writes: WriteTools; audit: FakeAudit; vault: CountingVault }> {
     const resolver = await LinuxResolver.create(root);
     closers.push(() => resolver.close());
-    const textPath = (rel: string): boolean => isTextPath(DEFAULT_TYPES, rel);
+    const types = options.types ?? DEFAULT_TYPES;
+    const textPath = (rel: string): boolean => isTextPath(types, rel);
     const audit = new FakeAudit();
-    const mediaType = (rel: string): string | undefined => mediaTypeOf(DEFAULT_TYPES, rel);
+    const mediaType = (rel: string): string | undefined => mediaTypeOf(types, rel);
     let writes: { writer: Writer; textPath: typeof textPath; mediaType: typeof mediaType } | undefined;
     if (options.writes !== false) {
       const writer = await LinuxWriter.create(root, options.writer);
@@ -74,7 +76,7 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
       writes = { writer: options.wrap?.(writer) ?? writer, textPath, mediaType };
     }
     const fileBytes = options.fileBytes ?? DEFAULT_BOUNDS.fileBytes;
-    const vault = new CountingVault({ types: DEFAULT_TYPES }, resolver);
+    const vault = new CountingVault({ types }, resolver);
     const tools = createTools({
       vault,
       audit,
@@ -715,5 +717,26 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     expect(await writes.delete(alice, { path: "notes" })).toEqual(limited);
     expect(await read("notes/a.md")).toBe("alpha\nbeta\n");
     expect(await writes.move(alice, { path: "notes/sub", to: "moved" })).toMatchObject({ ok: true });
+  });
+
+  it("PRD-001.R65 review: html, svg and css written from content or by an edit hold nothing that runs script", async () => {
+    const types = { ...DEFAULT_TYPES, html: "text/html", css: "text/css", svg: "text/plain" };
+    const { writes, audit } = await setup([ALL], { types });
+    const refused = (problem: string, extension = "html"): unknown => ({ ok: false, outcome: "invalid", message: `${extension} contains ${problem}` });
+    expect(await writes.create(alice, { path: "notes/page.html", content: "<p>hi</p><script>alert(1)</script>" })).toEqual(refused("a script element"));
+    expect(await writes.create(alice, { path: "notes/x.css", content: "p { behavior: url(x.htc) }" })).toEqual(refused("css that runs script (behavior:)", "css"));
+    expect(await writes.create(alice, { path: "notes/x.svg", content: '<svg onload="alert(1)"/>' })).toEqual(refused("an event handler attribute", "svg"));
+    expect(audit.records.at(-1)).toMatchObject({ event: "create", outcome: "invalid", reason: "active-content" });
+    await expect(readdir(join(root, "notes"))).resolves.not.toContain("page.html");
+    expect(await writes.create(alice, { path: "notes/page.html", content: "<p>hi</p>" })).toMatchObject({ ok: true });
+    expect(await writes.edit(alice, { path: "notes/page.html", revision: sha("<p>hi</p>"), append: '<img src=x onerror="alert(1)">' })).toEqual(
+      refused("an event handler attribute"),
+    );
+    expect(await writes.edit(alice, { path: "notes/page.html", revision: sha("<p>hi</p>"), old: "hi", new: '<a href="javascript:alert(1)">hi</a>' })).toEqual(
+      refused("a javascript: URL"),
+    );
+    expect(audit.records.at(-1)).toMatchObject({ event: "edit", outcome: "invalid", reason: "active-content" });
+    expect(await read("notes/page.html")).toBe("<p>hi</p>");
+    expect(await writes.edit(alice, { path: "notes/page.html", revision: sha("<p>hi</p>"), append: "<p>more</p>" })).toMatchObject({ ok: true });
   });
 });
