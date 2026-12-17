@@ -482,3 +482,30 @@ describe("PRD-001.R65 codex: a failed inflate is charged for what it produced (F
     expect(performance.now() - started).toBeLessThan(2000);
   });
 });
+
+describe("PRD-001.R65 codex: streams and objects are framed by whole keywords and resolved lengths (F30)", () => {
+  const MALFORMED_STREAM = "pdf has a malformed stream";
+  const raw = (text: string): Buffer => Buffer.from(`%PDF-1.7\n${text}`, "latin1");
+
+  it("PRD-001.R65 codex: endstream and endobj count only as whole keywords, the last object included", () => {
+    expect(check(raw("1 0 obj\n<< /Length 4 >>\nstream\nabcd\nendstreaming\nendobj\n"))).not.toBeUndefined();
+    expect(check(raw("1 0 obj\n<< >>\nstream\nabcd\nendstreaming\nendobj\n"))).not.toBeUndefined();
+    expect(check(raw("1 0 obj\n<< /A 1 >>\nendobjx\n"))).toBe(MALFORMED_STREAM);
+    expect(check(raw("1 0 obj\n<< /A 1 >>\nendobj\n2 0 obj\n<< /B 2 >>\n(x)"))).toBe(MALFORMED_STREAM);
+    expect(check(raw("1 0 obj\n<< /Length 4 >>\nstream\nabcd\nendstream\nendobj\n"))).toBeUndefined();
+    // A writer may end the last object at the cross-reference section instead of endobj.
+    expect(check(raw("1 0 obj\n<< /A 1 >>\nendobj\n2 0 obj\n<< /B 2 >>\nxref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 1 >>\n"))).toBeUndefined();
+  });
+
+  it("PRD-001.R65 codex: an indirect /Length is resolved and must place the endstream the check framed", () => {
+    const objects = (data: string, length: string, ...more: string[]): Buffer =>
+      raw([`1 0 obj\n<< /Length ${length} >>\nstream\n${data}\nendstream\nendobj\n`, ...more.map((m, i) => `${String(i + 2)} 0 obj\n${m}\nendobj\n`)].join(""));
+    const payload = "AAAA\nendstream\nBBBB";
+    expect(check(objects(payload, "2 0 R", String(payload.length)))).toBe(MALFORMED_STREAM);
+    expect(check(objects("AAAA", "2 0 R", "4"))).toBeUndefined();
+    expect(check(objects("AAAA", "2 0 R", "3"))).toBe(MALFORMED_STREAM);
+    expect(check(objects("AAAA", "2 0 R", "(4)"))).toBe(MALFORMED_STREAM);
+    expect(check(objects("AAAA", "9 0 R"))).toBeUndefined();
+    expect(check(Buffer.concat([objects("AAAA", "2 0 R", "4"), Buffer.from("2 0 obj\n5\nendobj\n", "latin1")]))).toBe(MALFORMED_STREAM);
+  });
+});
