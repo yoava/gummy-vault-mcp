@@ -174,6 +174,8 @@ with that reason, never the content.
 - svg, html and htm, on every write and as svg parts of Office files, are
   refused, never sanitized, when they hold: a control character other
   than tab, line feed, form feed or carriage return; a script, iframe,
+  a DOCTYPE with an internal subset or an `<!ENTITY` or `<!ATTLIST`
+  declaration anywhere (it would expand after the check); a script, iframe,
   frame, frameset, object, embed, applet, base, foreignObject, handler or
   portal element (any prefix or case); an xml-stylesheet instruction; an
   `on*` event handler, `action` or `formaction` attribute; `http-equiv`
