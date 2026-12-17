@@ -232,7 +232,7 @@ function globSelector(kind: "path" | "name", value: unknown, where: string, prob
 }
 
 /** NFC without U+FE0F, so an emoji matches with or without its variation selector (R62) in both modes. */
-function exactForm(text: string): string {
+export function exactForm(text: string): string {
   return text.normalize("NFC").replaceAll("\uFE0F", "");
 }
 

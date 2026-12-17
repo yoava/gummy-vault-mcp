@@ -384,6 +384,12 @@ export async function readConfig(path: string): Promise<Config> {
   return parseConfig(await readConfigText(path));
 }
 
+/** `readConfig` with the root realpath'd when it exists, so `diff` compares the root a start would serve (R64). */
+export async function readConfigResolved(path: string): Promise<Config> {
+  const config = await readConfig(path);
+  return { ...config, root: await realpath(config.root).catch(() => config.root) };
+}
+
 /** Reads the configuration file at start (R47); refuses on any problem (R9). */
 export async function loadConfig(path: string): Promise<Config> {
   const config = await readConfig(path);

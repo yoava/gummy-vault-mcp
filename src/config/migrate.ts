@@ -25,7 +25,7 @@ export type Migration =
 
 /** The warning a load gives when it converts a 0.1 file (ADR-003, R30). */
 export const CONVERTED_WARNING =
-  'grants: the 0.1 grant format was converted to access rules; run "gummy-vault-mcp migrate-config" to rewrite the file';
+  'grants: the 0.1 grant format was converted to access rules; names that differ only by U+FE0F or Unicode normalization are one name (R62), so a converted grant also covers them; run "gummy-vault-mcp migrate-config" to rewrite the file';
 
 export function migrateGrants(grants: readonly Grant[]): Migration {
   const problems: string[] = [];

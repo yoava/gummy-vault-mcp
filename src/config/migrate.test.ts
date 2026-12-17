@@ -218,4 +218,17 @@ describe("PRD-001.R30: the 0.1 conversion", () => {
   it("AC-15: the conversion warning names migrate-config", () => {
     expect(CONVERTED_WARNING).toContain("migrate-config");
   });
+
+  it("ADR-003 review2 F7 (PRD-001.R62): the conversion warning names the accepted difference for U+FE0F and normalization variants", () => {
+    const grants: Grant[] = [{ issuer: ISSUER, subject: "alice", tools: ["read"], paths: ["\u{1F600}/**", "caf\u00E9/**"] }];
+    const scope = new Grants(grants).decide(alice, "read");
+    const migration = migrateGrants(grants);
+    if (!scope.allowed || !migration.ok) throw new Error("setup");
+    const loaded = loadRules(migration.rules);
+    if (!loaded.ok) throw new Error(loaded.problems.join("\n"));
+    for (const path of ["\u{1F600}\uFE0F/x.md", "cafe\u0301/x.md"]) {
+      expect([path, scope.scope.covers(path), loaded.rules.decide(alice, "read", factsOf(path)).allowed]).toEqual([path, false, true]);
+    }
+    expect(CONVERTED_WARNING).toContain("names that differ only by U+FE0F or Unicode normalization are one name (R62)");
+  });
 });

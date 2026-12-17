@@ -1,20 +1,24 @@
 /**
- * Structural widenings between two access rule documents (ADR-003 "Change
- * safety", R64). Pure. Both documents must have loaded (`loadRules`).
+ * Structural widenings between two accepted configurations (ADR-003 "Change
+ * safety", R64): the access rules and the settings that widen what callers
+ * reach. Pure. Both rule documents must have loaded (`loadRules`).
  *
  * Rules are matched by id and selectors compared after normalization
- * (names resolved, lists sorted, NFC, tags and extensions folded). Limits
- * and denies are compared per caller, so a change reports only when some
- * caller keeps more: a caller is an identity the principals of either
- * document can name, alone or as a subject and email pair (a limit keeps
- * the intersection of every entry naming any of the caller's principals).
- * Callers no allow names in the new document can do nothing and are skipped.
+ * (names resolved, lists sorted, NFC, tags folded, extensions in their
+ * exact form). Limits and denies are compared per caller, so a change
+ * reports only when some caller keeps more: a caller is an identity the
+ * principals of either document can name, alone or as a subject and email
+ * pair (a limit keeps the intersection of every entry naming any of the
+ * caller's principals). As in `rules.ts`, allows name a caller's email
+ * exactly and limits and denies case-folded. Callers no allow names in the
+ * new document can do nothing and are skipped.
  */
 import { createHash } from "node:crypto";
 
 import type { PrincipalSpec, RuleSpec, RulesDocument, ToolName } from "../contracts.js";
 import { fold } from "../view/fold.js";
 import { ACTIONS } from "./rules.js";
+import { exactForm } from "./selectors.js";
 
 export type WideningKind =
   | "principal-changed"
@@ -32,7 +36,13 @@ export type WideningKind =
   | "deny-removed"
   | "deny-selector-changed"
   | "deny-entry-removed"
-  | "deny-action-removed";
+  | "deny-action-removed"
+  | "writes-enabled"
+  | "root-changed"
+  | "type-added"
+  | "type-changed"
+  | "team-domain-changed"
+  | "audience-changed";
 
 export interface Widening {
   readonly kind: WideningKind;
@@ -43,9 +53,32 @@ export interface Widening {
 export interface RulesDiff {
   /** Sorted by text. */
   readonly widenings: readonly Widening[];
-  /** sha256 hex of the canonical JSON of the widenings and the normalized new document: the `ack` accepting them. */
+  /** sha256 hex of the canonical JSON of the widenings and both normalized documents: the `ack` accepting them. */
   readonly hash: string;
 }
+
+/**
+ * What a start accepts and `diff` compares (R64): the access rules and the
+ * settings whose change widens what callers reach.
+ */
+export interface AcceptedConfig extends RulesDocument {
+  readonly writes: boolean;
+  readonly root: string;
+  readonly types: Readonly<Record<string, string>>;
+  readonly cloudflare: { readonly teamDomain: string; readonly audience: string };
+}
+
+/** The baseline when nothing was accepted yet: every allow and every setting is new. */
+export const EMPTY_CONFIG: AcceptedConfig = {
+  principals: {},
+  roles: {},
+  selectors: {},
+  rules: [],
+  writes: false,
+  root: "",
+  types: {},
+  cloudflare: { teamDomain: "", audience: "" },
+};
 
 type Effect = "allow" | "limit" | "deny";
 
@@ -68,13 +101,53 @@ interface Caller {
   readonly email?: string;
 }
 
-/** Every structural widening from `before` to `after`, and the hash that acknowledges them. */
+/** Every widening of the rules and settings from `before` to `after`, and the hash that acknowledges them. */
+export function diffConfigs(before: AcceptedConfig, after: AcceptedConfig): RulesDiff {
+  return result([...ruleWidenings(before, after), ...settingWidenings(before, after)], normalizeConfig(before), normalizeConfig(after));
+}
+
+/** Every structural widening of the rules from `before` to `after`, and the hash that acknowledges them. */
 export function diffRules(before: RulesDocument, after: RulesDocument): RulesDiff {
+  return result(ruleWidenings(before, after), normalizeRules(before), normalizeRules(after));
+}
+
+/** Deduplicated, sorted widenings and the hash binding them to both documents. */
+function result(found: readonly Widening[], before: unknown, after: unknown): RulesDiff {
+  const widenings = [...new Map(found.map((w) => [w.text, w])).values()].sort((a, b) => compare(a.text, b.text));
+  const hash = createHash("sha256").update(canonicalJson({ widenings, before, after })).digest("hex");
+  return { widenings, hash };
+}
+
+function widening(kind: WideningKind, text: string): Widening {
+  return { kind, text: `${kind}: ${text}` };
+}
+
+/** Writes turned on, any root, team domain or audience change, a type added or served as another media type. */
+function settingWidenings(before: AcceptedConfig, after: AcceptedConfig): readonly Widening[] {
+  const found: Widening[] = [];
+  if (!before.writes && after.writes) found.push(widening("writes-enabled", "writes turned on"));
+  if (before.root !== after.root) found.push(widening("root-changed", `root ${q(before.root)} is now ${q(after.root)}`));
+  for (const [extension, type] of Object.entries(after.types)) {
+    const was = Object.hasOwn(before.types, extension) ? before.types[extension] : undefined;
+    if (was === undefined) found.push(widening("type-added", `type ${q(extension)} served as ${type}`));
+    else if (was !== type) found.push(widening("type-changed", `type ${q(extension)} served as ${type}, was ${was}`));
+  }
+  const { teamDomain, audience } = before.cloudflare;
+  if (teamDomain !== after.cloudflare.teamDomain) {
+    found.push(widening("team-domain-changed", `cloudflare.teamDomain ${q(teamDomain)} is now ${q(after.cloudflare.teamDomain)}`));
+  }
+  if (audience !== after.cloudflare.audience) {
+    found.push(widening("audience-changed", `cloudflare.audience ${q(audience)} is now ${q(after.cloudflare.audience)}`));
+  }
+  return found;
+}
+
+function ruleWidenings(before: RulesDocument, after: RulesDocument): readonly Widening[] {
   const old = model(before);
   const now = model(after);
   const found: Widening[] = [];
   const add = (kind: WideningKind, text: string): void => {
-    found.push({ kind, text: `${kind}: ${text}` });
+    found.push(widening(kind, text));
   };
   for (const [id, spec] of now.principals) {
     const was = old.principals.get(id);
@@ -89,17 +162,18 @@ export function diffRules(before: RulesDocument, after: RulesDocument): RulesDif
   const gained = new Map<string, ReadonlySet<ToolName>>();
   for (const caller of callers(old, now)) {
     const ownNew = own(now, caller);
-    if (!known(now, ownNew)) continue;
+    if (!known(now, ownNew.exact)) continue;
     const ownOld = own(old, caller);
     const parts = [
       ...(caller.subject === undefined ? [] : [`subject:${caller.subject}`]),
       ...(caller.email === undefined ? [] : [`email:${caller.email}`]),
     ];
-    const ids = [...ownNew].sort().join("+");
-    const label =
-      caller.subject !== undefined && caller.email !== undefined
+    const label = (effect: Effect): string => {
+      const ids = [...(effect === "allow" ? ownNew.exact : ownNew.wide)].sort().join("+");
+      return caller.subject !== undefined && caller.email !== undefined
         ? `${ids} as one caller with subject ${q(caller.subject)} and email ${q(caller.email)}`
         : ids;
+    };
     for (const change of changes(old, now, ownOld, ownNew)) {
       const key = (part: string): string => JSON.stringify([change.rule, caller.issuer, part]);
       let actions = change.actions;
@@ -111,16 +185,12 @@ export function diffRules(before: RulesDocument, after: RulesDocument): RulesDif
         gained.set(key(parts[0] ?? ""), actions);
       }
       if (actions.size === 0) continue;
-      const rule = now.rules.get(change.rule) ?? old.rules.get(change.rule);
-      const verb = { allow: "grants", limit: "now keeps", deny: "no longer removes" }[rule?.effect ?? "allow"];
-      add(change.kind, `${rule?.effect ?? "allow"} ${q(change.rule)} ${verb} ${ordered(actions).join(", ")} for ${label}`);
+      const effect = (now.rules.get(change.rule) ?? old.rules.get(change.rule))?.effect ?? "allow";
+      const verb = { allow: "grants", limit: "now keeps", deny: "no longer removes" }[effect];
+      add(change.kind, `${effect} ${q(change.rule)} ${verb} ${ordered(actions).join(", ")} for ${label(effect)}`);
     }
   }
-  const widenings = [...new Map(found.map((w) => [w.text, w])).values()].sort((a, b) => compare(a.text, b.text));
-  const hash = createHash("sha256")
-    .update(canonicalJson({ widenings, rules: normalizeRules(after) }))
-    .digest("hex");
-  return { widenings, hash };
+  return found;
 }
 
 interface Change {
@@ -129,32 +199,31 @@ interface Change {
   readonly actions: ReadonlySet<ToolName>;
 }
 
-/** What one caller gains, rule by rule. */
-function changes(old: Model, now: Model, ownOld: ReadonlySet<string>, ownNew: ReadonlySet<string>): readonly Change[] {
+/** What one caller gains, rule by rule: allows name it by `exact`, limits and denies by `wide`. */
+function changes(old: Model, now: Model, ownOld: Own, ownNew: Own): readonly Change[] {
   const out: Change[] = [];
   for (const [id, rule] of now.rules) {
     if (rule.effect !== "allow") continue;
-    const actions = union(rule, naming(now, rule, ownNew));
+    const actions = union(rule, naming(now, rule, ownNew.exact));
     if (actions.size === 0) continue;
     const was = old.rules.get(id);
     if (was?.effect !== "allow") out.push({ rule: id, kind: "allow-added", actions });
     else if (was.selector !== rule.selector) out.push({ rule: id, kind: "allow-selector-changed", actions });
     else {
-      const before = union(was, naming(old, was, ownOld));
-      const kind = cause(old, now, was, rule, ownOld, ownNew, "allow");
+      const before = union(was, naming(old, was, ownOld.exact));
+      const kind = cause(old, now, was, rule, ownOld.exact, ownNew.exact, "allow");
       out.push({ rule: id, kind, actions: minus(actions, before) });
     }
   }
   for (const [id, was] of old.rules) {
     const rule = now.rules.get(id);
     if (was.effect === "allow" || rule?.effect !== was.effect || rule.selector !== was.selector) continue;
-    if (was.effect === "limit") {
-      const actions = minus(kept(rule, naming(now, rule, ownNew)), kept(was, naming(old, was, ownOld)));
-      out.push({ rule: id, kind: cause(old, now, was, rule, ownOld, ownNew, "limit"), actions });
-    } else {
-      const actions = minus(union(was, naming(old, was, ownOld)), union(rule, naming(now, rule, ownNew)));
-      out.push({ rule: id, kind: cause(old, now, was, rule, ownOld, ownNew, "deny"), actions });
-    }
+    const kind = cause(old, now, was, rule, ownOld.wide, ownNew.wide, was.effect);
+    const refsOld = naming(old, was, ownOld.wide);
+    const refsNew = naming(now, rule, ownNew.wide);
+    const actions =
+      was.effect === "limit" ? minus(kept(rule, refsNew), kept(was, refsOld)) : minus(union(was, refsOld), union(rule, refsNew));
+    out.push({ rule: id, kind, actions });
   }
   return out;
 }
@@ -216,18 +285,34 @@ function known(m: Model, ownIds: ReadonlySet<string>): boolean {
   return [...m.rules.values()].some((rule) => rule.effect === "allow" && naming(m, rule, ownIds).length > 0);
 }
 
-function own(m: Model, caller: Caller): ReadonlySet<string> {
-  const ids = new Set<string>();
-  for (const [id, spec] of m.principals) {
-    if (spec.issuer !== caller.issuer) continue;
-    if (spec.subject !== undefined ? spec.subject === caller.subject : caller.email !== undefined && spec.email === caller.email) {
-      ids.add(id);
-    }
-  }
-  return ids;
+/** The principal ids naming a caller: `exact` as allows name it, `wide` (email case-folded) as limits and denies do. */
+interface Own {
+  readonly exact: ReadonlySet<string>;
+  readonly wide: ReadonlySet<string>;
 }
 
-/** Each subject and each email alone, then every subject and email pair of one issuer; singles come first. */
+function own(m: Model, caller: Caller): Own {
+  const exact = new Set<string>();
+  const wide = new Set<string>();
+  for (const [id, spec] of m.principals) {
+    if (spec.issuer !== caller.issuer) continue;
+    if (spec.subject !== undefined) {
+      if (spec.subject !== caller.subject) continue;
+      exact.add(id);
+      wide.add(id);
+    } else if (caller.email !== undefined) {
+      if (spec.email === caller.email) exact.add(id);
+      if (fold(spec.email) === fold(caller.email)) wide.add(id);
+    }
+  }
+  return { exact, wide };
+}
+
+/**
+ * Each subject and each email as spelled alone, then every subject and email
+ * pair of one issuer; singles come first. A spelling no principal uses names
+ * no allow, so these are every caller that can act.
+ */
 function callers(...models: readonly Model[]): readonly Caller[] {
   const byIssuer = new Map<string, { subjects: Set<string>; emails: Set<string> }>();
   for (const m of models) {
@@ -274,10 +359,21 @@ function expand(actions: readonly string[]): readonly ToolName[] {
   return actions.includes("*") ? ACTIONS : ACTIONS.filter((action) => actions.includes(action));
 }
 
+/** The accepted configuration in canonical form: `normalizeRules` and the settings. */
+export function normalizeConfig(doc: AcceptedConfig): AcceptedConfig {
+  return {
+    ...normalizeRules(doc),
+    writes: doc.writes,
+    root: doc.root,
+    types: { ...doc.types },
+    cloudflare: { teamDomain: doc.cloudflare.teamDomain, audience: doc.cloudflare.audience },
+  };
+}
+
 /**
  * The document in canonical form: rules sorted by id, actions expanded and
  * ordered, role members and selector lists sorted. Loads and decides as
- * the input does; `diff` and the accepted-rules state store this form.
+ * the input does; `diff` and the accepted state store this form.
  */
 export function normalizeRules(doc: RulesDocument): RulesDocument {
   return {
@@ -315,7 +411,8 @@ function normalizeSelector(selector: unknown, named: Readonly<Record<string, unk
     case "name":
       return { [key]: sortedUnique(texts.map((pattern) => pattern.normalize("NFC"))) };
     case "extension":
-      return { extension: sortedUnique(texts.map((item) => fold(item.startsWith(".") ? item.slice(1) : item))) };
+      // Exact form, never folded: an allow needs the exact extension, so case is meaningful.
+      return { extension: sortedUnique(texts.map((item) => exactForm(item.startsWith(".") ? item.slice(1) : item))) };
     case "tag":
       return { tag: sortedUnique(texts.map((item) => fold(item.startsWith("#") ? item.slice(1) : item))) };
     case "all":
