@@ -42,6 +42,9 @@ export type WideningKind =
   | "type-added"
   | "type-changed"
   | "upload-type-added"
+  | "file-bytes-raised"
+  | "upload-bytes-raised"
+  | "origin-added"
   | "team-domain-changed"
   | "audience-changed";
 
@@ -68,6 +71,12 @@ export interface AcceptedConfig extends RulesDocument {
   readonly types: Readonly<Record<string, string>>;
   /** The effective upload set, `uploadExtensions(types, uploadTypes)`, sorted. */
   readonly uploads: readonly string[];
+  /** `bounds.fileBytes`: a larger bound serves files it refused. */
+  readonly fileBytes: number;
+  /** The effective upload bound, the smaller of `uploadBytes` and `fileBytes`. */
+  readonly uploadBytes: number;
+  /** `http.origins`, sorted: each admits browser requests from that origin. */
+  readonly origins: readonly string[];
   readonly cloudflare: { readonly teamDomain: string; readonly audience: string };
 }
 
@@ -81,6 +90,9 @@ export const EMPTY_CONFIG: AcceptedConfig = {
   root: "",
   types: {},
   uploads: [],
+  fileBytes: 0,
+  uploadBytes: 0,
+  origins: [],
   cloudflare: { teamDomain: "", audience: "" },
 };
 
@@ -136,9 +148,9 @@ function widening(kind: WideningKind, text: string): Widening {
 
 /**
  * Writes turned on, any root, team domain or audience change, a type added
- * or served as another media type, an extension newly uploadable. Bounds,
- * `uploadBytes` included, are not compared: they cap size and cost, not
- * which files or types a caller reaches.
+ * or served as another media type, an extension newly uploadable, a raised
+ * file or upload bound, an origin added. Other bounds cap cost, not what a
+ * caller reaches, and are not compared.
  */
 function settingWidenings(before: AcceptedConfig, after: AcceptedConfig): readonly Widening[] {
   const found: Widening[] = [];
@@ -152,6 +164,16 @@ function settingWidenings(before: AcceptedConfig, after: AcceptedConfig): readon
   const uploadable = new Set(before.uploads);
   for (const extension of after.uploads) {
     if (!uploadable.has(extension)) found.push(widening("upload-type-added", `type ${q(extension)} uploadable from bytes`));
+  }
+  if (after.fileBytes > before.fileBytes) {
+    found.push(widening("file-bytes-raised", `fileBytes ${String(before.fileBytes)} is now ${String(after.fileBytes)}`));
+  }
+  if (after.uploadBytes > before.uploadBytes) {
+    found.push(widening("upload-bytes-raised", `the upload bound ${String(before.uploadBytes)} is now ${String(after.uploadBytes)}`));
+  }
+  const admitted = new Set(before.origins);
+  for (const origin of after.origins) {
+    if (!admitted.has(origin)) found.push(widening("origin-added", `origin ${q(origin)} admitted`));
   }
   const { teamDomain, audience } = before.cloudflare;
   if (teamDomain !== after.cloudflare.teamDomain) {
@@ -400,6 +422,9 @@ export function normalizeConfig(doc: AcceptedConfig): AcceptedConfig {
     root: doc.root,
     types: { ...doc.types },
     uploads: sortedUnique(doc.uploads),
+    fileBytes: doc.fileBytes,
+    uploadBytes: doc.uploadBytes,
+    origins: sortedUnique(doc.origins),
     cloudflare: { teamDomain: doc.cloudflare.teamDomain, audience: doc.cloudflare.audience },
   };
 }
