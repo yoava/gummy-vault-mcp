@@ -1,5 +1,5 @@
-import { OBJECT_TYPES, readRelationships, resolveInside, sourceOf, unsafeReference } from "./relationships.js";
-import { hasSvgRoot } from "./svg.js";
+import { ADD_IN, isSafeLink, OBJECT_TYPES, readRelationships, resolveInside, sourceOf, unsafeReference } from "./relationships.js";
+import { blankDoctype, hasSvgRoot } from "./svg.js";
 import type { Refusal } from "./refusal.js";
 import { UPLOAD_TYPES, type UploadType } from "./types.js";
 import { attribute, decodeXml, localName, type Tag, tags, xmlText } from "./xml.js";
@@ -9,12 +9,29 @@ import { listZip, readEntry, type ZipEntry } from "./zip.js";
 const MAX_CONTENT_TYPES_BYTES = 1024 * 1024;
 /** Largest ODF `mimetype` entry read. */
 const MAX_MIMETYPE_BYTES = 256;
-/** Embedded parts allowed: raster images, by extension and signature. */
-const RASTER = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "heic", "bmp", "tiff"]);
-/** OOXML part folders whose `vba*.bin` parts hold macros. */
-const OOXML_PARTS = new Set(["word", "xl", "ppt"]);
-/** ODF folders holding Basic or other script macros. */
+/** Raster images, by extension and signature: allowed as parts and under `embeddings/`. */
+const RASTER = new Set(["png", "jpg", "jpeg", "jpe", "gif", "webp", "avif", "heic", "bmp", "tiff", "tif"]);
+/** Raster extensions whose signature is another's. */
+const SIGNATURE_OF: ReadonlyMap<string, string> = new Map([
+  ["jpe", "jpeg"],
+  ["tif", "tiff"],
+]);
+/** Folders, at any depth, holding Basic or other script macros in ODF, or Excel 4.0 macro sheets. */
 const ODF_SCRIPTS = new Set(["basic", "scripts"]);
+/** Packages an OOXML part may embed under `embeddings/`, with the content type each must declare; each is checked in its own right. */
+const EMBEDDED_PACKAGES: ReadonlyMap<string, string> = new Map([
+  ["xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+  ["docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+]);
+/** Deepest package nesting checked: a package, and one package embedded in it. */
+const MAX_PACKAGE_DEPTH = 1;
+/** Audio and video a presentation holds under `media/`, with the content types each may declare; the signature is the upload type's. */
+const MEDIA: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["mp4", new Set(["video/mp4"])],
+  ["m4a", new Set(["audio/mp4", "audio/x-m4a"])],
+  ["wav", new Set(["audio/wav", "audio/x-wav", "audio/vnd.wave"])],
+  ["mov", new Set(["video/quicktime"])],
+]);
 
 const NOT_RASTER: Refusal = { code: "embedded-object", message: "embeds an object that is not a raster image" };
 const EXTERNAL_LINK: Refusal = { code: "external-link", message: "links an external template or object" };
@@ -23,20 +40,27 @@ const PART_TYPE: Refusal = { code: "part-type", message: "holds a part that is n
 const UNDECLARED: Refusal = { code: "part-type", message: "holds a part with no declared content type" };
 const BAD_IMAGE: Refusal = { code: "part-type", message: "holds an image part its content does not match" };
 
-/** How a part is checked: scanned as XML (svg also by its root, VML with its own rules), matched by signature, or kept as opaque printer settings or font data its place and type allow. */
-type PartKind = "xml" | "vml" | "svg" | "image" | "printer" | "font";
+/**
+ * How a part is checked: scanned as XML (svg also by its root, VML with
+ * its own rules); an image or media matched by signature; an embedded
+ * package checked in its own right; or kept as opaque printer settings,
+ * font data or an empty signature origin its place and type allow.
+ */
+type PartKind = "xml" | "vml" | "svg" | "image" | "media" | "package" | "printer" | "font" | "origin";
 
 const OOXML = "application/vnd.openxmlformats-officedocument.";
 const VML = `${OOXML}vmldrawing`;
 
-/** Vector images by extension: the one content type each must declare and its signature. */
-const VECTOR: ReadonlyMap<string, { readonly type: string; readonly signature: (bytes: Uint8Array) => boolean }> = new Map([
+/** Images by extension that must declare one content type, with their signature: vector metafiles and HD Photo, which PowerPoint's artistic effects write. */
+const TYPED_IMAGES: ReadonlyMap<string, { readonly type: string; readonly signature: (bytes: Uint8Array) => boolean }> = new Map([
   ["emf", { type: "image/x-emf", signature: isEmf }],
   ["wmf", { type: "image/x-wmf", signature: isWmf }],
+  ["wdp", { type: "image/vnd.ms-photo", signature: isJxr }],
+  ["jxr", { type: "image/vnd.ms-photo", signature: isJxr }],
 ]);
 
-/** Binary parts allowed only in their folder under their declared type: printer settings and embedded fonts. */
-const OPAQUE: readonly { readonly kind: "printer" | "font"; readonly folder: string; readonly name: RegExp; readonly types: ReadonlySet<string> }[] = [
+/** Binary parts allowed only in their folder under their declared type: printer settings, embedded fonts and the (empty) signature origin. */
+const OPAQUE: readonly { readonly kind: "printer" | "font" | "origin"; readonly folder: string; readonly name: RegExp; readonly types: ReadonlySet<string> }[] = [
   {
     kind: "printer",
     folder: "printersettings",
@@ -45,14 +69,18 @@ const OPAQUE: readonly { readonly kind: "printer" | "font"; readonly folder: str
   },
   { kind: "font", folder: "fonts", name: /\.odttf$/u, types: new Set([`${OOXML}obfuscatedfont`]) },
   { kind: "font", folder: "fonts", name: /\.fntdata$/u, types: new Set(["application/x-fontdata"]) },
+  { kind: "origin", folder: "_xmlsignatures", name: /^origin\.sigs$/u, types: new Set(["application/vnd.openxmlformats-package.digital-signature-origin"]) },
 ];
 
 /** The relationship types (last segment, lowercase) each part kind may be the target of; a scanned XML part may be the target of any. */
 const LINK_KINDS: ReadonlyMap<PartKind, ReadonlySet<string>> = new Map([
   ["printer", new Set(["printersettings"])],
   ["font", new Set(["font", "embeddedfont", "obfuscatedfont", "fontdata"])],
-  ["image", new Set(["image", "thumbnail"])],
+  ["image", new Set(["image", "thumbnail", "hdphoto"])],
   ["svg", new Set(["image", "thumbnail"])],
+  ["media", new Set(["video", "audio", "media"])],
+  ["package", new Set(["package"])],
+  ["origin", new Set(["origin"])],
 ]);
 const LINK_KIND: Refusal = { code: "part-type", message: "links a part its relationship type does not fit" };
 const MACRO: Refusal = { code: "macro", message: "binds a macro" };
@@ -61,6 +89,11 @@ const MACRO: Refusal = { code: "macro", message: "binds a macro" };
 function isEmf(bytes: Uint8Array): boolean {
   const head = Buffer.from(bytes.subarray(0, 44));
   return head.length === 44 && head.readUInt32LE(0) === 1 && head.toString("latin1", 40, 44) === " EMF";
+}
+
+/** A JPEG XR (HD Photo) image: "II", 0xBC, then format version 0 or 1. */
+function isJxr(bytes: Uint8Array): boolean {
+  return bytes.length > 4 && bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0xbc && (bytes[3] === 0x00 || bytes[3] === 0x01);
 }
 
 /** A Windows metafile: the placeable header key, or a memory or disk metafile header of nine words. */
@@ -73,11 +106,12 @@ function isWmf(bytes: Uint8Array): boolean {
   return (kind === 1 || kind === 2) && head.readUInt16LE(2) === 9 && (version === 0x100 || version === 0x300);
 }
 
-/** How an OOXML part is checked, from its lowercased path, extension and declared content type; undefined refuses it outside `embeddings/`. */
-function ooxmlKind(name: string, ext: string, contentType: string): PartKind | undefined {
+/** How an OOXML part is checked, from its lowercased path, extension and declared content type; undefined refuses it. */
+function ooxmlKind(name: string, ext: string, contentType: string, embedded: boolean): PartKind | undefined {
+  if (embedded) return EMBEDDED_PACKAGES.get(ext) === contentType ? "package" : RASTER.has(ext) ? "image" : undefined;
   if (ext === "svg") return contentType === "image/svg+xml" ? "svg" : undefined;
-  const vector = VECTOR.get(ext);
-  if (vector !== undefined) return contentType === vector.type ? "image" : undefined;
+  const typed = TYPED_IMAGES.get(ext);
+  if (typed !== undefined) return contentType === typed.type ? "image" : undefined;
   // A VML drawing by its type or extension gets the VML rules, whichever XML type it claims.
   if (contentType === VML || (ext === "vml" && /[/+]xml$/u.test(contentType))) return "vml";
   if (ext === "vml") return undefined;
@@ -86,13 +120,31 @@ function ooxmlKind(name: string, ext: string, contentType: string): PartKind | u
   const segments = name.split("/");
   const folder = segments.at(-2);
   const base = segments.at(-1) ?? "";
+  if (folder === "media" && MEDIA.get(ext)?.has(contentType) === true) return "media";
   return OPAQUE.find((rule) => rule.folder === folder && rule.name.test(base) && rule.types.has(contentType))?.kind;
 }
 const EXTERNAL_WORKBOOK: Refusal = { code: "dde", message: "links external workbooks" };
 const DDE: Refusal = { code: "dde", message: "contains a DDE field" };
 const EVENTS: Refusal = { code: "macro", message: "contains event listeners or scripts" };
-/** A field code whose first word is DDE or DDEAUTO. */
-const DDE_FIELD = /^\s*"?dde(?:auto)?(?=[\s"\\]|$)/iu;
+const REMOTE_FIELD: Refusal = { code: "external-link", message: "contains a field that loads content from outside the document" };
+const UNSAFE_LINK: Refusal = { code: "external-link", message: "has a hyperlink that is not http, https or mailto" };
+const NESTED_PACKAGE: Refusal = { code: "embedded-object", message: "embeds a package inside an embedded package" };
+/** Field instructions (lowercase) refused by their first word: DDE, those that load content from elsewhere on open or update, and a macro button. */
+const REFUSED_FIELDS: ReadonlyMap<string, Refusal> = new Map([
+  ["dde", DDE],
+  ["ddeauto", DDE],
+  ["includepicture", REMOTE_FIELD],
+  ["includetext", REMOTE_FIELD],
+  ["include", REMOTE_FIELD],
+  ["import", REMOTE_FIELD],
+  ["link", REMOTE_FIELD],
+  ["database", REMOTE_FIELD],
+  ["macrobutton", MACRO],
+]);
+/** HYPERLINK switches that take an argument; `\m` and `\n` take none. */
+const HYPERLINK_ARGUMENT_SWITCHES = new Set(["l", "o", "t"]);
+/** Longest field code kept; a HYPERLINK whose target lies past it refuses. */
+const MAX_FIELD_CODE = 65_536;
 /** OpenDocument elements (local names) refused, with the reason. */
 const ODF_ELEMENTS: ReadonlyMap<string, Refusal> = new Map([
   ["event-listener", EVENTS],
@@ -122,6 +174,11 @@ const HYPERLINK_TAGS = new Set(["hyperlink", "hlinkclick", "hlinkhover", "hlinkm
  * inflate within `inflateBytes` in all.
  */
 export function checkOffice(bytes: Uint8Array, extension: string, type: UploadType, inflateBytes: number): Refusal | undefined {
+  return checkPackage(bytes, extension, type, { remaining: inflateBytes }, 0);
+}
+
+/** `checkOffice` for a package `depth` packages deep, drawing on a budget an embedding package shares. */
+function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, budget: { remaining: number }, depth: number): Refusal | undefined {
   const listing = listZip(bytes);
   if (!listing.ok) return { code: "malformed-package", message: `${extension} is not a well-formed package: ${listing.problem}` };
   const { entries } = listing;
@@ -143,21 +200,20 @@ export function checkOffice(bytes: Uint8Array, extension: string, type: UploadTy
     let type: string | undefined;
     if (declared !== undefined && name !== "[content_types].xml") {
       type = declared.overrides.get(`/${name}`) ?? declared.defaults.get(part.ext);
-      if (type === undefined) return named(UNDECLARED);
-      kind = ooxmlKind(name, part.ext, type);
-      if (kind === undefined && !part.embedded) return named(PART_TYPE);
+      if (type === undefined) return named(part.embedded ? NOT_RASTER : UNDECLARED);
+      kind = ooxmlKind(name, part.ext, type, part.embedded);
+      if (kind === undefined) return named(part.embedded ? NOT_RASTER : PART_TYPE);
     }
     parts.set(name, { entry, kind, type });
   }
-  let budget = inflateBytes;
   const read = (entry: ZipEntry): Uint8Array | Refusal => {
-    const content = readEntry(bytes, entry, budget);
+    const content = readEntry(bytes, entry, budget.remaining);
     if (!content.ok) {
       return content.problem === "too-large"
         ? { code: "inflate-limit", message: `${extension} expands past the check limit` }
         : { code: "malformed-package", message: `${extension} has a damaged part` };
     }
-    budget -= content.bytes.length;
+    budget.remaining -= content.bytes.length;
     return content.bytes;
   };
   // Relationships first, so each part knows which of its ids name external hyperlinks.
@@ -178,6 +234,7 @@ export function checkOffice(bytes: Uint8Array, extension: string, type: UploadTy
       const object = OBJECT_TYPES.get(relationship.kind);
       if (object !== undefined) return named(object);
       if (relationship.external) {
+        if (!isSafeLink(relationship.target)) return named(UNSAFE_LINK);
         ids.add(relationship.id);
         continue;
       }
@@ -191,17 +248,30 @@ export function checkOffice(bytes: Uint8Array, extension: string, type: UploadTy
   }
   for (const [name, { entry, kind, type }] of parts) {
     if (kind === undefined || kind === "printer" || kind === "font") continue;
+    if (kind === "origin") {
+      if (entry.size !== 0) return named(PART_TYPE);
+      continue;
+    }
+    if (kind === "package" && ![...(targetedBy.get(name) ?? [])].some((link) => link === "package")) return named(NOT_RASTER);
+    if (kind === "package" && depth >= MAX_PACKAGE_DEPTH) return named(NESTED_PACKAGE);
     const content = read(entry);
     if (!(content instanceof Uint8Array)) return content;
     const part = partOf(entry);
-    if (kind === "image") {
-      const signature = VECTOR.get(part.ext)?.signature ?? UPLOAD_TYPES[part.ext]?.signature;
+    if (kind === "package") {
+      const packageType = UPLOAD_TYPES[part.ext];
+      if (packageType === undefined) return named(NOT_RASTER);
+      const inner = checkPackage(content, part.ext, packageType, budget, depth + 1);
+      if (inner !== undefined) return named({ code: inner.code, message: `embeds a ${part.ext} that is refused: ${inner.message}` });
+      continue;
+    }
+    if (kind === "image" || kind === "media") {
+      const signature = TYPED_IMAGES.get(part.ext)?.signature ?? UPLOAD_TYPES[SIGNATURE_OF.get(part.ext) ?? part.ext]?.signature;
       if (signature?.(content) !== true) return named(part.embedded ? NOT_RASTER : BAD_IMAGE);
       continue;
     }
     if (part.ext === "rels") continue;
     if (kind === "svg" && !hasSvgRoot(Buffer.from(content).toString("utf8"))) return named(BAD_IMAGE);
-    const text = xmlText(content);
+    const text = xmlText(content, kind === "svg" ? blankDoctype : undefined);
     const mode: LinkMode = kind === "vml" || kind === "svg" ? kind : isCustomData(name, kind, type, targetedBy.get(name)) ? "data" : "xml";
     const refusal = text === undefined ? UNREADABLE : odf ? odfPart(text, name) : ooxmlPart(text, name, mode, hyperlinks.get(name));
     if (refusal !== undefined) return named(refusal);
@@ -213,18 +283,30 @@ export function checkOffice(bytes: Uint8Array, extension: string, type: UploadTy
 
 const UNREADABLE: Refusal = { code: "malformed-package", message: "has an unreadable XML part" };
 
+/** A complex field being read: its code so far, and whether it was checked since it last grew. */
+interface Field {
+  code: string;
+  state: "open" | "checked" | "grown";
+}
+
 /**
- * A DDE or DDEAUTO field (a simple field's `instr`, or a complex field's
- * `instrText` runs joined from its `begin` to its `separate` or `end`,
- * nested fields apart), or an external hyperlink relationship in
- * `hyperlinks` named by anything but a hyperlink element's `id`.
+ * A refused field (a simple field's `instr`, or a complex field's
+ * `instrText` runs joined from its `begin`, nested fields apart, checked
+ * at its first `separate` and again at its `end` if it grew; see
+ * `fieldRefusal`), an attached template, or an external hyperlink
+ * relationship in `hyperlinks` named by anything but a hyperlink
+ * element's `id`. Linear: each field is checked at most twice.
  */
 function ooxmlPart(text: string, name: string, mode: LinkMode, hyperlinks: ReadonlySet<string> | undefined): Refusal | undefined {
-  const found = tags(text);
-  if (found === undefined) return UNREADABLE;
   const base = name.slice(0, name.lastIndexOf("/") + 1);
-  const fields: string[] = [];
-  for (const tag of found) {
+  const fields: Field[] = [];
+  const check = (field: Field): Refusal | undefined => {
+    if (field.state === "checked") return undefined;
+    field.state = "checked";
+    return fieldRefusal(field.code);
+  };
+  for (const tag of tags(text)) {
+    if (tag === undefined) return UNREADABLE;
     if (tag.end) continue;
     const refusal = mode === "data" ? undefined : linkRefusal(tag, base, mode);
     if (refusal !== undefined) return refusal;
@@ -233,25 +315,93 @@ function ooxmlPart(text: string, name: string, mode: LinkMode, hyperlinks: Reado
         if (hyperlinks.has(value.trim()) && !(localName(name) === "id" && HYPERLINK_TAGS.has(tag.local))) return EXTERNAL_LINK;
       }
     }
-    if (tag.local === "fldsimple" && DDE_FIELD.test(attribute(tag.attributes, "instr") ?? "")) return DDE;
+    if (tag.local === "attachedtemplate") return EXTERNAL_LINK;
+    const simple = tag.local === "fldsimple" ? fieldRefusal(attribute(tag.attributes, "instr") ?? "") : undefined;
+    if (simple !== undefined) return simple;
     if (tag.local === "fldchar") {
       const kind = (attribute(tag.attributes, "fldchartype") ?? "").trim().toLowerCase();
-      if (kind === "begin") fields.push("");
-      if ((kind === "separate" || kind === "end") && DDE_FIELD.test(fields.at(-1) ?? "")) return DDE;
+      if (kind === "begin") fields.push({ code: "", state: "open" });
+      const top = fields.at(-1);
+      if (top !== undefined && (kind === "end" || (kind === "separate" && top.state === "open"))) {
+        const found = check(top);
+        if (found !== undefined) return found;
+      }
       if (kind === "end") fields.pop();
     }
     if (tag.local === "instrtext" && !tag.empty) {
       const next = text.indexOf("<", tag.after);
       const run = decodeXml(text.slice(tag.after, next === -1 ? text.length : next));
-      fields.push((fields.pop() ?? "") + run);
+      const top = fields.at(-1) ?? { code: "", state: "open" };
+      if (fields.length === 0) fields.push(top);
+      if (top.code.length < MAX_FIELD_CODE) {
+        // Leading white space is dropped as it comes, so a field of spaces costs nothing to check.
+        const code = top.code + (top.code === "" ? run.trimStart() : run);
+        top.code = code.length > MAX_FIELD_CODE ? code.slice(0, MAX_FIELD_CODE) : code;
+        if (top.state === "checked") top.state = "grown";
+      }
     }
   }
-  return fields.some((code) => DDE_FIELD.test(code)) ? DDE : undefined;
+  for (const field of fields) {
+    const found = check(field);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+/**
+ * Why a field code is refused: its first word (any case, quoted or not)
+ * names DDE, a field that loads content from elsewhere (INCLUDEPICTURE,
+ * INCLUDETEXT, INCLUDE, IMPORT, LINK, DATABASE) or a macro button; or it
+ * is a HYPERLINK whose target is not a safe link (see `isSafeLink`), or
+ * whose target lies past MAX_FIELD_CODE.
+ */
+function fieldRefusal(code: string): Refusal | undefined {
+  const tokens = fieldTokens(code);
+  const word = tokens.next().value?.text.toLowerCase() ?? "";
+  const refused = REFUSED_FIELDS.get(word);
+  if (refused !== undefined || word !== "hyperlink") return refused;
+  for (let token = tokens.next(); token.done !== true; token = tokens.next()) {
+    const { text, quoted } = token.value;
+    if (quoted || !text.startsWith("\\")) return isSafeLink(text) ? undefined : UNSAFE_LINK;
+    if (HYPERLINK_ARGUMENT_SWITCHES.has(text.slice(1).toLowerCase())) tokens.next();
+  }
+  return code.length >= MAX_FIELD_CODE ? UNSAFE_LINK : undefined;
+}
+
+/**
+ * A field code's tokens, read lazily: white space apart, a quoted token
+ * with `\"` and `\\` unescaped, a switch (`\x`) on its own; an unquoted
+ * token ends at white space, a quote or a backslash.
+ */
+function* fieldTokens(code: string): Generator<{ readonly text: string; readonly quoted: boolean }, void, undefined> {
+  let i = 0;
+  for (;;) {
+    while (i < code.length && /\s/u.test(code.charAt(i))) i += 1;
+    if (i >= code.length) return;
+    if (code[i] === '"') {
+      let token = "";
+      i += 1;
+      while (i < code.length && code[i] !== '"') {
+        if (code[i] === "\\" && (code[i + 1] === '"' || code[i + 1] === "\\")) i += 1;
+        token += code.charAt(i);
+        i += 1;
+      }
+      i += 1;
+      yield { text: token, quoted: true };
+      continue;
+    }
+    const start = i;
+    i += 1;
+    while (i < code.length && !/[\s"\\]/u.test(code.charAt(i))) i += 1;
+    yield { text: code.slice(start, i), quoted: false };
+  }
 }
 
 /** Whether a part of `kind` may be the target of a relationship of type `link`: XML of any, the others only of their own types. */
 function fitsLink(kind: PartKind | undefined, link: string): boolean {
   if (kind === undefined) return false;
+  // An embedded package is opened as one, so a package relationship fits nothing else.
+  if (link === "package") return kind === "package";
   if (kind === "xml" || kind === "vml") return true;
   return LINK_KINDS.get(kind)?.has(link) === true;
 }
@@ -313,18 +463,22 @@ function linkRefusal(tag: Tag, base: string, mode: LinkMode): Refusal | undefine
 
 /**
  * An OpenDocument event listener, script, DDE link, OLE object, applet or
- * plugin element (any prefix), an `href` outside the package on anything
- * but a hyperlink, an OLE media type or a script link.
+ * plugin element (any prefix), a hyperlink (`a`) whose `href` is not a
+ * safe link (see `isSafeLink`), an `href` outside the package on anything
+ * else, an OLE media type or a script link.
  */
 function odfPart(text: string, name: string): Refusal | undefined {
-  const found = tags(text);
-  if (found === undefined) return UNREADABLE;
-  for (const tag of found) {
+  for (const tag of tags(text)) {
+    if (tag === undefined) return UNREADABLE;
     if (tag.end) continue;
     const refusal = ODF_ELEMENTS.get(tag.local);
     if (refusal !== undefined) return refusal;
     const href = attribute(tag.attributes, "href");
-    if (href === undefined || tag.local === "a") continue;
+    if (href === undefined) continue;
+    if (tag.local === "a") {
+      if (!isSafeLink(href)) return UNSAFE_LINK;
+      continue;
+    }
     if (name === "meta.xml" && tag.local === "template" ? !isTemplateHref(href) : resolveInside("", href) === undefined) return OUTSIDE;
   }
   const decoded = decodeXml(text).toLowerCase();
@@ -366,14 +520,14 @@ function partOf(entry: ZipEntry): { readonly segments: readonly string[]; readon
 function activePart(entry: ZipEntry, odf: boolean): Refusal | undefined {
   const { segments, ext, embedded } = partOf(entry);
   const base = segments.at(-1) ?? "";
-  const top = segments[0] ?? "";
-  if (base === "vbaproject.bin" || (OOXML_PARTS.has(top) && base.startsWith("vba") && ext === "bin")) {
-    return { code: "macro", message: "contains a VBA macro project" };
-  }
-  if (odf && segments.length > 1 && ODF_SCRIPTS.has(top)) return { code: "macro", message: "contains macros" };
+  const folders = segments.slice(0, -1);
+  if (base.startsWith("vba") && ext === "bin") return { code: "macro", message: "contains a VBA macro project" };
+  if (odf && folders.some((folder) => ODF_SCRIPTS.has(folder))) return { code: "macro", message: "contains macros" };
+  if (folders.includes("macrosheets")) return { code: "macro", message: "contains Excel 4.0 macro sheets" };
+  if (folders.includes("webextensions")) return ADD_IN;
   if (segments.includes("activex")) return { code: "activex", message: "contains ActiveX controls" };
-  if (segments.slice(0, -1).includes("externallinks")) return EXTERNAL_WORKBOOK;
-  if (embedded && !RASTER.has(ext)) return NOT_RASTER;
+  if (folders.includes("externallinks")) return EXTERNAL_WORKBOOK;
+  if (embedded && !RASTER.has(ext) && (odf || !EMBEDDED_PACKAGES.has(ext))) return NOT_RASTER;
   // An OpenDocument OLE object is an `Object N` file; an embedded document is a folder.
   if (odf && segments.length === 1 && /^object \d+$/u.test(base)) return NOT_RASTER;
   return undefined;
@@ -393,17 +547,18 @@ function checkContentTypes(bytes: Uint8Array, extension: string, type: UploadTyp
   if (folded.includes("macroenabled") || folded.includes("vbaproject") || folded.includes("macrosheet")) {
     return { code: "macro", message: `${extension} declares macro-enabled content` };
   }
+  if (folded.includes(".addin.")) return { code: "macro", message: `${extension} declares an add-in` };
+  if (folded.includes("webextension")) return { code: ADD_IN.code, message: `${extension} ${ADD_IN.message}` };
   if (folded.includes("activex")) return { code: "activex", message: `${extension} contains ActiveX controls` };
   if (folded.includes("externallink")) return { code: EXTERNAL_WORKBOOK.code, message: `${extension} ${EXTERNAL_WORKBOOK.message}` };
   if (type.main === undefined || !folded.includes(type.main.toLowerCase())) {
     return { code: "wrong-kind", message: `${extension} does not declare a ${extension} main part` };
   }
-  const found = tags(text);
-  if (found === undefined) return unreadable;
   const defaults = new Map<string, string>();
   const overrides = new Map<string, string>();
   const contentType = (attributes: ReadonlyMap<string, string>): string => (attribute(attributes, "contenttype") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-  for (const tag of found) {
+  for (const tag of tags(text)) {
+    if (tag === undefined) return unreadable;
     if (tag.end) continue;
     if (tag.local === "default") defaults.set((attribute(tag.attributes, "extension") ?? "").trim().toLowerCase(), contentType(tag.attributes));
     if (tag.local === "override") overrides.set((attribute(tag.attributes, "partname") ?? "").trim().toLowerCase(), contentType(tag.attributes));

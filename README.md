@@ -140,8 +140,9 @@ with that reason, never the content.
   names), m4a and mp4 (an `ftyp` box), gif, ogg, flac and webm; such a
   file may hold other content after its prefix.
 - svg, html and css must be valid UTF-8; an svg must have an `<svg>` root
-  element (a scan of the prolog, not an XML parse; a DOCTYPE with an
-  internal subset is refused). They are not sanitized. `read` returns an
+  element (a scan of the prolog, not an XML parse; a byte order mark is
+  skipped; a DOCTYPE passes only as `<!DOCTYPE svg>` or naming a DTD at
+  `http(s)://www.w3.org/`, with no internal subset). They are not sanitized. `read` returns an
   svg as text, never as an image for the client to render.
 - docx, xlsx, pptx, odt, ods and odp must be strictly structured ZIP files:
   one end record, one disk, no ZIP64, no encryption, stored or deflated
@@ -151,14 +152,21 @@ with that reason, never the content.
   same name, flags, method, CRC and sizes (data descriptors included).
   They must declare the main part their extension promises. Every XML part
   must be UTF-8 (by its bytes and any declaration) with only characters
-  XML allows and no DOCTYPE or ENTITY declaration, so an OpenDocument file
+  XML allows and no DOCTYPE (an svg part's follows the svg rule) or ENTITY
+  declaration, so an OpenDocument file
   whose manifest names a DTD, as some older writers do, is refused;
   character references are decoded before matching. In docx, xlsx and
   pptx every part needs a declared content type and must be one of: XML
   (by that type or its extension, or a `.vml` drawing declared
   `vmlDrawing`), scanned; a raster image, or an emf, wmf or svg declared
-  `image/x-emf`, `image/x-wmf` or `image/svg+xml`, matched by signature
-  (svg by its root, then scanned as XML); `printerSettings*.bin` under
+  `image/x-emf`, `image/x-wmf` or `image/svg+xml`, or a wdp or jxr declared
+  `image/vnd.ms-photo`, matched by signature (svg by its root, then scanned
+  as XML); mp4, m4a, wav or mov under `media/` with its audio or video type
+  and signature; an empty `_xmlsignatures/origin.sigs` with its
+  digital-signature-origin type (the signature XML is scanned); an xlsx or
+  docx under `embeddings/` with its exact type, named by a package
+  relationship, checked as an upload of its own one level deep (a package
+  inside it refuses); `printerSettings*.bin` under
   `printerSettings/` with its printerSettings type; `.odttf` or `.fntdata`
   under `fonts/` with the obfuscatedFont or `application/x-fontdata`
   type. Every internal relationship target must stay inside the package,
@@ -175,18 +183,26 @@ with that reason, never the content.
   non-empty one), as does a declared macro sheet. A reference with a control character,
   white space at either end, a ":" before its first "/", a scheme, a
   leading `//` or `\`, a backslash or an escape above the root refuses,
-  in its text and percent-decoded. Refused: a VBA project, ActiveX controls,
-  macro-enabled content types, any part under `embeddings/` other than a
-  raster image by extension and signature, an OLE object, package, altChunk
+  in its text and percent-decoded. Refused: a VBA project at any depth,
+  ActiveX controls, macro-enabled content types, Excel 4.0 macro sheets
+  (folder, relationship or type), add-ins (web extension parts,
+  relationships or types, add-in content types), an attached template,
+  any part under `embeddings/` other than a raster image by extension and
+  signature or such an xlsx or docx, an OLE object, altChunk
   (`afChunk`), control or VBA relationship wherever its part sits,
   a relationship to an external target other than a hyperlink (such as a
   remote template), an external hyperlink named by anything but a
-  hyperlink element, fields whose code starts with DDE or DDEAUTO,
-  external workbook links, and OpenDocument OLE objects, applets,
+  hyperlink element, an external hyperlink (relationship or ODF link) to
+  any scheme but http, https or mailto or to a rooted or network path,
+  fields DDE, DDEAUTO, INCLUDEPICTURE, INCLUDETEXT, INCLUDE, IMPORT, LINK,
+  DATABASE and MACROBUTTON, a HYPERLINK field to anything but http, https,
+  mailto or a place in the document (simple or complex fields, codes split
+  across runs, any case), an XML part over 1,000,000 tags, external
+  workbook links, and OpenDocument OLE objects, applets,
   plugins, DDE links, an `href` on anything but a hyperlink that is not a
   relative reference inside the package (a `meta:template` in `meta.xml`
   may also climb above it or be a `file:///` URL with no host), Basic or
-  script folders, event
+  Scripts folders at any depth, event
   listeners, scripts and `vnd.sun.star.script:` links. The parts read
   inflate within four times the largest upload, `min(uploadBytes,
   fileBytes)`.

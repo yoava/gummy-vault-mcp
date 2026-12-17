@@ -27,13 +27,18 @@ malicious files. Owner request 2026-12-17; decisions as recorded in CHG-003.
   the two lists are disjoint. No create (content or bytes), edit or move
   target writes a never-listed type or a name with a bidirectional
   control, whatever `types` lists.
-- AC-6: Office packages with a VBA project, ActiveX, a non-image embedding,
-  macro-enabled or external-link content types (character references
-  decoded), an external non-hyperlink relationship, a DDE field, an ODF
-  event listener or script, an XML part with a DTD, any ZIP structure but
+- AC-6: Office packages with a VBA project, ActiveX, a macro sheet, an
+  add-in, an attached template, an embedding that is neither an image nor
+  an xlsx or docx passing the same check one level deep, macro-enabled or
+  external-link content types (character references decoded), an external
+  non-hyperlink relationship, a hyperlink to a scheme other than http,
+  https or mailto, a DDE or remote-load field (split runs, any case), an
+  ODF event listener, script or macro folder, an XML part with a DTD or
+  over 1,000,000 tags, any ZIP structure but
   one end record and local entries matching the directory contiguously, or
-  the wrong kind are refused; inflation is capped at four times
-  `min(uploadBytes, fileBytes)`.
+  the wrong kind are refused, while presentation media, HD Photo, tif and
+  signed documents pass; inflation is capped at four times
+  `min(uploadBytes, fileBytes)` and the field scan is linear.
 - AC-7: A PDF whose body or object streams name JavaScript, a launch,
   remote go-to, submit-form or import-data action, additional actions,
   embedded files, rich media, XFA or a `javascript:` URI (escapes decoded,
@@ -82,7 +87,8 @@ non-Markdown file, then runs the content check before the writer. No XML
 parser among the dependencies, so the svg root is a tested scan.
 
 Verification: `src/upload/upload.test.ts`, `src/upload/review.test.ts`
-and `src/upload/pdf-hostile.test.ts` (all platforms),
+`src/upload/pdf-hostile.test.ts` and `src/upload/office-hostile.test.ts`
+(all platforms),
 `src/e2e.uploads.test.ts` (Linux, through the MCP server), config, explain
 and server tests; `make verify`; the Linux suite through the t14 helper.
 
@@ -140,8 +146,13 @@ their prefix (README says so).
 - Review `review-s6b`: a backtracking header pattern (seconds on 66
   bytes), object streams nested in object streams left unscanned. PDF
   headers, dictionaries and font references are now found by linear
-  lexers; containers decode recursively to four levels. Each has a
-  regression test that failed before; the timing guards hung.
+  lexers; containers decode recursively to four levels. It also found a
+  quadratic DDE field scan (19 s), remote-load fields, macro sheets,
+  add-ins, unsafe hyperlink schemes, an eager tag list (+569 MB), and real
+  media, HD Photo, tif, svg DOCTYPE, signature and chart-workbook content
+  refused; fixed with a linear field scan, lazy capped tags and the
+  rules above. Each has a regression test that failed before; the timing
+  guards hung. A textutil odt names `Manifest.dtd` and stays refused.
 
 ## Outcome
 

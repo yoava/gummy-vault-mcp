@@ -177,7 +177,7 @@ describe("PRD-001.R65 review: Office XML parts", () => {
       '<office:event-listeners><script:event-listener script:event-name="dom:load" xlink:href="vnd.sun.star.script:Tools.Misc.Foo?location=application"/></office:event-listeners>';
     const events = "odt contains event listeners or scripts";
     expect(check("odt", odf(ODT, [{ name: "styles.xml", data: listener }]))).toBe(events);
-    expect(check("odt", odf(ODT, [{ name: "styles.xml", data: '<text:a xlink:href="vnd.sun.star.&#115;cript:X?location=application"/>' }]))).toBe(events);
+    expect(check("odt", odf(ODT, [{ name: "styles.xml", data: '<text:a xlink:href="vnd.sun.star.&#115;cript:X?location=application"/>' }]))).toBe("odt has a hyperlink that is not http, https or mailto");
     expect(check("odt", odf(ODT, [{ name: "settings.xml", data: '<office:scripts><office:script script:language="ooo:Basic"/></office:scripts>' }]))).toBe(events);
     expect(check("odt", odf(ODT, [{ name: "settings.xml", data: "<office:scripts/>" }]))).toBeUndefined();
   });
@@ -209,7 +209,8 @@ describe("PRD-001.R65 review: Office XML parts", () => {
         { name: "word/settings.xml", data: document },
       ]);
     expect(check("docx", linked(`${type("hyperlink")} TargetMode="External"`, '<w:hyperlink r:id="r1"/>'))).toBeUndefined();
-    expect(check("docx", rels(`${type("attachedTemplate")} TargetMode="Internal"`))).toBe("docx links a target outside the package");
+    expect(check("docx", rels(`${type("attachedTemplate")} TargetMode="Internal"`))).toBe(external);
+    expect(check("docx", rels(`${type("frame")} TargetMode="Internal"`))).toBe("docx links a target outside the package");
   });
 });
 
@@ -244,7 +245,7 @@ describe("PRD-001.R65 review: second opinion", () => {
         { name: "word/media/x.png", data: SAMPLES.png ?? "" },
       ]);
     expect(check("docx", related("oleObject"))).toBe("docx embeds an object that is not a raster image");
-    expect(check("docx", related("package"))).toBe("docx embeds an object that is not a raster image");
+    expect(check("docx", related("package"))).toBe("docx links a part its relationship type does not fit");
     expect(check("docx", related("control"))).toBe("docx contains ActiveX controls");
     expect(check("docx", related("vbaProject"))).toBe("docx contains a VBA macro project");
     expect(check("docx", related("image"))).toBeUndefined();
@@ -797,7 +798,8 @@ describe("PRD-001.R65 review: relationship kinds and VML", () => {
     expect(check("xlsx", linking("image", "media/i.png"))).toBeUndefined();
     expect(check("xlsx", linking("styles", "printerSettings/printerSettings1.bin"))).toBe(misfit);
     expect(check("xlsx", linking("worksheet", "media/i.png"))).toBe(misfit);
-    expect(check("xlsx", linking("attachedTemplate", "printerSettings/printerSettings1.bin"))).toBe(misfit);
+    expect(check("xlsx", linking("attachedTemplate", "printerSettings/printerSettings1.bin"))).toBe("xlsx links an external template or object");
+    expect(check("xlsx", linking("package", "printerSettings/printerSettings1.bin"))).toBe(misfit);
     expect(check("xlsx", linking("image", "printerSettings/printerSettings1.bin"))).toBe(misfit);
     expect(check("xlsx", linking("styles", "workbook.xml"))).toBeUndefined();
     expect(check("xlsx", linking("styles", "missing.bin"))).toBeUndefined();
