@@ -154,6 +154,9 @@ const CITATION_PAYLOADS = new Set(["zotero_item", "zotero_bibl", "zotero_temp", 
 const URL_MARKS = ["://", "\\\\", "javascript:", "vbscript:", "file:", "data:", "macro:", "vnd.sun.star.script:", ".uno:", "mailto:"];
 /** Fields whose code may hold another field before its separator: the nested results are only compared or computed. */
 const NESTING_FIELDS = new Set(["if", "=", "compare"]);
+/** Deepest field nesting read; Word documents nest a few levels, so a deeper one refuses. */
+const MAX_FIELD_DEPTH = 16;
+const DEEP_FIELD: Refusal = { code: "field", message: "nests fields deeper than the check reads" };
 /** The name of a field whose first token is empty, so it counts as named for the nesting gate. */
 const EMPTY_NAME = '""';
 /** HYPERLINK switches: those that take an argument, then those that take none. */
@@ -347,6 +350,7 @@ function ooxmlPart(text: string, name: string, mode: LinkMode, hyperlinks: Reado
     const simple = tag.local === "fldsimple" ? fieldRefusal(attribute(tag.attributes, "instr") ?? "") : undefined;
     if (simple !== undefined) return simple;
     if (kind !== undefined) {
+      if (kind === "begin" && fields.length >= MAX_FIELD_DEPTH) return DEEP_FIELD;
       if (kind === "begin") fields.push({ code: "", state: "open", separated: false });
       const top = fields.at(-1);
       if (top !== undefined && (kind === "end" || (kind === "separate" && top.state === "open"))) {
@@ -395,8 +399,9 @@ function firstWord(code: string): string {
 function fieldRefusal(code: string): Refusal | undefined {
   if (code.length > MAX_FIELD_CODE) return UNKNOWN_FIELD;
   const tokens = [...fieldTokens(code)];
-  if (tokens.length === 0) return undefined;
-  const name = firstWord(code);
+  const first = tokens[0]?.text.toLowerCase();
+  if (first === undefined) return undefined;
+  const name = first.startsWith("=") ? "=" : first;
   if (name === "") return UNKNOWN_FIELD;
   if (!SAFE_FIELDS.has(name)) return REFUSED_FIELDS.get(name) ?? UNKNOWN_FIELD;
   const rest = tokens.slice(1);
@@ -456,25 +461,36 @@ interface FieldToken {
 function* fieldTokens(code: string): Generator<FieldToken, void, undefined> {
   let i = 0;
   for (;;) {
-    while (i < code.length && /\s/u.test(code.charAt(i))) i += 1;
+    while (i < code.length && isSpace(code, i)) i += 1;
     if (i >= code.length) return;
     const quoted = code[i] === '"';
     if (!quoted && code[i] === "\\" && /[\p{L}*#@!]/u.test(code.charAt(i + 1))) {
       const start = i + 1;
-      while (i < code.length && !/[\s"]/u.test(code.charAt(i))) i += 1;
+      while (i < code.length && code[i] !== '"' && !isSpace(code, i)) i += 1;
       yield { kind: "switch", text: code.slice(start, i) };
       continue;
     }
     if (quoted) i += 1;
-    let token = "";
-    while (i < code.length && (quoted ? code[i] !== '"' : !/[\s"]/u.test(code.charAt(i)))) {
-      if (code[i] === "\\" && (code[i + 1] === "\\" || (quoted && code[i + 1] === '"'))) i += 1;
-      token += code.charAt(i);
+    const parts: string[] = [];
+    let from = i;
+    while (i < code.length && code[i] !== '"' && (quoted || !isSpace(code, i))) {
+      if (code[i] === "\\" && (code[i + 1] === "\\" || (quoted && code[i + 1] === '"'))) {
+        parts.push(code.slice(from, i));
+        i += 1;
+        from = i;
+      }
       i += 1;
     }
+    parts.push(code.slice(from, i));
     if (quoted) i += 1;
-    yield { kind: "argument", text: token };
+    yield { kind: "argument", text: parts.join("") };
   }
+}
+
+/** Whether `code[i]` is white space: ASCII by its code, anything else as `\s` reads it. */
+function isSpace(code: string, i: number): boolean {
+  const c = code.charCodeAt(i);
+  return c < 0x80 ? c === 0x20 || (c >= 0x09 && c <= 0x0d) : /\s/u.test(code.charAt(i));
 }
 
 /** Whether a part of `kind` may be the target of a relationship of type `link`: XML of any, the others only of their own types. */
