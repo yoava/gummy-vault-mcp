@@ -120,7 +120,8 @@ function named(extension: string, problem: string | undefined): Refusal | undefi
  * attributeName naming href or an on* attribute; any attribute value
  * starting with a javascript:, vbscript:, data:text/html or
  * data:application/xhtml URL; and css refused by `cssRefusal` in a style
- * attribute or element. Linear in the text.
+ * attribute or element; and markup whose attribute values take more than
+ * VALUE_FACTOR reads of the text to check. Linear in the text.
  */
 export function markupRefusal(text: string): string | undefined {
   if (CONTROL.test(text)) return "a control character";
@@ -140,9 +141,22 @@ export function markupRefusal(text: string): string | undefined {
   return styleElementRefusal(text);
 }
 
+/** Most characters of attribute values read, per character of the text, before the check gives up and refuses. */
+const VALUE_FACTOR = 4;
+
+/**
+ * The first attribute refused, reading every `name=` wherever it stands.
+ * A token inside an earlier unquoted value, before any quote or `<` in
+ * it, is part of that value to every reader and is skipped; one after a
+ * quote (which may close a quoted value the token before it sat in) or a
+ * `<` (which may start a tag, when the token before it sat in text) is
+ * read as an attribute with its own value, so a token in a quoted value
+ * or text hides nothing after it. Reading those again is bounded by
+ * VALUE_FACTOR.
+ */
 function attributeRefusal(text: string): string | undefined {
-  // An unquoted value ending where an earlier one ended is a suffix of it, already checked.
   let checkedTo = -1;
+  let budget = VALUE_FACTOR * text.length;
   for (const match of text.matchAll(ATTRIBUTE)) {
     const name = (match[1] ?? "").toLowerCase();
     const local = name.slice(name.lastIndexOf(":") + 1);
@@ -151,7 +165,9 @@ function attributeRefusal(text: string): string | undefined {
     if (local !== "http-equiv" && local !== "style" && local !== "attributename") continue;
     const value = valueAt(text, match.index + match[0].length, checkedTo);
     if (value === undefined) continue;
-    if (value.quote === "") checkedTo = value.end;
+    budget -= value.end - value.start;
+    if (budget < 0) return "attribute values too complex to check";
+    if (value.quote === "") checkedTo = value.plainTo;
     const raw = text.slice(value.start, value.end);
     const decoded = decodeHtml(raw).toLowerCase();
     if (local === "http-equiv" && decoded.includes("refresh")) return "a refresh";
@@ -166,22 +182,27 @@ function attributeRefusal(text: string): string | undefined {
 
 /**
  * An attribute value's span from just past its `=`: quoted to the closing
- * quote (or the end), else to white space or `>`. Undefined for an
- * unquoted value starting before `checkedTo`, the end of the last
- * unquoted value read: it ends there too, a suffix already checked.
+ * quote (or the end), else to white space or `>`, with `plainTo`, where
+ * its first quote or `<` stands (else its end). Undefined for an unquoted
+ * value starting before `checkedTo`, the `plainTo` of the last unquoted
+ * value read: its token is part of that value, already checked.
  */
-function valueAt(text: string, from: number, checkedTo: number): { readonly start: number; readonly end: number; readonly quote: string } | undefined {
+function valueAt(text: string, from: number, checkedTo: number): { readonly start: number; readonly end: number; readonly plainTo: number; readonly quote: string } | undefined {
   let at = from;
   while (at < text.length && isSpace(text.charCodeAt(at))) at += 1;
   const quote = text[at];
   if (quote === '"' || quote === "'") {
     const close = text.indexOf(quote, at + 1);
-    return { start: at + 1, end: close === -1 ? text.length : close, quote };
+    const end = close === -1 ? text.length : close;
+    return { start: at + 1, end, plainTo: end, quote };
   }
   if (at < checkedTo) return undefined;
   let end = at;
-  while (end < text.length && text[end] !== ">" && !isSpace(text.charCodeAt(end))) end += 1;
-  return { start: at, end, quote: "" };
+  let plainTo = -1;
+  for (; end < text.length && text[end] !== ">" && !isSpace(text.charCodeAt(end)); end += 1) {
+    if (plainTo === -1 && (text[end] === '"' || text[end] === "'" || text[end] === "<")) plainTo = end;
+  }
+  return { start: at, end, plainTo: plainTo === -1 ? end : plainTo, quote: "" };
 }
 
 /**
