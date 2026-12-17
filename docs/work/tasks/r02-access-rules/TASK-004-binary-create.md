@@ -47,10 +47,15 @@ malicious files. Owner request 2026-12-17; decisions as recorded in CHG-003.
   embedded files, rich media, XFA or a `javascript:` URI (escapes decoded,
   indirect values resolved), that is encrypted, or whose object or
   cross-reference stream is not Flate with at most a PNG predictor, is
-  damaged or inflates past its cap, or that nests object streams more than
-  four deep, is refused; content and image streams are not decoded. The
-  scan is linear: for each adversarial shape, CPU time at 4n stays under
-  8 times that at n (best of 3), and under 5 s at the largest input. An
+  damaged or inflates past its cap, that nests object streams more than
+  four deep, or whose streams or object headers readers may place
+  differently (an unparsed owning dictionary, a header inside another
+  object, a stream with no `endstream` or inside another's data), is
+  refused; other zlib stream data is inflated and scanned whatever its
+  filter, image and font data excepted. The scan is linear: for each
+  adversarial shape, CPU time at 4n stays under 8 times that at n (best
+  of 3), and under 5 s at the largest input; the review's open streams
+  take under 2 s of CPU at 8 MiB. An
   svg is read back as text.
 - AC-8: svg, html and css must be UTF-8; an svg needs an `<svg>` root.
 - AC-9: An existing name, an access-rule denial, and any write under

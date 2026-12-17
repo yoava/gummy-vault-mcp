@@ -97,6 +97,8 @@ interface Stream {
   readonly owner: Owner;
   /** 1 in the file body, one more per object stream around it. */
   readonly level: number;
+  /** Offsets of every `endstream` in `text`, ascending. */
+  readonly ends: readonly number[];
 }
 
 function checkText(text: string, inflateBytes: number, work: Work): Refusal | undefined {
@@ -104,8 +106,6 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
   const found = scanNames(text, true, uris, work);
   if (found !== undefined) return found;
   const headers = objectHeaders(text, work);
-  const objects = new Map<string, Located[]>();
-  for (const { number, generation, at } of headers) append(objects, `${String(number)} ${String(generation)}`, { text, at });
   const body = ownedStreams(text, headers, 1, work);
   if (!Array.isArray(body)) return body;
   const budget: Budget = { remaining: inflateBytes };
@@ -134,7 +134,11 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
     const { dict } = stream.owner;
     const start = dataStart(stream.text, stream.at + "stream".length);
     if (start === undefined) return MALFORMED;
-    const data = decodeContainer(Buffer.from(stream.text.slice(start, dataEnd(stream.text, start, dict)), "latin1"), dict, budget, work);
+    const end = dataEnd(stream, start);
+    if (end === undefined) return DAMAGED;
+    work.remaining -= end - start;
+    if (work.remaining < 0) return COMPLEX;
+    const data = decodeContainer(Buffer.from(stream.text.slice(start, end), "latin1"), dict, budget, work);
     if (!Buffer.isBuffer(data)) return data;
     const content = data.toString("latin1");
     const inside = scanNames(content, false, uris, work);
@@ -163,9 +167,13 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
   }
   for (const stream of streams) {
     if (decoded.has(stream) || isFontOrImage(stream.owner.dict) || fontFiles.has(stream.owner.number)) continue;
-    const refusal = scanLoose(stream.text, stream.at, stream.owner.dict, budget, uris, work);
+    const refusal = scanLoose(stream, budget, uris, work);
     if (refusal !== undefined) return refusal;
   }
+  if (uris.size === 0) return undefined;
+  // Only an indirect `/URI` needs the body objects by number, so most files never index them.
+  const objects = new Map<string, Located[]>();
+  for (const { number, generation, at } of headers) append(objects, `${String(number)} ${String(generation)}`, { text, at });
   return resolveUris(uris, objects, compressed, work);
 }
 
@@ -220,17 +228,28 @@ function isFontOrImage(dict: PdfDict): boolean {
   return subtype.name === "Image" || FONT_SUBTYPES.has(subtype.name);
 }
 
-/** Inflates the leading Flate filters of a stream that is no container, as far as they decode, and scans each layer; refuses only past the budget. */
-function scanLoose(text: string, at: number, dict: PdfDict, budget: Budget, uris: Set<string>, work: Work): Refusal | undefined {
-  const filters = filterNames(dict.entries.get("Filter") ?? dict.entries.get("F")) ?? [];
-  if (!FLATE.has(filters[0] ?? "")) return undefined;
+/**
+ * Inflates a stream that is no container while its data starts with a
+ * zlib header, whatever filter it declares, and scans each layer; refuses
+ * past the budget, past MAX_LAYERS declared filters, or once the work
+ * budget is spent. Every byte sliced or inflated is charged to `work`.
+ */
+function scanLoose(stream: Stream, budget: Budget, uris: Set<string>, work: Work): Refusal | undefined {
+  const { text, at, owner } = stream;
+  if ((filterNames(owner.dict.entries.get("Filter") ?? owner.dict.entries.get("F"))?.length ?? 0) > MAX_LAYERS) return DEEP;
   const start = dataStart(text, at + "stream".length);
   if (start === undefined) return undefined;
-  let layer: Buffer = Buffer.from(text.slice(start, dataEnd(text, start, dict)), "latin1");
-  for (const filter of filters) {
-    if (!FLATE.has(filter) || !isZlib(layer)) return undefined;
+  work.remaining -= 2;
+  if (!isZlib(Buffer.from(text.slice(start, start + 2), "latin1"))) return undefined;
+  const end = dataEnd(stream, start);
+  if (end === undefined) return DAMAGED;
+  work.remaining -= end - start;
+  if (work.remaining < 0) return COMPLEX;
+  let layer: Buffer = Buffer.from(text.slice(start, end), "latin1");
+  for (let depth = 0; depth < MAX_LAYERS && isZlib(layer); depth += 1) {
     if (budget.remaining <= 0) return OVER_LIMIT;
-    work.remaining -= 64;
+    work.remaining -= layer.length;
+    if (work.remaining < 0) return COMPLEX;
     let inflated: Buffer;
     try {
       inflated = inflateSync(layer, { maxOutputLength: budget.remaining });
@@ -254,34 +273,76 @@ interface Located {
 
 /**
  * The streams of `text`, each with the object whose dictionary directly
- * precedes its `stream` keyword, the objects starting at `starts`. A
- * dictionary then `stream` that no start claims, or two claim, is a
- * stream the check cannot place, so it refuses.
+ * precedes its `stream` keyword, the objects starting at `starts`. Fails
+ * closed where readers may disagree: a dictionary then `stream` that is
+ * not claimed by exactly the object enclosing it (the last to start before
+ * it, whose dictionary the strict parser read) refuses, as does a stream
+ * with no `endstream` after it or one starting before the previous
+ * stream's first `endstream`, and, in the file body, an object header
+ * inside another object before that object's `endobj` or stream data.
  */
 function ownedStreams(text: string, starts: readonly ObjectStart[], level: number, work: Work): Stream[] | Refusal {
-  const owners = new Map<number, Owner | null>();
-  const afterObject = spaceSkipper(text, work);
-  for (const { number, at } of starts) {
-    if (work.remaining < 0) break;
-    const parsed = parseObject(text, at, work);
-    if (parsed?.value.kind !== "dict") continue;
-    const keyword = afterObject(parsed.end);
-    if (isStreamKeyword(text, keyword)) owners.set(keyword, owners.has(keyword) ? null : { dict: parsed.value, number });
-  }
+  // Every claimed keyword also follows a `>>`, so before any dictionary is parsed a stream with no endstream after it refuses, and so does one inside another's data, up to its first endstream.
   const dictionaryBefore = new Set<number>();
   const afterDictionary = spaceSkipper(text, work);
   for (let at = text.indexOf(">>"); at !== -1 && work.remaining >= 0; at = text.indexOf(">>", at + 1)) {
     const keyword = afterDictionary(at + 2);
     if (isStreamKeyword(text, keyword)) dictionaryBefore.add(keyword);
   }
+  const ends = positions(text, "endstream");
+  let end = 0;
+  let open = -1;
+  for (const keyword of dictionaryBefore) {
+    if (keyword < open) return MALFORMED;
+    while ((ends[end] ?? Infinity) < keyword) end += 1;
+    if (end === ends.length) return DAMAGED;
+    open = ends[end] ?? Infinity;
+  }
+  const sorted = [...starts].sort((a, b) => a.at - b.at);
+  const claims = new Map<number, { readonly owner: Owner; readonly index: number } | null>();
+  const afterObject = spaceSkipper(text, work);
+  sorted.forEach(({ number, at }, index) => {
+    if (work.remaining < 0) return;
+    const parsed = parseObject(text, at, work);
+    if (parsed?.value.kind !== "dict") return;
+    const keyword = afterObject(parsed.end);
+    if (isStreamKeyword(text, keyword)) claims.set(keyword, claims.has(keyword) ? null : { owner: { dict: parsed.value, number }, index });
+  });
   const streams: Stream[] = [];
+  /** Offsets of the stream keywords counted, ascending. */
+  const keywords: number[] = [];
+  let next = 0;
   for (let at = text.indexOf("stream"); at !== -1; at = text.indexOf("stream", at + 1)) {
     if (!isStreamKeyword(text, at)) continue;
-    const owner = owners.get(at);
-    if (owner === null || (owner === undefined && dictionaryBefore.has(at))) return MALFORMED;
-    if (owner !== undefined) streams.push({ text, at, owner, level });
+    const claim = claims.get(at);
+    if (claim === undefined && !dictionaryBefore.has(at)) continue;
+    while (next < sorted.length && (sorted[next]?.at ?? Infinity) < at) next += 1;
+    if (claim === undefined || claim === null || claim.index !== next - 1) return MALFORMED;
+    keywords.push(at);
+    streams.push({ text, at, owner: claim.owner, level, ends });
   }
-  return streams;
+  return level === 1 && !closedInOrder(sorted, positions(text, "endobj"), keywords) ? MALFORMED : streams;
+}
+
+/** Offsets of every `word` in `text`, ascending. */
+function positions(text: string, word: string): number[] {
+  const found: number[] = [];
+  for (let at = text.indexOf(word); at !== -1; at = text.indexOf(word, at + word.length)) found.push(at);
+  return found;
+}
+
+/** Whether each object header comes after the previous object's `endobj` or stream keyword, so no header sits inside another object's dictionary. */
+function closedInOrder(sorted: readonly ObjectStart[], endobjs: readonly number[], keywords: readonly number[]): boolean {
+  let e = 0;
+  let k = 0;
+  for (let i = 1; i < sorted.length; i += 1) {
+    const previous = sorted[i - 1]?.at ?? 0;
+    const header = (sorted[i]?.at ?? 0) - "obj".length;
+    while ((endobjs[e] ?? Infinity) < previous) e += 1;
+    while ((keywords[k] ?? Infinity) < previous) k += 1;
+    if ((endobjs[e] ?? Infinity) >= header && (keywords[k] ?? Infinity) >= header) return false;
+  }
+  return true;
 }
 
 function isStreamKeyword(text: string, at: number): boolean {
@@ -296,14 +357,21 @@ function dataStart(text: string, after: number): number | undefined {
   return text[start] === "\n" ? start + 1 : undefined;
 }
 
-/** Where stream data ends: at a direct `/Length` when `endstream` follows it, else at the next `endstream`. */
-function dataEnd(text: string, start: number, dict: PdfDict): number {
-  const length = dict.entries.get("Length");
+/** Where stream data ends: at a direct `/Length` when `endstream` follows it, else at the first `endstream` after it; undefined when none follows. */
+function dataEnd(stream: Stream, start: number): number | undefined {
+  const { text, ends } = stream;
+  const length = stream.owner.dict.entries.get("Length");
   if (length?.kind === "number" && Number.isInteger(length.value) && length.value >= 0 && /^[\0\t\n\f\r ]*endstream/u.test(text.slice(start + length.value, start + length.value + 16))) {
     return start + length.value;
   }
-  const close = text.indexOf("endstream", start);
-  return close === -1 ? text.length : close;
+  let low = 0;
+  let high = ends.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((ends[middle] ?? Infinity) < start) low = middle + 1;
+    else high = middle;
+  }
+  return ends[low];
 }
 
 /** Where each object of a decoded object stream starts, from its `/N` pairs of number and offset past `/First`. */
@@ -372,6 +440,8 @@ function decodeContainer(data: Buffer, dict: PdfDict, budget: Budget, work: Work
   for (const parm of parms) {
     if (!isZlib(layer)) return UNDECODABLE;
     if (budget.remaining <= 0) return OVER_LIMIT;
+    work.remaining -= layer.length;
+    if (work.remaining < 0) return COMPLEX;
     let inflated: Buffer;
     try {
       inflated = inflateSync(layer, { maxOutputLength: budget.remaining });
