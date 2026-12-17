@@ -188,8 +188,10 @@ with that reason, never the content.
   are undone, with comments kept and removed, white space dropped. The
   check reads every `<` and `=` wherever it stands, comments and quoted
   values included, so text shaped like such markup (` onload=` in prose,
-  `<script` in a comment) refuses too; escaped markup (`&lt;script&gt;`)
-  passes. Editors that write labels as `foreignObject` (such as
+  `<script` in a comment) refuses too; a token inside a quoted value or
+  text never hides an attribute after its quote or `<`, and markup whose
+  attribute values take more than four reads of the text refuses; escaped
+  markup (`&lt;script&gt;`) passes. Editors that write labels as `foreignObject` (such as
   diagram exports) produce svg that refuses.
 - docx, xlsx, pptx, odt, ods and odp must be strictly structured ZIP files:
   one end record, one disk, no ZIP64, no encryption, stored or deflated
@@ -311,7 +313,8 @@ with that reason, never the content.
   exactly `/N` ascending offset pairs before `/First`. Coverage is the
   physical sweep: every byte scanned, every zlib stream inflated, a
   superset of what any revision loads. A name inside a string of an
-  object a tokenizer frames is text. Every other stream whose data starts with a zlib
+  object a tokenizer frames is text, unless any such string holds `obj`,
+  `xref` or `trailer`. Every other stream whose data starts with a zlib
   header is inflated and scanned as far as it decodes, whatever filter it
   declares, except image and font program data (`/Subtype` Image, Type1C,
   CIDFontType0C or OpenType, a `/Length1`-`3` key, or a stream a
@@ -320,8 +323,10 @@ with that reason, never the content.
   inflating stays within four times the largest upload. The file must
   have a cross-reference chain from its last `startxref` (classic tables
   or cross-reference streams, through `/Prev` and `/XRefStm`) whose
-  in-use entries all resolve to a header of that number and generation or
-  to a member of a decoded object stream; a file with no readable section
+  in-use entries all resolve to a header of that number and generation
+  (at most 10 and 5 digits, as the sweep reads headers) outside any
+  string the sweep took as text, or to a member of a decoded object
+  stream; a file with no readable section
   there passes only when every object is defined once and it has no
   object or cross-reference streams. Streams end at a whole `endstream`
   token, and an indirect `/Length` must agree with that framing. Where PDF readers
