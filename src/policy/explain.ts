@@ -11,7 +11,7 @@ import { isCiphertext, type FileAccess, type Opened } from "../view/access.js";
 import { fold } from "../view/fold.js";
 import { parseRel } from "../view/path.js";
 import { NEEDS as WRITE_NEEDS } from "../view/write-view.js";
-import { ACTIONS } from "./rules.js";
+import { ACTIONS, GAINABLE } from "./rules.js";
 import { extensionOf, isTextPath, mediaTypeOf } from "./vault.js";
 
 /** Every action an action needs on its path (G10), as the views require them; search's content hits also need read. */
@@ -142,7 +142,7 @@ export async function explain(
   };
   const kept = new Set(access.restrictions(moved));
   const shed = access.restrictions(facts).filter((id) => !kept.has(id));
-  const gained = ACTIONS.filter((each) => access.decide(caller, each, moved).allowed && !access.decide(caller, each, facts).allowed);
+  const gained = GAINABLE.filter((each) => access.decide(caller, each, moved).allowed && !access.decide(caller, each, facts).allowed);
   const typeChange = mediaTypeOf(types, rel) !== mediaTypeOf(types, target);
   const first = gained[0];
   const gainedBy = first === undefined ? [] : access.decide(caller, first, moved).rules;

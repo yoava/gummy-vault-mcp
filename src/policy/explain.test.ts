@@ -148,6 +148,22 @@ rules:
     );
   });
 
+  it("ADR-003 fix A2 R2 (G7): explain allows a move that gains only create at the target", async () => {
+    const rules = `principals:
+  assistant: { issuer: ${ISSUER}, subject: assistant-1 }
+rules:
+  - { id: all, files: { path: ["**"] }, allow: { assistant: [list, read, edit, move] } }
+  - { id: notes-create, files: { path: ["/notes/"] }, allow: { assistant: [create] } }
+`;
+    const own = fixtureConfig(root, rules);
+    const result = await explain(
+      { ...inspection(true), access: new FileAccess({ rules: own.access, source: new FactStore({ root, maxContentBytes: 1024 }), maxContentBytes: 1024 }) },
+      { caller: assistant, action: "move", path: "drafts/d.md", to: "notes/d.md" },
+    );
+    expect(result).toMatchObject({ allowed: true });
+    expect(formatExplanation(result, own.access.propertyKeys)).toContain("decision: allowed");
+  });
+
   it("ADR-003 codex F20 (AC-10): explain refuses a write when writes are off, and a create on an existing file", async () => {
     expect(await explained(owner, "create", "notes/a.md")).toContain("decision: refused (exists)");
     const off = { ...inspection(true), writes: false };

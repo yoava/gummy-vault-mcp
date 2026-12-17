@@ -3,7 +3,7 @@ import type { Inspection, Touched, Writer, Written } from "../write/writer.js";
 import { isCiphertext, type FileAccess, type Judged } from "./access.js";
 import { invalid, refusedBy, unavailable, type Handled, type Trail } from "./caller-view.js";
 import { LimitError } from "./deadline.js";
-import { ACTIONS } from "../policy/rules.js";
+import { GAINABLE } from "../policy/rules.js";
 import { extensionOf } from "../policy/vault.js";
 import { base64Length, decodeBase64 } from "../upload/base64.js";
 import { activeContent } from "../upload/active.js";
@@ -413,12 +413,12 @@ export class WriteView {
   }
 
   /**
-   * The allows that would give the caller an action on a moved file that it
-   * lacks at the source (G7), or undefined when its actions at the target
-   * are a subset. Other principals may gain through allows (G6).
+   * The allows that would give the caller an action other than create on a
+   * moved file that it lacks at the source (G7), or undefined when its
+   * actions at the target are a subset. Other principals may gain through allows (G6).
    */
   #gained(caller: Identity, before: FileFacts, after: FileFacts): AccessDecision | undefined {
-    for (const action of ACTIONS) {
+    for (const action of GAINABLE) {
       const at = this.#access.decide(caller, action, after);
       if (at.allowed && !this.#access.decide(caller, action, before).allowed) return { allowed: false, rules: at.rules };
     }
