@@ -33,6 +33,14 @@ rules:
 `,
 );
 
+describe("ADR-003 codex F26: a 0.1 configuration keeps uploads off", () => {
+  it("ADR-003 codex F26 (PRD-001.R30, R65): 0.1 grants without uploadTypes load with no upload type; rules or an explicit list keep theirs", () => {
+    expect(parseConfig(minimal).uploadTypes).toEqual([]);
+    expect(parseConfig(minimal.replace("grants:", "uploadTypes: [png]\ngrants:")).uploadTypes).toEqual(["png"]);
+    expect(parseConfig(rulesMinimal).uploadTypes).toBeUndefined();
+  });
+});
+
 const ISSUER = "https://example.cloudflareaccess.com";
 const user = { issuer: ISSUER, subject: "user@example.com" };
 const note = facts("notes/a.md");
@@ -173,7 +181,8 @@ describe("PRD-001.R65 upload configuration", () => {
   });
 
   it("PRD-001.R65: uploadTypes is absent by default and may only name allowlisted types mapped in types", () => {
-    expect(Object.hasOwn(parseConfig(minimal), "uploadTypes")).toBe(false);
+    // A 0.1 file (`minimal`) defaults to none instead; see codex F26.
+    expect(Object.hasOwn(parseConfig(rulesMinimal), "uploadTypes")).toBe(false);
     expect(parseConfig(`${minimal}uploadTypes: [png, pdf]\n`).uploadTypes).toEqual(["png", "pdf"]);
     expect(parseConfig(`${minimal}uploadTypes: []\n`).uploadTypes).toEqual([]);
     expect(problemsOf(`${minimal}uploadTypes: png\n`)).toEqual(["uploadTypes: must be a list"]);

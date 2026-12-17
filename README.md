@@ -296,7 +296,9 @@ documents every option. Access is set by rules
   (no `read`, git-crypt ciphertext, an image or PDF).
 - A 0.1 `grants` list still loads, converted to rules with a warning; run
   `migrate-config` to rewrite it. A pattern the rules cannot express exactly
-  refuses the start.
+  refuses the start. A converted file has no upload types unless it lists
+  `uploadTypes`, and a caller with `move` in two grants may now move
+  between them, which the start warns about.
 - `uploadTypes` narrows the types `create` may write from bytes; see
   Uploads.
 - `stateDir` (outside the root, writable only by the server's user) keeps

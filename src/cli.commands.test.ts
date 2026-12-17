@@ -201,6 +201,13 @@ describe("PRD-001.R30: migrate-config command (AC-12)", () => {
     expect(migrated.http).toEqual(original.http);
   });
 
+  it("ADR-003 codex F26 (PRD-001.R30, R65): the converted file keeps uploads off, as the 0.1 file had them", async () => {
+    const result = await capture(["migrate-config", "--config", file("old.yaml", configText(grants))]);
+    expect(result.code).toBe(0);
+    expect(result.out[0]).toContain("uploadTypes: []");
+    expect(parseConfig(result.out[0] ?? "").uploadTypes).toEqual([]);
+  });
+
   it("PRD-001.R30: refuses a file already in the rules format", async () => {
     const result = await capture(["migrate-config", "--config", file("new.yaml", configText(narrow))]);
     expect(result.code).toBe(1);
