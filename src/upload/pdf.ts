@@ -278,7 +278,10 @@ function scanLoose(stream: Stream, budget: Budget, uris: Set<string>, work: Work
     try {
       inflated = inflate(layer, budget.remaining);
     } catch (error) {
-      return tooLarge(error) ? OVER_LIMIT : undefined;
+      if (tooLarge(error)) return OVER_LIMIT;
+      // The failed call still produced output; charge it, so late failures cannot repeat without bound.
+      budget.remaining -= emittedBeforeFailure(layer, budget.remaining, work);
+      return budget.remaining < 0 ? OVER_LIMIT : work.remaining < 0 ? COMPLEX : undefined;
     }
     budget.remaining -= inflated.length;
     grant(work, inflated.length);
@@ -287,6 +290,28 @@ function scanLoose(stream: Stream, budget: Budget, uris: Set<string>, work: Work
     layer = inflated;
   }
   return undefined;
+}
+
+/**
+ * At least a quarter of the bytes `layer` emitted before it failed to
+ * inflate within `limit`, and at most what it emitted: it is inflated
+ * again under limits growing fourfold from MIN_CHUNK until one is not
+ * reached. Each call costs INFLATE_CALL_WORK; together they inflate at
+ * most about five times what is charged, plus MIN_CHUNK.
+ */
+function emittedBeforeFailure(layer: Buffer, limit: number, work: Work): number {
+  let reached = 0;
+  for (let next = MIN_CHUNK; next < limit && work.remaining >= 0; next *= 4) {
+    work.remaining -= INFLATE_CALL_WORK;
+    try {
+      inflate(layer, next);
+      return reached;
+    } catch (error) {
+      if (!tooLarge(error)) return reached;
+      reached = next;
+    }
+  }
+  return reached;
 }
 
 /** Where an object's value starts: in the file body, or in an object stream's decoded content. */
