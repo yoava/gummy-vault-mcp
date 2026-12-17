@@ -463,3 +463,22 @@ describe("PRD-001.R65 codex: names are read as a reader reads them, outside stri
     expect(check(body("<< /Type /Font /FontFile2 2 0 R >>", program))).toBe(AA);
   });
 });
+
+describe("PRD-001.R65 codex: a failed inflate is charged for what it produced (F32)", () => {
+  /** Zlib data that inflates to `size` zero bytes, then fails its checksum. */
+  const lateFailure = (size: number): Buffer => {
+    const data = deflateSync(Buffer.alloc(size));
+    data[data.length - 1] = (data.at(-1) ?? 0) ^ 0xff;
+    return data;
+  };
+  const streamOf = (data: Buffer): Buffer => Buffer.concat([Buffer.from(`<< /Filter /FlateDecode /Length ${String(data.length)} >>\nstream\n`, "latin1"), data, Buffer.from("\nendstream", "latin1")]);
+
+  it("PRD-001.R65 codex: a stream failing late passes alone, and many exhaust the budget fast", () => {
+    const MiB = 1024 * 1024;
+    expect(check(body(streamOf(lateFailure(MiB))))).toBeUndefined();
+    const many = body(...Array.from({ length: 200 }, () => streamOf(lateFailure(MiB))));
+    const started = performance.now();
+    expect(checkUpload("pdf", many, { inflateBytes: 8 * MiB })?.message).toBe("pdf expands past the check limit");
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+});
