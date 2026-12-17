@@ -1,4 +1,5 @@
-import { OBJECT_TYPES, readRelationships, resolveInside, sourceOf } from "./relationships.js";
+import { OBJECT_TYPES, readRelationships, resolveInside, sourceOf, unsafeReference } from "./relationships.js";
+import { hasSvgRoot } from "./svg.js";
 import type { Refusal } from "./refusal.js";
 import { UPLOAD_TYPES, type UploadType } from "./types.js";
 import { attribute, decodeXml, localName, tags, xmlText } from "./xml.js";
@@ -18,9 +19,61 @@ const ODF_SCRIPTS = new Set(["basic", "scripts"]);
 const NOT_RASTER: Refusal = { code: "embedded-object", message: "embeds an object that is not a raster image" };
 const EXTERNAL_LINK: Refusal = { code: "external-link", message: "links an external template or object" };
 const OUTSIDE: Refusal = { code: "external-link", message: "links a target outside the package" };
-const PART_TYPE: Refusal = { code: "part-type", message: "holds a part that is neither XML nor a raster image" };
+const PART_TYPE: Refusal = { code: "part-type", message: "holds a part that is neither XML, an image, printer settings nor a font" };
 const UNDECLARED: Refusal = { code: "part-type", message: "holds a part with no declared content type" };
-const LINKED_PART: Refusal = { code: "part-type", message: "links a part that is neither XML nor a raster image" };
+const BAD_IMAGE: Refusal = { code: "part-type", message: "holds an image part its content does not match" };
+
+/** How a part is checked: scanned as XML (svg also by its root), matched by signature, or kept as opaque data its place and type allow. */
+type PartKind = "xml" | "svg" | "image" | "opaque";
+
+const OOXML = "application/vnd.openxmlformats-officedocument.";
+const VML = `${OOXML}vmldrawing`;
+
+/** Vector images by extension: the one content type each must declare and its signature. */
+const VECTOR: ReadonlyMap<string, { readonly type: string; readonly signature: (bytes: Uint8Array) => boolean }> = new Map([
+  ["emf", { type: "image/x-emf", signature: isEmf }],
+  ["wmf", { type: "image/x-wmf", signature: isWmf }],
+]);
+
+/** Binary parts allowed only in their folder under their declared type: printer settings and embedded fonts. */
+const OPAQUE: readonly { readonly folder: string; readonly name: RegExp; readonly types: ReadonlySet<string> }[] = [
+  {
+    folder: "printersettings",
+    name: /^printersettings\d*\.bin$/u,
+    types: new Set(["spreadsheetml", "wordprocessingml", "presentationml"].map((kind) => `${OOXML}${kind}.printersettings`)),
+  },
+  { folder: "fonts", name: /\.odttf$/u, types: new Set([`${OOXML}obfuscatedfont`]) },
+  { folder: "fonts", name: /\.fntdata$/u, types: new Set(["application/x-fontdata"]) },
+];
+
+/** An enhanced metafile: an EMR_HEADER record with the " EMF" signature at offset 40. */
+function isEmf(bytes: Uint8Array): boolean {
+  const head = Buffer.from(bytes.subarray(0, 44));
+  return head.length === 44 && head.readUInt32LE(0) === 1 && head.toString("latin1", 40, 44) === " EMF";
+}
+
+/** A Windows metafile: the placeable header key, or a memory or disk metafile header of nine words. */
+function isWmf(bytes: Uint8Array): boolean {
+  const head = Buffer.from(bytes.subarray(0, 6));
+  if (head.length < 6) return false;
+  if (head.readUInt32LE(0) === 0x9ac6cdd7) return true;
+  const kind = head.readUInt16LE(0);
+  const version = head.readUInt16LE(4);
+  return (kind === 1 || kind === 2) && head.readUInt16LE(2) === 9 && (version === 0x100 || version === 0x300);
+}
+
+/** How an OOXML part is checked, from its lowercased path, extension and declared content type; undefined refuses it outside `embeddings/`. */
+function ooxmlKind(name: string, ext: string, contentType: string): PartKind | undefined {
+  if (ext === "svg") return contentType === "image/svg+xml" ? "svg" : undefined;
+  const vector = VECTOR.get(ext);
+  if (vector !== undefined) return contentType === vector.type ? "image" : undefined;
+  if (ext === "xml" || ext === "rels" || /[/+]xml$/u.test(contentType) || (ext === "vml" && contentType === VML)) return "xml";
+  if (RASTER.has(ext)) return "image";
+  const segments = name.split("/");
+  const folder = segments.at(-2);
+  const base = segments.at(-1) ?? "";
+  return OPAQUE.some((rule) => rule.folder === folder && rule.name.test(base) && rule.types.has(contentType)) ? "opaque" : undefined;
+}
 const EXTERNAL_WORKBOOK: Refusal = { code: "dde", message: "links external workbooks" };
 const DDE: Refusal = { code: "dde", message: "contains a DDE field" };
 const EVENTS: Refusal = { code: "macro", message: "contains event listeners or scripts" };
@@ -66,20 +119,20 @@ export function checkOffice(bytes: Uint8Array, extension: string, type: UploadTy
   }
   const declared = odf ? checkMimetype(bytes, extension, type, entries) : checkContentTypes(bytes, extension, type, entries);
   if (declared !== undefined && "code" in declared) return declared;
-  // What each part is: XML by declared content type or extension, raster by extension.
-  const parts = new Map<string, { readonly entry: ZipEntry; readonly xml: boolean; readonly raster: boolean }>();
+  // How each part is checked: in OOXML by its declared content type and place; in ODF, XML or raster by extension.
+  const parts = new Map<string, { readonly entry: ZipEntry; readonly kind: PartKind | undefined }>();
   for (const entry of entries) {
     const part = partOf(entry);
     if (part.folder) continue;
     const name = entry.name.toLowerCase();
-    let xml = part.ext === "xml" || part.ext === "rels";
+    let kind: PartKind | undefined = part.ext === "xml" || part.ext === "rels" ? "xml" : RASTER.has(part.ext) ? "image" : undefined;
     if (declared !== undefined && name !== "[content_types].xml") {
       const contentType = declared.overrides.get(`/${name}`) ?? declared.defaults.get(part.ext);
       if (contentType === undefined) return named(UNDECLARED);
-      xml ||= /[/+]xml$/u.test(contentType);
-      if (!part.embedded && !xml && !RASTER.has(part.ext)) return named(PART_TYPE);
+      kind = ooxmlKind(name, part.ext, contentType);
+      if (kind === undefined && !part.embedded) return named(PART_TYPE);
     }
-    parts.set(name, { entry, xml, raster: RASTER.has(part.ext) && !xml });
+    parts.set(name, { entry, kind });
   }
   let budget = inflateBytes;
   const read = (entry: ZipEntry): Uint8Array | Refusal => {
@@ -112,24 +165,25 @@ export function checkOffice(bytes: Uint8Array, extension: string, type: UploadTy
         ids.add(relationship.id);
         continue;
       }
-      const target = resolveInside(base, relationship.target);
-      if (target === undefined) return named(OUTSIDE);
-      const linked = parts.get(target);
-      if (linked === undefined || !(linked.xml || linked.raster)) return named(LINKED_PART);
+      // A target inside the package loads a part checked here, or nothing when it dangles.
+      if (resolveInside(base, relationship.target, true) === undefined) return named(OUTSIDE);
     }
     if (source !== "" && ids.size > 0) hyperlinks.set(source, ids);
   }
-  for (const [name, { entry, xml, raster }] of parts) {
-    if (!xml && !raster) continue;
+  for (const [name, { entry, kind }] of parts) {
+    if (kind === undefined || kind === "opaque") continue;
     const content = read(entry);
     if (!(content instanceof Uint8Array)) return content;
-    if (raster) {
-      if (UPLOAD_TYPES[partOf(entry).ext]?.signature?.(content) !== true) return named(NOT_RASTER);
+    const part = partOf(entry);
+    if (kind === "image") {
+      const signature = VECTOR.get(part.ext)?.signature ?? UPLOAD_TYPES[part.ext]?.signature;
+      if (signature?.(content) !== true) return named(part.embedded ? NOT_RASTER : BAD_IMAGE);
       continue;
     }
-    if (partOf(entry).ext === "rels") continue;
+    if (part.ext === "rels") continue;
+    if (kind === "svg" && !hasSvgRoot(Buffer.from(content).toString("utf8"))) return named(BAD_IMAGE);
     const text = xmlText(content);
-    const refusal = text === undefined ? UNREADABLE : odf ? odfPart(text) : ooxmlPart(text, hyperlinks.get(name));
+    const refusal = text === undefined ? UNREADABLE : odf ? odfPart(text, name) : ooxmlPart(text, hyperlinks.get(name));
     if (refusal !== undefined) return named(refusal);
     hyperlinks.delete(name);
   }
@@ -177,7 +231,7 @@ function ooxmlPart(text: string, hyperlinks: ReadonlySet<string> | undefined): R
  * plugin element (any prefix), an `href` outside the package on anything
  * but a hyperlink, an OLE media type or a script link.
  */
-function odfPart(text: string): Refusal | undefined {
+function odfPart(text: string, name: string): Refusal | undefined {
   const found = tags(text);
   if (found === undefined) return UNREADABLE;
   for (const tag of found) {
@@ -185,11 +239,33 @@ function odfPart(text: string): Refusal | undefined {
     const refusal = ODF_ELEMENTS.get(tag.local);
     if (refusal !== undefined) return refusal;
     const href = attribute(tag.attributes, "href");
-    if (tag.local !== "a" && href !== undefined && resolveInside("", href) === undefined) return OUTSIDE;
+    if (href === undefined || tag.local === "a") continue;
+    if (name === "meta.xml" && tag.local === "template" ? !isTemplateHref(href) : resolveInside("", href) === undefined) return OUTSIDE;
   }
   const decoded = decodeXml(text).toLowerCase();
   if (decoded.includes("vnd.sun.star.oleobject")) return NOT_RASTER;
   return decoded.includes("vnd.sun.star.script:") ? EVENTS : undefined;
+}
+
+/**
+ * Whether a document template link names a local file: a relative
+ * reference (it may climb above the package, to a template folder) or a
+ * `file:///` URL with no host, in the raw text and decoded. A writer only
+ * offers to update styles from it.
+ */
+function isTemplateHref(href: string): boolean {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(href);
+  } catch {
+    return false;
+  }
+  return [href, decoded].every((reference) => {
+    if (reference === "" || reference.includes("\\")) return false;
+    // A file URL is the one place a ":" may come before the first "/", as may a drive letter right after it.
+    const local = /^file:\/\/\/(?!\/)/iu.test(reference) ? reference.slice("file:///".length).replace(/^[a-z]:\//iu, "") : reference;
+    return !unsafeReference(local) && !local.startsWith("//") && (local !== reference || !reference.startsWith("/"));
+  });
 }
 
 /** An entry's lowercased path segments and extension, and whether it is a file under `embeddings/`. */

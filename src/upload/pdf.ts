@@ -46,8 +46,12 @@ const WORK_FACTOR = 4;
 const FLATE = new Set(["FlateDecode", "Fl"]);
 /** Stream types whose decoded bytes a reader parses into objects or offsets. */
 const CONTAINERS = new Set(["ObjStm", "XRef"]);
-/** Keys only object streams (`/N`, `/First`, `/Extends`) and cross-reference streams (`/W`) carry. */
-const CONTAINER_KEYS = ["N", "First", "Extends", "W"];
+/** Keys only an object stream (`/First`) or a cross-reference stream (`/W`) carries; `/N` is not one, as ICC profiles carry it. */
+const CONTAINER_KEYS = ["First", "W"];
+/** Font program subtypes whose bytes are no PDF syntax. */
+const FONT_SUBTYPES = new Set(["Type1C", "CIDFontType0C", "OpenType"]);
+/** A font descriptor's reference to its font program stream. */
+const FONT_FILE = /\/FontFile[23]?[\0\t\n\f\r ]*(\d{1,10})[\0\t\n\f\r ]+\d{1,5}[\0\t\n\f\r ]+R/gu;
 /** An object header `N G obj`, white space or comments between its tokens. */
 const OBJECT_HEADER = /(\d{1,10})(?:[\0\t\n\f\r ]|%[^\r\n%]*)+(\d{1,5})(?:[\0\t\n\f\r ]|%[^\r\n%]*)+obj(?![^\0\t\n\f\r ()<>[\]{}/%])/gu;
 /** White space and control characters a URL parser drops from a scheme. */
@@ -96,6 +100,8 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
   }
   let containers = 0;
   const objectStreams = new Set<number>();
+  const fontFiles = new Set<number>();
+  noteFontFiles(text, fontFiles, work);
   /** Decodes a container completely and scans it, noting the object streams a cross-reference stream points to. */
   const container = ({ owner, at }: (typeof owned)[number]): Refusal | undefined => {
     containers += 1;
@@ -108,6 +114,7 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
     const inside = scanNames(content, false, uris, work);
     if (inside !== undefined) return inside;
     indexObjectStream(content, owner.dict, compressed);
+    noteFontFiles(content, fontFiles, work);
     return owner.dict.entries.has("W") ? objectStreamsOf(decoded, owner.dict, objectStreams) : undefined;
   };
   for (const stream of owned) {
@@ -116,6 +123,7 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
   }
   for (const stream of owned) {
     if (isContainer(stream.owner.dict)) continue;
+    if (!objectStreams.has(stream.owner.number) && (isFontOrImage(stream.owner.dict) || fontFiles.has(stream.owner.number))) continue;
     // An object stream by the cross-reference streams decodes strictly; any other Flate stream is scanned when it inflates.
     const refusal = objectStreams.has(stream.owner.number) ? container(stream) : scanLoose(text, stream.at, stream.owner.dict, budget, uris, work);
     if (refusal !== undefined) return refusal;
@@ -146,6 +154,22 @@ function objectStreamsOf(data: Buffer, dict: PdfDict, into: Set<number>): Refusa
     if ((w1 === 0 ? 1 : field(at, w1)) === 2) into.add(field(at + w1, w2));
   }
   return undefined;
+}
+
+/** Adds to `into` the object numbers `/FontFile`, `/FontFile2` and `/FontFile3` references name. */
+function noteFontFiles(text: string, into: Set<number>, work: Work): void {
+  for (const match of text.matchAll(FONT_FILE)) {
+    work.remaining -= 16;
+    into.add(Number(match[1]));
+  }
+}
+
+/** Whether a stream's dictionary marks it as image or font program data, which the loose scan skips. */
+function isFontOrImage(dict: PdfDict): boolean {
+  if (["Length1", "Length2", "Length3"].some((key) => dict.entries.has(key))) return true;
+  const subtype = dict.entries.get("Subtype");
+  if (subtype?.kind !== "name" || dict.conflicts.has("Subtype")) return false;
+  return subtype.name === "Image" || FONT_SUBTYPES.has(subtype.name);
 }
 
 /** Inflates the leading Flate filters of a stream that is no container, as far as they decode, and scans each layer; refuses only past the budget. */
