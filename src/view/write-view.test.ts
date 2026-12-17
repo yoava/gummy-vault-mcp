@@ -557,6 +557,24 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     ]);
   });
 
+  it("ADR-003 fix A2 R2 (G7): a move into a folder where the caller may only also create is allowed", async () => {
+    await mkdir(join(root, "inbox"));
+    await writeFile(join(root, "notes", "x.md"), "x");
+    const { writes, audit } = await setup(
+      rulesOf({
+        principals: { alice: { issuer: ISSUER, subject: "alice" } },
+        rules: [
+          { id: "all", files: { path: ["**"] }, allow: { alice: ["list", "read", "edit", "move"] } },
+          { id: "inbox-create", files: { path: ["/inbox/"] }, allow: { alice: ["create"] } },
+        ],
+      }),
+    );
+    // Create never overwrites, so holding it on the moved file gives alice nothing.
+    expect(await writes.move(alice, { path: "notes/x.md", to: "inbox/x.md" })).toMatchObject({ ok: true });
+    expect(await read("inbox/x.md")).toBe("x");
+    expect(reasons(audit)).toEqual([["move", "ok", "ok", undefined]]);
+  });
+
   it("ADR-003 AC-9: a move or delete judges the files the writer held, never reopening a path by name", async () => {
     await writeFile(join(root, "notes", "sub", "tagged.md"), "#archive\n");
     const { writes, vault } = await setup(rules([{ id: "archive", files: { tag: ["archive"] }, deny: { alice: ["move", "delete"] } }]));

@@ -41,7 +41,8 @@ Gates (an option failing one is never ranked first):
 - G6 No ordering and no added allow overrides a restriction; an exception
   lives on the restriction.
 - G7 Writes are checked on the state before and after: no write sheds a
-  restriction, and no move gives its caller an action on a file it lacked.
+  restriction, and no move gives its caller an action on a file it lacked,
+  create aside.
 - G8 Strict schema: an unknown key, action, principal, role or selector
   refuses to load.
 - G9 Every decision yields the ids of the deciding rules.
@@ -211,12 +212,12 @@ edit on the bytes before and the bytes to be written; move on both ends
 of every descendant; delete on the source. A write is refused if any limit
 matching the file before does not match it after, so no write can shed a
 classification; reclassifying is done outside MCP. A move is refused if
-the caller could do any action on a moved file at the target that it cannot
-do at the source. A move may still widen another principal's access
-through an allow at the target, since sensitivity lives on restrictions
-(G6). 0.1's one-grant-covers-
-all-paths rule becomes: the caller must be allowed the action on every
-touched path.
+the caller could do any action other than create on a moved file at the
+target that it cannot do at the source; create never overwrites, so it
+grants nothing on an existing file. A move may still widen another
+principal's access through an allow at the target, since sensitivity
+lives on restrictions (G6). 0.1's one-grant-covers-all-paths rule
+becomes: the caller must be allowed the action on every touched path.
 
 Cache: facts live in memory only, per path, validated on every use by
 device, inode, size, mtime and ctime in nanoseconds; they survive a
