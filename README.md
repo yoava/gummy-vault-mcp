@@ -242,6 +242,10 @@ with that reason, never the content.
   remote template), an external hyperlink named by anything but a
   hyperlink element, an external hyperlink (relationship or ODF link) to
   any scheme but http, https or mailto or to a rooted or network path,
+  an external hyperlink relationship to a relative path (a fragment
+  passes), a PowerPoint hyperlink `action` other than
+  `ppaction://hlinkshowjump`, `hlinksldjump`, `noaction`, `customshow` or
+  `media` (such as program, ole, macro, hlinkfile or hlinkpres),
   any Word field not on the safe list (simple or complex, codes split
   across runs, any case; tokenized as Word does). Safe: PAGE, NUMPAGES,
   SECTIONPAGES, DATE, TIME, CREATEDATE, SAVEDATE, PRINTDATE, AUTHOR,
