@@ -224,8 +224,10 @@ documents every option. Access is set by rules
   Uploads.
 - `stateDir` (outside the root, writable only by the server's user) keeps
   the last accepted configuration; `ack` accepts a change that widens
-  access, turns on writes, adds a type, or changes the root or Cloudflare
-  settings. The first start needs the ack `diff --config <file>` prints.
+  access, turns on writes, adds a type, makes a type uploadable, or
+  changes the root or Cloudflare settings. The first start needs the ack
+  `diff --config <file>` prints, as does the first start with uploads
+  after an upgrade from a state recorded without them.
 
 ## Documentation
 
