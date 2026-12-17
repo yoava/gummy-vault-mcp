@@ -10,7 +10,7 @@ import { FactStore } from "../policy/facts.js";
 import { rulesFromGrants, rulesOf } from "../policy/testing.js";
 import { isTextPath, mediaTypeOf, TypeVault } from "../policy/vault.js";
 import { LinuxResolver } from "../resolver/resolver.js";
-import { LinuxWriter, type Approve, type Inspection, type Writer, type WriterOptions } from "../write/writer.js";
+import { LinuxWriter, MAX_HELD_BYTES, type Approve, type Inspection, type Writer, type WriterOptions } from "../write/writer.js";
 import { createTools } from "./tools.js";
 import { WRITES_STOPPED } from "./tools.js";
 import { EXISTS, FILE_LIMIT, OLD_ABSENT, OLD_SEVERAL, STALE, TYPE_CHANGE } from "./write-view.js";
@@ -658,6 +658,22 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     expect(await tools.search(alice, { query: "x" })).toMatchObject({ ok: true });
     expect(vault.gets.filter((rel) => rel.startsWith("private/"))).toEqual([]);
     expect(await read("private/big/f0.md")).toBe("x");
+  });
+
+  it("ADR-003 review3 F6 (PRD-001.R52, R58): a folder holding more than MAX_HELD_BYTES moves and deletes, judged file by file", async () => {
+    const size = 12 * 1024 * 1024;
+    const count = Math.floor(MAX_HELD_BYTES / size) + 1;
+    await mkdir(join(root, "big"));
+    const blob = new Uint8Array(size).fill(7);
+    for (let i = 0; i < count; i++) await writeFile(join(root, "big", `f${String(i)}.pdf`), blob);
+    await writeFile(join(root, "big", "secret.md"), SECRET);
+    const { writes } = await setup(sensitive(), { fileBytes: size });
+    // Every file is still judged: a hidden note inside refuses the whole folder.
+    expect(await writes.move(alice, { path: "big", to: "moved" })).toEqual(NOT_FOUND);
+    await rm(join(root, "big", "secret.md"));
+    expect(await writes.move(alice, { path: "big", to: "moved" })).toMatchObject({ ok: true });
+    expect((await readdir(join(root, "moved"))).length).toBe(count);
+    expect(await writes.delete(alice, { path: "moved" })).toMatchObject({ ok: true });
   });
 
   it("ADR-003 review3 F6 (PRD-001.R52): a move or delete inspects at most bounds.searchFiles entries", async () => {

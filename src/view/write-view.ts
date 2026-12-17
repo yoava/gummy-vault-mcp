@@ -1,6 +1,6 @@
 import type { AccessDecision, Bounds, FileFacts, Identity, ToolName, Vault, WriteValue } from "../contracts.js";
 import type { Inspection, Touched, Writer, Written } from "../write/writer.js";
-import { isCiphertext, type FileAccess, type Judged, type Opened } from "./access.js";
+import { isCiphertext, type FileAccess, type Judged } from "./access.js";
 import { invalid, refusedBy, unavailable, type Handled, type Trail } from "./caller-view.js";
 import { LimitError } from "./deadline.js";
 import { parseRel, within } from "./path.js";
@@ -278,8 +278,9 @@ export class WriteView {
    * What the writer inspects for a move or delete. The source is refused
    * from its path alone, by the built-in restrictions or a final access-rule
    * denial (given to `deny`) for the kind it is, before anything beneath it
-   * is read; otherwise every source file is held for judging, bounded in
-   * entries and bytes, and the walk stops at the deadline.
+   * is read; otherwise every source file is judged as it is read, keeping
+   * its servability and content facts but not its bytes, the walk bounded
+   * in entries and stopped at the deadline.
    */
   #inspection(
     caller: Identity,
@@ -290,6 +291,12 @@ export class WriteView {
   ): Inspection {
     return {
       hold: this.#bounds.fileBytes,
+      judge: (status) => {
+        const verdict = status.ok ? this.#vault.judge(status.file) : undefined;
+        if (verdict?.servable !== true) return { servable: false };
+        // Coverage, a path fact, is probed once for every file in `approve`.
+        return { servable: true, facts: this.#access.ofBytes(verdict.rel, verdict.mediaType, verdict.bytes, undefined) };
+      },
       maxEntries: this.#bounds.searchFiles,
       checkpoint: () => {
         if (signal.aborted) throw new LimitError("time");
@@ -328,7 +335,7 @@ export class WriteView {
   /**
    * Allows a move or delete when every touched path, at the source and at
    * `to`, and every folder the move would make, passes the built-in
-   * restrictions; every source file, as the writer held it, is servable;
+   * restrictions; every source file, as the writer judged it, is servable;
    * the caller has every needed action on each path, a moved file judged
    * at `to` with its own content; no moved file sheds a restriction (R63);
    * and a moved file keeps its media type.
@@ -360,17 +367,17 @@ export class WriteView {
     const folderNeeds = folders.map((folder) => this.#needed(caller, action, folder, "folder"));
     const settled = settledDenial([...sourceNeeds, ...targetNeeds, ...folderNeeds].flat());
     if (settled !== undefined) return { decision: settled };
-    const opened: Opened[] = [];
+    const contents: FileFacts[] = [];
     for (const { rel } of files) {
       if (signal.aborted) throw new LimitError("time");
-      const status = touched.held?.get(rel);
-      const verdict = status?.ok === true ? this.#vault.judge(status.file) : undefined;
-      if (verdict?.servable !== true) return DENIED;
-      opened.push(verdict);
+      const judged = touched.judged?.get(rel);
+      if (judged?.servable !== true) return DENIED;
+      contents.push(judged.facts);
     }
-    const sourceFacts = await this.#access.opened(opened);
     const targets = files.flatMap(({ at }) => (at === undefined ? [] : [at]));
-    const covered = await this.#access.coverage(targets);
+    const covered = await this.#access.coverage([...files.map(({ rel }) => rel), ...targets]);
+    // Each source's content facts with its coverage, at its own path.
+    const sourceFacts = contents.map((facts) => this.#access.moved(facts, facts.path, covered.get(facts.path)));
     const targetFacts = files.map(({ at }, i) => {
       const facts = sourceFacts[i];
       return at === undefined || facts === undefined ? undefined : this.#access.moved(facts, at, covered.get(at));
