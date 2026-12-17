@@ -137,13 +137,13 @@ Rejected: a policy library (ADR-003 options D2, E); content facts on disk
 | S1 facts | `facts.ts`, fact and decision types in `contracts.ts`; AC-16 (facts part), AC-19 | landed |
 | S2a rules | `selectors.ts`, `rules.ts`; AC-1 to AC-6, AC-15 (limits), AC-16 | landed |
 | S2b config | `config.ts` schema, 0.1 converter, `stateDir`; AC-12, AC-15 (conversion) | landed |
-| S3a reads | `caller-view.ts`, `tools.ts`, `server.ts`, `handler.ts`, `file-audit.ts`, `dryrun.ts`; AC-7, AC-8, AC-14, AC-17 | landed, fix round |
-| S3b writes | `write-view.ts`, `writer.ts`; AC-9, AC-18 | landed, fix round |
+| S3a reads | `caller-view.ts`, `tools.ts`, `server.ts`, `handler.ts`, `file-audit.ts`, `dryrun.ts`; AC-7, AC-8, AC-14, AC-17 | landed, fixed (review 3, V1, V2) |
+| S3b writes | `write-view.ts`, `writer.ts`; AC-9, AC-18 | landed, fixed (review 3, V1, V2) |
 | S4a diff | `diff`, `migrate-config`, start `ack`; AC-11, AC-20 | landed |
 | S4b explain | `explain`, `audit` (`policy/explain.ts`); AC-10 | landed |
-| S5a bench | `bench/`, AC-13 measurement | landed; AC-13 fails |
-| S5b speed | batched facts and bounded concurrent opens in list and search; AC-13 | planned, after the S3 fix round |
-| S5c ship | README and example config, deploy-host config | planned |
+| S5a bench | `bench/`, AC-13 measurement | landed; AC-13 met at the 5 s full-scan target (W21) |
+| S5b speed | batched facts and bounded concurrent opens in list and search; AC-13 | landed |
+| S5c ship | README and example config, deploy-host config | planned; deploy host converted and running (attachments, TASK-004) |
 
 S1 and S2a run in parallel; S2b after S2a; S3a and S3b after S1, S2a and
 S2b; S4a and S4b after S2b; S5a after S3; S5b after the S3 fix round; S5c
