@@ -232,10 +232,12 @@ limit, a principal, role or action removed from a deny, a member added to
 a role a limit names or removed from a role a deny names, a changed
 selector a limit or deny uses, a new or wider allow. `diff` and the ack
 also cover `writes` turned on, a type added to `types` or served as
-another media type, a type made uploadable, a raised `bounds.fileBytes`
-or upload bound, an origin added to `http.origins`, and any change of
-`root`, `cloudflare.teamDomain` or `cloudflare.audience`; with no accepted state the baseline is an empty
-configuration. A reload whose config widens loads only if its `ack:`
+another media type, a type made uploadable, a raised `bounds.fileBytes`,
+`bounds.responseBytes`, `bounds.requestBytes` or upload bound, an origin
+added to `http.origins`, and any change of `root`,
+`cloudflare.teamDomain` or `cloudflare.audience`; with no accepted state
+the baseline is an empty configuration, and a bound the accepted state
+lacks reads as zero. A reload whose config widens loads only if its `ack:`
 equals the hash `diff` prints. `explain --as P --action A --path F [--to G]`
 prints the decision, the deciding rule ids and each fact's value; `audit
 --as P` counts files per action and per limit. All are local CLIs, never
