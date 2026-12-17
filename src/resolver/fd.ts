@@ -1,5 +1,6 @@
 import { constants } from "node:fs";
 import { lstat, open, opendir, readFile, readlink, realpath, type FileHandle } from "node:fs/promises";
+import { parseRel } from "../view/path.js";
 
 const { O_RDONLY, O_NOFOLLOW, O_DIRECTORY, O_NONBLOCK, O_NOCTTY } = constants;
 export const DIR_FLAGS = O_RDONLY | O_NOFOLLOW | O_DIRECTORY;
@@ -113,8 +114,8 @@ export interface HeldEntry {
 /**
  * Every entry beneath `dir` in path order, never following a symlink; a
  * folder is yielded, open, before its contents. Dot entries are skipped
- * unless `includeDot(rel)`; an invalid name or an unopenable folder is
- * "special".
+ * unless `includeDot(rel)`; an invalid name, a path over 4096 bytes or an
+ * unopenable folder is "special".
  */
 export async function* heldEntries(
   dir: FileHandle,
@@ -132,7 +133,8 @@ export async function* heldEntries(
     const rel = prefix === "" ? child.name : `${prefix}/${child.name}`;
     const base = { rel, name: child.name, parent: dir };
     if (child.name.startsWith(".") && !includeDot(rel)) continue;
-    if (!validSegment(child.name) || child.kind === "special") {
+    // A path parseRel refuses (over 4096 bytes) could never be asked for: special, like an invalid name.
+    if (!validSegment(child.name) || child.kind === "special" || parseRel(rel) !== rel) {
       yield { ...base, kind: "special" };
       continue;
     }
