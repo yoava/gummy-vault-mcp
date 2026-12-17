@@ -152,6 +152,10 @@ const REFUSED_FIELDS: ReadonlyMap<string, Refusal> = new Map([
 const CITATION_PAYLOADS = new Set(["zotero_item", "zotero_bibl", "zotero_temp", "csl_citation", "csl_bibliography", "mendeley", "en.cite", "en.cite.data", "en.reflist"]);
 /** What marks a URL or network path in an ADDIN payload, lowercase. */
 const URL_MARKS = ["://", "\\\\", "javascript:", "vbscript:", "file:", "data:", "macro:", "vnd.sun.star.script:", ".uno:", "mailto:"];
+/** Fields whose code may hold another field before its separator: the nested results are only compared or computed. */
+const NESTING_FIELDS = new Set(["if", "=", "compare"]);
+/** The name of a field whose first token is empty, so it counts as named for the nesting gate. */
+const EMPTY_NAME = '""';
 /** HYPERLINK switches: those that take an argument, then those that take none. */
 const HYPERLINK_ARGUMENT_SWITCHES = new Set(["l", "o", "t"]);
 const HYPERLINK_SWITCHES = new Set(["l", "o", "t", "m", "n"]);
@@ -334,16 +338,16 @@ function ooxmlPart(text: string, name: string, mode: LinkMode, hyperlinks: Reado
       }
     }
     if (tag.local === "attachedtemplate") return EXTERNAL_LINK;
+    const kind = tag.local === "fldchar" ? (attribute(tag.attributes, "fldchartype") ?? "").trim().toLowerCase() : undefined;
+    if (tag.local === "fldsimple" || kind === "begin") {
+      const outer = fields.at(-1);
+      // A field inside another's code could supply its name or arguments; only comparing and computing fields may hold one.
+      if (outer !== undefined && !outer.separated && !NESTING_FIELDS.has(outer.name ?? "")) return NESTED_FIELD;
+    }
     const simple = tag.local === "fldsimple" ? fieldRefusal(attribute(tag.attributes, "instr") ?? "") : undefined;
     if (simple !== undefined) return simple;
-    if (tag.local === "fldchar") {
-      const kind = (attribute(tag.attributes, "fldchartype") ?? "").trim().toLowerCase();
-      if (kind === "begin") {
-        const outer = fields.at(-1);
-        // A field inside another's code would supply its name, or part of a hyperlink's target or switches.
-        if (outer !== undefined && !outer.separated && (outer.name === undefined || outer.name === "hyperlink")) return NESTED_FIELD;
-        fields.push({ code: "", state: "open", separated: false });
-      }
+    if (kind !== undefined) {
+      if (kind === "begin") fields.push({ code: "", state: "open", separated: false });
       const top = fields.at(-1);
       if (top !== undefined && (kind === "end" || (kind === "separate" && top.state === "open"))) {
         const found = check(top);
@@ -361,7 +365,7 @@ function ooxmlPart(text: string, name: string, mode: LinkMode, hyperlinks: Reado
         // Leading white space is dropped as it comes, so a field of spaces costs nothing to check.
         const added = top.code === "" ? run.trimStart() : run;
         const code = top.code + added;
-        if (top.name === undefined && code !== "" && /\s/u.test(added)) top.name = firstWord(code);
+        if (top.name === undefined && (code.startsWith("=") || (code !== "" && /\s/u.test(added)))) top.name = firstWord(code) || EMPTY_NAME;
         top.code = code.length > MAX_FIELD_CODE ? code.slice(0, MAX_FIELD_CODE + 1) : code;
         if (top.state === "checked") top.state = "grown";
       }
@@ -374,7 +378,7 @@ function ooxmlPart(text: string, name: string, mode: LinkMode, hyperlinks: Reado
   return undefined;
 }
 
-/** A field code's name: its first token, lowercase; a formula (`=2+3`) is named `=`. */
+/** A field code's name: its first token, lowercase, "" for none or an empty one; a formula (`=2+3`) is named `=`. */
 function firstWord(code: string): string {
   const word = fieldTokens(code).next().value?.text.toLowerCase() ?? "";
   return word.startsWith("=") ? "=" : word;
@@ -385,13 +389,15 @@ function firstWord(code: string): string {
  * loads and macro buttons with their own reason); FILENAME with the path
  * switch; ADDIN with a payload no citation manager writes or one naming a
  * URL; a HYPERLINK refused by `hyperlinkRefusal`; or a code longer than
- * MAX_FIELD_CODE. An empty code does nothing and passes.
+ * MAX_FIELD_CODE. Only a code of white space is an empty field and
+ * passes; an empty or quoted-empty first token refuses.
  */
 function fieldRefusal(code: string): Refusal | undefined {
   if (code.length > MAX_FIELD_CODE) return UNKNOWN_FIELD;
   const tokens = [...fieldTokens(code)];
+  if (tokens.length === 0) return undefined;
   const name = firstWord(code);
-  if (name === "") return undefined;
+  if (name === "") return UNKNOWN_FIELD;
   if (!SAFE_FIELDS.has(name)) return REFUSED_FIELDS.get(name) ?? UNKNOWN_FIELD;
   const rest = tokens.slice(1);
   if (name === "hyperlink") return hyperlinkRefusal(rest);
