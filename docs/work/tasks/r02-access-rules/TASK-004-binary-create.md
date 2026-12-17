@@ -173,6 +173,10 @@ their prefix (README says so).
   found inflate calls uncharged (8 MiB: 10.4 s, 2.4 GB); each call now
   costs 4 KiB of work, with a 1 MiB allowance per file so 72 real PDFs
   pass (343 ms, +217 MB).
+- Codex release review (`codex-triage.md`, agent B), one line per fix:
+  - F6: svg, html, htm and css that run script are refused on every
+    write route (create from bytes or content, edit result) and as svg
+    parts of Office files; every `<` and `=` is read wherever it stands.
 
 ## Outcome
 

@@ -1,0 +1,154 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_BOUNDS } from "../config/config.js";
+import { activeContent } from "./active.js";
+import { checkUpload } from "./check.js";
+import { CEILING_MS, contentTypes, LINEAR_RATIO, scaling, zip } from "./testing.js";
+
+const LIMITS = { inflateBytes: 4 * DEFAULT_BOUNDS.uploadBytes };
+const check = (extension: string, text: string): string | undefined => checkUpload(extension, Buffer.from(text, "utf8"), LIMITS)?.message;
+const SVG = (inner: string, attributes = ""): string => `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"${attributes}>${inner}</svg>`;
+const DOCX_MAIN = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
+
+describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", () => {
+  it("PRD-001.R65 review: refuses script elements, event handlers, frames, plugins, base, refresh and form actions in html", () => {
+    const refused: readonly [string, string][] = [
+      ["<!doctype html><title>t</title><script>alert(1)</script>", "html contains a script element"],
+      ["<p>x</p><SCRIPT src=x.js></SCRIPT>", "html contains a script element"],
+      ["<svg><svg:script>alert(1)</svg:script></svg>", "html contains a script element"],
+      ['<img src="x.png" onerror="alert(1)">', "html contains an event handler attribute"],
+      ["<img/src=x/ONERROR=alert(1)>", "html contains an event handler attribute"],
+      ['<a title="x"onclick=alert(1)>a</a>', "html contains an event handler attribute"],
+      ["<body\fonload=alert(1)>", "html contains an event handler attribute"],
+      // A comment the reader may close earlier than the check would: every tag start counts.
+      ['<!--><img src=x onerror=alert(1)>-->', "html contains an event handler attribute"],
+      ['<p title="<img src=x onerror=alert(1)>">x</p>', "html contains an event handler attribute"],
+      ['<iframe src="https://example.com"></iframe>', "html contains an iframe element"],
+      ["<frameset><frame src=a.html></frameset>", "html contains a frameset element"],
+      ['<object data="x.swf"></object>', "html contains an object element"],
+      ['<embed src="x.swf">', "html contains an embed element"],
+      ["<applet code=x></applet>", "html contains an applet element"],
+      ['<base href="https://example.com/">', "html contains a base element"],
+      ['<meta http-equiv="refresh" content="0;url=https://example.com">', "html contains a refresh"],
+      ["<meta http-equiv=&#82;efresh content=0>", "html contains a refresh"],
+      ['<form action="https://example.com/collect"><input name=p></form>', "html contains a form action"],
+      ['<button formaction="https://example.com">go</button>', "html contains a form action"],
+      ["<?xml-stylesheet type='text/xsl' href='x.xsl'?><p>x</p>", "html contains an xml-stylesheet instruction"],
+      ["<p>\u001b(Bx</p>", "html contains a control character"],
+    ];
+    for (const [html, reason] of refused) expect(check("html", html), html).toBe(reason);
+    expect(check("htm", "<script>x</script>")).toBe("htm contains a script element");
+  });
+
+  it("PRD-001.R65 review: refuses javascript:, vbscript: and html data URLs in any attribute, references decoded and white space dropped", () => {
+    for (const href of [
+      "javascript:alert(1)",
+      " JavaScript:alert(1)",
+      "java\tscript:alert(1)",
+      "&#106;avascript&#58;alert(1)",
+      "&#x6A;ava&Tab;script&colon;alert(1)",
+      "jav&NewLine;ascript:alert(1)",
+      "vbscript:msgbox(1)",
+      "data:text/html,<p>x</p>",
+      "data: text/html;base64,PHA+",
+      "data:application/xhtml+xml,x",
+    ]) {
+      expect(check("html", `<a href="${href.replaceAll('"', "&quot;")}">x</a>`), href).toMatch(/^html contains a (javascript|vbscript|data): URL$/u);
+    }
+    expect(check("html", "<a href = javascript:alert(1)>x</a>")).toBe("html contains a javascript: URL");
+    expect(check("html", "<a href='javascript:alert(1)'>x</a>")).toBe("html contains a javascript: URL");
+    expect(check("svg", SVG('<a xlink:href="javascript:alert(1)"><text>x</text></a>'))).toBe("svg contains a javascript: URL");
+  });
+
+  it("PRD-001.R65 review: refuses css that runs script, in css files, style attributes and style elements, escapes and comments undone", () => {
+    for (const css of [
+      "p { width: expression(alert(1)) }",
+      "p { width: EXPRESSION (alert(1)) }",
+      "p { width: e\\78 pression(alert(1)) }",
+      "p { width: exp/**/ression(alert(1)) }",
+      "p { behavior: url(x.htc) }",
+      "p { -moz-binding: url(x.xml#b) }",
+      "p { background: url(javascript:alert(1)) }",
+      "p { background: url('java\\script:alert(1)') }",
+    ]) {
+      expect(check("css", css), css).toMatch(/^css contains css that runs script/u);
+      expect(check("html", `<style>${css}</style>`), css).toMatch(/^html contains css that runs script/u);
+      expect(check("html", `<p style="${css.replaceAll("'", "&apos;")}">x</p>`), css).toMatch(/^html contains css that runs script/u);
+    }
+    expect(check("svg", SVG("<style>rect { behavior: url(x.htc) }</style>"))).toMatch(/^svg contains css that runs script/u);
+    expect(check("html", '<p style="width: expr&#101;ssion(alert(1))">x</p>')).toMatch(/^html contains css that runs script/u);
+  });
+
+  it("PRD-001.R65 review: refuses svg scripts, handlers, foreignObject, handler elements and animated links", () => {
+    const refused: readonly [string, string][] = [
+      [SVG("<script>alert(1)</script>"), "svg contains a script element"],
+      [SVG("<script><![CDATA[alert(1)]]></script>"), "svg contains a script element"],
+      [SVG('<circle r="1"/>', ' onload="alert(1)"'), "svg contains an event handler attribute"],
+      [SVG('<circle r="1" xlink:onclick="alert(1)"/>'), "svg contains an event handler attribute"],
+      [SVG('<foreignObject><div xmlns="http://www.w3.org/1999/xhtml">x</div></foreignObject>'), "svg contains a foreignobject element"],
+      [SVG('<handler type="application/ecmascript">alert(1)</handler>'), "svg contains a handler element"],
+      [SVG('<a><animate attributeName="href" values="javascript:alert(1)"/><text>x</text></a>'), "svg contains an animated link or event handler"],
+      [SVG('<set attributeName="xlink:href" to="https://example.com"/>'), "svg contains an animated link or event handler"],
+      [SVG('<set attributeName="onclick" to="alert(1)"/>'), "svg contains an animated link or event handler"],
+      [`<?xml-stylesheet type="text/xsl" href="x.xsl"?>${SVG("")}`, "svg contains an xml-stylesheet instruction"],
+    ];
+    for (const [svg, reason] of refused) expect(check("svg", svg), svg).toBe(reason);
+  });
+
+  it("PRD-001.R65 review: plain svg, html and css pass, including prose about scripts and inert links", () => {
+    const svg = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<!-- Created with an editor (https://example.com/) -->',
+      SVG(
+        '<defs><linearGradient id="g"><stop offset="0" style="stop-color:#fff;stop-opacity:1"/></linearGradient><style>.a { fill: url(#g); }</style></defs>' +
+          '<rect class="a" width="10" height="10" style="fill:url(#g)"/><image xlink:href="data:image/png;base64,iVBORw0KGgo=" width="1" height="1"/>' +
+          '<a href="https://example.com/docs?a=1&amp;b=2"><text>JavaScript: the guide, on one page</text></a><animate attributeName="opacity" values="0;1" dur="1s"/>',
+        ' width="10" height="10" viewBox="0 0 10 10" version="1.1"',
+      ),
+    ].join("\n");
+    expect(check("svg", svg)).toBeUndefined();
+    const html = [
+      "<!doctype html>",
+      '<html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Type" content="text/html; charset=utf-8">',
+      "<title>Notes on JavaScript: a talk</title><style>body { font: 14px sans-serif } /* the expected behavior */ a:hover { color: red }</style></head>",
+      '<body><h1 class="t" id="top">Turn on = off</h1><p>Use <code>&lt;script&gt;</code> and <code>el.onclick = f</code> with care.</p>',
+      '<a href="https://example.com/?q=javascript">link</a> <a href="#top">top</a> <img src="data:image/png;base64,iVBORw0KGgo=" alt="x">',
+      "<form><input name=q></form></body></html>",
+    ].join("\n");
+    expect(check("html", html)).toBeUndefined();
+    expect(check("css", "@import url(base.css);\n/* comments */ a { color: #333; background: url(data:image/png;base64,iVBORw0KGgo=) }")).toBeUndefined();
+    expect(activeContent("md", "<script>alert(1)</script>")).toBeUndefined();
+  });
+
+  it("PRD-001.R65 review: an svg part of a docx is held to the same rule", () => {
+    const docx = (svg: string): Buffer =>
+      zip([
+        { name: "[Content_Types].xml", data: contentTypes(DOCX_MAIN).replace("</Types>", '<Override PartName="/word/media/image1.svg" ContentType="image/svg+xml"/></Types>') },
+        { name: "word/document.xml", data: "<w:document/>" },
+        { name: "word/media/image1.svg", data: svg },
+      ]);
+    expect(checkUpload("docx", docx(SVG('<rect width="1" height="1"/>')), LIMITS)).toBeUndefined();
+    expect(checkUpload("docx", docx(SVG('<rect width="1" height="1" onclick="alert(1)"/>')), LIMITS)?.message).toBe("docx has an svg part that contains an event handler attribute");
+  });
+
+  it("PRD-001.R65 review: the markup check scales linearly on hostile shapes", ({ annotate }) => {
+    const shapes: readonly [string, (n: number) => string][] = [
+      ["tag starts", (n) => "<a ".repeat(n)],
+      ["unclosed quoted values", (n) => '<a title="'.repeat(n)],
+      ["unquoted style values", (n) => `<a/style=${"x/style=".repeat(n)}`],
+      ["equals signs", (n) => "=".repeat(n)],
+      ["equals before references", (n) => '="&Tab;'.repeat(n)],
+      ["style elements", (n) => "<style>".repeat(n)],
+      ["css comments", (n) => `<style>${"/*".repeat(n)}`],
+      ["long names", (n) => ` ${"x".repeat(n)}`],
+    ];
+    const notes: string[] = [];
+    for (const [name, make] of shapes) {
+      const inputs = { 1: make(40_000), 4: make(160_000) };
+      const { large, ratio, note } = scaling(name, (scale) => activeContent("html", inputs[scale]));
+      notes.push(note);
+      expect(ratio, `${name}: ratio of 4n to n`).toBeLessThan(LINEAR_RATIO);
+      expect(large, `${name}: ms at 4n`).toBeLessThan(CEILING_MS);
+    }
+    void annotate(notes.join("; "));
+  });
+});
