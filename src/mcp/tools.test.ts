@@ -31,6 +31,11 @@ function recording() {
       const byPath: Record<string, Awaited<ReturnType<Tools["read"]>>> = {
         "a.md": { ok: true, bytes: 2, value: { kind: "text", path: "a.md", mediaType: "text/markdown", text: "hi", revision: "r1" } },
         "p.png": { ok: true, bytes: 1, value: { kind: "bytes", path: "p.png", mediaType: "image/png", base64: "AA==", revision: "r2" } },
+        "s.svg": {
+          ok: true,
+          bytes: 6,
+          value: { kind: "bytes", path: "s.svg", mediaType: "image/svg+xml", base64: Buffer.from("<svg/>").toString("base64"), revision: "r4" },
+        },
         "d d.pdf": {
           ok: true,
           bytes: 1,
@@ -87,6 +92,11 @@ describe("PRD-001.R10 MCP tool mapping", () => {
         resource: { uri: "vault:///d%20d.pdf", mimeType: "application/pdf", blob: "AA==" },
       },
     ]);
+  });
+
+  it("PRD-001.R65 review: an svg is read back as text, never as an image block a client renders", async () => {
+    const client = await connect(recording().tools);
+    expect((await client.callTool({ name: "read", arguments: { path: "s.svg" } })).content).toEqual([{ type: "text", text: "<svg/>" }]);
   });
 
   it("PRD-001.R19: hides a thrown error's text from the caller", async () => {

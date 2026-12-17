@@ -106,14 +106,14 @@ describe("PRD-001.R65 Office packages", () => {
     expect(check("docx", docx([{ name: "word/media/image1.png", data: SAMPLES.png ?? "" }]))).toBeUndefined();
   });
 
-  it("PRD-001.R65: refuses macros, ActiveX, runnable embeddings and macro-enabled content types", () => {
+  it("PRD-001.R65: refuses macros, ActiveX, non-image embeddings and macro-enabled content types", () => {
     const refusals: [string, Buffer, string][] = [
       ["docx", docx([{ name: "word/vbaProject.bin", data: "x" }]), "docx contains a VBA macro project"],
       ["xlsx", docx([{ name: "xl/vbaData.bin", data: "x" }], XLSX_MAIN), "xlsx contains a VBA macro project"],
       ["docx", docx([{ name: "custom/VBAPROJECT.BIN", data: "x" }]), "docx contains a VBA macro project"],
       ["docx", docx([{ name: "word/activeX/activeX1.xml", data: "x" }]), "docx contains ActiveX controls"],
-      ["pptx", docx([{ name: "ppt/embeddings/oleObject1.bin", data: "x" }], PPTX_MAIN), "pptx embeds an executable or OLE object"],
-      ["docx", docx([{ name: "word/embeddings/run.exe", data: "MZ" }]), "docx embeds an executable or OLE object"],
+      ["pptx", docx([{ name: "ppt/embeddings/oleObject1.bin", data: "x" }], PPTX_MAIN), "pptx embeds an object that is not a raster image"],
+      ["docx", docx([{ name: "word/embeddings/run.exe", data: "MZ" }]), "docx embeds an object that is not a raster image"],
       [
         "docx",
         docx([], "application/vnd.ms-word.document.macroEnabled.main+xml"),
@@ -170,9 +170,14 @@ describe("PRD-001.R65 Office packages", () => {
     expect(problem(mutate((b) => b.writeUInt16LE(0x0801, 6)))).toBe("encrypted entries are not supported");
     expect(problem(mutate((b) => b.writeUInt16LE(12, cdOffset + 10)))).toBe("unsupported compression method");
     expect(problem(mutate((b) => b.writeUInt32LE(0xffffffff, cdOffset + 24)))).toBe("ZIP64 is not supported");
-    expect(problem(mutate((b) => b.writeUInt32LE(7, cdOffset + 42)))).toBe("damaged local header");
+    expect(problem(mutate((b) => b.writeUInt32LE(0, 0)))).toBe("damaged local header");
     expect(problem(mutate((b) => b.write("X", 30, "latin1")))).toBe("local header names another entry");
-    expect(problem(mutate((b) => b.writeUInt32LE(b.readUInt32LE(cdOffset + 20) + 4096, cdOffset + 20)))).toBe(
+    const overrun = (b: Buffer): void => {
+      const size = b.readUInt32LE(cdOffset + 20) + 4096;
+      b.writeUInt32LE(size, cdOffset + 20);
+      b.writeUInt32LE(size, 18);
+    };
+    expect(problem(mutate(overrun))).toBe(
       "entry data overruns the central directory",
     );
     expect(problem(zip([{ name: "a", data: "1" }, { name: "A", data: "2" }]))).toBe("duplicate entry name");
@@ -196,7 +201,7 @@ describe("PRD-001.R65 Office packages", () => {
     expect(problem(overlapped)).toBe("duplicate entry name");
     const renamed = Buffer.from(overlapped);
     renamed.write("b", oneCd + record.length + 46, "latin1");
-    expect(problem(renamed)).toBe("local header names another entry");
+    expect(problem(renamed)).toBe("entries overlap");
     expect(check("docx", mutate((b) => b.writeUInt32LE(0, cdOffset)))).toBe("docx is not a well-formed package: damaged central directory");
   });
 
@@ -208,6 +213,8 @@ describe("PRD-001.R65 Office packages", () => {
     const aData = Buffer.concat([innerLocal, Buffer.from("pad")]);
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt32LE(aData.length, 18);
+    local.writeUInt32LE(aData.length, 22);
     local.writeUInt16LE(aName.length, 26);
     const aLocal = Buffer.concat([local, aName, aData]);
     const cd = (name: string, offset: number, size: number): Buffer => {
@@ -237,35 +244,34 @@ describe("PRD-001.R65 PDF", () => {
     expect(check("pdf", cleanPdf())).toBeUndefined();
   });
 
-  it("PRD-001.R65: refuses active features, raw, escaped or in a compressed stream", () => {
+  it("PRD-001.R65: refuses active features, raw, escaped or in an object stream", () => {
     const refusals: [Buffer, string][] = [
       [pdf("<< /Type /Catalog /OpenAction << /S /JavaScript /JS (app.alert(1)) >> >>"), "pdf contains JavaScript"],
       [pdf("<< /Type /Catalog /OpenAction << /S /J#61vaScript >> >>"), "pdf contains JavaScript"],
-      [pdf(Buffer.from("<< /S /JavaScript /JS (app.alert(1)) >>")), "pdf contains JavaScript"],
-      [pdf(deflateSync(Buffer.from("<</JS(x)>>"))), "pdf contains JavaScript"],
+      [pdf({ objectStream: ["<< /S /JavaScript /JS (app.alert(1)) >>"] }), "pdf contains JavaScript"],
+      [pdf({ objectStream: ["<</JS(x)>>"] }), "pdf contains JavaScript"],
       [pdf("<< /S /Launch /F (cmd.exe) >>"), "pdf contains a launch action"],
       [pdf("<< /Type /EmbeddedFile >>"), "pdf contains embedded files"],
-      [pdf(Buffer.from("<< /Names << /EmbeddedFiles 9 0 R >> >>")), "pdf contains embedded files"],
+      [pdf({ objectStream: ["<< /Names << /EmbeddedFiles 9 0 R >> >>"] }), "pdf contains embedded files"],
       [pdf("<< /Subtype /RichMedia >>"), "pdf contains rich media"],
       [pdf("<< /AcroForm << /XFA 9 0 R >> >>"), "pdf contains an XFA form"],
       [pdf("<< /Encrypt 9 0 R >>"), "pdf is encrypted, so it cannot be checked"],
-      [pdf("<< /Filter /ASCIIHexDecode >>"), "pdf uses the ASCIIHexDecode filter, which cannot be checked"],
     ];
     for (const [bytes, message] of refusals) expect(check("pdf", bytes), message).toBe(message);
     // Names are matched whole: /JSON and /Launcher are other names.
     expect(check("pdf", pdf("<< /JSON 1 /Launcher 2 >>"))).toBeUndefined();
   });
 
-  it("PRD-001.R65: refuses a damaged compressed stream and an inflate past the cap (zip bomb)", () => {
+  it("PRD-001.R65: refuses a damaged object stream and an inflate past the cap (zip bomb)", () => {
     const damaged = Buffer.concat([
-      Buffer.from("%PDF-1.7\n1 0 obj\n<< /Filter /FlateDecode >>\nstream\n", "latin1"),
+      Buffer.from("%PDF-1.7\n1 0 obj\n<< /Type /ObjStm /Filter /FlateDecode >>\nstream\n", "latin1"),
       deflateSync(Buffer.from("x".repeat(1000))).subarray(0, 8),
       Buffer.from("\nendstream\nendobj\n", "latin1"),
     ]);
     expect(check("pdf", damaged)).toBe("pdf has a damaged compressed stream");
-    const bomb = pdf(Buffer.alloc(1024 * 1024));
+    const bomb = pdf({ objectStream: Buffer.alloc(1024 * 1024) });
     expect(checkPdf(bomb, 1024 * 1024)).toBeUndefined();
     expect(checkPdf(bomb, 1024 * 1024 - 1)?.message).toBe("pdf expands past the check limit");
-    expect(checkPdf(pdf(Buffer.alloc(600_000), Buffer.alloc(600_000)), 1_000_000)?.message).toBe("pdf expands past the check limit");
+    expect(checkPdf(pdf({ objectStream: Buffer.alloc(600_000) }, { objectStream: Buffer.alloc(600_000) }), 1_000_000)?.message).toBe("pdf expands past the check limit");
   });
 });

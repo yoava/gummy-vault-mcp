@@ -36,7 +36,7 @@ export function checkUpload(extension: string, bytes: Uint8Array, limits: Upload
       return checkPdf(bytes, limits.inflateBytes);
     case "ooxml":
     case "odf":
-      return checkOffice(bytes, extension, type);
+      return checkOffice(bytes, extension, type, limits.inflateBytes);
     case "svg":
       return text !== undefined && hasSvgRoot(text) ? undefined : { code: "svg-root", message: "svg must have an <svg> root element" };
     case undefined:

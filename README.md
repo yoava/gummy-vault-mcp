@@ -127,23 +127,50 @@ with that reason, never the content.
 
 - Images, audio and video must start with their format's signature; a PNG
   named `.jpg` is refused. Nothing else is checked: they carry no script
-  where Obsidian shows them.
+  where Obsidian shows them. Checked loosely, a short prefix followed by
+  anything: bmp (`BM`), mp3 (`ID3` or a frame sync), mov (one of six atom
+  names), m4a and mp4 (an `ftyp` box), gif, ogg, flac and webm; such a
+  file may hold other content after its prefix.
 - svg, html and css must be valid UTF-8; an svg must have an `<svg>` root
   element (a scan of the prolog, not an XML parse; a DOCTYPE with an
-  internal subset is refused). They are not sanitized.
-- docx, xlsx, pptx, odt, ods and odp must be well-formed ZIP files (one
-  disk, no ZIP64, no encryption, stored or deflated entries, safe and
-  unique names, no overlapping entries, at most 10,000 entries) that
-  declare the main part their extension promises. Refused: a VBA project,
-  ActiveX controls, an embedded executable or OLE object, macro-enabled
-  content types, and OpenDocument Basic or script folders. Not checked:
-  remote template references and other external links.
-- PDF: refused when its raw bytes, or any zlib stream inflated (in total at
-  most four times `uploadBytes`), name JavaScript, a launch action,
-  embedded files, rich media or an XFA form; when it is encrypted or uses a
-  filter the check cannot decode (ASCIIHex, ASCII85, LZW, RunLength,
-  Crypt); or when a compressed stream is damaged. This is a heuristic, not
-  antivirus: a file that passes can still exploit a flawed viewer.
+  internal subset is refused). They are not sanitized. `read` returns an
+  svg as text, never as an image for the client to render.
+- docx, xlsx, pptx, odt, ods and odp must be strictly structured ZIP files:
+  one end record, one disk, no ZIP64, no encryption, stored or deflated
+  entries, safe names unique after NFC and full case folding, at most 10,000
+  entries, and local entries running from the start to the central
+  directory one to one with it, in order, with no gap or overlap and the
+  same name, flags, method, CRC and sizes (data descriptors included).
+  They must declare the main part their extension promises. Every XML part
+  must be UTF-8 (by its bytes and any declaration) with only characters
+  XML allows and no DOCTYPE or ENTITY declaration, so an OpenDocument file
+  whose manifest names a DTD, as some older writers do, is refused;
+  character references are decoded before matching. Refused: a VBA
+  project, ActiveX controls, macro-enabled content types, any part under
+  `embeddings/` other than a raster image by extension and signature, an
+  OLE object, package, control or VBA relationship wherever its part sits,
+  a relationship to an external target other than a hyperlink (such as a
+  remote template), an external hyperlink named by anything but a
+  hyperlink element, fields whose code starts with DDE or DDEAUTO,
+  external workbook links, and OpenDocument OLE objects, applets,
+  plugins, DDE links, links outside the package on anything but a
+  hyperlink, Basic or script folders, event listeners, scripts and
+  `vnd.sun.star.script:` links. The XML and embedded parts inflate within four times the largest
+  upload, `min(uploadBytes, fileBytes)`.
+- PDF: dictionaries live in the file body or in object streams, so the
+  check reads those. Refused when they name JavaScript, a launch action, a
+  go-to action to another file (GoToR, GoToE), a form submit or import
+  data action, additional actions (`/AA`), embedded files or attachments,
+  rich media or an XFA form, or a `/URI` to `javascript:` (escapes
+  decoded, indirect values resolved); when it is encrypted; or when an
+  object or cross-reference stream (by `/Type` or a `/First` key) cannot
+  be decoded completely: only Flate (at most four layers) with no
+  parameters or a PNG predictor is accepted, under the full key names,
+  inflating within four times the largest upload. A dictionary followed by
+  `stream` that no object header claims refuses, as does a file the
+  parser cannot check within four characters examined per byte. Content
+  and image streams are not decoded. This is a heuristic, not antivirus:
+  a file that passes can still exploit a flawed viewer.
 
 ## Configuration
 

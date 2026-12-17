@@ -1,83 +1,202 @@
+import { readRelationships, sourceOf } from "./relationships.js";
 import type { Refusal } from "./refusal.js";
-import type { UploadType } from "./types.js";
+import { UPLOAD_TYPES, type UploadType } from "./types.js";
+import { attribute, decodeXml, localName, tags, xmlText } from "./xml.js";
 import { listZip, readEntry, type ZipEntry } from "./zip.js";
 
 /** Largest `[Content_Types].xml` read. */
 const MAX_CONTENT_TYPES_BYTES = 1024 * 1024;
 /** Largest ODF `mimetype` entry read. */
 const MAX_MIMETYPE_BYTES = 256;
-/** Extensions of embedded objects that can run, OLE objects (`.bin`) included. */
-const RUNNABLE = new Set([
-  "bin",
-  "exe",
-  "dll",
-  "com",
-  "scr",
-  "pif",
-  "cpl",
-  "msi",
-  "bat",
-  "cmd",
-  "ps1",
-  "vbs",
-  "vbe",
-  "js",
-  "jse",
-  "wsf",
-  "wsh",
-  "hta",
-  "jar",
-  "sh",
-  "lnk",
-]);
+/** Embedded parts allowed: raster images, by extension and signature. */
+const RASTER = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "heic", "bmp", "tiff"]);
 /** OOXML part folders whose `vba*.bin` parts hold macros. */
 const OOXML_PARTS = new Set(["word", "xl", "ppt"]);
 /** ODF folders holding Basic or other script macros. */
 const ODF_SCRIPTS = new Set(["basic", "scripts"]);
 
+const NOT_RASTER: Refusal = { code: "embedded-object", message: "embeds an object that is not a raster image" };
+const EXTERNAL_LINK: Refusal = { code: "external-link", message: "links an external template or object" };
+const EXTERNAL_WORKBOOK: Refusal = { code: "dde", message: "links external workbooks" };
+const DDE: Refusal = { code: "dde", message: "contains a DDE field" };
+const EVENTS: Refusal = { code: "macro", message: "contains event listeners or scripts" };
+/** A field code whose first word is DDE or DDEAUTO. */
+const DDE_FIELD = /^\s*"?dde(?:auto)?(?=[\s"\\]|$)/iu;
+/** OpenDocument elements (local names) refused, with the reason. */
+const ODF_ELEMENTS: ReadonlyMap<string, Refusal> = new Map([
+  ["event-listener", EVENTS],
+  ["event-listeners", EVENTS],
+  ["script", EVENTS],
+  ["dde-connection-decl", DDE],
+  ["dde-connection-decls", DDE],
+  ["dde-link", DDE],
+  ["dde-source", DDE],
+  ["object-ole", NOT_RASTER],
+  ["applet", NOT_RASTER],
+  ["plugin", NOT_RASTER],
+]);
+/** A URL with a scheme, so outside the package. */
+const SCHEME = /^\s*[a-z][a-z0-9+.-]*:/iu;
+/** OOXML elements whose `id` attribute may name an external hyperlink relationship. */
+const HYPERLINK_TAGS = new Set(["hyperlink", "hlinkclick", "hlinkhover", "hlinkmouseover"]);
+
 /**
  * Checks an OOXML (docx, xlsx, pptx) or OpenDocument (odt, ods, odp)
- * package: a well-formed ZIP (see `listZip`), no macro, ActiveX or
- * runnable embedded part, and the main part its extension promises
- * (`[Content_Types].xml` declaring it, without macro-enabled types, or a
- * `mimetype` entry naming it).
+ * package: a well-formed ZIP (see `listZip`); no macro, ActiveX or
+ * external-workbook part; no part under `embeddings/` other than a raster
+ * image by extension and signature; the main part its extension promises
+ * (`[Content_Types].xml` declaring it, without macro-enabled, ActiveX or
+ * external-link types, or a `mimetype` entry naming it); and every XML
+ * part plain UTF-8 without a DTD (see `xmlText`), references decoded,
+ * with no `.rels` link to an external target other than a hyperlink, no
+ * DDE field and no ODF event listener, script or script link. Parts
+ * inflate within `inflateBytes` in all.
  */
-export function checkOffice(bytes: Uint8Array, extension: string, type: UploadType): Refusal | undefined {
+export function checkOffice(bytes: Uint8Array, extension: string, type: UploadType, inflateBytes: number): Refusal | undefined {
   const listing = listZip(bytes);
   if (!listing.ok) return { code: "malformed-package", message: `${extension} is not a well-formed package: ${listing.problem}` };
   const { entries } = listing;
-  for (const { name } of entries) {
-    const active = activePart(name.toLowerCase().split("/"), type.deep === "odf");
-    if (active !== undefined) return { code: active.code, message: `${extension} ${active.message}` };
+  const odf = type.deep === "odf";
+  const named = (refusal: Refusal): Refusal => ({ code: refusal.code, message: `${extension} ${refusal.message}` });
+  for (const entry of entries) {
+    const active = activePart(entry, odf);
+    if (active !== undefined) return named(active);
   }
-  return type.deep === "odf" ? checkMimetype(bytes, extension, type, entries) : checkContentTypes(bytes, extension, type, entries);
+  const kind = odf ? checkMimetype(bytes, extension, type, entries) : checkContentTypes(bytes, extension, type, entries);
+  if (kind !== undefined) return kind;
+  let budget = inflateBytes;
+  const read = (entry: ZipEntry): Uint8Array | Refusal => {
+    const content = readEntry(bytes, entry, budget);
+    if (!content.ok) {
+      return content.problem === "too-large"
+        ? { code: "inflate-limit", message: `${extension} expands past the check limit` }
+        : { code: "malformed-package", message: `${extension} has a damaged part` };
+    }
+    budget -= content.bytes.length;
+    return content.bytes;
+  };
+  // Relationships first, so each part knows which of its ids name external hyperlinks.
+  const hyperlinks = new Map<string, ReadonlySet<string>>();
+  for (const entry of entries) {
+    if (partOf(entry).ext !== "rels") continue;
+    const content = read(entry);
+    if (!(content instanceof Uint8Array)) return content;
+    const text = xmlText(content);
+    const relationships = text === undefined ? UNREADABLE : readRelationships(text);
+    if ("code" in relationships) return named(relationships);
+    const source = sourceOf(entry.name);
+    if (source !== undefined && source !== "" && relationships.hyperlinks.size > 0) {
+      hyperlinks.set(source, new Set([...(hyperlinks.get(source) ?? []), ...relationships.hyperlinks]));
+    }
+  }
+  for (const entry of entries) {
+    const part = partOf(entry);
+    if (!part.embedded && part.ext !== "xml") continue;
+    const content = read(entry);
+    if (!(content instanceof Uint8Array)) return content;
+    if (part.embedded) {
+      if (UPLOAD_TYPES[part.ext]?.signature?.(content) !== true) return named(NOT_RASTER);
+      continue;
+    }
+    const text = xmlText(content);
+    const name = entry.name.toLowerCase();
+    const refusal = text === undefined ? UNREADABLE : odf ? odfPart(text) : ooxmlPart(text, hyperlinks.get(name));
+    if (refusal !== undefined) return named(refusal);
+    hyperlinks.delete(name);
+  }
+  // A hyperlink from a part not scanned here could be used as anything.
+  return hyperlinks.size > 0 ? named(EXTERNAL_LINK) : undefined;
 }
 
-/** The macro, ActiveX or runnable part a lowercased entry path is, if any; the message omits the extension. */
-function activePart(segments: readonly string[], odf: boolean): Refusal | undefined {
+const UNREADABLE: Refusal = { code: "malformed-package", message: "has an unreadable XML part" };
+
+/**
+ * A DDE or DDEAUTO field (a simple field's `instr`, or a complex field's
+ * `instrText` runs joined from its `begin` to its `separate` or `end`,
+ * nested fields apart), or an external hyperlink relationship in
+ * `hyperlinks` named by anything but a hyperlink element's `id`.
+ */
+function ooxmlPart(text: string, hyperlinks: ReadonlySet<string> | undefined): Refusal | undefined {
+  const found = tags(text);
+  if (found === undefined) return UNREADABLE;
+  const fields: string[] = [];
+  for (const tag of found) {
+    if (tag.end) continue;
+    if (hyperlinks !== undefined) {
+      for (const [name, value] of tag.attributes) {
+        if (hyperlinks.has(value.trim()) && !(localName(name) === "id" && HYPERLINK_TAGS.has(tag.local))) return EXTERNAL_LINK;
+      }
+    }
+    if (tag.local === "fldsimple" && DDE_FIELD.test(attribute(tag.attributes, "instr") ?? "")) return DDE;
+    if (tag.local === "fldchar") {
+      const kind = (attribute(tag.attributes, "fldchartype") ?? "").trim().toLowerCase();
+      if (kind === "begin") fields.push("");
+      if ((kind === "separate" || kind === "end") && DDE_FIELD.test(fields.at(-1) ?? "")) return DDE;
+      if (kind === "end") fields.pop();
+    }
+    if (tag.local === "instrtext" && !tag.empty) {
+      const next = text.indexOf("<", tag.after);
+      const run = decodeXml(text.slice(tag.after, next === -1 ? text.length : next));
+      fields.push((fields.pop() ?? "") + run);
+    }
+  }
+  return fields.some((code) => DDE_FIELD.test(code)) ? DDE : undefined;
+}
+
+/**
+ * An OpenDocument event listener, script, DDE link, OLE object, applet or
+ * plugin element (any prefix), an `href` outside the package on anything
+ * but a hyperlink, an OLE media type or a script link.
+ */
+function odfPart(text: string): Refusal | undefined {
+  const found = tags(text);
+  if (found === undefined) return UNREADABLE;
+  for (const tag of found) {
+    if (tag.end) continue;
+    const refusal = ODF_ELEMENTS.get(tag.local);
+    if (refusal !== undefined) return refusal;
+    if (tag.local !== "a" && SCHEME.test(attribute(tag.attributes, "href") ?? "")) return EXTERNAL_LINK;
+  }
+  const decoded = decodeXml(text).toLowerCase();
+  if (decoded.includes("vnd.sun.star.oleobject")) return NOT_RASTER;
+  return decoded.includes("vnd.sun.star.script:") ? EVENTS : undefined;
+}
+
+/** An entry's lowercased path segments and extension, and whether it is a file under `embeddings/`. */
+function partOf(entry: ZipEntry): { readonly segments: readonly string[]; readonly ext: string; readonly embedded: boolean } {
+  const segments = entry.name.toLowerCase().split("/");
   const base = segments.at(-1) ?? "";
   const dot = base.lastIndexOf(".");
-  const ext = dot === -1 ? "" : base.slice(dot + 1);
+  const folder = base === "" && entry.size === 0;
+  return { segments, ext: dot === -1 ? "" : base.slice(dot + 1), embedded: !folder && segments.slice(0, -1).includes("embeddings") };
+}
+
+/** The macro, ActiveX, external-workbook or non-raster embedded part an entry is, if any; the message omits the extension. */
+function activePart(entry: ZipEntry, odf: boolean): Refusal | undefined {
+  const { segments, ext, embedded } = partOf(entry);
+  const base = segments.at(-1) ?? "";
   const top = segments[0] ?? "";
   if (base === "vbaproject.bin" || (OOXML_PARTS.has(top) && base.startsWith("vba") && ext === "bin")) {
     return { code: "macro", message: "contains a VBA macro project" };
   }
   if (odf && segments.length > 1 && ODF_SCRIPTS.has(top)) return { code: "macro", message: "contains macros" };
   if (segments.includes("activex")) return { code: "activex", message: "contains ActiveX controls" };
-  if (segments.slice(0, -1).includes("embeddings") && RUNNABLE.has(ext)) {
-    return { code: "embedded-executable", message: "embeds an executable or OLE object" };
-  }
+  if (segments.slice(0, -1).includes("externallinks")) return EXTERNAL_WORKBOOK;
+  if (embedded && !RASTER.has(ext)) return NOT_RASTER;
+  // An OpenDocument OLE object is an `Object N` file; an embedded document is a folder.
+  if (odf && segments.length === 1 && /^object \d+$/u.test(base)) return NOT_RASTER;
   return undefined;
 }
 
 function checkContentTypes(bytes: Uint8Array, extension: string, type: UploadType, entries: readonly ZipEntry[]): Refusal | undefined {
   const text = entryText(bytes, entries, "[Content_Types].xml", MAX_CONTENT_TYPES_BYTES);
   if (typeof text !== "string") return { code: "malformed-package", message: `${extension} ${text.missing ? "has no [Content_Types].xml" : "has an unreadable [Content_Types].xml"}` };
-  const folded = text.toLowerCase();
+  const folded = decodeXml(text).toLowerCase();
   if (folded.includes("macroenabled") || folded.includes("vbaproject")) {
     return { code: "macro", message: `${extension} declares macro-enabled content` };
   }
   if (folded.includes("activex")) return { code: "activex", message: `${extension} contains ActiveX controls` };
+  if (folded.includes("externallink")) return { code: EXTERNAL_WORKBOOK.code, message: `${extension} ${EXTERNAL_WORKBOOK.message}` };
   if (type.main === undefined || !folded.includes(type.main.toLowerCase())) {
     return { code: "wrong-kind", message: `${extension} does not declare a ${extension} main part` };
   }
@@ -85,23 +204,25 @@ function checkContentTypes(bytes: Uint8Array, extension: string, type: UploadTyp
 }
 
 function checkMimetype(bytes: Uint8Array, extension: string, type: UploadType, entries: readonly ZipEntry[]): Refusal | undefined {
-  const text = entryText(bytes, entries, "mimetype", MAX_MIMETYPE_BYTES);
+  const text = entryText(bytes, entries, "mimetype", MAX_MIMETYPE_BYTES, false);
   if (typeof text !== "string") return { code: "malformed-package", message: `${extension} ${text.missing ? "has no mimetype entry" : "has an unreadable mimetype entry"}` };
   if (text !== type.main) return { code: "wrong-kind", message: `${extension} mimetype entry does not name a ${extension} document` };
   return undefined;
 }
 
-/** An entry's UTF-8 text by exact name, or why there is none. */
+/** An entry's text by exact name (as XML, see `xmlText`, unless `xml` is false), or why there is none. */
 function entryText(
   bytes: Uint8Array,
   entries: readonly ZipEntry[],
   name: string,
   maxBytes: number,
+  xml = true,
 ): string | { readonly missing: boolean } {
   const entry = entries.find((e) => e.name === name);
   if (entry === undefined) return { missing: true };
   const content = readEntry(bytes, entry, maxBytes);
   if (!content.ok) return { missing: false };
+  if (xml) return xmlText(content.bytes) ?? { missing: false };
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(content.bytes);
   } catch {
