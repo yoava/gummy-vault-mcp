@@ -15,6 +15,9 @@ import { ALLOW_FORBIDDEN, at, isRecord, type Selector, type SelectorKind, Select
 /** Every action, in the order "*" expands to (G10). */
 export const ACTIONS: readonly ToolName[] = ["list", "search", "read", "create", "edit", "move", "delete"];
 
+/** Actions a move must not give its caller on a moved file (G7): create never overwrites, so it grants nothing there. */
+export const GAINABLE: readonly ToolName[] = ACTIONS.filter((action) => action !== "create");
+
 /** Selector kinds that read a file's content or git-crypt coverage rather than its path. */
 const CONTENT_KINDS: readonly SelectorKind[] = ["property", "tag", "gitCrypt"];
 
