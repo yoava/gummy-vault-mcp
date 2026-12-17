@@ -1,5 +1,5 @@
 import { markupRefusal } from "./active.js";
-import { ADD_IN, isSafeLink, OBJECT_TYPES, readRelationships, resolveInside, sourceOf, unsafeReference } from "./relationships.js";
+import { ADD_IN, EXTERNAL_DATA, isSafeLink, OBJECT_TYPES, readRelationships, resolveInside, sourceOf, unsafeReference } from "./relationships.js";
 import { blankDoctype, hasSvgRoot } from "./svg.js";
 import type { Refusal } from "./refusal.js";
 import { UPLOAD_TYPES, type UploadType } from "./types.js";
@@ -170,10 +170,44 @@ const ODF_ELEMENTS: ReadonlyMap<string, Refusal> = new Map([
   ["dde-connection-decls", DDE],
   ["dde-link", DDE],
   ["dde-source", DDE],
+  ["cell-range-source", EXTERNAL_DATA],
+  ["database-source-sql", EXTERNAL_DATA],
+  ["database-source-query", EXTERNAL_DATA],
+  ["database-source-table", EXTERNAL_DATA],
   ["object-ole", NOT_RASTER],
   ["applet", NOT_RASTER],
   ["plugin", NOT_RASTER],
 ]);
+const EXTERNAL_FORMULA: Refusal = { code: "external-data", message: "has a formula that fetches, runs or links outside the file" };
+/** OOXML elements whose text is a formula: cells, defined names, conditional formats, validations. */
+const FORMULA_ELEMENTS = new Set(["f", "formula", "formula1", "formula2", "definedname"]);
+/** OpenDocument attributes (local names) holding a formula; a `calcext:condition`'s `value` too. */
+const FORMULA_ATTRIBUTES = new Set(["formula", "condition", "expression"]);
+/**
+ * Functions that fetch, call code, or link outside the file, as a whole
+ * name or a prefixed one (`_xlfn.IMAGE`, `COM.MICROSOFT.WEBSERVICE`).
+ */
+const EXTERNAL_FUNCTION = /(?<![A-Z0-9_])(?:WEBSERVICE|RTD|CALL|REGISTER(?:\.ID)?|DDE|IMAGE|HYPERLINK)\s*\(/u;
+
+/** Whether a formula, string literals removed, calls an EXTERNAL_FUNCTION or uses DDE's `app|topic!item` form. */
+function isExternalFormula(formula: string): boolean {
+  const code = formula.replace(/"(?:[^"]|"")*"?/gu, '""').toUpperCase();
+  return code.includes("|") || EXTERNAL_FUNCTION.test(code);
+}
+
+/** The refusal for a tag holding an external formula: OOXML by its text up to the next tag, OpenDocument by its formula attributes. */
+function formulaRefusal(text: string, tag: Tag): Refusal | undefined {
+  if (FORMULA_ELEMENTS.has(tag.local) && !tag.empty) {
+    const next = text.indexOf("<", tag.after);
+    if (isExternalFormula(decodeXml(text.slice(tag.after, next === -1 ? text.length : next)))) return EXTERNAL_FORMULA;
+  }
+  for (const [name, value] of tag.attributes) {
+    const local = localName(name);
+    if ((FORMULA_ATTRIBUTES.has(local) || (local === "value" && tag.local === "condition")) && isExternalFormula(value)) return EXTERNAL_FORMULA;
+  }
+  return undefined;
+}
+
 /** OOXML elements whose `id` attribute may name an external hyperlink relationship. */
 const HYPERLINK_TAGS = new Set(["hyperlink", "hlinkclick", "hlinkhover", "hlinkmouseover"]);
 
@@ -360,6 +394,8 @@ function ooxmlPart(text: string, name: string, mode: LinkMode, hyperlinks: Reado
       }
     }
     if (tag.local === "attachedtemplate") return EXTERNAL_LINK;
+    const formula = mode === "data" ? undefined : formulaRefusal(text, tag);
+    if (formula !== undefined) return formula;
     if ((tag.local === "fldchar" || tag.local === "fldsimple") && repeatsLocal(tag.attributes, FIELD_ATTRIBUTES)) return TWO_NAMES;
     const kind = tag.local === "fldchar" ? (attribute(tag.attributes, "fldchartype") ?? "").trim().toLowerCase() : undefined;
     if (tag.local === "fldsimple" || kind === "begin") {
@@ -647,6 +683,8 @@ function odfPart(text: string, name: string): Refusal | undefined {
     if (tag.end) continue;
     const refusal = ODF_ELEMENTS.get(tag.local);
     if (refusal !== undefined) return refusal;
+    const formula = formulaRefusal(text, tag);
+    if (formula !== undefined) return formula;
     if (repeatsLocal(tag.attributes, ODF_ATTRIBUTES)) return TWO_NAMES;
     const href = attribute(tag.attributes, "href");
     if (href === undefined) continue;
@@ -702,6 +740,7 @@ function activePart(entry: ZipEntry, odf: boolean): Refusal | undefined {
   if (folders.includes("webextensions")) return ADD_IN;
   if (segments.includes("activex")) return { code: "activex", message: "contains ActiveX controls" };
   if (folders.includes("externallinks")) return EXTERNAL_WORKBOOK;
+  if (!odf && (folders.includes("querytables") || base === "connections.xml")) return EXTERNAL_DATA;
   if (embedded && !RASTER.has(ext) && (odf || !EMBEDDED_PACKAGES.has(ext))) return NOT_RASTER;
   // An OpenDocument OLE object is an `Object N` file; an embedded document is a folder.
   if (odf && segments.length === 1 && /^object \d+$/u.test(base)) return NOT_RASTER;
@@ -726,6 +765,7 @@ function checkContentTypes(bytes: Uint8Array, extension: string, type: UploadTyp
   if (folded.includes("webextension")) return { code: ADD_IN.code, message: `${extension} ${ADD_IN.message}` };
   if (folded.includes("activex")) return { code: "activex", message: `${extension} contains ActiveX controls` };
   if (folded.includes("externallink")) return { code: EXTERNAL_WORKBOOK.code, message: `${extension} ${EXTERNAL_WORKBOOK.message}` };
+  if (folded.includes("spreadsheetml.connections") || folded.includes("spreadsheetml.querytable")) return { code: EXTERNAL_DATA.code, message: `${extension} ${EXTERNAL_DATA.message}` };
   if (type.main === undefined || !folded.includes(type.main.toLowerCase())) {
     return { code: "wrong-kind", message: `${extension} does not declare a ${extension} main part` };
   }

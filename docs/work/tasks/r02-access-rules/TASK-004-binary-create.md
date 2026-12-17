@@ -187,6 +187,10 @@ their prefix (README says so).
     refuses; `xmlns:` declarations are no longer read as attributes.
     Scoped to looked-up names: `<p:sldId id r:id>` and ODS
     `office:value-type` beside `calcext:value-type` are real.
+  - F8: spreadsheet connections, query tables and OpenDocument data
+    sources refuse, as do formulas calling external functions or using
+    DDE's `|` form. Not done: an ODF external sheet reference
+    (`'file:///...'#$Sheet1.A1`) is not refused.
 
 ## Outcome
 

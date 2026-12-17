@@ -262,7 +262,13 @@ with that reason, never the content.
   Only a code of white space is an empty field; an empty first token
   refuses. Refused too: an XML part
   over 1,000,000 tags; external
-  workbook links, and OpenDocument OLE objects, applets,
+  workbook links; spreadsheet connections and query tables (part,
+  relationship or content type) and OpenDocument cell-range and database
+  sources; a formula (xlsx `f`, `formula`, `formula1`, `formula2` or
+  `definedName` text, OpenDocument `formula`, `condition` or `expression`
+  attributes) calling WEBSERVICE, RTD, CALL, REGISTER, REGISTER.ID, DDE,
+  IMAGE or HYPERLINK, any prefix, or holding `|` (DDE's `app|topic!item`),
+  string literals apart; and OpenDocument OLE objects, applets,
   plugins, DDE links, an `href` on anything but a hyperlink that is not a
   relative reference inside the package (a `meta:template` in `meta.xml`
   may also climb above it or be a `file:///` URL with no host), Basic or
