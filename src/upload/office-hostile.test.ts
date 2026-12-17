@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_BOUNDS } from "../config/config.js";
 import { checkUpload } from "./check.js";
-import { CEILING_MS, LINEAR_RATIO, odf, PPTX_MAIN, scaling, XLSX_MAIN, zip, type TestEntry } from "./testing.js";
+import { CEILING_MS, LINEAR_RATIO, odf, packageRels, PPTX_MAIN, scaling, XLSX_MAIN, zip, type TestEntry } from "./testing.js";
 
 /** The production limits at the default bounds: inflate budget four times the largest upload. */
 const LIMITS = { inflateBytes: 4 * DEFAULT_BOUNDS.uploadBytes };
@@ -30,6 +30,7 @@ function ooxml(main: string, mainPart: string, entries: readonly TestEntry[], ty
       ].join(""),
     },
     { name: mainPart, data: body },
+    ...(entries.some((entry) => entry.name === "_rels/.rels") ? [] : [packageRels(mainPart)]),
     ...entries,
   ]);
 }

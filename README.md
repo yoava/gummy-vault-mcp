@@ -195,7 +195,11 @@ with that reason, never the content.
   same name, flags, method, CRC and sizes (data descriptors included)
   and the same extra fields (padding and time fields apart), with no
   Unicode Path extra field (a second name some readers prefer).
-  They must declare the main part their extension promises. Every XML part
+  They must declare the main part their extension promises; in docx,
+  xlsx and pptx `_rels/.rels` must hold exactly one officeDocument
+  relationship, naming an existing part declared with that main type, and
+  no content type (Default extension or Override part name) or
+  relationship id within one part may be declared twice. Every XML part
   must be UTF-8 (by its bytes and any declaration) with only characters
   XML allows and no DOCTYPE (an svg part's follows the svg rule) or ENTITY
   declaration, so an OpenDocument file

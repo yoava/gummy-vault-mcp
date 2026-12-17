@@ -203,6 +203,9 @@ their prefix (README says so).
   - F18: the ZIP fixtures carry one defect each (flags differing only in
     the directory; a second end record in the comment, no gap) and assert
     the specific refusal.
+  - F16: the officeDocument relationship must name one existing part of
+    the main type; duplicate content types and relationship ids refuse.
+    Test helpers now build a real main part and `_rels/.rels`.
 
 ## Outcome
 
