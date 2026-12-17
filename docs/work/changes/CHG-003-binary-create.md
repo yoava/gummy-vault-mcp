@@ -46,8 +46,9 @@ refused, and no writes under `.obsidian/`. Canonical PRD: PRD-001.
     carries a macro, a macro sheet, an add-in, an attached template,
     ActiveX, an embedded part that is neither an image nor a passing xlsx
     or docx one level deep, an external non-hyperlink relationship, a
-    hyperlink to a scheme other than http, https or mailto, a DDE or
-    remote-load field, an XML part over 1,000,000 tags, an external
+    hyperlink to a scheme other than http, https or mailto, a Word field
+    not on the safe-field list or built from a nested field, an XML part
+    over 1,000,000 tags, an external
     workbook link or an OpenDocument event listener or
     script, or is not the kind its extension names, or are a PDF whose body
     or object streams name JavaScript, a launch, remote go-to, submit-form
