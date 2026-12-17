@@ -28,13 +28,19 @@ refused, and no writes under `.obsidian/`. Canonical PRD: PRD-001.
   - IF the bytes are not strict standard base64, exceed
     `bounds.uploadBytes` or `bounds.fileBytes` decoded, lack their type's
     signature, are not valid UTF-8 for svg, html or css, are an svg without
-    an `<svg>` root element, are an Office package that is malformed,
-    carries a macro, ActiveX or runnable embedded part or is not the kind
-    its extension names, or are a PDF naming JavaScript, a launch action,
-    embedded files, rich media or XFA (raw or in an inflated zlib stream),
-    encrypted, using an undecodable filter, or inflating past four times
-    `bounds.uploadBytes`, THEN the server shall refuse the create, unchanged,
-    with a reason the caller can act on.
+    an `<svg>` root element, are an Office package that is not a strictly
+    structured ZIP, has an XML part with a DTD, carries a macro, ActiveX, a
+    non-image embedded part, an external non-hyperlink relationship, a DDE
+    field, an external workbook link or an OpenDocument event listener or
+    script, or is not the kind its extension names, or are a PDF whose body
+    or object streams name JavaScript, a launch, remote go-to, submit-form
+    or import-data action, additional actions, embedded files, rich media,
+    XFA or a `javascript:` URI, that is encrypted, or whose object or
+    cross-reference stream cannot be decoded completely, or a check that
+    inflates past four times `min(bounds.uploadBytes, bounds.fileBytes)`,
+    THEN the server shall refuse the create, unchanged, with a reason the
+    caller can act on.
+  - The server shall return an svg from `read` as text, never as an image.
   - The server shall return vault content only inside JSON MCP responses
     marked `X-Content-Type-Options: nosniff`, never as a page.
 
@@ -61,9 +67,13 @@ None.
   disjoint: png, jpg, jpeg, gif, webp, avif, heic, bmp, tiff, pdf, docx,
   xlsx, pptx, odt, ods, odp, mp3, m4a, wav, ogg, flac, mp4, mov, webm, svg,
   html, htm, css. Images, audio and video get a signature check only.
-  Office packages get a strict, bounded ZIP central-directory parse with no
-  new dependency. PDFs get a name scan of raw and inflated streams; a
-  heuristic, not antivirus. svg, html and css are stored unsanitized and
+  Office packages get a strict, bounded ZIP parse (one end record, local
+  entries matching the central directory one to one, contiguous) and a
+  scan of every XML part with references decoded, no new dependency. PDFs
+  get a name scan of the body and of object streams decoded completely
+  (Flate with an optional PNG predictor); other streams are not decoded,
+  since dictionaries live only in the body or object streams. A heuristic,
+  not antivirus. svg, html and css are stored unsanitized and
   never rendered; the server serves no pages. `.obsidian/` stays unwritable
   through the existing dot-segment built-in.
 - Public contract: the MCP `create` schema gains optional `bytes`, and

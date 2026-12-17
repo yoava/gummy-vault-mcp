@@ -25,12 +25,20 @@ malicious files. Owner request 2026-12-17; decisions as recorded in CHG-003.
 - AC-5: An extension outside `uploadTypes`, outside the allowlist or on the
   never list is not uploadable; `uploadTypes` naming one refuses the start;
   the two lists are disjoint.
-- AC-6: Office packages with a VBA project, ActiveX, a runnable embedding
-  or macro-enabled content types, a malformed central directory, or the
-  wrong kind are refused; inflation is capped.
-- AC-7: A PDF naming JavaScript (raw, escaped or in a compressed stream), a
-  launch action, embedded files, rich media or XFA, encrypted, with an
-  undecodable filter, a damaged stream, or inflating past its cap is refused.
+- AC-6: Office packages with a VBA project, ActiveX, a non-image embedding,
+  macro-enabled or external-link content types (character references
+  decoded), an external non-hyperlink relationship, a DDE field, an ODF
+  event listener or script, an XML part with a DTD, any ZIP structure but
+  one end record and local entries matching the directory contiguously, or
+  the wrong kind are refused; inflation is capped at four times
+  `min(uploadBytes, fileBytes)`.
+- AC-7: A PDF whose body or object streams name JavaScript, a launch,
+  remote go-to, submit-form or import-data action, additional actions,
+  embedded files, rich media, XFA or a `javascript:` URI (escapes decoded,
+  indirect values resolved), that is encrypted, or whose object or
+  cross-reference stream is not Flate with at most a PNG predictor, is
+  damaged or inflates past its cap, is refused; content and image streams
+  are not decoded. An svg is read back as text.
 - AC-8: svg, html and css must be UTF-8; an svg needs an `<svg>` root.
 - AC-9: An existing name, an access-rule denial, and any write under
   `.obsidian/` (create text and bytes, edit, move into, delete) are refused.
@@ -40,8 +48,8 @@ malicious files. Owner request 2026-12-17; decisions as recorded in CHG-003.
 
 ## Scope
 
-Expected files: `src/upload/` (types, base64, check, zip, office, pdf, svg,
-refusal, testing, tests), `src/view/write-view.ts`, `src/view/tools.ts`,
+Expected files: `src/upload/` (types, base64, check, zip, office, pdf,
+pdf-object, predictor, relationships, xml, svg, refusal, testing, tests), `src/view/write-view.ts`, `src/view/tools.ts`,
 `src/view/caller-view.ts`, `src/mcp/tools.ts`, `src/http/handler.ts`,
 `src/http/testing.ts`, `src/config/config.ts`, `src/contracts.ts`,
 `src/audit/file-audit.ts`, `src/policy/explain.ts`, `src/cli.ts`,
@@ -57,20 +65,23 @@ types; no new dependency; nothing under `docs/current/`.
 
 Allowlist, never list and signature table in `src/upload/types.ts`;
 `checkUpload` dispatches to a strict bounded ZIP reader (no ZIP64,
-encryption, overlap or duplicate names; at most 10,000 entries of 1,024-byte
-names), the OOXML/ODF part check, a PDF name scan over raw bytes and
-node:zlib-inflated streams (total cap four times `uploadBytes`), and an svg
-prolog scan. The write view decodes strict base64 after the path and access
+encryption, gap, overlap or duplicate names; one end record; local headers
+matching the directory; at most 10,000 entries of 1,024-byte names), the
+OOXML/ODF part check over every XML part, a PDF name scan over the body and
+completely decoded object streams (total inflate cap four times
+`min(uploadBytes, fileBytes)`), and an svg prolog scan. The write view decodes strict base64 after the path and access
 checks, measures size before and after decoding, judges content facts as a
 non-Markdown file, then runs the content check before the writer. No XML
 parser among the dependencies, so the svg root is a tested scan.
 
-Verification: `src/upload/upload.test.ts` (all platforms),
+Verification: `src/upload/upload.test.ts` and `src/upload/review.test.ts`
+(all platforms),
 `src/e2e.uploads.test.ts` (Linux, through the MCP server), config, explain
 and server tests; `make verify`; the Linux suite through the t14 helper.
 
-Risks: PDF and Office checks are heuristics; remote template references in
-Office files and exploits of viewer flaws are not caught (README says so).
+Risks: PDF and Office checks are heuristics; exploits of viewer flaws are
+not caught, and loosely checked media signatures admit other content after
+their prefix (README says so).
 
 ## Run log
 
@@ -81,7 +92,23 @@ Office files and exploits of viewer flaws are not caught (README says so).
 
 ## Independent review
 
-Pending
+- Security review of the first series found PDF layers past the limit,
+  white space after `stream`, non-image Office embeddings and external
+  `.rels` targets; an independent review (`review-s6`) found eight more:
+  undecoded filters, abbreviations and predictors hiding object streams,
+  ZIP parser differentials (second end record, unlisted local entries),
+  never-listed types written through text create, XML character
+  references hiding content types, unscanned DDE, ODF events and PDF
+  remote actions, svg read as an image, an inflate budget not capped by
+  `fileBytes`, weak signatures and bidi characters in names. Each has a
+  "PRD-001.R65 review" regression test that failed before its fix.
+- A second opinion from another model family found PDF streams placed by
+  `/First`, `/F` or `/DP` or behind a shadowing header, external
+  hyperlink relationships used as images, UTF-16 or non-UTF-8 XML,
+  comment openers in CDATA, DDE matched across fields, relationship-typed
+  OLE parts outside `embeddings/`, case folding gaps and quadratic parse
+  paths; fixed the same way. Left as decided: the raw `/AA` scan and the
+  DOCTYPE refusal, which refuses manifests naming a DTD.
 
 ## Outcome
 

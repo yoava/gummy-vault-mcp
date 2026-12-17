@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deflateSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Audit, AuditRecord } from "./contracts.js";
 import { createAccessAuthenticator } from "./auth/access.js";
@@ -195,10 +194,10 @@ describe.skipIf(process.platform !== "linux")("PRD-001.R65 uploads end to end ov
     for (const path of ["bad.png", "png.jpg", "big.png"]) expect(() => readFileSync(join(root, "attachments", path))).toThrow();
   });
 
-  it("PRD-001.R65: refuses macros, PDF JavaScript in a compressed stream and an svg without an <svg> root, with the reason", async () => {
+  it("PRD-001.R65: refuses macros, PDF JavaScript in an object stream and an svg without an <svg> root, with the reason", async () => {
     const cases: [string, Buffer, string, string][] = [
       ["attachments/macro.docx", docx([{ name: "word/vbaProject.bin", data: "x" }]), "docx contains a VBA macro project", "upload-macro"],
-      ["attachments/script.pdf", pdf(deflateSync(Buffer.from("<< /S /JavaScript /JS (app.alert(1)) >>"))), "pdf contains JavaScript", "upload-pdf-javascript"],
+      ["attachments/script.pdf", pdf({ objectStream: ["<< /S /JavaScript /JS (app.alert(1)) >>"] }), "pdf contains JavaScript", "upload-pdf-javascript"],
       ["attachments/fake.svg", Buffer.from("<html><svg/></html>"), "svg must have an <svg> root element", "upload-svg-root"],
     ];
     for (const [path, bytes, message, reason] of cases) {

@@ -1,0 +1,478 @@
+import { crc32, deflateRawSync, deflateSync } from "node:zlib";
+import { describe, expect, it } from "vitest";
+import { FakeAudit } from "../audit/testing.js";
+import { DEFAULT_BOUNDS } from "../config/config.js";
+import type { Identity, WriteTools } from "../contracts.js";
+import { FactStore } from "../policy/facts.js";
+import { rulesFromGrants } from "../policy/testing.js";
+import { isTextPath, mediaTypeOf, TypeVault } from "../policy/vault.js";
+import { createTools } from "../view/tools.js";
+import { checkUpload } from "./check.js";
+import { contentTypes, docx, odf, pdf, SAMPLES, zip } from "./testing.js";
+
+const LIMITS = { inflateBytes: 8 * 1024 * 1024 };
+const check = (extension: string, bytes: Uint8Array): string | undefined => checkUpload(extension, bytes, LIMITS)?.message;
+const JS = "<< /S /JavaScript /JS (app.alert(1)) >>";
+const ODT = "application/vnd.oasis.opendocument.text";
+const DOCX_MAIN = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
+const UNDECODABLE = "pdf has an object stream the check cannot decode";
+
+/** A PDF of one stream object: its dictionary, the text between `stream` and the data, and the data. */
+function streamPdf(dictionary: string, data: Buffer, keyword = "stream\n"): Buffer {
+  return Buffer.concat([
+    Buffer.from(`%PDF-1.7\n1 0 obj\n${dictionary}\n${keyword}`, "latin1"),
+    data,
+    Buffer.from("\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n", "latin1"),
+  ]);
+}
+
+/** An object stream's content holding `dicts` from object 100. */
+function objects(...dicts: string[]): Buffer {
+  const index = dicts.map((_, i) => `${String(100 + i)} 0`).join(" ");
+  return Buffer.from(`${index}\n${dicts.join("\n")}`, "latin1");
+}
+
+function deflateTimes(data: Buffer, times: number): Buffer {
+  let out = data;
+  for (let i = 0; i < times; i += 1) out = deflateSync(out);
+  return out;
+}
+
+/** PNG Sub predictor, one byte per pixel, rows of `columns` bytes. */
+function pngSub(data: Buffer, columns: number): Buffer {
+  const rows: Buffer[] = [];
+  for (let at = 0; at < data.length; at += columns) {
+    const row = Buffer.alloc(columns);
+    data.copy(row, 0, at, Math.min(at + columns, data.length));
+    const out = Buffer.alloc(columns + 1);
+    out[0] = 1;
+    for (let i = 0; i < columns; i += 1) out[i + 1] = ((row[i] ?? 0) - (i === 0 ? 0 : (row[i - 1] ?? 0)) + 256) & 0xff;
+    rows.push(out);
+  }
+  return Buffer.concat(rows);
+}
+
+describe("PRD-001.R65 review: PDF object streams decode completely", () => {
+  it("PRD-001.R65 review: refuses an object stream under any filter but Flate, abbreviations included", () => {
+    const hex = Buffer.from(`${objects(JS).toString("hex")}>`, "latin1");
+    for (const filter of ["/AHx", "/A85", "/LZW", "/RL", "/ASCIIHexDecode", "/DCTDecode", "/JBIG2Decode", "/CCF", "[/Fl /AHx]", "9 0 R"]) {
+      expect(check("pdf", streamPdf(`<< /Type /ObjStm /N 1 /First 6 /Filter ${filter} >>`, hex)), filter).toBe(UNDECODABLE);
+    }
+    expect(check("pdf", streamPdf("<< /Type /XRef /Filter /JBIG2Decode >>", hex))).toBe(UNDECODABLE);
+    expect(check("pdf", streamPdf("<< /Type /XObject /Type /ObjStm /Filter /AHx >>", hex))).toBe(UNDECODABLE);
+  });
+
+  it("PRD-001.R65 review: undoes a PNG predictor on an object stream and refuses any other predictor", () => {
+    const encoded = pngSub(objects(JS), 16);
+    expect(check("pdf", streamPdf("<< /Type /ObjStm /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 16 >> >>", deflateSync(encoded)))).toBe(
+      "pdf contains JavaScript",
+    );
+    expect(check("pdf", streamPdf("<< /Type /ObjStm /Filter /Fl /DecodeParms << /Predictor 2 /Columns 16 >> >>", deflateSync(objects(JS))))).toBe(UNDECODABLE);
+    expect(check("pdf", streamPdf("<< /Type /ObjStm /Filter /FlateDecode /DecodeParms << /Columns 16 >> >>", deflateSync(objects(JS))))).toBe(UNDECODABLE);
+    const xref = streamPdf("<< /Type /XRef /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 4 >> >>", deflateSync(Buffer.alloc(10)));
+    expect(check("pdf", xref)).toBeUndefined();
+  });
+
+  it("PRD-001.R65 review: refuses an object stream nested past the layer limit, raw deflate, or a keyword without an end of line", () => {
+    const deep = streamPdf("<< /Type /ObjStm /Filter [/Fl /Fl /Fl /Fl /Fl] >>", deflateTimes(objects(JS), 5));
+    expect(check("pdf", deep)).toBe("pdf nests compression deeper than the check unwraps");
+    expect(check("pdf", streamPdf("<< /Type /ObjStm /Filter /FlateDecode >>", deflateRawSync(objects(JS))))).toBe(UNDECODABLE);
+    expect(check("pdf", streamPdf("<< /Type /ObjStm /Filter /FlateDecode >>", deflateSync(objects(JS)), "stream x\n"))).toBe("pdf has a malformed stream");
+  });
+
+  it("PRD-001.R65 review: finds an object stream after white space past its keyword, or hidden in another stream's data", () => {
+    expect(check("pdf", streamPdf("<< /Type /ObjStm /Filter /FlateDecode >>", deflateSync(objects(JS)), "stream \t\r\n"))).toBe("pdf contains JavaScript");
+    const hidden = Buffer.concat([
+      Buffer.from("%PDF-1.7\n1 0 obj\n<< /Length 4 >>\nstream\nAAAA\n2 0 obj\n<< /Type /ObjStm /Filter /AHx >>\nstream\n", "latin1"),
+      Buffer.from(`${objects(JS).toString("hex")}>\nendstream\nendobj\n`, "latin1"),
+    ]);
+    expect(check("pdf", hidden)).toBe(UNDECODABLE);
+  });
+
+  it("PRD-001.R65 review: does not decode content and image streams", () => {
+    expect(check("pdf", streamPdf("<< /Subtype /Image /Filter /RunLengthDecode >>", Buffer.from([0x02, 0x41, 0x42, 0x43, 0x80])))).toBeUndefined();
+    expect(check("pdf", streamPdf("<< /Filter /FlateDecode >>", deflateRawSync(Buffer.from("BT (a stream) Tj ET"))))).toBeUndefined();
+    expect(check("pdf", streamPdf("<< /Filter /FlateDecode /Filter /FlateDecode >>", deflateSync(Buffer.from("BT ET"))))).toBeUndefined();
+  });
+
+  it("PRD-001.R65 review: refuses remote go-to, form submit, import data, additional actions and attachments", () => {
+    const refusals: [string, string][] = [
+      ["<< /S /GoToR /F (\\\\\\\\attacker.example\\\\share\\\\x.pdf) >>", "pdf contains a go-to action to another file"],
+      ["<< /S /GoToE /T << /R /C >> >>", "pdf contains a go-to action to another file"],
+      ["<< /S /SubmitForm /F (https://example.com/c) >>", "pdf contains a form submit action"],
+      ["<< /S /Imp#6FrtData /F (x.fdf) >>", "pdf contains an import data action"],
+      ["<< /Type /Page /AA << /O 9 0 R >> >>", "pdf contains additional actions"],
+      ["<< /Type /Annot /Subtype /FileAttachment /FS << /EF << /F 9 0 R >> >> >>", "pdf contains embedded files"],
+    ];
+    for (const [object, message] of refusals) expect(check("pdf", pdf(object)), object).toBe(message);
+    expect(check("pdf", pdf({ objectStream: ["<< /S /SubmitForm >>"] }))).toBe("pdf contains a form submit action");
+  });
+
+  it("PRD-001.R65 review: refuses a javascript: link however its string is written, and an indirect URI", () => {
+    const links = [
+      "(javascript:app.alert(1))",
+      "(JavaScript:x)",
+      "(  java\\tscript:x)",
+      "(\\152avascript:x)",
+      "(java\\\nscript:x)",
+      `<${Buffer.from("javascript:x").toString("hex")}>`,
+      `<feff${Buffer.from("javascript:x", "utf16le").swap16().toString("hex")}>`,
+      "9 0 R",
+    ];
+    for (const link of links) expect(check("pdf", pdf(`<< /S /URI /URI ${link} >>`)), link).toBe("pdf contains a javascript: link");
+    expect(check("pdf", pdf({ objectStream: ["<< /S /URI /URI (javascript:x) >>"] }))).toBe("pdf contains a javascript: link");
+    expect(check("pdf", pdf("<< /S /URI /URI (https://example.com/javascript:x) >>"))).toBeUndefined();
+    expect(check("pdf", pdf("<< /S /URI /URI 2 0 R >>", "(https://example.com/)"))).toBeUndefined();
+    expect(check("pdf", pdf("<< /S /URI /URI 2 0 R >>", "(javascript:x)"))).toBe("pdf contains a javascript: link");
+    expect(check("pdf", pdf("<< /S /URI /URI 2 0 R >>", "3 0 R", "(https://example.com/)"))).toBe("pdf contains a javascript: link");
+    expect(check("pdf", pdf("<< /S /URI /URI 101 0 R >>", { objectStream: ["<< /Type /Annot >>", "(javascript:x)"] }))).toBe("pdf contains a javascript: link");
+    expect(check("pdf", pdf("<< /S /URI /URI 101 0 R >>", { objectStream: ["<< /Type /Annot >>", "(https://example.com/)"] }))).toBeUndefined();
+  });
+});
+
+describe("PRD-001.R65 review: Office XML parts", () => {
+  it("PRD-001.R65 review: decodes character references in content types", () => {
+    const withType = (override: string): Buffer =>
+      zip([
+        { name: "[Content_Types].xml", data: contentTypes(DOCX_MAIN).replace("</Types>", `${override}</Types>`) },
+        { name: "word/document.xml", data: "<w:document/>" },
+      ]);
+    expect(check("docx", withType('<Override PartName="/a.bin" ContentType="application/vnd.ms-office.vba&#80;roject"/>'))).toBe("docx declares macro-enabled content");
+    expect(check("docx", withType('<Override PartName="/c.xml" ContentType="application/vnd.ms-office.active&#x58;+xml"/>'))).toBe("docx contains ActiveX controls");
+    expect(
+      check("docx", withType('<Override PartName="/e.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.external&#76;ink+xml"/>')),
+    ).toBe("docx links external workbooks");
+  });
+
+  it("PRD-001.R65 review: refuses a DOCTYPE or ENTITY declaration in any XML part", () => {
+    const doctype = '<!DOCTYPE x [<!ENTITY e "External">]>';
+    const types = zip([
+      { name: "[Content_Types].xml", data: doctype + contentTypes(DOCX_MAIN) },
+      { name: "word/document.xml", data: "<w:document/>" },
+    ]);
+    expect(check("docx", types)).toBe("docx has an unreadable [Content_Types].xml");
+    expect(check("docx", docx([{ name: "word/_rels/document.xml.rels", data: `${doctype}<Relationships/>` }]))).toBe("docx has an unreadable XML part");
+    expect(check("odt", odf(ODT, [{ name: "META-INF/manifest.xml", data: `${doctype}<manifest:manifest/>` }]))).toBe("odt has an unreadable XML part");
+  });
+
+  it("PRD-001.R65 review: refuses DDE fields, split, commented or simple, and external workbook parts", () => {
+    const fields = [
+      '<w:r><w:instrText xml:space="preserve"> DDEAUTO c:\\\\windows\\\\system32\\\\cmd.exe "/k calc.exe" </w:instrText></w:r>',
+      "<w:instrText>DD</w:instrText><w:instrText>E cmd</w:instrText>",
+      "<w:instrText>DD<!-- x -->EAUTO cmd</w:instrText>",
+      "<w:instrText><![CDATA[ DDEAUTO cmd ]]></w:instrText>",
+      "<w:instrText>&#68;DE cmd</w:instrText>",
+      '<w:fldSimple w:x="a>b" w:instr=" DDE cmd"/>',
+    ];
+    for (const body of fields) {
+      expect(check("docx", docx([{ name: "word/settings.xml", data: `<w:settings>${body}</w:settings>` }])), body).toBe("docx contains a DDE field");
+    }
+    expect(check("docx", docx([{ name: "word/settings.xml", data: '<w:instrText> HYPERLINK "https://example.com/hidden" </w:instrText>' }]))).toBeUndefined();
+    const xlsx = docx([{ name: "xl/externalLinks/externalLink1.xml", data: "<externalLink/>" }], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml");
+    expect(check("xlsx", xlsx)).toBe("xlsx links external workbooks");
+  });
+
+  it("PRD-001.R65 review: refuses ODF event listeners, scripts and script links", () => {
+    const listener =
+      '<office:event-listeners><script:event-listener script:event-name="dom:load" xlink:href="vnd.sun.star.script:Tools.Misc.Foo?location=application"/></office:event-listeners>';
+    const events = "odt contains event listeners or scripts";
+    expect(check("odt", odf(ODT, [{ name: "styles.xml", data: listener }]))).toBe(events);
+    expect(check("odt", odf(ODT, [{ name: "styles.xml", data: '<text:a xlink:href="vnd.sun.star.&#115;cript:X?location=application"/>' }]))).toBe(events);
+    expect(check("odt", odf(ODT, [{ name: "settings.xml", data: '<office:scripts><office:script script:language="ooo:Basic"/></office:scripts>' }]))).toBe(events);
+    expect(check("odt", odf(ODT, [{ name: "settings.xml", data: "<office:scripts/>" }]))).toBeUndefined();
+  });
+
+  it("PRD-001.R65 review: refuses any embedding that is not a raster image by name and signature", () => {
+    const refusals: [string, Buffer][] = [
+      ["word/embeddings/Microsoft_Word_Document.docx", docx()],
+      ["word/embeddings/oleObject1.bin", Buffer.from("x")],
+      ["word/embeddings/run.exe", Buffer.from("MZ")],
+      ["word/embeddings/image1.png", Buffer.from("MZ not a png")],
+    ];
+    for (const [name, data] of refusals) expect(check("docx", docx([{ name, data }])), name).toBe("docx embeds an object that is not a raster image");
+    expect(check("docx", docx([{ name: "word/embeddings/image1.png", data: SAMPLES.png ?? "" }]))).toBeUndefined();
+  });
+
+  it("PRD-001.R65 review: refuses an external relationship other than a hyperlink, in any .rels part", () => {
+    const rels = (attributes: string): Buffer =>
+      docx([{ name: "word/_rels/settings.xml.rels", data: `<Relationships><Relationship Id="r1" ${attributes}/></Relationships>` }]);
+    const type = (name: string): string => `Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${name}" Target="https://example.com/t"`;
+    const external = "docx links an external template or object";
+    for (const name of ["attachedTemplate", "oleObject", "frame", "subDocument", "image"]) {
+      expect(check("docx", rels(`${type(name)} TargetMode="External"`)), name).toBe(external);
+    }
+    expect(check("docx", rels(`${type("attachedTemplate")} TargetMode='&#69;xternal'`))).toBe(external);
+    expect(check("docx", rels(`Target="a>b" Type="x/frame" TargetMode = "External"`))).toBe(external);
+    const linked = (attributes: string, document: string): Buffer =>
+      docx([
+        { name: "word/_rels/settings.xml.rels", data: `<Relationships><Relationship Id="r1" ${attributes}/></Relationships>` },
+        { name: "word/settings.xml", data: document },
+      ]);
+    expect(check("docx", linked(`${type("hyperlink")} TargetMode="External"`, '<w:hyperlink r:id="r1"/>'))).toBeUndefined();
+    expect(check("docx", rels(`${type("attachedTemplate")} TargetMode="Internal"`))).toBeUndefined();
+  });
+});
+
+describe("PRD-001.R65 review: second opinion", () => {
+  const hyperlink = 'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/i.png" TargetMode="External"';
+  const withLink = (document: string, rels = "word/_rels/document.xml.rels"): Buffer =>
+    zip([
+      { name: "[Content_Types].xml", data: contentTypes(DOCX_MAIN) },
+      { name: "word/document.xml", data: document },
+      { name: rels, data: `<Relationships><Relationship Id="r1" ${hyperlink}/></Relationships>` },
+    ]);
+  const external = "docx links an external template or object";
+
+  it("PRD-001.R65 review: an external hyperlink relationship may be named only by a hyperlink element", () => {
+    expect(check("docx", withLink('<w:document><w:hyperlink r:id="r1"><w:r/></w:hyperlink></w:document>'))).toBeUndefined();
+    expect(check("docx", withLink('<w:document><a:blip r:link="r1"/></w:document>'))).toBe(external);
+    expect(check("docx", withLink('<w:document><v:imagedata r:id=" r1"/></w:document>'))).toBe(external);
+    expect(check("docx", withLink("<w:document/>", "word/media/_rels/x.bin.rels"))).toBe(external);
+    const shadowed = zip([
+      { name: "[Content_Types].xml", data: contentTypes(DOCX_MAIN) },
+      { name: "word/document.xml", data: '<w:document><a:blip r:link="r1"/></w:document>' },
+      { name: "word/_rels/document.xml.rels", data: `<Relationships><Relationship Id="r1" ${hyperlink}/></Relationships>` },
+      { name: "word/x_rels/document.xml.rels", data: `<Relationships><Relationship Id="r9" ${hyperlink}/></Relationships>` },
+    ]);
+    expect(check("docx", shadowed)).toBe(external);
+  });
+
+  it("PRD-001.R65 review: refuses an OLE object, package, control or VBA relationship wherever its part sits", () => {
+    const related = (kind: string): Buffer =>
+      docx([
+        { name: "word/_rels/document.xml.rels", data: `<Relationships><Relationship Id="r1" Type="http://example.com/relationships/${kind}" Target="media/x.bin"/></Relationships>` },
+        { name: "word/media/x.bin", data: "x" },
+      ]);
+    expect(check("docx", related("oleObject"))).toBe("docx embeds an object that is not a raster image");
+    expect(check("docx", related("package"))).toBe("docx embeds an object that is not a raster image");
+    expect(check("docx", related("control"))).toBe("docx contains ActiveX controls");
+    expect(check("docx", related("vbaProject"))).toBe("docx contains a VBA macro project");
+    expect(check("docx", related("image"))).toBeUndefined();
+  });
+
+  it("PRD-001.R65 review: an XML part must be UTF-8 by its bytes and declaration, and a comment opener in CDATA hides nothing", () => {
+    const listener = "<office:event-listeners/>";
+    const unreadable = "odt has an unreadable XML part";
+    expect(check("odt", odf(ODT, [{ name: "styles.xml", data: Buffer.from(`<a>${listener}</a>`, "utf16le") }]))).toBe(unreadable);
+    expect(check("odt", odf(ODT, [{ name: "styles.xml", data: `<?xml version="1.0" encoding="UTF-7"?><a>+ADw-office:event-listeners/+AD4-</a>` }]))).toBe(unreadable);
+    expect(check("odt", odf(ODT, [{ name: "styles.xml", data: `<?xml version="1.0" encoding="utf-8"?><a/>` }]))).toBeUndefined();
+    expect(check("odt", odf(ODT, [{ name: "styles.xml", data: `<a><![CDATA[ <!-- ]]>${listener}<!-- --></a>` }]))).toBe("odt contains event listeners or scripts");
+    expect(check("odt", odf(ODT, [{ name: "styles.xml", data: "<a><!-- open" }]))).toBe(unreadable);
+  });
+
+  it("PRD-001.R65 review: reads each Word field's own code, so a DDE word inside an argument is no DDE field", () => {
+    const field = (code: string, kind = "end"): string =>
+      `<w:fldChar w:fldCharType="begin"/><w:instrText>${code}</w:instrText><w:fldChar w:fldCharType="${kind}"/>`;
+    const body = (xml: string): Buffer => docx([{ name: "word/settings.xml", data: `<w:settings>${xml}</w:settings>` }]);
+    expect(check("docx", body(field(' HYPERLINK "https://example.com/DDE/x" ')))).toBeUndefined();
+    expect(check("docx", body('<w:fldSimple w:instr=" HYPERLINK https://example.com/dde"/>'))).toBeUndefined();
+    expect(check("docx", body(field(" HYPERLINK x ") + field(" DDE cmd ")))).toBe("docx contains a DDE field");
+    expect(check("docx", body(`<w:fldChar w:fldCharType="begin"/><w:instrText> IF </w:instrText>${field(" DDEAUTO cmd ", "separate")}<w:fldChar w:fldCharType="end"/><w:fldChar w:fldCharType="end"/>`))).toBe(
+      "docx contains a DDE field",
+    );
+  });
+
+  it("PRD-001.R65 review: refuses OpenDocument DDE links and OLE objects", () => {
+    expect(check("odt", odf(ODT, [{ name: "styles.xml", data: '<text:dde-connection-decls><text:dde-connection-decl office:dde-application="cmd"/></text:dde-connection-decls>' }]))).toBe(
+      "odt contains a DDE field",
+    );
+    expect(check("odt", odf(ODT, [{ name: "Object 1", data: "x" }]))).toBe("odt embeds an object that is not a raster image");
+    expect(check("odt", odf(ODT, [{ name: "META-INF/manifest.xml", data: '<manifest:file-entry manifest:media-type="application/vnd.sun.star.oleobject" manifest:full-path="x"/>' }]))).toBe(
+      "odt embeds an object that is not a raster image",
+    );
+    expect(check("odt", odf(ODT, [{ name: "Object 1/content.xml", data: "<office:document-content/>" }]))).toBeUndefined();
+    expect(check("odt", odf(ODT, [{ name: "styles.xml", data: "<draw:frame><draw:object-ole><office:binary-data>QQ==</office:binary-data></draw:object-ole></draw:frame>" }]))).toBe(
+      "odt embeds an object that is not a raster image",
+    );
+    expect(check("odt", odf(ODT, [{ name: "styles.xml", data: '<\u00e9:dde-link \u00e9:x="1"/>' }]))).toBe("odt contains a DDE field");
+    expect(check("odt", odf(ODT, [{ name: "styles.xml", data: '<draw:image xlink:href="https://example.com/i.png"/>' }]))).toBe("odt links an external template or object");
+    expect(check("odt", odf(ODT, [{ name: "styles.xml", data: '<text:a xlink:href="https://example.com/"/><draw:image xlink:href="Pictures/i.png"/>' }]))).toBeUndefined();
+  });
+
+  it("PRD-001.R65 review: refuses an object stream by /First, /F or /DP, and a stream no header owns", () => {
+    const hex = Buffer.from(Buffer.from(objects(JS)).toString("hex"), "latin1");
+    expect(check("pdf", streamPdf("<< /N 1 /First 6 /Filter /AHx >>", hex))).toBe(UNDECODABLE);
+    expect(check("pdf", streamPdf("<< /Type /ObjStm /N 1 /First 6 /F /AHx >>", hex))).toBe(UNDECODABLE);
+    expect(check("pdf", streamPdf("<< /Type /ObjStm /N 1 /First 6 /Filter /Fl /DP << /Predictor 2 >> >>", deflateSync(objects(JS))))).toBe(UNDECODABLE);
+    const predicted = deflateSync(pngSub(objects(JS), 5));
+    expect(check("pdf", streamPdf("<< /Type /ObjStm /N 1 /First 6 /Filter [/FlateDecode] /DecodeParms << /Predictor 11 /Columns 5 >> >>", predicted))).toBe(UNDECODABLE);
+    expect(check("pdf", streamPdf("<< /Type /ObjStm /N 1 /First 6 /Filter /FlateDecode /DecodeParms [<< /Predictor 11 /Columns 5 >>] >>", predicted))).toBe(UNDECODABLE);
+    // A header-shaped comment or string inside the real dictionary does not take the stream from it.
+    expect(check("pdf", streamPdf("<< /Type /ObjStm /N 1 /First 6 /Filter /AHx %2 0 obj << /Type /XObject\n>>", hex))).not.toBeUndefined();
+    expect(check("pdf", streamPdf("<< /Type /ObjStm /N 1 /First 6 /Filter /AHx /X (2 0 obj 1) >>", hex))).toBe(UNDECODABLE);
+    const headless = Buffer.concat([Buffer.from("%PDF-1.7\n1 0 %c\nobj\n<< /Type /ObjStm /Filter /AHx >>\nstream\n", "latin1"), hex, Buffer.from("\nendstream\nendobj\n", "latin1")]);
+    expect(check("pdf", headless)).toBe(UNDECODABLE);
+    const orphan = Buffer.concat([Buffer.from("%PDF-1.7\n[ << /Type /ObjStm /Filter /AHx >>\nstream\n", "latin1"), hex, Buffer.from("\nendstream\n", "latin1")]);
+    expect(check("pdf", orphan)).toBe("pdf has a malformed stream");
+  });
+
+  it("PRD-001.R65 review: frames object stream data by /Length, so its bytes may hold the word endstream", () => {
+    const content = objects("<< /Title (endstream) >>");
+    const stored = deflateSync(content, { level: 0 });
+    expect(stored.includes("endstream")).toBe(true);
+    expect(check("pdf", streamPdf(`<< /Type /ObjStm /N 1 /First 6 /Filter /FlateDecode /Length ${String(stored.length)} >>`, stored))).toBeUndefined();
+  });
+
+  it("PRD-001.R65 review: a hostile PDF costs bounded work", () => {
+    const hostile = [
+      Buffer.from(`%PDF-1.7\n${"1 0 obj (".repeat(200_000)}`, "latin1"),
+      Buffer.from(`%PDF-1.7\n${"/URI (".repeat(300_000)}`, "latin1"),
+      Buffer.from(`%PDF-1.7\n1 0 obj << ${">> %>> ".repeat(250_000)}\n`, "latin1"),
+      Buffer.from(`%PDF-1.7\n1 0 obj\n<< >>\nendobj\n${"x stream ".repeat(200_000)}`, "latin1"),
+      Buffer.from(`%PDF-1.7\n1 0 obj\n${"1".repeat(1_500_000)}x\nendobj\n`, "latin1"),
+      Buffer.from(`%PDF-1.7\n${"1 0 obj null ".repeat(150_000)}<< /URI 1 0 R >>`, "latin1"),
+    ];
+    for (const bytes of hostile) {
+      const started = performance.now();
+      check("pdf", bytes);
+      expect(performance.now() - started).toBeLessThan(3000);
+    }
+  });
+
+  it("PRD-001.R65 review: names that fold to one after full case folding are duplicates", () => {
+    const bytes = docx([
+      { name: "word/Stra\u00dfe.xml", data: "<x/>" },
+      { name: "word/STRASSE.xml", data: "<x/>" },
+    ]);
+    expect(check("docx", bytes)).toBe("docx is not a well-formed package: duplicate entry name");
+  });
+});
+
+interface LocalOptions {
+  readonly flags?: number;
+  readonly method?: number;
+  readonly descriptor?: Buffer;
+}
+
+/** One deflated ZIP entry: its local record (header, name, data, descriptor) and its central directory record. */
+function entry(name: string, data: Buffer, offset: number, local: LocalOptions = {}): { local: Buffer; central: Buffer } {
+  const packed = deflateRawSync(data);
+  const n = Buffer.from(name);
+  const head = Buffer.alloc(30);
+  head.writeUInt32LE(0x04034b50, 0);
+  head.writeUInt16LE(20, 4);
+  head.writeUInt16LE(local.flags ?? 0, 6);
+  head.writeUInt16LE(local.method ?? 8, 8);
+  head.writeUInt32LE(crc32(data), 14);
+  head.writeUInt32LE(packed.length, 18);
+  head.writeUInt32LE(data.length, 22);
+  head.writeUInt16LE(n.length, 26);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt16LE(local.flags ?? 0, 8);
+  central.writeUInt16LE(8, 10);
+  central.writeUInt32LE(crc32(data), 16);
+  central.writeUInt32LE(packed.length, 20);
+  central.writeUInt32LE(data.length, 24);
+  central.writeUInt16LE(n.length, 28);
+  central.writeUInt32LE(offset, 42);
+  return { local: Buffer.concat([head, n, packed, local.descriptor ?? Buffer.alloc(0)]), central: Buffer.concat([central, n]) };
+}
+
+function endRecord(count: number, size: number, offset: number, comment: number): Buffer {
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(count, 8);
+  end.writeUInt16LE(count, 10);
+  end.writeUInt32LE(size, 12);
+  end.writeUInt32LE(offset, 16);
+  end.writeUInt16LE(comment, 20);
+  return end;
+}
+
+/** A docx's local records and directory records; `options` shape the second local header, `hidden` adds an unlisted local entry. */
+function records(options: LocalOptions = {}, hidden?: Buffer): { locals: Buffer[]; directory: Buffer[]; offset: number; extra?: Buffer } {
+  const parts: [string, Buffer][] = [
+    ["[Content_Types].xml", Buffer.from(contentTypes(DOCX_MAIN))],
+    ["word/document.xml", Buffer.from("<w:document/>")],
+  ];
+  let offset = 0;
+  const locals: Buffer[] = [];
+  const directory: Buffer[] = [];
+  for (const [i, [name, data]] of parts.entries()) {
+    const record = entry(name, data, offset, i === 1 ? options : {});
+    locals.push(record.local);
+    directory.push(record.central);
+    offset += record.local.length;
+  }
+  if (hidden === undefined) return { locals, directory, offset };
+  const record = entry("word/vbaProject.bin", hidden, offset);
+  locals.push(record.local);
+  return { locals, directory, offset: offset + record.local.length, extra: record.central };
+}
+
+describe("PRD-001.R65 review: strict ZIP structure", () => {
+  it("PRD-001.R65 review: refuses a second end record and an unlisted local entry", () => {
+    const { locals, directory, offset, extra } = records({}, Buffer.from("VBA"));
+    if (extra === undefined) throw new Error("no hidden entry");
+    const clean = Buffer.concat(directory);
+    const evil = Buffer.concat([...directory, extra]);
+    const twoDirectories = Buffer.concat([
+      ...locals,
+      clean,
+      endRecord(2, clean.length, offset, evil.length + 22),
+      evil,
+      endRecord(3, evil.length, offset + clean.length + 22, 1),
+    ]);
+    expect(check("docx", twoDirectories)).toMatch(/^docx is not a well-formed package: /u);
+    const gap = Buffer.concat([...locals, clean, endRecord(2, clean.length, offset, 0)]);
+    expect(check("docx", gap)).toBe("docx is not a well-formed package: unlisted bytes between entries");
+  });
+
+  it("PRD-001.R65 review: refuses a local header whose method, flags or data descriptor differ from the directory", () => {
+    const build = (options: LocalOptions): Buffer => {
+      const { locals, directory, offset } = records(options);
+      const all = Buffer.concat(directory);
+      return Buffer.concat([...locals, all, endRecord(2, all.length, offset, 0)]);
+    };
+    expect(check("docx", build({}))).toBeUndefined();
+    expect(check("docx", build({ method: 0 }))).toBe("docx is not a well-formed package: local header flags or method differ from the central directory");
+    const descriptor = Buffer.alloc(16);
+    descriptor.writeUInt32LE(0x08074b50, 0);
+    expect(check("docx", build({ flags: 0x0008, descriptor }))).toBe("docx is not a well-formed package: data descriptor differs from the central directory");
+  });
+
+  it("PRD-001.R65 review: refuses names equal after NFC and case folding", () => {
+    const bytes = docx([
+      { name: "word/caf\u00e9.xml", data: "<x/>" },
+      { name: "word/CAFE\u0301.xml", data: "<x/>" },
+    ]);
+    expect(check("docx", bytes)).toBe("docx is not a well-formed package: duplicate entry name");
+  });
+});
+
+describe("PRD-001.R65 review: inflate budget", () => {
+  it("PRD-001.R65 review: the check inflates at most four times min(uploadBytes, fileBytes)", async () => {
+    const created: string[] = [];
+    const writer = {
+      create: (rel: string) => {
+        created.push(rel);
+        return Promise.resolve({ ok: true as const, revision: "r" });
+      },
+      update: () => Promise.reject(new Error("unused")),
+      move: () => Promise.reject(new Error("unused")),
+      trash: () => Promise.reject(new Error("unused")),
+    };
+    const types = { md: "text/markdown", pdf: "application/pdf" };
+    const tools = createTools({
+      vault: new TypeVault({ types }, {} as never),
+      audit: new FakeAudit(),
+      access: rulesFromGrants([{ issuer: "https://x.example", subject: "alice", tools: ["*"], paths: ["**"] }]),
+      facts: new FactStore({ root: "/private/tmp", maxContentBytes: 1024 }),
+      bounds: { ...DEFAULT_BOUNDS, uploadBytes: 1024 * 1024 * 1024, fileBytes: 64 * 1024 },
+      writes: {
+        writer,
+        textPath: (rel) => isTextPath(types, rel),
+        mediaType: (rel) => mediaTypeOf(types, rel),
+        uploads: new Set(["pdf"]),
+      },
+    });
+    const alice: Identity = { issuer: "https://x.example", subject: "alice", email: "a@example.com" };
+    const bomb = pdf({ objectStream: Buffer.alloc(4 * 64 * 1024 + 1) });
+    const reply = await (tools.writes as WriteTools).create(alice, { path: "bomb.pdf", bytes: bomb.toString("base64") });
+    expect(reply).toMatchObject({ ok: false, message: "pdf expands past the check limit" });
+    expect(created).toEqual([]);
+  });
+});
