@@ -6,7 +6,8 @@ import { contentFacts } from "./facts.js";
 import {
   and,
   boundedMatcher,
-  MATCHER_TESTS,
+  cacheCost,
+  MATCHER_BYTES,
   MAX_SELECTOR_DEPTH,
   MAX_SELECTOR_SIZE,
   not,
@@ -316,27 +317,52 @@ describe("ADR-003 review fixes: selectors", () => {
 });
 
 describe("ADR-003 codex fixes: selectors", () => {
-  it("ADR-003 codex F3 (PRD-001.R52): a glob matcher is rebuilt after a bounded number of tests, so its path cache stays bounded", () => {
+  it("ADR-003 codex F3 (PRD-001.R52): a glob matcher is rebuilt once its tests' cache cost reaches the budget", () => {
+    const made: Ignore[] = [];
+    const budget = 20 * cacheCost("missing-100/x.md");
+    const matcher = boundedMatcher(() => {
+      const created = ignore().add(["/secret/"]);
+      made.push(created);
+      return created;
+    }, budget);
+    for (let i = 0; i < 350; i++) {
+      expect(matcher.ignores(`missing-${String(i)}/x.md`)).toBe(false);
+      // The live matcher holds less than the budget between tests; a replaced one is garbage.
+      expect(retained(made[made.length - 1])).toBeLessThan(budget);
+    }
+    expect(matcher.ignores("secret/a.md")).toBe(true);
+    expect(made.length).toBeGreaterThan(10);
+    expect(Object.keys(cacheOf(made[0])).length).toBeGreaterThan(0);
+  });
+
+  it("ADR-003 fix A2 R1 (PRD-001.R52): unique deep 4 KiB paths keep a glob matcher's cache under its byte budget", () => {
     const made: Ignore[] = [];
     const matcher = boundedMatcher(() => {
       const created = ignore().add(["/secret/"]);
       made.push(created);
       return created;
-    }, 100);
-    for (let i = 0; i < 350; i++) expect(matcher.ignores(`missing-${String(i)}/x.md`)).toBe(false);
-    expect(matcher.ignores("secret/a.md")).toBe(true);
-    expect(made).toHaveLength(4);
-    // The library caches each tested path and its parents; no matcher holds more than its bound's worth.
-    for (const each of made) {
-      const cache = (each as unknown as { _ignoreCache: object })._ignoreCache;
-      expect(Object.keys(cache).length).toBeLessThanOrEqual(200);
+    });
+    const deep = (top: string): string => `${top}/${"a/".repeat(2030)}z.md`;
+    for (let i = 0; i < 200; i++) {
+      expect(matcher.ignores(deep(`x${String(i)}`))).toBe(false);
+      expect(retained(made[made.length - 1])).toBeLessThan(MATCHER_BYTES);
     }
-    expect(Object.keys((made[0] as unknown as { _ignoreCache: object })._ignoreCache).length).toBeGreaterThan(0);
+    expect(Buffer.byteLength(deep("x0"))).toBeGreaterThan(4000);
+    expect(matcher.ignores(deep("secret"))).toBe(true);
+  });
+
+  it("ADR-003 fix A2 R1: cacheCost bounds what the library caches for one path", () => {
+    for (const rel of ["n.md", "a/b/c.md", "日本/語/ノート.md", `x/${"a/".repeat(2030)}z.md`, "folder/"]) {
+      const created = ignore().add(["/secret/"]);
+      created.ignores(rel);
+      expect(retained(created)).toBeLessThanOrEqual(cacheCost(rel));
+    }
   });
 
   it("ADR-003 codex F3 (PRD-001.R52): a path selector tested on many distinct paths keeps deciding correctly", () => {
     const selector = compile({ path: ["/secret/"] });
-    for (let i = 0; i < 3 * MATCHER_TESTS; i++) expect(selector.match(facts(`n${String(i)}.md`), true)).toBe(false);
+    const tests = Math.ceil((3 * MATCHER_BYTES) / cacheCost("n0.md"));
+    for (let i = 0; i < tests; i++) expect(selector.match(facts(`n${String(i)}.md`), true)).toBe(false);
     expect(selector.match(facts("Secret/a.md"), true)).toBe(true);
     expect(selector.match(facts("Secret/a.md"), false)).toBe(false);
   });
@@ -399,3 +425,12 @@ describe("ADR-003 codex fixes: selectors", () => {
     }
   });
 });
+
+function cacheOf(matcher: Ignore | undefined): Record<string, unknown> {
+  return (matcher as unknown as { _ignoreCache: Record<string, unknown> })._ignoreCache;
+}
+
+/** The library's cache as cacheCost counts it: two bytes a key character plus the entry overhead. */
+function retained(matcher: Ignore | undefined): number {
+  return Object.keys(cacheOf(matcher)).reduce((sum, key) => sum + 2 * key.length + 192, 0);
+}
