@@ -302,8 +302,8 @@ git-crypt cases stay inexpressible, and git-crypt notes stay served.
 - Harder: writes are refused when they would drop a classification;
   operators must name every role a limit keeps.
 - Locked in: the `allow` / `limit` / `deny` vocabulary, selector kinds, and action
-  names become public configuration contract; ADR-002's "There are no
-  roles" is superseded.
+  names become public configuration contract; roles, which ADR-002
+  leaves to this ADR, are defined here.
 - Open: whether writes under a git-crypt-covered path must require
   `filter.git-crypt.required` (inferred risk of a clear-text commit by the
   vault's timer; to check on a deploy host); the benchmark on the 10k-note
