@@ -360,3 +360,22 @@ describe("PRD-001.R65 codex: object streams decode under the default predictor (
     expect(check(body(objStm(" /DecodeParms << /Predictor 2 /Columns 4 >>")))).toBe("pdf has an object stream the check cannot decode");
   });
 });
+
+describe("PRD-001.R65 codex: a /URI value the check cannot read refuses (F31)", () => {
+  const UNREADABLE = "pdf has a link the check cannot read";
+  const JS_LINK = "pdf contains a javascript: link";
+
+  it("PRD-001.R65 codex: a hex string with a non-hex digit, an unclosed string or a malformed number refuses; no value at a dictionary end passes", () => {
+    expect(check(body("<< /S /URI /URI <61z62> >>"))).toBe(UNREADABLE);
+    expect(check(body("<< /S /URI /URI (javascript:x >>"))).toBe(UNREADABLE);
+    expect(check(body("<< /S /URI /URI --2 >>"))).toBe(UNREADABLE);
+    expect(check(body("<< /S /URI /URI <6874747073> >>"))).toBeUndefined();
+    expect(check(body("<< /Type /Action /S /URI>>"))).toBeUndefined();
+  });
+
+  it("PRD-001.R65 codex: a reference written with signed or decimal numbers resolves as pdf.js reads it", () => {
+    for (const ref of ["+2 0 R", "2.0 0 R", "2 +0 R", "+2 -0 R"]) expect(check(body(`<< /S /URI /URI ${ref} >>`, "(javascript:x)")), ref).toBe(JS_LINK);
+    expect(check(body("<< /S /URI /URI +2 0 R >>", "(https://example.com/)"))).toBeUndefined();
+    expect(check(body("<< /S /URI /URI -2 0 R >>", "(https://example.com/)"))).toBe(JS_LINK);
+  });
+});

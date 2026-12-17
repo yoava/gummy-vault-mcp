@@ -1,5 +1,5 @@
 import { inflateSync } from "node:zlib";
-import { decodeName, isRegular, objectHeaders, parseObject, spaceSkipper, type ObjectStart, type PdfDict, type PdfValue, type Work } from "./pdf-object.js";
+import { decodeName, isRegular, objectHeaders, parseObject, skipSpace, spaceSkipper, type ObjectStart, type PdfDict, type PdfValue, type Work } from "./pdf-object.js";
 import { unpredict } from "./predictor.js";
 import { tooLarge, type Refusal } from "./refusal.js";
 
@@ -16,6 +16,7 @@ const javascript: Refusal = { code: "pdf-javascript", message: "pdf contains Jav
 const embedded: Refusal = { code: "pdf-embedded-file", message: "pdf contains embedded files" };
 const remote: Refusal = { code: "pdf-remote-goto", message: "pdf contains a go-to action to another file" };
 const JAVASCRIPT_URI: Refusal = { code: "pdf-javascript-uri", message: "pdf contains a javascript: link" };
+const UNREADABLE_URI: Refusal = { code: "pdf-uri-unreadable", message: "pdf has a link the check cannot read" };
 
 /** Names whose presence refuses a PDF, with the reason the caller sees. */
 const ACTIVE: ReadonlyMap<string, Refusal> = new Map([
@@ -553,11 +554,22 @@ function scanNames(text: string, raw: boolean, uris: Set<string>, work: Work): R
   return undefined;
 }
 
-/** Refuses a `/URI` string starting `javascript:`; records an indirect one in `uris`. */
+/** Characters after which no value follows a `/URI` name: it ends a dictionary or array, or the text. */
+const NO_VALUE = new Set([">", "]", ")", "}", "{", ""]);
+
+/**
+ * Refuses a `/URI` string starting `javascript:`, and a value this check
+ * cannot read (an unclosed string, a hex string with a non-hex digit, a
+ * malformed number), which a lenient reader may still read as a link;
+ * records an indirect one in `uris`. A `/URI` followed by no value (the
+ * end of a dictionary or array) passes.
+ */
 function uriValue(text: string, at: number, uris: Set<string>, work: Work): Refusal | undefined {
-  const value = parseObject(text, at, work)?.value;
-  if (value?.kind === "ref") uris.add(value.key);
-  return value?.kind === "string" && isJavascript(value.value) ? JAVASCRIPT_URI : undefined;
+  const parsed = parseObject(text, at, work);
+  if (parsed === undefined) return NO_VALUE.has(text.charAt(skipSpace(text, at, work))) ? undefined : UNREADABLE_URI;
+  const { value } = parsed;
+  if (value.kind === "ref") uris.add(value.key);
+  return value.kind === "string" && isJavascript(value.value) ? JAVASCRIPT_URI : undefined;
 }
 
 /** Whether a PDF string (UTF-16BE with its mark, else bytes) is a `javascript:` URL once escapes, controls and spaces go. */
