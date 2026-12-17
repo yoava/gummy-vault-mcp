@@ -7,6 +7,9 @@ const MACRO: Refusal = { code: "macro", message: "contains a VBA macro project" 
 const MACRO_SHEET: Refusal = { code: "macro", message: "contains Excel 4.0 macro sheets" };
 /** An Office add-in: a web extension or its task pane, which loads code from a store. */
 export const ADD_IN: Refusal = { code: "add-in", message: "contains an Office add-in" };
+/** A spreadsheet's connection or query table: it fetches data from outside the file. */
+export const EXTERNAL_DATA: Refusal = { code: "external-data", message: "connects to external data" };
+
 /**
  * Relationship types (last segment, lowercase) whose target a reader runs,
  * embeds or loads from elsewhere, wherever the part sits. `package` is
@@ -26,6 +29,8 @@ export const OBJECT_TYPES: ReadonlyMap<string, Refusal> = new Map([
   ["webextension", ADD_IN],
   ["webextensiontaskpanes", ADD_IN],
   ["attachedtemplate", { code: "external-link", message: "links an external template or object" }],
+  ["connections", EXTERNAL_DATA],
+  ["querytable", EXTERNAL_DATA],
 ]);
 
 /** Schemes a hyperlink may use: web pages and mail. */
