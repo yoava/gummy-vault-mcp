@@ -212,14 +212,17 @@ function regularRun(text: string, from: number, work: Work): number {
   return end;
 }
 
+/** The conflicts of a dictionary with none, shared so most dictionaries allocate no set. */
+const NO_CONFLICTS: ReadonlySet<string> = new Set();
+
 function parseDict(text: string, from: number, work: Work, depth: number): Parsed | undefined {
   const entries = new Map<string, PdfValue>();
   const sources = new Map<string, string>();
-  const conflicts = new Set<string>();
+  let conflicts: Set<string> | undefined;
   let i = from;
   for (;;) {
     i = skipSpace(text, i, work);
-    if (text.startsWith(">>", i)) return { value: { kind: "dict", entries, conflicts }, end: i + 2 };
+    if (text.startsWith(">>", i)) return { value: { kind: "dict", entries, conflicts: conflicts ?? NO_CONFLICTS }, end: i + 2 };
     const key = parseObject(text, i, work, depth + 1);
     if (key?.value.kind !== "name") return undefined;
     const value = parseObject(text, key.end, work, depth + 1);
@@ -227,7 +230,7 @@ function parseDict(text: string, from: number, work: Work, depth: number): Parse
     const name = key.value.name;
     const source = text.slice(skipSpace(text, key.end, work), value.end);
     const earlier = sources.get(name);
-    if (earlier !== undefined && earlier !== source) conflicts.add(name);
+    if (earlier !== undefined && earlier !== source) (conflicts ??= new Set()).add(name);
     sources.set(name, source);
     entries.set(name, value.value);
     i = value.end;

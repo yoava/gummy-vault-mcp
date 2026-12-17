@@ -86,7 +86,8 @@ describe("PRD-001.R65 review: PDF object streams decode completely", () => {
       Buffer.from("%PDF-1.7\n1 0 obj\n<< /Length 4 >>\nstream\nAAAA\n2 0 obj\n<< /Type /ObjStm /Filter /AHx >>\nstream\n", "latin1"),
       Buffer.from(`${objects(JS).toString("hex")}>\nendstream\nendobj\n`, "latin1"),
     ]);
-    expect(check("pdf", hidden)).toBe(UNDECODABLE);
+    // A stream starting before the previous stream's first endstream refuses before either decodes.
+    expect(check("pdf", hidden)).toBe("pdf has a malformed stream");
   });
 
   it("PRD-001.R65 review: refuses no content or image stream for failing to decode", () => {
@@ -298,9 +299,9 @@ describe("PRD-001.R65 review: second opinion", () => {
     const predicted = deflateSync(pngSub(objects(JS), 5));
     expect(check("pdf", streamPdf("<< /Type /ObjStm /N 1 /First 6 /Filter [/FlateDecode] /DecodeParms << /Predictor 11 /Columns 5 >> >>", predicted))).toBe(UNDECODABLE);
     expect(check("pdf", streamPdf("<< /Type /ObjStm /N 1 /First 6 /Filter /FlateDecode /DecodeParms [<< /Predictor 11 /Columns 5 >>] >>", predicted))).toBe(UNDECODABLE);
-    // A header-shaped comment or string inside the real dictionary does not take the stream from it.
+    // A header-shaped comment or string inside the real dictionary does not take the stream from it; a header inside another object refuses.
     expect(check("pdf", streamPdf("<< /Type /ObjStm /N 1 /First 6 /Filter /AHx %2 0 obj << /Type /XObject\n>>", hex))).not.toBeUndefined();
-    expect(check("pdf", streamPdf("<< /Type /ObjStm /N 1 /First 6 /Filter /AHx /X (2 0 obj 1) >>", hex))).toBe(UNDECODABLE);
+    expect(check("pdf", streamPdf("<< /Type /ObjStm /N 1 /First 6 /Filter /AHx /X (2 0 obj 1) >>", hex))).toBe("pdf has a malformed stream");
     const headless = Buffer.concat([Buffer.from("%PDF-1.7\n1 0 %c\nobj\n<< /Type /ObjStm /Filter /AHx >>\nstream\n", "latin1"), hex, Buffer.from("\nendstream\nendobj\n", "latin1")]);
     expect(check("pdf", headless)).toBe(UNDECODABLE);
     const orphan = Buffer.concat([Buffer.from("%PDF-1.7\n[ << /Type /ObjStm /Filter /AHx >>\nstream\n", "latin1"), hex, Buffer.from("\nendstream\n", "latin1")]);

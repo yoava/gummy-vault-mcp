@@ -242,15 +242,18 @@ with that reason, never the content.
   named one by a cross-reference stream; `/N` alone does not count, as ICC
   profiles carry it) cannot be decoded completely: only Flate (at most
   four layers) with no parameters or a PNG predictor is accepted, under
-  the full key names. Every other Flate stream is inflated and scanned as
-  far as it decodes, except image and font program data (`/Subtype`
-  Image, Type1C, CIDFontType0C or OpenType, a `/Length1`-`3` key, or the
-  target of a `/FontFile` reference); one that does not decode is let
-  through. All inflating
-  stays within four times the largest upload. A dictionary followed by
-  `stream` that no object header claims refuses, as does a file the
-  parser cannot check within four characters examined per byte read or
-  inflated. Headers and dictionaries are found by linear scans, never a
+  the full key names. Every other stream whose data starts with a zlib
+  header is inflated and scanned as far as it decodes, whatever filter it
+  declares, except image and font program data (`/Subtype` Image, Type1C,
+  CIDFontType0C or OpenType, a `/Length1`-`3` key, or the target of a
+  `/FontFile` reference); one that does not decode is let through. All
+  inflating stays within four times the largest upload. Where PDF readers
+  may disagree the check refuses: a dictionary followed by `stream` that
+  is not claimed by the object enclosing it (whose dictionary must parse),
+  a stream with no `endstream` after it or starting inside another
+  stream's data, an object header inside another object before its
+  `endobj` or stream, and a file the parser cannot check within four
+  characters examined per byte read, sliced or inflated. Headers and dictionaries are found by linear scans, never a
   backtracking pattern, so no input slows the check. This is a
   heuristic, not antivirus: a file that passes can still exploit a flawed
   viewer.
