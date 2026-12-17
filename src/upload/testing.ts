@@ -62,6 +62,9 @@ export function contentTypes(...types: readonly string[]): string {
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">',
     '<Default Extension="xml" ContentType="application/xml"/>',
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>',
+    '<Default Extension="png" ContentType="image/png"/>',
+    '<Default Extension="bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject"/>',
     ...types.map((type, i) => `<Override PartName="/part${String(i)}.xml" ContentType="${type}"/>`),
     "</Types>",
   ].join("");
