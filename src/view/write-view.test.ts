@@ -695,6 +695,9 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     expect(await writes.create(alice, { path: "notes/page.html", content: "<p>hi</p><script>alert(1)</script>" })).toEqual(refused("a script element"));
     expect(await writes.create(alice, { path: "notes/x.css", content: "p { behavior: url(x.htc) }" })).toEqual(refused("css that runs script (behavior:)", "css"));
     expect(await writes.create(alice, { path: "notes/x.svg", content: '<svg onload="alert(1)"/>' })).toEqual(refused("an event handler attribute", "svg"));
+    // sec-review DTD: an entity would expand to a script after the check.
+    const entity = '<!DOCTYPE svg [<!ENTITY x "&#60;script&#62;alert(1)&#60;/script&#62;">]><svg>&x;</svg>';
+    expect(await writes.create(alice, { path: "notes/e.svg", content: entity })).toEqual(refused("a DTD internal subset", "svg"));
     expect(audit.records.at(-1)).toMatchObject({ event: "create", outcome: "invalid", reason: "active-content" });
     await expect(readdir(join(root, "notes"))).resolves.not.toContain("page.html");
     expect(await writes.create(alice, { path: "notes/page.html", content: "<p>hi</p>" })).toMatchObject({ ok: true });
@@ -703,6 +706,9 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     );
     expect(await writes.edit(alice, { path: "notes/page.html", revision: sha("<p>hi</p>"), old: "hi", new: '<a href="javascript:alert(1)">hi</a>' })).toEqual(
       refused("a javascript: URL"),
+    );
+    expect(await writes.edit(alice, { path: "notes/page.html", revision: sha("<p>hi</p>"), append: '<svg><!ENTITY x "&#60;script&#62;">&x;</svg>' })).toEqual(
+      refused("an entity or attribute-list declaration"),
     );
     expect(audit.records.at(-1)).toMatchObject({ event: "edit", outcome: "invalid", reason: "active-content" });
     expect(await read("notes/page.html")).toBe("<p>hi</p>");

@@ -11,6 +11,9 @@ export const ACTIVE_TYPES: readonly string[] = ["svg", "html", "htm", "css"];
 const ELEMENT = /<(?:[^\s/>:<]*:)?(script|iframe|frame|frameset|object|embed|applet|base|foreignobject|handler|portal)(?=[\s/>]|$)/iu;
 /** A style sheet processing instruction, which can load XSLT that runs script. */
 const STYLESHEET_PI = /<\?xml-stylesheet/iu;
+/** A DOCTYPE with an internal subset (read to the next `<`, so linear), and declarations that define entities or default attributes. */
+const INTERNAL_SUBSET = /<!doctype[^<]*\[/iu;
+const DECLARATION = /<!(?:entity|attlist)/iu;
 /** Characters markup may hold: no C0 control but tab, line feed, form feed and carriage return; an escape could switch a reader's decoder. */
 // eslint-disable-next-line no-control-regex -- control characters are what this refuses
 const CONTROL = /[\0-\x08\x0b\x0e-\x1f\x7f]/u;
@@ -121,6 +124,9 @@ function named(extension: string, problem: string | undefined): Refusal | undefi
  */
 export function markupRefusal(text: string): string | undefined {
   if (CONTROL.test(text)) return "a control character";
+  // An entity or default attribute expands after this check reads the text.
+  if (INTERNAL_SUBSET.test(text)) return "a DTD internal subset";
+  if (DECLARATION.test(text)) return "an entity or attribute-list declaration";
   const element = ELEMENT.exec(text);
   if (element !== null) {
     const name = (element[1] ?? "").toLowerCase();
