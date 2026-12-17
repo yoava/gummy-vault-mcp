@@ -101,6 +101,10 @@ export function createMcpServer(
       if (file.kind === "text") {
         return { content: [{ type: "text", text: file.text }, ...revision] };
       }
+      // An svg goes back as text, never as an image block a client would render (R65).
+      if (file.mediaType === "image/svg+xml") {
+        return { content: [{ type: "text", text: Buffer.from(file.base64, "base64").toString("utf8") }, ...revision] };
+      }
       if (file.mediaType.startsWith("image/")) {
         return { content: [{ type: "image", data: file.base64, mimeType: file.mediaType }, ...revision] };
       }

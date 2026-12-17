@@ -16,7 +16,7 @@ export const OLD_SEVERAL = "old text occurs more than once";
 export const TYPE_CHANGE = "a moved file keeps its file type";
 export const BAD_BASE64 = "bytes must be standard base64 with padding";
 
-/** An upload check may inflate this many times `bounds.uploadBytes`. */
+/** An upload check may inflate this many times the largest upload. */
 const INFLATE_FACTOR = 4;
 
 const REVISION = /^[0-9a-f]{64}$/u;
@@ -104,7 +104,7 @@ export class WriteView {
       }
       if (upload) {
         // The caller's own bytes: the reason reveals nothing it did not send.
-        const refusal = checkUpload(this.#extension(rel), bytes, { inflateBytes: INFLATE_FACTOR * this.#bounds.uploadBytes });
+        const refusal = checkUpload(this.#extension(rel), bytes, { inflateBytes: INFLATE_FACTOR * this.#largestUpload() });
         if (refusal !== undefined) {
           return { ok: false, outcome: "invalid", message: refusal.message, trail: { hidden: rel, reason: `upload-${refusal.code}` } };
         }
@@ -130,10 +130,14 @@ export class WriteView {
     return bytes.length > this.#bounds.fileBytes ? limit(rel) : bytes;
   }
 
+  #largestUpload(): number {
+    return Math.min(this.#bounds.uploadBytes, this.#bounds.fileBytes);
+  }
+
   /** An upload's bytes: `bytes` alone, strict base64, within the upload and file bounds, measured before decoding too. */
   #decoded(rel: string, args: { readonly content?: unknown; readonly bytes?: unknown }): Uint8Array | Handled<WriteValue> {
     if (args.content !== undefined || typeof args.bytes !== "string") return invalid({ hidden: rel, reason: "invalid-content" });
-    const most = Math.min(this.#bounds.uploadBytes, this.#bounds.fileBytes);
+    const most = this.#largestUpload();
     if (args.bytes.length > base64Length(most)) return limit(rel);
     const bytes = decodeBase64(args.bytes);
     if (bytes === undefined) return { ok: false, outcome: "invalid", message: BAD_BASE64, trail: { hidden: rel, reason: "invalid-base64" } };

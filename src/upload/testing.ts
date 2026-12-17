@@ -84,21 +84,44 @@ export function odf(mimetype: string, extra: readonly TestEntry[] = []): Buffer 
   return zip([{ name: "mimetype", data: mimetype, method: 0 }, { name: "content.xml", data: "<office:document-content/>" }, ...extra]);
 }
 
-/** A PDF of the given objects; a Buffer object becomes a Flate stream of its bytes. */
-export function pdf(...objects: readonly (string | Buffer)[]): Buffer {
+/** An object stream's decoded content: objects (numbered from 100) or raw bytes. */
+export interface ObjectStream {
+  readonly objectStream: readonly string[] | Buffer;
+}
+
+/** A PDF of the given objects; a Buffer becomes a Flate stream of its bytes, an ObjectStream a Flate object stream. */
+export function pdf(...objects: readonly (string | Buffer | ObjectStream)[]): Buffer {
   const parts: Buffer[] = [Buffer.from("%PDF-1.7\n", "latin1")];
   objects.forEach((object, i) => {
     const head = `${String(i + 1)} 0 obj\n`;
     if (typeof object === "string") {
       parts.push(Buffer.from(`${head}${object}\nendobj\n`, "latin1"));
-    } else {
-      const data = deflateSync(object);
-      parts.push(
-        Buffer.from(`${head}<< /Length ${String(data.length)} /Filter /FlateDecode >>\nstream\n`, "latin1"),
-        data,
-        Buffer.from("\nendstream\nendobj\n", "latin1"),
-      );
+      return;
     }
+    let type = "";
+    let content: Buffer;
+    if (Buffer.isBuffer(object)) {
+      content = object;
+    } else if (Buffer.isBuffer(object.objectStream)) {
+      type = "/Type /ObjStm /N 1 /First 0 ";
+      content = object.objectStream;
+    } else {
+      const offsets: string[] = [];
+      let body = "";
+      object.objectStream.forEach((inner, n) => {
+        offsets.push(`${String(100 + n)} ${String(body.length)}`);
+        body += `${inner}\n`;
+      });
+      const index = `${offsets.join(" ")}\n`;
+      type = `/Type /ObjStm /N ${String(offsets.length)} /First ${String(index.length)} `;
+      content = Buffer.from(index + body, "latin1");
+    }
+    const data = deflateSync(content);
+    parts.push(
+      Buffer.from(`${head}<< ${type}/Length ${String(data.length)} /Filter /FlateDecode >>\nstream\n`, "latin1"),
+      data,
+      Buffer.from("\nendstream\nendobj\n", "latin1"),
+    );
   });
   parts.push(Buffer.from("trailer\n<< /Root 1 0 R >>\n%%EOF\n", "latin1"));
   return Buffer.concat(parts);
