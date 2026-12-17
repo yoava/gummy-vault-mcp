@@ -220,6 +220,34 @@ describe.skipIf(!linux)("writer on Linux", () => {
     ]);
   });
 
+  it("ADR-003 AC-9: with hold, the approval gets each source file as read through the descriptor the writer held", async () => {
+    const w = await make();
+    const seen: Touched[] = [];
+    const deny: Approve = (touched) => {
+      seen.push(touched);
+      return Promise.resolve("refused");
+    };
+    await w.move("notes", "else", deny, 4);
+    await w.trash("notes/sub/b.md", deny, undefined, 100);
+    await w.move("notes/a.md", "x.md", deny);
+    const held = seen.map((touched) =>
+      touched.held === undefined ? undefined : [...touched.held].map(([rel, status]) => [rel, status.ok ? status.file : status.reason]),
+    );
+    const file = (rel: string, text: string): unknown => ({
+      rel,
+      bytes: bytes(text),
+      stat: expect.objectContaining({ size: BigInt(text.length) }) as unknown,
+    });
+    expect(held).toEqual([
+      [
+        ["notes/a.md", "too-large"],
+        ["notes/sub/b.md", file("notes/sub/b.md", "beta")],
+      ],
+      [["notes/sub/b.md", file("notes/sub/b.md", "beta")]],
+      undefined,
+    ]);
+  });
+
   it("PRD-001.R59: trash moves a file or folder under .trash/<UTC time>-<random>/<path>, keeping its content", async () => {
     const w = await make();
     const when = new Date("2026-12-16T10:20:30.456Z");
