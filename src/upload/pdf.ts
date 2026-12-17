@@ -159,7 +159,8 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
         for (const listed of byNumber.get(number) ?? []) pending.push(listed);
       }
     }
-    const members = objectStreamMembers(content, dict);
+    const members = objectStreamMembers(content, dict, work);
+    if (!Array.isArray(members)) return members;
     for (const { number, at } of members) append(compressed, `${String(number)} 0`, { text: content, at });
     const inner = ownedStreams(content, members, stream.level + 1, work);
     if (!Array.isArray(inner)) return inner;
@@ -408,17 +409,37 @@ function dataEnd(stream: Stream, start: number): number | undefined {
   return ends[low];
 }
 
-/** Where each object of a decoded object stream starts, from its `/N` pairs of number and offset past `/First`. */
-function objectStreamMembers(content: string, dict: PdfDict): ObjectStart[] {
-  const count = dict.entries.get("N");
-  const first = dict.entries.get("First");
-  if (count?.kind !== "number" || first?.kind !== "number") return [];
-  const numbers = content.slice(0, first.value).trim().split(/[\0\t\n\f\r ]+/u).map(Number);
+/** A non-negative integer `/N` or `/First`, or undefined. */
+function count(value: PdfValue | undefined): number | undefined {
+  return value?.kind === "number" && Number.isInteger(value.value) && value.value >= 0 ? value.value : undefined;
+}
+
+/**
+ * Where each object of a decoded object stream starts: exactly `/N` pairs
+ * of object number and offset, read by the PDF lexer (comments allowed)
+ * before `/First`, offsets ascending and inside the content. Refuses a
+ * stream whose pairs do not read so, as readers then disagree on its
+ * objects; none for a cross-reference stream, or a stream with neither
+ * key, which no reader loads objects from.
+ */
+function objectStreamMembers(content: string, dict: PdfDict, work: Work): ObjectStart[] | Refusal {
+  if (dict.entries.has("W") || (!dict.entries.has("N") && !dict.entries.has("First"))) return [];
+  const n = count(dict.entries.get("N"));
+  const first = count(dict.entries.get("First"));
+  // A pair takes at least four characters ("1 0 "), so a count past that fails before anything is allocated.
+  if (n === undefined || first === undefined || first > content.length || 4 * n > first + 1) return UNDECODABLE;
   const members: ObjectStart[] = [];
-  for (let k = 0; k < count.value && 2 * k + 1 < numbers.length; k += 1) {
-    const number = numbers[2 * k] ?? Number.NaN;
-    const offset = numbers[2 * k + 1] ?? Number.NaN;
-    if (Number.isInteger(number) && Number.isInteger(offset)) members.push({ number, at: first.value + offset });
+  let at = 0;
+  let previous = -1;
+  for (let k = 0; k < n; k += 1) {
+    const number = parseObject(content, at, work);
+    const offset = number === undefined ? undefined : parseObject(content, number.end, work);
+    if (number?.value.kind !== "number" || offset?.value.kind !== "number" || offset.end > first) return UNDECODABLE;
+    const [object, place] = [number.value.value, offset.value.value];
+    if (!Number.isInteger(object) || object < 0 || !Number.isInteger(place) || place <= previous || first + place >= content.length) return UNDECODABLE;
+    members.push({ number: object, at: first + place });
+    previous = place;
+    at = offset.end;
   }
   return members;
 }
