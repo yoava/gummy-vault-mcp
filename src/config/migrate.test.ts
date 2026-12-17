@@ -244,4 +244,28 @@ describe("PRD-001.R30: the 0.1 conversion", () => {
       expect.stringMatching(/^grants\[0\]: gives create, edit without list and read; /u),
     ]);
   });
+
+  it("ADR-003 codex F26 (PRD-001.R30): a move between two grants, refused in 0.1, is allowed after conversion, with a warning", () => {
+    const grants: Grant[] = [
+      { issuer: ISSUER, subject: "alice", tools: ["list", "read", "move"], paths: ["a/**"] },
+      { issuer: ISSUER, subject: "alice", tools: ["list", "read", "move"], paths: ["b/**"] },
+      { issuer: ISSUER, subject: "bob", tools: ["*"], paths: ["c/**"] },
+    ];
+    const migration = migrateGrants(grants);
+    if (!migration.ok) throw new Error("conversion failed");
+    const loaded = loadRules(migration.rules);
+    if (!loaded.ok) throw new Error("load failed");
+    // 0.1: one grant had to cover both ends of the move.
+    const old = new Grants(grants).decide(alice, "move");
+    if (!old.allowed) throw new Error("0.1 refused move");
+    expect(old.scope.covers("a/x.md") && old.scope.covers("b/x.md")).toBe(true);
+    expect(old.scope.coversAll(["a/x.md", "b/x.md"])).toBe(false);
+    // Access rules: move needs move on each end from any allow (ADR-003 G7), so the whole operation is now allowed.
+    const decide = (path: string) => loaded.rules.decide(alice, "move", factsOf(path)).allowed;
+    expect(decide("a/x.md") && decide("b/x.md")).toBe(true);
+    expect(migration.warnings).toEqual([expect.stringMatching(/^grants\[0\], grants\[1\]: .*move between them/u)]);
+    // One grant per identity: nothing to warn about.
+    const single = migrateGrants([grants[0] as Grant, grants[2] as Grant]);
+    expect(single.ok && single.warnings).toEqual([]);
+  });
 });
