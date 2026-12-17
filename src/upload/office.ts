@@ -134,19 +134,20 @@ export function checkOffice(bytes: Uint8Array, extension: string, type: UploadTy
   const declared = odf ? checkMimetype(bytes, extension, type, entries) : checkContentTypes(bytes, extension, type, entries);
   if (declared !== undefined && "code" in declared) return declared;
   // How each part is checked: in OOXML by its declared content type and place; in ODF, XML or raster by extension.
-  const parts = new Map<string, { readonly entry: ZipEntry; readonly kind: PartKind | undefined }>();
+  const parts = new Map<string, { readonly entry: ZipEntry; readonly kind: PartKind | undefined; readonly type: string | undefined }>();
   for (const entry of entries) {
     const part = partOf(entry);
     if (part.folder) continue;
     const name = entry.name.toLowerCase();
     let kind: PartKind | undefined = part.ext === "xml" || part.ext === "rels" ? "xml" : RASTER.has(part.ext) ? "image" : undefined;
+    let type: string | undefined;
     if (declared !== undefined && name !== "[content_types].xml") {
-      const contentType = declared.overrides.get(`/${name}`) ?? declared.defaults.get(part.ext);
-      if (contentType === undefined) return named(UNDECLARED);
-      kind = ooxmlKind(name, part.ext, contentType);
+      type = declared.overrides.get(`/${name}`) ?? declared.defaults.get(part.ext);
+      if (type === undefined) return named(UNDECLARED);
+      kind = ooxmlKind(name, part.ext, type);
       if (kind === undefined && !part.embedded) return named(PART_TYPE);
     }
-    parts.set(name, { entry, kind });
+    parts.set(name, { entry, kind, type });
   }
   let budget = inflateBytes;
   const read = (entry: ZipEntry): Uint8Array | Refusal => {
@@ -161,6 +162,7 @@ export function checkOffice(bytes: Uint8Array, extension: string, type: UploadTy
   };
   // Relationships first, so each part knows which of its ids name external hyperlinks.
   const hyperlinks = new Map<string, ReadonlySet<string>>();
+  const targetedBy = new Map<string, Set<string>>();
   for (const [name, { entry }] of parts) {
     if (partOf(entry).ext !== "rels") continue;
     const content = read(entry);
@@ -183,10 +185,11 @@ export function checkOffice(bytes: Uint8Array, extension: string, type: UploadTy
       const target = resolveInside(base, relationship.target, true);
       if (target === undefined) return named(OUTSIDE);
       if (parts.has(target) && !fitsLink(parts.get(target)?.kind, relationship.kind)) return named(LINK_KIND);
+      targetedBy.set(target, (targetedBy.get(target) ?? new Set()).add(relationship.kind));
     }
     if (source !== "" && ids.size > 0) hyperlinks.set(source, ids);
   }
-  for (const [name, { entry, kind }] of parts) {
+  for (const [name, { entry, kind, type }] of parts) {
     if (kind === undefined || kind === "printer" || kind === "font") continue;
     const content = read(entry);
     if (!(content instanceof Uint8Array)) return content;
@@ -199,7 +202,8 @@ export function checkOffice(bytes: Uint8Array, extension: string, type: UploadTy
     if (part.ext === "rels") continue;
     if (kind === "svg" && !hasSvgRoot(Buffer.from(content).toString("utf8"))) return named(BAD_IMAGE);
     const text = xmlText(content);
-    const refusal = text === undefined ? UNREADABLE : odf ? odfPart(text, name) : ooxmlPart(text, name, kind === "vml", hyperlinks.get(name));
+    const mode: LinkMode = kind === "vml" || kind === "svg" ? kind : isCustomData(name, kind, type, targetedBy.get(name)) ? "data" : "xml";
+    const refusal = text === undefined ? UNREADABLE : odf ? odfPart(text, name) : ooxmlPart(text, name, mode, hyperlinks.get(name));
     if (refusal !== undefined) return named(refusal);
     hyperlinks.delete(name);
   }
@@ -215,16 +219,14 @@ const UNREADABLE: Refusal = { code: "malformed-package", message: "has an unread
  * nested fields apart), or an external hyperlink relationship in
  * `hyperlinks` named by anything but a hyperlink element's `id`.
  */
-function ooxmlPart(text: string, name: string, vml: boolean, hyperlinks: ReadonlySet<string> | undefined): Refusal | undefined {
+function ooxmlPart(text: string, name: string, mode: LinkMode, hyperlinks: ReadonlySet<string> | undefined): Refusal | undefined {
   const found = tags(text);
   if (found === undefined) return UNREADABLE;
   const base = name.slice(0, name.lastIndexOf("/") + 1);
-  // Custom XML items are data no writer renders or follows.
-  const data = name.startsWith("customxml/");
   const fields: string[] = [];
   for (const tag of found) {
     if (tag.end) continue;
-    const refusal = data ? undefined : vmlRefusal(tag, base, vml);
+    const refusal = mode === "data" ? undefined : linkRefusal(tag, base, mode);
     if (refusal !== undefined) return refusal;
     if (hyperlinks !== undefined) {
       for (const [name, value] of tag.attributes) {
@@ -254,20 +256,57 @@ function fitsLink(kind: PartKind | undefined, link: string): boolean {
   return LINK_KINDS.get(kind)?.has(link) === true;
 }
 
+/** How a scanned OOXML part's links are checked: VML and svg by their own rules, custom XML data not at all. */
+type LinkMode = "xml" | "vml" | "svg" | "data";
+
+const CUSTOM_DATA_TYPES = new Set(["application/xml", "text/xml"]);
+const CUSTOM_LINKS = new Set(["customxml", "customxmlprops"]);
+/** An element id fragment, such as `#grad1`. */
+const FRAGMENT = /^#[\p{L}\p{N}_.-]+$/u;
+
+/**
+ * Whether a part is custom XML data, which no writer renders or follows:
+ * XML under `customXml/`, declared as plain XML or custom XML properties,
+ * and the target of no relationship but custom XML ones.
+ */
+function isCustomData(name: string, kind: PartKind, type: string | undefined, links: ReadonlySet<string> | undefined): boolean {
+  if (kind !== "xml" || !name.startsWith("customxml/") || type === undefined) return false;
+  if (!CUSTOM_DATA_TYPES.has(type) && !type.includes("customxmlproperties")) return false;
+  return [...(links ?? [])].every((link) => CUSTOM_LINKS.has(link));
+}
+
+/** Whether a value reads as a URL or network path: a ":" before its first "/", or a leading `\\` or `//`. */
+function urlLike(value: string): boolean {
+  const text = value.trim();
+  if (/^[/\\]{2}/u.test(text)) return true;
+  const colon = text.indexOf(":");
+  const slash = text.indexOf("/");
+  return colon !== -1 && (slash === -1 || colon < slash);
+}
+
 /**
  * A macro binding or a link out of the package on one tag: an element or
  * attribute whose local name holds "macro" (in VML any; elsewhere a
- * non-empty attribute, as writers emit `macro=""`), or a `src` or `href`
- * that does not stay inside the package (VML `o:href`, `v:imagedata src`,
- * wherever VML appears). Relationship ids (`r:id`, `o:relid`) are checked
- * through their relationships.
+ * non-empty attribute, as writers emit `macro=""`); an attribute whose
+ * local name ends in `href` or `src` that does not stay inside the package
+ * (an element id fragment passes, and in svg an inert `data:` URI); in
+ * VML, any other attribute value that reads as a URL or network path
+ * (CSS `style` and namespace declarations apart). Relationship ids
+ * (`r:id`, `o:relid`) are checked through their relationships.
  */
-function vmlRefusal(tag: Tag, base: string, vml: boolean): Refusal | undefined {
+function linkRefusal(tag: Tag, base: string, mode: LinkMode): Refusal | undefined {
   if (tag.local.includes("macro")) return MACRO;
   for (const [key, value] of tag.attributes) {
     const local = localName(key);
-    if (local.includes("macro") && (vml || value.trim() !== "")) return MACRO;
-    if ((local === "src" || local === "href") && resolveInside(base, value, true) === undefined) return OUTSIDE;
+    if (local.includes("macro") && (mode === "vml" || value.trim() !== "")) return MACRO;
+    if (local.endsWith("href") || local.endsWith("src")) {
+      if (FRAGMENT.test(value) || (mode === "svg" && /^data:/iu.test(value))) continue;
+      if (resolveInside(base, value, true) === undefined) return OUTSIDE;
+      continue;
+    }
+    if (mode === "vml" && key !== "style" && key !== "xmlns" && !key.startsWith("xmlns:") && urlLike(value) && resolveInside(base, value, true) === undefined) {
+      return OUTSIDE;
+    }
   }
   return undefined;
 }
