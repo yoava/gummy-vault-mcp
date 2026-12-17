@@ -452,3 +452,18 @@ describe("PRD-001.R64 review: the upload set", () => {
     expect(acceptedOf(config).uploads).toEqual(["pdf", "png", "webp"]);
   });
 });
+
+describe("ADR-003 codex F13: a failed start keeps the accepted state", () => {
+  it("ADR-003 codex F13 (PRD-001.R64): a start whose bind fails records nothing, so the last working configuration restarts without an ack", async () => {
+    const state = join(dir, "state");
+    const extra = `stateDir: ${state}\n`;
+    await accept(narrow, extra);
+    const before = readFileSync(join(state, ACCEPTED_FILE), "utf8");
+    // A narrowing needs no ack, but its socket cannot be bound.
+    const unbindable = configText(narrower, extra).replace(join(dir, "mcp.sock"), join(dir, "missing", "mcp.sock"));
+    const failed = await serve(unbindable);
+    expect(failed.code).toBe(1);
+    expect(readFileSync(join(state, ACCEPTED_FILE), "utf8")).toBe(before);
+    expect((await serve(configText(narrow, extra))).code).toBe(0);
+  });
+});

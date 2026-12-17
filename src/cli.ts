@@ -278,8 +278,6 @@ async function start(command: StartCommand, io: Output, deps: CliDeps): Promise<
     const view = await deps.wiring.tools(config, audit);
     try {
       await audit.append({ time: new Date().toISOString(), event: "config", bytes: 0, outcome: "ok", reason: "loaded" });
-      // Recorded once everything but listening succeeded, so a refused start never records a configuration.
-      if (base.record && config.stateDir !== undefined) await writeAccepted(config.stateDir, acceptedOf(config));
       const server = await startServer(config, {
         audit,
         tools: view.tools,
@@ -287,6 +285,8 @@ async function start(command: StartCommand, io: Output, deps: CliDeps): Promise<
         log: io.err,
       });
       try {
+        // Recorded only once listening, so a failed start never records a configuration; a failed record stops the server.
+        if (base.record && config.stateDir !== undefined) await writeAccepted(config.stateDir, acceptedOf(config));
         await audit.append({ time: new Date().toISOString(), event: "start", bytes: 0, outcome: "ok", reason: "listening" });
         io.err(`listening on ${server.address}`);
         await deps.untilStopped();
