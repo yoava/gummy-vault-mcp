@@ -329,10 +329,23 @@ describe("PRD-001.R65 review: macro sheets, add-ins and templates", () => {
 });
 
 describe("PRD-001.R65 review: hyperlink schemes and macro folders", () => {
-  it("PRD-001.R65 review: an external hyperlink relationship must target http, https or mailto, or stay relative", () => {
-    for (const target of ["https://example.com/", "http://example.com/a?b#c", "mailto:a@example.com", "#bookmark", "other.docx"]) expect(check("docx", hyperlinkRel(target)), target).toBeUndefined();
-    const refused = ["javascript:alert(1)", "JaVa&#9;Script:x", "vbscript:x", "file:///C:/x.exe", "data:text/html,x", "macro:///Tools.Misc.Main", "vnd.sun.star.script:Lib.Mod.Run?language=Basic", ".uno:Open", "slot:5000", "service:com.example.Run", "\\\\attacker.example\\s", "//attacker.example/s", "C:\\x.exe", "javascript%3Aalert(1)"];
+  it("PRD-001.R65 review: an external hyperlink relationship must target http, https or mailto, or a fragment", () => {
+    for (const target of ["https://example.com/", "http://example.com/a?b#c", "mailto:a@example.com", "#bookmark"]) expect(check("docx", hyperlinkRel(target)), target).toBeUndefined();
+    const refused = ["other.docx", "../x.exe", "sub/run.bat", "javascript:alert(1)", "JaVa&#9;Script:x", "vbscript:x", "file:///C:/x.exe", "data:text/html,x", "macro:///Tools.Misc.Main", "vnd.sun.star.script:Lib.Mod.Run?language=Basic", ".uno:Open", "slot:5000", "service:com.example.Run", "\\\\attacker.example\\s", "//attacker.example/s", "C:\\x.exe", "javascript%3Aalert(1)"];
     for (const target of refused) expect(check("docx", hyperlinkRel(target)), target).toBe(`docx ${UNSAFE}`);
+  });
+
+  it("PRD-001.R65 review: a PowerPoint hyperlink action may only jump within the show or play media", () => {
+    const P = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+    const slide = (link: string): Buffer => pptx([{ name: "ppt/slides/slide1.xml", data: `<p:sld ${P}><a:r><a:rPr>${link}</a:rPr></a:r></p:sld>` }]);
+    for (const action of ["ppaction://hlinkshowjump?jump=nextslide", "ppaction://hlinksldjump", "ppaction://noaction", "ppaction://customshow?id=0", "ppaction://media", "PPAction://HlinkShowJump?jump=firstslide"]) {
+      expect(check("pptx", slide(`<a:hlinkClick r:id="" action="${action}"/>`)), action).toBeUndefined();
+    }
+    expect(check("pptx", slide('<a:hlinkClick r:id=""/>'))).toBeUndefined();
+    for (const action of ["ppaction://program", "ppaction://ole?verb=0", "ppaction://macro?name=Run", "ppaction://hlinkfile", "ppaction://hlinkpres?slideindex=1", "ppaction://other", " ppaction://noaction"]) {
+      expect(check("pptx", slide(`<a:hlinkHover r:id="" action="${action}"/>`)), action).toBe("pptx has a hyperlink action that runs a program, macro, object or file");
+    }
+    expect(check("pptx", slide('<a:hlinkMouseOver xmlns:x="urn:example:x" r:id="" x:action="ppaction://noaction" action="ppaction://program"/>'))).toBe("pptx has an element naming one attribute twice");
   });
 
   it("PRD-001.R65 review: an ODF hyperlink must target http, https or mailto, or stay relative", () => {
