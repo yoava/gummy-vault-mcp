@@ -279,7 +279,7 @@ interface Located {
  * it, whose dictionary the strict parser read) refuses, as does a stream
  * with no `endstream` after it or one starting before the previous
  * stream's first `endstream`, and, in the file body, an object header
- * inside another object before that object's `endobj` or stream data.
+ * after an object that did not close (see `closer`) before it.
  */
 function ownedStreams(text: string, starts: readonly ObjectStart[], level: number, work: Work): Stream[] | Refusal {
   // Every claimed keyword also follows a `>>`, so before any dictionary is parsed a stream with no endstream after it refuses, and so does one inside another's data, up to its first endstream.
@@ -300,17 +300,18 @@ function ownedStreams(text: string, starts: readonly ObjectStart[], level: numbe
   }
   const sorted = [...starts].sort((a, b) => a.at - b.at);
   const claims = new Map<number, { readonly owner: Owner; readonly index: number } | null>();
+  /** Where each object's value ends, by index in `sorted`; undefined when the strict parser could not read it. */
+  const valueEnds: (number | undefined)[] = [];
   const afterObject = spaceSkipper(text, work);
   sorted.forEach(({ number, at }, index) => {
     if (work.remaining < 0) return;
     const parsed = parseObject(text, at, work);
+    valueEnds[index] = parsed?.end;
     if (parsed?.value.kind !== "dict") return;
     const keyword = afterObject(parsed.end);
     if (isStreamKeyword(text, keyword)) claims.set(keyword, claims.has(keyword) ? null : { owner: { dict: parsed.value, number }, index });
   });
   const streams: Stream[] = [];
-  /** Offsets of the stream keywords counted, ascending. */
-  const keywords: number[] = [];
   let next = 0;
   for (let at = text.indexOf("stream"); at !== -1; at = text.indexOf("stream", at + 1)) {
     if (!isStreamKeyword(text, at)) continue;
@@ -318,10 +319,48 @@ function ownedStreams(text: string, starts: readonly ObjectStart[], level: numbe
     if (claim === undefined && !dictionaryBefore.has(at)) continue;
     while (next < sorted.length && (sorted[next]?.at ?? Infinity) < at) next += 1;
     if (claim === undefined || claim === null || claim.index !== next - 1) return MALFORMED;
-    keywords.push(at);
     streams.push({ text, at, owner: claim.owner, level, ends });
   }
-  return level === 1 && !closedInOrder(sorted, positions(text, "endobj"), keywords) ? MALFORMED : streams;
+  if (level === 1) {
+    const byKeyword = new Map(streams.map((stream) => [stream.at, stream]));
+    const close = closer(text, valueEnds, byKeyword, work);
+    for (let i = 1; i < sorted.length; i += 1) {
+      const closed = close(i - 1);
+      if (closed === undefined || closed > (sorted[i]?.at ?? 0) - "obj".length) return MALFORMED;
+    }
+  }
+  return streams;
+}
+
+/**
+ * Where object `index` closes: just past the `endobj` keyword that is the
+ * next token after its value; for a dictionary claiming a stream, past the
+ * `endobj` after its framed `endstream`, or past that `endstream` when no
+ * `endobj` follows; undefined when it does not close so.
+ * Tokens are found past white space and comments, never inside a string,
+ * comment or name, as the value's own parse consumed those.
+ */
+function closer(text: string, valueEnds: readonly (number | undefined)[], byKeyword: ReadonlyMap<number, Stream>, work: Work): (index: number) => number | undefined {
+  const skip = spaceSkipper(text, work);
+  const keyword = (at: number, word: string): boolean => text.startsWith(word, at) && !isRegular(text.charCodeAt(at + word.length));
+  return (index) => {
+    const end = valueEnds[index];
+    if (end === undefined) return undefined;
+    let at = skip(end);
+    const stream = byKeyword.get(at);
+    if (stream !== undefined) {
+      const start = dataStart(text, at + "stream".length);
+      const dataEndAt = start === undefined ? undefined : dataEnd(stream, start);
+      if (dataEndAt === undefined) return undefined;
+      at = skip(dataEndAt);
+      if (!keyword(at, "endstream")) return undefined;
+      const closed = at + "endstream".length;
+      at = skip(closed);
+      // Some writers omit endobj after a stream; its end is framed by /Length or the first endstream, never found in a string.
+      return keyword(at, "endobj") ? at + "endobj".length : closed;
+    }
+    return keyword(at, "endobj") ? at + "endobj".length : undefined;
+  };
 }
 
 /** Offsets of every `word` in `text`, ascending. */
@@ -329,20 +368,6 @@ function positions(text: string, word: string): number[] {
   const found: number[] = [];
   for (let at = text.indexOf(word); at !== -1; at = text.indexOf(word, at + word.length)) found.push(at);
   return found;
-}
-
-/** Whether each object header comes after the previous object's `endobj` or stream keyword, so no header sits inside another object's dictionary. */
-function closedInOrder(sorted: readonly ObjectStart[], endobjs: readonly number[], keywords: readonly number[]): boolean {
-  let e = 0;
-  let k = 0;
-  for (let i = 1; i < sorted.length; i += 1) {
-    const previous = sorted[i - 1]?.at ?? 0;
-    const header = (sorted[i]?.at ?? 0) - "obj".length;
-    while ((endobjs[e] ?? Infinity) < previous) e += 1;
-    while ((keywords[k] ?? Infinity) < previous) k += 1;
-    if ((endobjs[e] ?? Infinity) >= header && (keywords[k] ?? Infinity) >= header) return false;
-  }
-  return true;
 }
 
 function isStreamKeyword(text: string, at: number): boolean {
