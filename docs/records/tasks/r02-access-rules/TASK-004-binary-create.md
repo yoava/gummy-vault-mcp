@@ -1,9 +1,9 @@
 ---
-status: active
+status: closed
 release: r02-access-rules
 number: 004
 size: M
-prd: PRD-001.R65, R50 (draft CHG-003)
+prd: PRD-001.R65, R50, R64
 ---
 
 # TASK-004 — Binary create: upload attachments through MCP
@@ -117,6 +117,17 @@ their prefix (README says so).
   `.obsidian/` check.
 
 ## Independent review
+
+Reviewer: Claude (independent reviews review-s6 to review-s6d, review-fix-b); Codex (release review, another model family)
+Verdict: accepted
+
+Evidence, in the session workspace: `review-s6*.md`, Codex `u1.md`,
+`u2.md` and `v.md` triaged in `codex-triage.md`, `review-fix-b.md`.
+Another model family also gave a second opinion on the first series.
+Not run: another family's review of fix rounds B and B2 (Codex at its
+spend cap, Gemini out of quota until about 2026-12-23, Grok at its free
+limit); Claude reviewed round B, and round B2 had an automated security
+review. The owner's merge decision covers this gap.
 
 - Security review of the first series found PDF layers past the limit,
   white space after `stream`, non-image Office embeddings and external
@@ -247,4 +258,46 @@ their prefix (README says so).
 
 ## Outcome
 
-Pending
+Accepted. Each item checked against `git diff 838d621..HEAD` and the
+tests named; `src/e2e.uploads.test.ts` runs on Linux only:
+
+- [x] AC-1: e2e.uploads.test.ts "png, jpg, gif, webp, pdf, docx, odt, svg
+  and html uploads are written, audited and read back byte for byte".
+- [x] AC-2: e2e "takes exactly one of content or bytes" and "refuses bad
+  base64 ..."; upload.test.ts "decodes only canonical standard base64".
+- [x] AC-3: upload.test.ts "every signature-checked sample passes and
+  fails under another type"; e2e signature mismatch.
+- [x] AC-4: e2e "... an upload past bounds.uploadBytes"; config.test.ts
+  "uploads default to 2 MiB within a 3 MiB request, which a maximal
+  upload's base64 fits".
+- [x] AC-5: upload.test.ts disjoint lists and narrowing; config.test.ts
+  `uploadTypes` problems refuse the start; review.test.ts never list on
+  create, edit and move targets, code bundle folders, bidi controls.
+- [x] AC-6: upload.test.ts and review.test.ts Office cases;
+  office-hostile.test.ts fields, macro sheets, add-ins, templates,
+  hyperlinks, real content passing, XML parts capped, linear scans.
+- [x] AC-7: upload.test.ts PDF; pdf-hostile.test.ts linear lexer up to the
+  upload limit, open streams at 2 and 8 MiB under 2 s, nesting four deep,
+  framing, cross-reference chain (F29, F36, H1); mcp/tools.test.ts "an
+  svg is read back as text".
+- [x] AC-8: upload.test.ts UTF-8 and svg root; active.test.ts;
+  write-view.test.ts "html, svg and css written from content or by an
+  edit hold nothing that runs script".
+- [x] AC-9: e2e "a type outside uploadTypes, an existing name and an
+  access-rule denial are refused" and ".obsidian/" case.
+- [x] AC-10: e2e "the audit log never holds upload content" and refusals
+  "with the reason"; write-view.test.ts audit record.
+- [x] AC-11: server.test.ts "every response is JSON marked nosniff".
+- [x] AC-12: explain.test.ts "create of an upload type is allowed by
+  type".
+- [x] AC-13: diff.test.ts upload-type-added and hash; accepted.test.ts
+  upload set; cli.commands.test.ts "a state recorded before uploads ...
+  asks for an ack".
+
+The negative scope's "no bounds in `diff`" was reversed by the
+coordinator (codex F25): raised bounds and added origins widen, as
+incorporated from CHG-003. Not done, in the plan backlog's content type
+item: an OpenDocument external sheet reference (F8), and no script
+check for xml or xht written as text (F6). Deny-biased by design: svg
+with `foreignObject` and markup-shaped prose refuse; HYPERLINK and IMAGE
+formulas refuse.

@@ -25,9 +25,7 @@ rules (ADR-003) first.
 
 Highest first. An item leaves in the commit that does it.
 
-1. Access rules (ADR-003; R5-R7, R10-R12, R46, R51, R56, R61-R64):
-   TASK-003. Today a `**` grant serves unlocked git-crypt notes.
-2. Runs on macOS, Linux and Windows (owner priority 2026-12-17: a
+1. Runs on macOS, Linux and Windows (owner priority 2026-12-17: a
    working product before another feature; the release after 0.2.0,
    owner W19). Serving is Linux-only today
    (ADR-001: the resolver anchors on `/proc/self/fd`); needs an ADR for a
@@ -37,27 +35,27 @@ Highest first. An item leaves in the commit that does it.
    (WSL drvfs `/mnt/c`) realpath keeps the given case, so the
    outside-root checks for the configuration, `--prev-config`, audit
    files and stateDir miss a differently cased path inside the root.
-3. Link scrubbing (R8) and attachment visibility (R49): denied targets
+2. Link scrubbing (R8) and attachment visibility (R49): denied targets
    leak through links once access rules hide files.
-4. Writes under git-crypt paths: require `filter.git-crypt.required` or
+3. Writes under git-crypt paths: require `filter.git-crypt.required` or
    refuse (ADR-003 open item; a clear-text commit is possible).
-5. Tags as viewers read them: an inline `#tag` inside fenced code counts
+4. Tags as viewers read them: an inline `#tag` inside fenced code counts
    today, so a restriction over `not` a tag misses a note whose tag sits
    only in code (0.2.0 Codex review A6).
-6. Resolver hardening: an `openat2`/`renameat2` helper and directory
+5. Resolver hardening: an `openat2`/`renameat2` helper and directory
    anchors (ADR-001, ADR-002 residual risks); `fsync` of new folders'
    ancestors (TASK-002 W5). Also from the 0.2.0 Codex review: a
    folder move or delete racing a concurrent sync (A1, ADR-002
    limitation); bind mounts on the read side (A5); the `.gitattributes`
    fallback read, by absolute path, following a folder swapped for a
    symlink (A8).
-7. Request limits: concurrency limit and refusal auditing; cache growth
+6. Request limits: concurrency limit and refusal auditing; cache growth
    and enumeration bounds (0.1 reviews); rate limits (R31). From the
    0.2.0 Codex review: cancel the vault walk, git subprocesses and upload
    checks when a request ends or times out (F28, A4; upload checks are
    bounded under 5 s meanwhile); `diff`'s subject-by-email caller pairs
    stay quadratic (F21).
-8. Full-scan search speed (owner: optimize later): fold each path once
+7. Full-scan search speed (owner: optimize later): fold each path once
    per request; check the whole text before line-by-line matching; skip
    the EOF read when the post-read stat matches; a file found only by
    name with every decision final by path is read whole just for the
@@ -66,13 +64,13 @@ Highest first. An item leaves in the commit that does it.
    slows a refusal and can turn an empty search into a time-limit answer,
    which tells hidden from missing (0.2.0 Codex review A3); a visibility
    index would close both.
-9. Content type check (R50). Upload check gaps (0.2.0 Codex review): an
+8. Content type check (R50). Upload check gaps (0.2.0 Codex review): an
    OpenDocument formula's external sheet reference
    (`'file:///...'#$Sheet1.A1`) is not refused (F8); xml and xht written
    as text get no script check, which covers svg, html, htm and css only
    (F6).
-10. Other ways in: stdio (R18), OIDC issuers (R26), static tokens (R28).
-11. Packaging for publish (D-03): `bin`, `files` allowlist, tarball smoke
+9. Other ways in: stdio (R18), OIDC issuers (R26), static tokens (R28).
+10. Packaging for publish (D-03): `bin`, `files` allowlist, tarball smoke
    test, npm and container image.
-12. Community files and README template (D-04).
-13. Further evidence (R54).
+11. Community files and README template (D-04).
+12. Further evidence (R54).
