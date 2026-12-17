@@ -177,8 +177,20 @@ the gummy-vault-mcp system.
   - The server shall provide local commands that name the rules deciding
     a caller's action on a path, and that list every widening between two
     configurations.
-  - WHEN a reloaded configuration widens access, the server shall load it
-    only if it carries the acknowledgement `diff` printed for it.
+  - The server shall count as a widening, beside each structural widening
+    of the rules, writes turned on, a type added to `types` or served as
+    another media type, an extension newly uploadable from `bytes` (R65),
+    a raised `bounds.fileBytes`, `bounds.responseBytes`,
+    `bounds.requestBytes` or effective upload bound
+    `min(bounds.uploadBytes, bounds.fileBytes)`, an origin added to
+    `http.origins`, and any change of `root`, `cloudflare.teamDomain` or
+    `cloudflare.audience`.
+  - IF the last accepted state lacks one of these settings, THEN the
+    server shall read it as none or zero.
+  - WHEN the server starts with or reloads a configuration that widens
+    access over the last accepted one, the server shall load it only if it
+    carries the acknowledgement `diff` printed for it.
+
 ### Read tools
 
 - **PRD-001.R13** — List. Priority: P1.
@@ -357,6 +369,82 @@ the gummy-vault-mcp system.
   - WHEN an operation touches several paths, the server shall allow it only
     if the grant's path patterns cover every one: both ends of a move, and
     a folder and everything under it.
+- **PRD-001.R65** — Upload files. Priority: P1.
+  - WHEN writes are enabled and a caller creates a file with base64
+    `bytes` instead of `content`, the server shall write the decoded bytes
+    under create's rules (R34, R37, R60, R63, ADR-003 G10), audited with
+    the byte count and media type and never the content.
+  - The server shall accept an upload only for an extension on its
+    built-in safe-type allowlist that `types` maps to one of that type's
+    media types and, when `uploadTypes` is set, that `uploadTypes` names.
+  - IF `uploadTypes` names an extension that is not uploadable, THEN the
+    server shall refuse to start.
+  - WHERE a configuration in the 0.1 grant format sets no `uploadTypes`,
+    the server shall accept no upload.
+  - The server shall never write a file whose name has a script,
+    macro-enabled, add-in or legacy binary Office, archive, disk image,
+    installer, executable, interpreter script or shortcut extension, by
+    create from `content` or `bytes`, edit or move, whatever `types` or
+    `uploadTypes` list.
+  - IF a write's target name holds a bidirectional control character, or
+    a folder it makes or moves ends in a macOS bundle extension that runs
+    code, THEN the server shall refuse the write.
+  - WHEN the server refuses an upload, the server shall leave the vault
+    unchanged and answer and audit a reason the caller can act on.
+  - IF the bytes are not strict standard base64, or decoded exceed
+    `bounds.uploadBytes` or `bounds.fileBytes`, THEN the server shall
+    refuse the create.
+  - IF the decoded bytes lack their type's signature, are not valid UTF-8
+    for svg, html, htm or css, or are an svg without an `<svg>` root
+    element, THEN the server shall refuse the create.
+  - IF svg, html, htm or css written from `bytes`, from `content` or as an
+    edit's result, or an svg part of an Office file, holds what runs
+    script or navigates once a browser opens it (a script, frame, plugin,
+    base, handler, portal or foreignObject element, an xml-stylesheet
+    instruction, an event handler, form action or refresh, a
+    `javascript:`, `vbscript:` or HTML `data:` URL, a DTD internal subset
+    or entity or attribute-list declaration, a control character, or a
+    css expression, behavior or binding), THEN the server shall refuse the
+    write.
+  - IF an Office upload (docx, xlsx, pptx, odt, ods, odp) is not a
+    strictly structured ZIP whose local entries match its central
+    directory one to one and contiguously, lacks the main part its
+    extension names, or has an XML part that is not UTF-8 or holds a DTD
+    or entity declaration, a part of a kind its declared type and place do
+    not permit, a relationship to a part its type does not fit, or a link
+    outside the package, THEN the server shall refuse the create.
+  - IF an Office upload carries a macro, a macro sheet, a VBA project,
+    ActiveX, an add-in, an attached template, an OLE object or altChunk,
+    an embedded part that is neither an image nor an xlsx or docx passing
+    this check one level deep, an external relationship other than a
+    hyperlink, an external hyperlink to anything but an http, https or
+    mailto URL, a PowerPoint action other than a slide jump, custom show,
+    media or none, a Word field not on the safe-field list or nested in
+    any but IF, = or COMPARE, an ADDIN field payload holding a link other
+    than http or https, an external workbook link, a spreadsheet
+    connection, query table or data source, a formula calling WEBSERVICE,
+    RTD, CALL, REGISTER, DDE, IMAGE or HYPERLINK or using DDE's `|` form,
+    an XML part over 1,000,000 tags, or an OpenDocument event listener,
+    script, macro folder, OLE object, applet, plugin or DDE link, THEN the
+    server shall refuse the create.
+  - IF a PDF upload names, outside strings and font and image data,
+    JavaScript, a launch, remote or embedded go-to, submit-form or
+    import-data action, additional actions, embedded files, rich media,
+    XFA or a `javascript:` URI, holds a URI value the check cannot read,
+    is encrypted, has an object or cross-reference stream that does not
+    decode completely or object streams nested more than four deep, has a
+    cross-reference chain from its last `startxref` whose in-use entries
+    do not all resolve to object headers outside strings, has no readable
+    chain while it defines an object twice or holds object or
+    cross-reference streams, or has streams or object headers that PDF
+    readers could frame differently, THEN the server shall refuse the
+    create.
+  - IF a check would inflate more than four times `min(bounds.uploadBytes,
+    bounds.fileBytes)` or exceed its fixed work per byte read, THEN the
+    server shall refuse the create.
+  - The server shall return an svg from `read` as text, never as an image.
+  - The server shall return vault content only inside JSON MCP responses
+    marked `X-Content-Type-Options: nosniff`, never as a page.
 - **PRD-001.R39** — Post-write command. Priority: P3.
   - WHERE a post-write command is configured, the server shall run it after
     each successful write with the written path as an argument.
