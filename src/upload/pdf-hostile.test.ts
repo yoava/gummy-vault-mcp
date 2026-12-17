@@ -281,6 +281,17 @@ describe("PRD-001.R65 review: the check fails closed where PDF parsers disagree"
     expect(check(body("<< /A 1 >>", "<< /B 2 >>"))).toBeUndefined();
   });
 
+  it("PRD-001.R65 review: an endobj inside a string, a comment or a name does not close an object", () => {
+    const raw = (first: string): Buffer => Buffer.from(`%PDF-1.7\n1 0 obj\n${first}\n2 0 obj\n<< /B 2 >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n`, "latin1");
+    expect(check(raw("<< /A (x endobj)"))).toBe("pdf has a malformed stream");
+    expect(check(raw("<< /A 1 % endobj"))).toBe("pdf has a malformed stream");
+    expect(check(raw("<< /A /endobj"))).toBe("pdf has a malformed stream");
+    expect(check(raw("<< /A (x endobj) >> % endobj\nendobj"))).toBeUndefined();
+    // A stream object may end at its framed endstream with no endobj, as some writers emit.
+    expect(check(raw("<< /Length 2 >>\nstream\nab\nendstream"))).toBeUndefined();
+    expect(check(raw("<< /Length 2 /T (endobj) >>\nstream\nab\nendstream % endobj"))).toBeUndefined();
+  });
+
   it("PRD-001.R65 review: a stream whose owning dictionary the strict parser cannot read refuses", () => {
     const data = deflateSync(Buffer.from("7 0 << /A 1 >>", "latin1"));
     const object = Buffer.concat([Buffer.from("<< /Type /ObjStm /N 1 /First 4 6 /Filter /FlateDecode >>\nstream\n", "latin1"), data, Buffer.from("\nendstream", "latin1")]);
