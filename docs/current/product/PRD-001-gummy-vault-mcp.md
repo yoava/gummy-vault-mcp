@@ -35,11 +35,11 @@ correct resource-server implementation.
 
 Each requirement carries a priority for release slicing:
 
-- **P1:** release 0.1: resolver, dot-folder skip, file-type allowlist,
-  read tools, writes (create, edit, move, delete to trash),
-  per-action permissions, Streamable HTTP behind Cloudflare Access,
-  per-identity grants, audit, bounds, configuration. No access rules
-  beyond grants.
+- **P1:** release 0.1, uploads (R65) in 0.2: resolver, dot-folder skip,
+  file-type allowlist, read tools, writes (create, edit, move, delete to
+  trash, upload), per-action permissions, Streamable HTTP behind
+  Cloudflare Access, per-identity grants, audit, bounds, configuration.
+  No access rules beyond grants.
 - **P2:** access rules (allow, limit and deny over path, name, git-crypt,
   frontmatter, tag and extension selectors; roles; explain and diff), link
   scrubbing, attachment visibility, content type checks, other ways in: stdio, generic OIDC
@@ -47,8 +47,8 @@ Each requirement carries a priority for release slicing:
 - **P3:** completes 1.0: post-write command, built-in authorization
   server, admin UI, packaging.
 
-Planned releases (owner, 2026-12-16): 0.1 ships P1 over HTTP behind
-Cloudflare Access; 0.2 adds P2; 1.0 adds P3.
+Planned releases (owner, 2026-12-16): 0.1 ships P1 except uploads over
+HTTP behind Cloudflare Access; 0.2 adds uploads and P2; 1.0 adds P3.
 
 "Servable" means inside a configured root, allowed by the include and
 exclude patterns and by the file-type rule, and not denied by the deny
