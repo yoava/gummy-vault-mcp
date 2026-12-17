@@ -194,6 +194,8 @@ their prefix (README says so).
   - F9: PowerPoint hyperlink actions are allowlisted (show jumps,
     custom shows, media, none); external relationships to relative paths
     refuse, fragments apart.
+  - F17: an ADDIN payload refuses any scheme but http and https
+    (`mailto:` included); a colon followed by white space is prose.
 
 ## Outcome
 

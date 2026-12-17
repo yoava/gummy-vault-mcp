@@ -261,7 +261,9 @@ with that reason, never the content.
   reference), stripped of controls and zero-width characters and of its
   http and https links, holds no `\\` or `//`, no scheme followed by `/` or `\`, and
   no javascript, vbscript, file, data, mhtml, res, its, search-ms or `ms-`
-  scheme before `:` (Word never loads or runs the payload; only the add-in
+  scheme before `:`, and no other scheme (letter-led, its `:` followed by
+  anything but white space, so `mailto:` refuses and `Note: x` passes)
+  (Word never loads or runs the payload; only the add-in
   reads it), and HYPERLINK with only its `\l`, `\m`, `\n`, `\o` and `\t` switches
   and an http, https or mailto target, or an empty one with a `\l`
   bookmark. A field (complex or simple) inside another's code before its

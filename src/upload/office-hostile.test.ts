@@ -246,6 +246,11 @@ describe("PRD-001.R65 review: Word fields are allowed by name", () => {
       '{"u":"https://example.com,file:///x"}',
       '{"u":"http://example.com)javascript:alert(1)"}',
       '{"u":"https://example.com\\\\\\\\attacker.example\\\\s"}',
+      // Only http and https: mailto and any other scheme refuse.
+      '{"u":"mailto:a@example.com"}',
+      '{"u":"tel:+15550100"}',
+      '{"u":"ftp:x"}',
+      '{"u":"http:x"}',
     ];
     for (const payload of bypasses) expect(check("docx", ADDIN(payload)), payload).toBe(`docx ${UNSAFE}`);
     for (const code of [" RD &quot;other.docx&quot; ", " AUTOTEXTLIST x ", " PRINT x ", " MyBookmark ", " SET a b ", " FILENAME \\p "]) {
