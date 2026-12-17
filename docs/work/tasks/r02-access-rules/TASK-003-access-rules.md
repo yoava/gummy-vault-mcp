@@ -198,6 +198,26 @@ last.
   (about 384 MiB per call at the default fileBytes): accepted, impact 3 x
   probability 1 = 3 (needs a caller with create planting large files);
   closes with plan backlog item 6 (request concurrency limit).
+- Codex release review, agent A fixes (r02-codex-a):
+  - F1: a move that gives its caller an action it lacked is refused (G7 reworded). f733a80
+  - F2: a configuration file inside the root refuses the start. 545bd70
+  - F3: glob matchers are rebuilt every 4096 tests; content facts get a 256 MiB budget. a881099, 98f17fe
+  - F4: "no repository" coverage is rechecked against .git and .gitattributes keys. 98f17fe
+  - F5: a YAML merge key makes properties and tags unknown. 3584662
+  - F10: a lone surrogate in a path is refused. ecde658
+  - F13: the accepted state is recorded only after the server listens. 57aa580
+  - F14: search finds attachments by name. f31e555
+  - F15: built-in restrictions decide a read before the rules. f31e555
+  - F19: non-UTF-8 ciphertext stays listable. f31e555
+  - F20: explain refuses writes when writes are off, and a create on an existing file. 72aefdf
+  - F21: named selectors are memoized, depth and size are bounded, and diff indexes principals. a881099
+  - F22: a restriction's "?" covers "İ". a881099
+  - F23: non-finite property values are refused. a881099
+  - F24: normalized glob forms are validated. a881099
+  - F25: raised bounds and added origins are widenings. 16fb3a1
+  - F26: a 0.1 file keeps uploads off, and cross-grant moves are warned about. 6df8b7c
+  - F27: the frontmatter cap counts UTF-8 bytes. 3584662
+  - F28: attribute tracking and .gitattributes reads are bounded; cancellation is still open. 98f17fe
 
 ## Independent review
 
