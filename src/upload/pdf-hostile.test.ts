@@ -9,11 +9,12 @@ const check = (bytes: Uint8Array): string | undefined => checkUpload("pdf", byte
 const JS = "<< /S /JavaScript /JS (app.alert(1)) >>";
 const NESTED = "pdf nests object streams deeper than the check decodes";
 
-/** Milliseconds `checkUpload` takes on the bytes. */
+/** CPU milliseconds `checkUpload` spends on the bytes: CPU time, so other test files sharing the cores do not count. */
 function timed(bytes: Uint8Array): number {
-  const started = performance.now();
+  const started = process.cpuUsage();
   checkUpload("pdf", bytes, LIMITS);
-  return performance.now() - started;
+  const spent = process.cpuUsage(started);
+  return (spent.user + spent.system) / 1000;
 }
 
 /** `unit` repeated after a PDF header to exactly `size` bytes. */
