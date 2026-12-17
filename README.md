@@ -192,7 +192,9 @@ with that reason, never the content.
   entries, safe names unique after NFC and full case folding, at most 10,000
   entries, and local entries running from the start to the central
   directory one to one with it, in order, with no gap or overlap and the
-  same name, flags, method, CRC and sizes (data descriptors included).
+  same name, flags, method, CRC and sizes (data descriptors included)
+  and the same extra fields (padding and time fields apart), with no
+  Unicode Path extra field (a second name some readers prefer).
   They must declare the main part their extension promises. Every XML part
   must be UTF-8 (by its bytes and any declaration) with only characters
   XML allows and no DOCTYPE (an svg part's follows the svg rule) or ENTITY
