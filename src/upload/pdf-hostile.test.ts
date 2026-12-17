@@ -2,7 +2,7 @@ import { deflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_BOUNDS } from "../config/config.js";
 import { checkUpload } from "./check.js";
-import { CEILING_MS, LINEAR_RATIO, pdf, scaling } from "./testing.js";
+import { CEILING_MS, LINEAR_RATIO, pdf, scaling, withXref } from "./testing.js";
 
 /** The production limits at the default bounds: inflate budget four times the largest upload. */
 const LIMITS = { inflateBytes: 4 * DEFAULT_BOUNDS.uploadBytes };
@@ -44,13 +44,14 @@ function nestedPdf(levels: number, member: string | Buffer): Buffer {
   return body(object);
 }
 
-/** A PDF of the given objects, numbered from 1. */
+/** A PDF of the given objects, numbered from 1, with a cross-reference table. */
 function body(...objects: readonly (string | Buffer)[]): Buffer {
-  return Buffer.concat([
-    Buffer.from("%PDF-1.7\n", "latin1"),
-    ...objects.map((object, i) => Buffer.concat([Buffer.from(`${String(i + 1)} 0 obj\n`, "latin1"), Buffer.from(object), Buffer.from("\nendobj\n", "latin1")])),
-    Buffer.from("trailer\n<< /Root 1 0 R >>\n%%EOF\n", "latin1"),
-  ]);
+  return withXref(
+    Buffer.concat([
+      Buffer.from("%PDF-1.7\n", "latin1"),
+      ...objects.map((object, i) => Buffer.concat([Buffer.from(`${String(i + 1)} 0 obj\n`, "latin1"), Buffer.from(object), Buffer.from("\nendobj\n", "latin1")])),
+    ]),
+  );
 }
 
 /** The review's sample: object 6, an object stream inside object stream 5, holds object 7, a JavaScript action; a cross-reference stream says so. */
@@ -160,7 +161,7 @@ describe("PRD-001.R65 review: PDF headers are found by a linear lexer", () => {
   }, 120_000);
 
   it("PRD-001.R65 review: a header split by comments on separate lines still owns its stream", () => {
-    expect(check(Buffer.from("%PDF-1.7\n1 %a\n0 %b\nobj\n<< /Length 4 >>\nstream\nabcd\nendstream\nendobj\n", "latin1"))).toBeUndefined();
+    expect(check(withXref(Buffer.from("%PDF-1.7\n1 %a\n0 %b\nobj\n<< /Length 4 >>\nstream\nabcd\nendstream\nendobj\n", "latin1")))).toBeUndefined();
     expect(check(Buffer.from(`%PDF-1.7\n1 %a\n0\n%b\nobj\n<< /Type /ObjStm /N 1 /First 0 /Filter /ASCIIHexDecode /Length 2 >>\nstream\n30\nendstream\nendobj\n`, "latin1"))).toBe(
       "pdf has an object stream the check cannot decode",
     );
@@ -321,7 +322,7 @@ describe("PRD-001.R65 review: the check fails closed where PDF parsers disagree"
   });
 
   it("PRD-001.R65 review: an endobj inside a string, a comment or a name does not close an object", () => {
-    const raw = (first: string): Buffer => Buffer.from(`%PDF-1.7\n1 0 obj\n${first}\n2 0 obj\n<< /B 2 >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n`, "latin1");
+    const raw = (first: string): Buffer => withXref(Buffer.from(`%PDF-1.7\n1 0 obj\n${first}\n2 0 obj\n<< /B 2 >>\nendobj\n`, "latin1"));
     expect(check(raw("<< /A (x endobj)"))).toBe("pdf has a malformed stream");
     expect(check(raw("<< /A 1 % endobj"))).toBe("pdf has a malformed stream");
     expect(check(raw("<< /A /endobj"))).toBe("pdf has a malformed stream");
@@ -485,7 +486,7 @@ describe("PRD-001.R65 codex: a failed inflate is charged for what it produced (F
 
 describe("PRD-001.R65 codex: streams and objects are framed by whole keywords and resolved lengths (F30)", () => {
   const MALFORMED_STREAM = "pdf has a malformed stream";
-  const raw = (text: string): Buffer => Buffer.from(`%PDF-1.7\n${text}`, "latin1");
+  const raw = (text: string): Buffer => withXref(Buffer.from(`%PDF-1.7\n${text}`, "latin1"));
 
   it("PRD-001.R65 codex: endstream and endobj count only as whole keywords, the last object included", () => {
     expect(check(raw("1 0 obj\n<< /Length 4 >>\nstream\nabcd\nendstreaming\nendobj\n"))).not.toBeUndefined();
@@ -511,7 +512,7 @@ describe("PRD-001.R65 codex: streams and objects are framed by whole keywords an
 });
 
 describe("PRD-001.R65 codex: only strings of objects a reader's tokenizer frames are skipped (sec-review 1-3)", () => {
-  const raw = (text: string): Buffer => Buffer.from(`%PDF-1.7\n${text}`, "latin1");
+  const raw = (text: string): Buffer => withXref(Buffer.from(`%PDF-1.7\n${text}`, "latin1"));
   const JAVASCRIPT = "pdf contains JavaScript";
 
   it("PRD-001.R65 codex: a string of an unframed last object hides nothing, and /Encrypt counts even inside a framed string", () => {
@@ -529,5 +530,142 @@ describe("PRD-001.R65 codex: only strings of objects a reader's tokenizer frames
   it("PRD-001.R65 codex: a header inside a comment or stream data starts no skipped string", () => {
     expect(check(raw("1 0 obj\n<< >>\nendobj\n%2 0 obj (\n/JavaScript\n%)\nendobj\n"))).toBe(JAVASCRIPT);
     expect(check(raw("1 0 obj\n<< /Length 12 >>\nstream\n2 0 obj (\n/JavaScript\n)\nendstream\nendobj\n"))).toBe(JAVASCRIPT);
+  });
+});
+
+/** A PDF written object by object, recording each object's offset for its cross-reference entries. */
+class PdfWriter {
+  private readonly parts: Buffer[] = [];
+  size = 0;
+  readonly offsets = new Map<number, number>();
+
+  constructor(version = "1.7") {
+    this.push(`%PDF-${version}\n%\xe2\xe3\xcf\xd3\n`);
+  }
+
+  push(bytes: Buffer | string): void {
+    const buffer = typeof bytes === "string" ? Buffer.from(bytes, "latin1") : bytes;
+    this.parts.push(buffer);
+    this.size += buffer.length;
+  }
+
+  /** Object `n`: `value`, then `data` as its stream when given. */
+  object(n: number, value: string, data?: Buffer): void {
+    this.offsets.set(n, this.size);
+    if (data === undefined) {
+      this.push(`${String(n)} 0 obj\n${value}\nendobj\n`);
+      return;
+    }
+    this.push(`${String(n)} 0 obj\n${value.replace(/>>$/u, `/Length ${String(data.length)} >>`)}\nstream\n`);
+    this.push(data);
+    this.push("\nendstream\nendobj\n");
+  }
+
+  /** A classic table of one subsection per `[start, count]`, its trailer and `startxref`; returns the table's offset. */
+  table(subsections: readonly (readonly [number, number])[], trailer: string, entry = (n: number): string => this.entry(n)): number {
+    const at = this.size;
+    const rows = subsections.map(([start, count]) => `${String(start)} ${String(count)}\n${Array.from({ length: count }, (_, k) => entry(start + k)).join("")}`);
+    this.push(`xref\n${rows.join("")}trailer\n${trailer}\nstartxref\n${String(at)}\n%%EOF\n`);
+    return at;
+  }
+
+  /** The classic table entry of object `n`: in use at its offset, or free. */
+  entry(n: number): string {
+    const offset = this.offsets.get(n);
+    return offset === undefined ? "0000000000 65535 f \n" : `${String(offset).padStart(10, "0")} 00000 n \n`;
+  }
+
+  bytes(): Buffer {
+    return Buffer.concat(this.parts);
+  }
+}
+
+describe("PRD-001.R65 codex: reader-shaped PDFs pass and each cross-reference defect refuses (F29, F36)", () => {
+  const NO_XREF = "pdf has no cross-reference section the check can read";
+  const MALFORMED_STREAM = "pdf has a malformed stream";
+  const LINK = "<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /A << /S /URI /URI 5 0 R >> >>";
+
+  /** Catalog, pages, a page with a link annotation whose URI is indirect, the URI; a classic table. */
+  const classic = (entry?: (writer: PdfWriter, n: number) => string): { writer: PdfWriter; xref: number } => {
+    const writer = new PdfWriter();
+    writer.object(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    writer.object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+    writer.object(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [4 0 R] >>");
+    writer.object(4, LINK);
+    writer.object(5, "(https://example.com/)");
+    const xref = writer.table([[0, 6]], "<< /Size 6 /Root 1 0 R >>", entry === undefined ? undefined : (n) => entry(writer, n));
+    return { writer, xref };
+  };
+
+  /** `classic`, then an update that redefines the URI as `uri`, its table naming the first by /Prev. */
+  const updated = (uri: string, prev?: number): Buffer => {
+    const { writer, xref } = classic();
+    writer.object(5, uri);
+    writer.table([[0, 1], [5, 1]], `<< /Size 6 /Root 1 0 R /Prev ${String(prev ?? xref)} >>`);
+    return writer.bytes();
+  };
+
+  /** A row of a cross-reference stream with /W [1 2 1]. */
+  const row = (type: number, field: number, last: number): Buffer => Buffer.from([type, field >> 8, field & 0xff, last]);
+
+  /**
+   * Catalog in the body; pages and page as members of object stream 2;
+   * object 5 a cross-reference stream under a PNG Up predictor, unless
+   * `plain`. `rows` may rewrite the rows before they are encoded.
+   */
+  const compressed = (rows: (rows: Buffer[]) => Buffer[] = (r) => r, plain = false, widths = "[1 2 1]"): Buffer => {
+    const writer = new PdfWriter("1.5");
+    writer.object(1, "<< /Type /Catalog /Pages 3 0 R >>");
+    const members = "<< /Type /Pages /Kids [4 0 R] /Count 1 >>\n<< /Type /Page /Parent 3 0 R /MediaBox [0 0 100 100] >>\n";
+    const index = `3 0 4 ${String(members.indexOf("\n") + 1)}\n`;
+    writer.object(2, `<< /Type /ObjStm /N 2 /First ${String(index.length)} /Filter /FlateDecode >>`, deflateSync(Buffer.from(index + members, "latin1")));
+    const at = writer.size;
+    const raw = rows([row(0, 0, 255), row(1, writer.offsets.get(1) ?? 0, 0), row(1, writer.offsets.get(2) ?? 0, 0), row(2, 2, 0), row(2, 2, 1), row(1, at, 0)]);
+    let data = Buffer.concat(raw);
+    let parms = "";
+    if (!plain) {
+      // PNG Up: each row is tagged 2 and stored as its difference from the row above.
+      data = Buffer.concat(raw.map((r, k) => Buffer.from([2, ...r.map((byte, i) => (byte - (raw[k - 1]?.[i] ?? 0) + 256) & 0xff)])));
+      parms = " /DecodeParms << /Predictor 12 /Columns 4 >>";
+    }
+    writer.object(5, `<< /Type /XRef /Size 6 /W ${widths} /Root 1 0 R /Filter /FlateDecode${parms} >>`, deflateSync(data));
+    writer.push(`startxref\n${String(at)}\n%%EOF\n`);
+    return writer.bytes();
+  };
+
+  it("PRD-001.R65 codex: a classic table, a PNG-predicted cross-reference stream with compressed members, and an incremental update pass", () => {
+    expect(check(classic().writer.bytes())).toBeUndefined();
+    expect(check(compressed())).toBeUndefined();
+    expect(check(compressed(undefined, true))).toBeUndefined();
+    expect(check(updated("(https://example.com/new)"))).toBeUndefined();
+    // The sweep reads every revision, so a link the update replaces or adds is checked either way.
+    expect(check(updated("(javascript:app.alert(1))"))).toBe("pdf contains a javascript: link");
+  });
+
+  it("PRD-001.R65 codex: refuses a file with no startxref, or one leading to no section when objects are defined twice", () => {
+    expect(check(Buffer.from("%PDF-2.0\n", "latin1"))).toBe(NO_XREF);
+    const bytes = classic().writer.bytes();
+    const cut = bytes.subarray(0, bytes.lastIndexOf("startxref"));
+    expect(check(cut)).toBe(NO_XREF);
+    const twice = updated("(https://example.com/new)");
+    const misplaced = Buffer.from(twice.toString("latin1").replace(/startxref\n(\d+)\n%%EOF\n$/u, (_, at: string) => `startxref\n${String(Number(at) - 3)}\n%%EOF\n`), "latin1");
+    expect(check(misplaced)).toBe(NO_XREF);
+    // A reader rebuilds the table of a file defining each object once, finding what the sweep saw.
+    const once = Buffer.from(bytes.toString("latin1").replace(/startxref\n(\d+)\n/u, (_, at: string) => `startxref\n${String(Number(at) - 3)}\n`), "latin1");
+    expect(check(once)).toBeUndefined();
+  });
+
+  it("PRD-001.R65 codex: refuses a classic entry at the wrong offset or generation, a malformed entry, and a /Prev to nothing", () => {
+    expect(check(classic((writer, n) => (n === 4 ? `${String((writer.offsets.get(4) ?? 0) + 1).padStart(10, "0")} 00000 n \n` : writer.entry(n))).writer.bytes())).toBe(NO_XREF);
+    expect(check(classic((writer, n) => (n === 4 ? `${String(writer.offsets.get(4) ?? 0).padStart(10, "0")} 00001 n \n` : writer.entry(n))).writer.bytes())).toBe(NO_XREF);
+    expect(check(classic((writer, n) => (n === 4 ? `${String(writer.offsets.get(4) ?? 0).padStart(10, "0")} 00000 x \n` : writer.entry(n))).writer.bytes())).toBe(NO_XREF);
+    expect(check(updated("(https://example.com/new)", 3))).toBe(NO_XREF);
+  });
+
+  it("PRD-001.R65 codex: refuses a cross-reference stream whose rows do not fill its data, name an unknown type, or name a missing member or offset", () => {
+    expect(check(compressed((rows) => rows, true, "[1 4 2]"))).toBe(MALFORMED_STREAM);
+    expect(check(compressed((rows) => [...rows.slice(0, 5), row(3, 0, 0)]))).toBe(MALFORMED_STREAM);
+    expect(check(compressed((rows) => [...rows.slice(0, 4), row(2, 2, 5), ...rows.slice(5)]))).toBe(NO_XREF);
+    expect(check(compressed((rows) => [rows[0] ?? row(0, 0, 0), row(1, 3, 0), ...rows.slice(2)]))).toBe(NO_XREF);
   });
 });

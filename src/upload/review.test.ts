@@ -8,7 +8,7 @@ import { rulesFromGrants } from "../policy/testing.js";
 import { isTextPath, mediaTypeOf, TypeVault } from "../policy/vault.js";
 import { createTools } from "../view/tools.js";
 import { checkUpload } from "./check.js";
-import { contentTypes, docx, odf, packageRels, pdf, SAMPLES, zip } from "./testing.js";
+import { contentTypes, docx, odf, packageRels, pdf, SAMPLES, withXref, zip } from "./testing.js";
 
 const LIMITS = { inflateBytes: 8 * 1024 * 1024 };
 const check = (extension: string, bytes: Uint8Array): string | undefined => checkUpload(extension, bytes, LIMITS)?.message;
@@ -17,13 +17,9 @@ const ODT = "application/vnd.oasis.opendocument.text";
 const DOCX_MAIN = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
 const UNDECODABLE = "pdf has an object stream the check cannot decode";
 
-/** A PDF of one stream object: its dictionary, the text between `stream` and the data, and the data. */
+/** A PDF of one stream object, with a cross-reference table: its dictionary, the text between `stream` and the data, and the data. */
 function streamPdf(dictionary: string, data: Buffer, keyword = "stream\n"): Buffer {
-  return Buffer.concat([
-    Buffer.from(`%PDF-1.7\n1 0 obj\n${dictionary}\n${keyword}`, "latin1"),
-    data,
-    Buffer.from("\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n", "latin1"),
-  ]);
+  return withXref(Buffer.concat([Buffer.from(`%PDF-1.7\n1 0 obj\n${dictionary}\n${keyword}`, "latin1"), data, Buffer.from("\nendstream\nendobj\n", "latin1")]));
 }
 
 /** An object stream's content holding `dicts` from object 100. */
@@ -653,7 +649,7 @@ describe("PRD-001.R65 review: round three", () => {
   it("PRD-001.R65 review: a stream is an object stream by /Type, /First, or when a cross-reference stream names it one", () => {
     expect(check("pdf", streamPdf("<< /First 6 /Filter /AHx >>", hex))).toBe(UNDECODABLE);
     expect(check("pdf", streamPdf("<< /N 1 /Filter /AHx >>", hex))).toBeUndefined();
-    expect(check("pdf", xrefPdf("<< /Filter /AHx >>", hex, false))).toBeUndefined();
+    expect(check("pdf", withXref(xrefPdf("<< /Filter /AHx >>", hex, false)))).toBeUndefined();
     expect(check("pdf", xrefPdf("<< /Filter /AHx >>", hex, true))).toBe(UNDECODABLE);
   });
 
@@ -897,7 +893,7 @@ describe("PRD-001.R65 review: calibration on real files", () => {
       font,
       Buffer.from("\nendstream\nendobj\n", "latin1"),
     ]);
-    expect(check("pdf", described)).toBeUndefined();
+    expect(check("pdf", withXref(described))).toBeUndefined();
     expect(check("pdf", streamPdf("<< /Filter /FlateDecode >>", font))).toBe("pdf contains additional actions");
     expect(check("pdf", streamPdf("<< /Subtype /Type1C /Type /ObjStm /Filter /FlateDecode >>", deflateSync(objects(JS))))).toBe("pdf contains JavaScript");
   });

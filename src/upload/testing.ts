@@ -147,8 +147,28 @@ export function pdf(...objects: readonly (string | Buffer | ObjectStream)[]): Bu
       Buffer.from("\nendstream\nendobj\n", "latin1"),
     );
   });
-  parts.push(Buffer.from("trailer\n<< /Root 1 0 R >>\n%%EOF\n", "latin1"));
-  return Buffer.concat(parts);
+  return withXref(Buffer.concat(parts));
+}
+
+/**
+ * `bytes` with a classic cross-reference table appended, as a writer ends
+ * a file: one entry per object header at a line start (the last of each
+ * number), then a trailer whose `/Root` is object 1, `startxref` and
+ * `%%EOF`.
+ */
+export function withXref(bytes: Buffer): Buffer {
+  const text = bytes.toString("latin1");
+  const offsets = new Map<number, { offset: number; generation: number }>();
+  for (const match of text.matchAll(/(?<=^|[\r\n])(\d+) (\d+) obj\b/gu)) offsets.set(Number(match[1]), { offset: match.index, generation: Number(match[2]) });
+  const size = Math.max(0, ...offsets.keys()) + 1;
+  const rows = ["0000000000 65535 f \n"];
+  for (let n = 1; n < size; n += 1) {
+    const entry = offsets.get(n);
+    rows.push(entry === undefined ? "0000000000 65535 f \n" : `${String(entry.offset).padStart(10, "0")} ${String(entry.generation).padStart(5, "0")} n \n`);
+  }
+  const head = text.endsWith("\n") ? "" : "\n";
+  const start = bytes.length + head.length;
+  return Buffer.concat([bytes, Buffer.from(`${head}xref\n0 ${String(size)}\n${rows.join("")}trailer\n<< /Size ${String(size)} /Root 1 0 R >>\nstartxref\n${String(start)}\n%%EOF\n`, "latin1")]);
 }
 
 /** A clean one-page PDF with a compressed content stream. */
