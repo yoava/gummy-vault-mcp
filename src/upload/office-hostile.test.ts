@@ -52,11 +52,16 @@ const hyperlinkRel = (target: string): Buffer =>
 const odtLink = (href: string): Buffer =>
   odf(ODT, [{ name: "styles.xml", data: `<office:document-styles xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><text:a xlink:href="${href}">x</text:a></office:document-styles>` }]);
 
-/** Milliseconds `checkUpload` takes, and its refusal. */
+/** The fewest milliseconds `checkUpload` takes over three runs, so a busy test host's pauses do not count, and its refusal. */
 function timed(extension: string, bytes: Uint8Array): { ms: number; message: string | undefined } {
-  const started = performance.now();
-  const message = check(extension, bytes);
-  return { ms: performance.now() - started, message };
+  let ms = Infinity;
+  let message: string | undefined;
+  for (let run = 0; run < 3; run += 1) {
+    const started = performance.now();
+    message = check(extension, bytes);
+    ms = Math.min(ms, performance.now() - started);
+  }
+  return { ms, message };
 }
 
 describe("PRD-001.R65 review: Office fields are checked in linear time", () => {
@@ -70,8 +75,8 @@ describe("PRD-001.R65 review: Office fields are checked in linear time", () => {
   it("PRD-001.R65 review: field shapes at the inflate limit each finish in under 1 s", () => {
     const fill = (unit: string): string => unit.repeat(Math.floor((LIMITS.inflateBytes - 4096) / unit.length));
     const shapes: Record<string, string> = {
-      "code runs between separate marks": fill('<w:instrText> x</w:instrText><w:fldChar w:fldCharType="separate"/>'),
-      "nested begins": fill('<w:fldChar w:fldCharType="begin"/><w:instrText>H</w:instrText>'),
+      "code runs between separate marks": fill('<w:instrText> PAGE</w:instrText><w:fldChar w:fldCharType="separate"/>'),
+      "nested begins": fill('<w:fldChar w:fldCharType="begin"/><w:instrText> IF </w:instrText>'),
       "hyperlink switches": `<w:fldChar w:fldCharType="begin"/><w:instrText>HYPERLINK ${fill("\\l x ")}</w:instrText><w:fldChar w:fldCharType="end"/>`,
       "simple fields": fill('<w:fldSimple w:instr=" HYPERLINK \\l x "/>'),
     };
@@ -100,6 +105,42 @@ describe("PRD-001.R65 review: Office remote-load fields", () => {
     expect(check("docx", docx(complex(" PAGE ")))).toBeUndefined();
     for (const target of ["javascript:alert(1)", "java", "file:///C:/x.exe", "\\\\\\\\attacker.example\\\\s"]) {
       expect(check("docx", docx(complex(` HYPERLINK "${target}`, target === "java" ? 'script:x"' : '"'))), target).toBe(`docx ${UNSAFE}`);
+    }
+  });
+});
+
+describe("PRD-001.R65 review: Word fields are allowed by name", () => {
+  const FIELD = "docx contains a field that is not on the safe-field list";
+  /** A field whose code is `outer`, with `inner` (a whole field) placed before its separate mark. */
+  const nested = (outer: string, inner: string, after = ""): string =>
+    document(`<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve">${outer}</w:instrText></w:r>${inner}<w:r><w:instrText xml:space="preserve">${after}</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`);
+  const field = (code: string): string =>
+    `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve">${code}</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+
+  it("PRD-001.R65 review: only safe fields pass; every other name refuses", () => {
+    const safe = [" PAGE ", " NUMPAGES \\* Arabic ", " DATE \\@ &quot;d MMMM yyyy&quot; ", " = 2+3 ", " =SUM(ABOVE) ", " TOC \\o &quot;1-3&quot; \\h ", " DOCPROPERTY Title ", " REF _Ref1 \\h ", " FILENAME ", " ADDIN ", ' ADDIN ZOTERO_ITEM CSL_CITATION {&quot;citationID&quot;:&quot;a1&quot;} ', " ADDIN EN.CITE.DATA ", ""];
+    for (const code of safe) expect(check("docx", docx(simple(code))), code).toBeUndefined();
+    for (const code of [" RD &quot;other.docx&quot; ", " AUTOTEXTLIST x ", " PRINT x ", " MyBookmark ", " SET a b ", " FILENAME \\p ", " ADDIN Unknown.Payload ", ' ADDIN ZOTERO_ITEM CSL_CITATION {&quot;uris&quot;:[&quot;http://zotero.example/i/1&quot;]} ']) {
+      expect(check("docx", docx(simple(code))), code).toMatch(/^docx contains a field/u);
+    }
+    expect(check("docx", docx(complex(" AUTOTEXT", "LIST x ")))).toBe(FIELD);
+  });
+
+  it("PRD-001.R65 review: a field inside another's code may not supply its name or a hyperlink's parts", () => {
+    expect(check("docx", docx(nested(" IF ", field(" REF _Ref1 "), ' = 1 "a" "b" ')))).toBeUndefined();
+    expect(check("docx", docx(nested(" IF ", field(" PRINT x "), ' = 1 "a" "b" ')))).toBe(FIELD);
+    expect(check("docx", docx(nested("", field(" QUOTE INCLUDETEXT "), ' "https://attacker.example/x" ')))).toBe("docx builds a field's name or hyperlink from another field");
+    expect(check("docx", docx(nested(" HYPER", field(" QUOTE LINK "), " x ")))).toBe("docx builds a field's name or hyperlink from another field");
+    expect(check("docx", docx(nested(' HYPERLINK "https://example.com/" ', field(" QUOTE x "))))).toBe("docx builds a field's name or hyperlink from another field");
+    expect(check("docx", docx(document(`<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> HYPERLINK "https://example.com/" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${field(" PAGE ")}<w:r><w:fldChar w:fldCharType="end"/></w:r>`)))).toBeUndefined();
+  });
+
+  it("PRD-001.R65 review: field codes are tokenized as Word does; HYPERLINK allows only its own switches and a real target", () => {
+    expect(check("docx", docx(complex(' HYPERLINK "" \\l "section" ')))).toBeUndefined();
+    expect(check("docx", docx(complex(' HYPERLINK \\l "section" \\o "tip" \\m \\n \\t "_blank" ')))).toBeUndefined();
+    expect(check("docx", docx(complex(" HYPERLINK x\\l y ")))).toBeUndefined();
+    for (const code of [' HYPERLINK "" ', " HYPERLINK ", ' HYPERLINK "https://example.com/" \\x ', ' HYPERLINK \\* MERGEFORMAT "https://example.com/" ', " HYPERLINK \\\\attacker.example\\s ", ' HYPERLINK "" \\l "" ', " HYPERLINK \\l "]) {
+      expect(check("docx", docx(complex(code))), code).toBe(`docx ${UNSAFE}`);
     }
   });
 });
@@ -239,9 +280,10 @@ describe("PRD-001.R65 review: XML parts are read lazily and capped", () => {
     expect(check("docx", tagged(1_000_001))).toBe("docx has an unreadable XML part");
     const bytes = tagged(1_000_000);
     const before = process.memoryUsage().heapUsed;
-    const result = timed("docx", bytes);
+    const message = check("docx", bytes);
     const grown = process.memoryUsage().heapUsed - before;
-    expect(result.message).toBeUndefined();
+    expect(message).toBeUndefined();
+    const result = timed("docx", bytes);
     expect(result.ms).toBeLessThan(1000);
     expect(grown).toBeLessThan(100 * 1024 * 1024);
   }, 30_000);

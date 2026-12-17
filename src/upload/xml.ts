@@ -72,6 +72,7 @@ function stripMarkup(text: string): string | undefined {
 
 /** XML text with character references and the five predefined entities decoded; any other reference stays as written. */
 export function decodeXml(text: string): string {
+  if (!text.includes("&")) return text;
   return text.replace(/&(#[xX][0-9a-fA-F]+|#\d+|[a-zA-Z]+);/gu, (whole, ref: string) => {
     if (ref.startsWith("#")) {
       const hex = ref[1] === "x" || ref[1] === "X";
@@ -129,24 +130,17 @@ export function localName(name: string): string {
 function readAttributes(text: string, at: number, end: boolean): { attributes: Map<string, string>; empty: boolean; after: number } | undefined {
   const attributes = new Map<string, string>();
   let i = at;
-  const skip = (): void => {
-    SPACE.lastIndex = i;
-    SPACE.test(text);
-    i = SPACE.lastIndex;
-  };
   for (;;) {
-    skip();
+    i = skipSpace(text, i);
     if (text[i] === ">") return { attributes, empty: false, after: i + 1 };
     if (!end && text.startsWith("/>", i)) return { attributes, empty: true, after: i + 2 };
     if (end) return undefined;
     NAME.lastIndex = i;
     const name = NAME.exec(text)?.[0];
     if (name === undefined) return undefined;
-    i += name.length;
-    skip();
+    i = skipSpace(text, i + name.length);
     if (text[i] !== "=") return undefined;
-    i += 1;
-    skip();
+    i = skipSpace(text, i + 1);
     const quote = text[i];
     if (quote !== '"' && quote !== "'") return undefined;
     const close = text.indexOf(quote, i + 1);
@@ -156,4 +150,11 @@ function readAttributes(text: string, at: number, end: boolean): { attributes: M
     attributes.set(key, decodeXml(text.slice(i + 1, close)));
     i = close + 1;
   }
+}
+
+/** The index of the first character at or after `i` that is not white space. */
+function skipSpace(text: string, i: number): number {
+  SPACE.lastIndex = i;
+  SPACE.test(text);
+  return SPACE.lastIndex;
 }

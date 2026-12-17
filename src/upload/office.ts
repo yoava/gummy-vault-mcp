@@ -129,7 +129,13 @@ const EVENTS: Refusal = { code: "macro", message: "contains event listeners or s
 const REMOTE_FIELD: Refusal = { code: "external-link", message: "contains a field that loads content from outside the document" };
 const UNSAFE_LINK: Refusal = { code: "external-link", message: "has a hyperlink that is not http, https or mailto" };
 const NESTED_PACKAGE: Refusal = { code: "embedded-object", message: "embeds a package inside an embedded package" };
-/** Field instructions (lowercase) refused by their first word: DDE, those that load content from elsewhere on open or update, and a macro button. */
+const UNKNOWN_FIELD: Refusal = { code: "field", message: "contains a field that is not on the safe-field list" };
+const NESTED_FIELD: Refusal = { code: "field", message: "builds a field's name or hyperlink from another field" };
+/** Word fields (lowercase names) that only compute, format or point within the document; every other field refuses. */
+const SAFE_FIELDS = new Set(
+  "page numpages sectionpages date time createdate savedate printdate author title subject filename ref pageref noteref seq toc toa tc xe index styleref symbol eq formtext formcheckbox formdropdown if compare = numwords numchars docproperty bibliography citation addin hyperlink".split(" "),
+);
+/** Refused fields with a reason more telling than not being on the list. */
 const REFUSED_FIELDS: ReadonlyMap<string, Refusal> = new Map([
   ["dde", DDE],
   ["ddeauto", DDE],
@@ -139,11 +145,17 @@ const REFUSED_FIELDS: ReadonlyMap<string, Refusal> = new Map([
   ["import", REMOTE_FIELD],
   ["link", REMOTE_FIELD],
   ["database", REMOTE_FIELD],
+  ["rd", REMOTE_FIELD],
   ["macrobutton", MACRO],
 ]);
-/** HYPERLINK switches that take an argument; `\m` and `\n` take none. */
+/** ADDIN payloads (lowercase first argument) citation managers write: Zotero, Mendeley and other CSL tools, EndNote. */
+const CITATION_PAYLOADS = new Set(["zotero_item", "zotero_bibl", "zotero_temp", "csl_citation", "csl_bibliography", "mendeley", "en.cite", "en.cite.data", "en.reflist"]);
+/** What marks a URL or network path in an ADDIN payload, lowercase. */
+const URL_MARKS = ["://", "\\\\", "javascript:", "vbscript:", "file:", "data:", "macro:", "vnd.sun.star.script:", ".uno:", "mailto:"];
+/** HYPERLINK switches: those that take an argument, then those that take none. */
 const HYPERLINK_ARGUMENT_SWITCHES = new Set(["l", "o", "t"]);
-/** Longest field code kept; a HYPERLINK whose target lies past it refuses. */
+const HYPERLINK_SWITCHES = new Set(["l", "o", "t", "m", "n"]);
+/** Longest field code kept; a longer one refuses, as its end is unseen. */
 const MAX_FIELD_CODE = 65_536;
 /** OpenDocument elements (local names) refused, with the reason. */
 const ODF_ELEMENTS: ReadonlyMap<string, Refusal> = new Map([
@@ -283,10 +295,16 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
 
 const UNREADABLE: Refusal = { code: "malformed-package", message: "has an unreadable XML part" };
 
-/** A complex field being read: its code so far, and whether it was checked since it last grew. */
+/**
+ * A complex field being read: its code so far, whether it was checked
+ * since it last grew, whether its `separate` was seen, and its name
+ * (see `firstWord`) once white space ends it.
+ */
 interface Field {
   code: string;
   state: "open" | "checked" | "grown";
+  separated: boolean;
+  name?: string;
 }
 
 /**
@@ -320,23 +338,31 @@ function ooxmlPart(text: string, name: string, mode: LinkMode, hyperlinks: Reado
     if (simple !== undefined) return simple;
     if (tag.local === "fldchar") {
       const kind = (attribute(tag.attributes, "fldchartype") ?? "").trim().toLowerCase();
-      if (kind === "begin") fields.push({ code: "", state: "open" });
+      if (kind === "begin") {
+        const outer = fields.at(-1);
+        // A field inside another's code would supply its name, or part of a hyperlink's target or switches.
+        if (outer !== undefined && !outer.separated && (outer.name === undefined || outer.name === "hyperlink")) return NESTED_FIELD;
+        fields.push({ code: "", state: "open", separated: false });
+      }
       const top = fields.at(-1);
       if (top !== undefined && (kind === "end" || (kind === "separate" && top.state === "open"))) {
         const found = check(top);
         if (found !== undefined) return found;
       }
+      if (kind === "separate" && top !== undefined) top.separated = true;
       if (kind === "end") fields.pop();
     }
     if (tag.local === "instrtext" && !tag.empty) {
       const next = text.indexOf("<", tag.after);
       const run = decodeXml(text.slice(tag.after, next === -1 ? text.length : next));
-      const top = fields.at(-1) ?? { code: "", state: "open" };
+      const top: Field = fields.at(-1) ?? { code: "", state: "open", separated: false };
       if (fields.length === 0) fields.push(top);
-      if (top.code.length < MAX_FIELD_CODE) {
+      if (top.code.length <= MAX_FIELD_CODE) {
         // Leading white space is dropped as it comes, so a field of spaces costs nothing to check.
-        const code = top.code + (top.code === "" ? run.trimStart() : run);
-        top.code = code.length > MAX_FIELD_CODE ? code.slice(0, MAX_FIELD_CODE) : code;
+        const added = top.code === "" ? run.trimStart() : run;
+        const code = top.code + added;
+        if (top.name === undefined && code !== "" && /\s/u.test(added)) top.name = firstWord(code);
+        top.code = code.length > MAX_FIELD_CODE ? code.slice(0, MAX_FIELD_CODE + 1) : code;
         if (top.state === "checked") top.state = "grown";
       }
     }
@@ -348,52 +374,100 @@ function ooxmlPart(text: string, name: string, mode: LinkMode, hyperlinks: Reado
   return undefined;
 }
 
-/**
- * Why a field code is refused: its first word (any case, quoted or not)
- * names DDE, a field that loads content from elsewhere (INCLUDEPICTURE,
- * INCLUDETEXT, INCLUDE, IMPORT, LINK, DATABASE) or a macro button; or it
- * is a HYPERLINK whose target is not a safe link (see `isSafeLink`), or
- * whose target lies past MAX_FIELD_CODE.
- */
-function fieldRefusal(code: string): Refusal | undefined {
-  const tokens = fieldTokens(code);
-  const word = tokens.next().value?.text.toLowerCase() ?? "";
-  const refused = REFUSED_FIELDS.get(word);
-  if (refused !== undefined || word !== "hyperlink") return refused;
-  for (let token = tokens.next(); token.done !== true; token = tokens.next()) {
-    const { text, quoted } = token.value;
-    if (quoted || !text.startsWith("\\")) return isSafeLink(text) ? undefined : UNSAFE_LINK;
-    if (HYPERLINK_ARGUMENT_SWITCHES.has(text.slice(1).toLowerCase())) tokens.next();
-  }
-  return code.length >= MAX_FIELD_CODE ? UNSAFE_LINK : undefined;
+/** A field code's name: its first token, lowercase; a formula (`=2+3`) is named `=`. */
+function firstWord(code: string): string {
+  const word = fieldTokens(code).next().value?.text.toLowerCase() ?? "";
+  return word.startsWith("=") ? "=" : word;
 }
 
 /**
- * A field code's tokens, read lazily: white space apart, a quoted token
- * with `\"` and `\\` unescaped, a switch (`\x`) on its own; an unquoted
- * token ends at white space, a quote or a backslash.
+ * Why a field code is refused: a name not on SAFE_FIELDS (DDE, remote
+ * loads and macro buttons with their own reason); FILENAME with the path
+ * switch; ADDIN with a payload no citation manager writes or one naming a
+ * URL; a HYPERLINK refused by `hyperlinkRefusal`; or a code longer than
+ * MAX_FIELD_CODE. An empty code does nothing and passes.
  */
-function* fieldTokens(code: string): Generator<{ readonly text: string; readonly quoted: boolean }, void, undefined> {
+function fieldRefusal(code: string): Refusal | undefined {
+  if (code.length > MAX_FIELD_CODE) return UNKNOWN_FIELD;
+  const tokens = [...fieldTokens(code)];
+  const name = firstWord(code);
+  if (name === "") return undefined;
+  if (!SAFE_FIELDS.has(name)) return REFUSED_FIELDS.get(name) ?? UNKNOWN_FIELD;
+  const rest = tokens.slice(1);
+  if (name === "hyperlink") return hyperlinkRefusal(rest);
+  if (name === "filename" && rest.some((token) => token.kind === "switch" && token.text.toLowerCase() === "p")) return UNKNOWN_FIELD;
+  if (name === "addin") {
+    const payload = rest[0];
+    if (payload === undefined) return undefined;
+    const lower = code.toLowerCase();
+    if (!CITATION_PAYLOADS.has(payload.text.toLowerCase()) || URL_MARKS.some((mark) => lower.includes(mark))) return UNKNOWN_FIELD;
+  }
+  return undefined;
+}
+
+/**
+ * Why a HYPERLINK's arguments are refused: a switch other than `\l`,
+ * `\m`, `\n`, `\o` or `\t`; a target that is not a safe link (see
+ * `isSafeLink`); or no target, or an empty one, without a bookmark named
+ * by `\l`.
+ */
+function hyperlinkRefusal(tokens: readonly FieldToken[]): Refusal | undefined {
+  let target: string | undefined;
+  let bookmark = "";
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (token === undefined) break;
+    if (token.kind !== "switch") {
+      target ??= token.text;
+      continue;
+    }
+    const name = token.text.toLowerCase();
+    if (!HYPERLINK_SWITCHES.has(name)) return UNSAFE_LINK;
+    if (!HYPERLINK_ARGUMENT_SWITCHES.has(name)) continue;
+    i += 1;
+    const argument = tokens[i];
+    if (argument === undefined || argument.kind === "switch") return UNSAFE_LINK;
+    if (name === "l") bookmark = argument.text;
+  }
+  if (target === undefined || target === "") return bookmark.trim() === "" ? UNSAFE_LINK : undefined;
+  return isSafeLink(target) ? undefined : UNSAFE_LINK;
+}
+
+/** One token of a field code: a switch (its name, backslash dropped), or an argument (quoted or plain, escapes undone). */
+interface FieldToken {
+  readonly kind: "switch" | "argument";
+  readonly text: string;
+}
+
+/**
+ * A field code's tokens, read lazily as Word reads them: white space
+ * apart; a quoted argument runs to the next unescaped quote; a token
+ * that starts with a backslash and a letter, `*`, `#`, `@` or `!` is a
+ * switch running to white space or a quote; any other token is a plain
+ * argument running to white space or a quote. In arguments `\\` is one
+ * backslash, and in quoted ones `\"` is a quote.
+ */
+function* fieldTokens(code: string): Generator<FieldToken, void, undefined> {
   let i = 0;
   for (;;) {
     while (i < code.length && /\s/u.test(code.charAt(i))) i += 1;
     if (i >= code.length) return;
-    if (code[i] === '"') {
-      let token = "";
-      i += 1;
-      while (i < code.length && code[i] !== '"') {
-        if (code[i] === "\\" && (code[i + 1] === '"' || code[i + 1] === "\\")) i += 1;
-        token += code.charAt(i);
-        i += 1;
-      }
-      i += 1;
-      yield { text: token, quoted: true };
+    const quoted = code[i] === '"';
+    if (!quoted && code[i] === "\\" && /[\p{L}*#@!]/u.test(code.charAt(i + 1))) {
+      const start = i + 1;
+      while (i < code.length && !/[\s"]/u.test(code.charAt(i))) i += 1;
+      yield { kind: "switch", text: code.slice(start, i) };
       continue;
     }
-    const start = i;
-    i += 1;
-    while (i < code.length && !/[\s"\\]/u.test(code.charAt(i))) i += 1;
-    yield { text: code.slice(start, i), quoted: false };
+    if (quoted) i += 1;
+    let token = "";
+    while (i < code.length && (quoted ? code[i] !== '"' : !/[\s"]/u.test(code.charAt(i)))) {
+      if (code[i] === "\\" && (code[i + 1] === "\\" || (quoted && code[i + 1] === '"'))) i += 1;
+      token += code.charAt(i);
+      i += 1;
+    }
+    if (quoted) i += 1;
+    yield { kind: "argument", text: token };
   }
 }
 
