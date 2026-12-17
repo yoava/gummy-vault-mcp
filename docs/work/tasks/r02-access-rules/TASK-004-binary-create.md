@@ -118,6 +118,13 @@ their prefix (README says so).
   inside the package and naming such parts, `afChunk` refused; ODF links
   inside the package; the never list on every path segment; bidi controls
   by `\p{Bidi_Control}`. Each has a regression test that failed before.
+- Calibration on real files (coordinator decision): emf, wmf, svg, vml,
+  printer settings and embedded fonts allowed under their declared types
+  and places; package-rooted and dangling internal targets allowed;
+  ODF templates may be relative or `file:///`; `/N` no longer marks a
+  container; the loose PDF scan skips font and image data. References
+  with control characters, edge white space or a ":" before the first
+  "/" refuse. Positive tests cover each.
 
 ## Outcome
 

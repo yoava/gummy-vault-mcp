@@ -154,12 +154,19 @@ with that reason, never the content.
   XML allows and no DOCTYPE or ENTITY declaration, so an OpenDocument file
   whose manifest names a DTD, as some older writers do, is refused;
   character references are decoded before matching. In docx, xlsx and
-  pptx every part needs a declared content type and must be XML (by that
-  type or its extension, and then scanned) or a raster image (checked by
-  signature), so parts such as emf, wmf, vml, fonts and printer settings
-  refuse; every internal relationship must be a relative reference to such
-  a part inside the package (no leading `/` or `\`, backslash, scheme or
-  escape above the root). Refused: a VBA project, ActiveX controls,
+  pptx every part needs a declared content type and must be one of: XML
+  (by that type or its extension, or a `.vml` drawing declared
+  `vmlDrawing`), scanned; a raster image, or an emf, wmf or svg declared
+  `image/x-emf`, `image/x-wmf` or `image/svg+xml`, matched by signature
+  (svg by its root, then scanned as XML); `printerSettings*.bin` under
+  `printerSettings/` with its printerSettings type; `.odttf` or `.fntdata`
+  under `fonts/` with the obfuscatedFont or `application/x-fontdata`
+  type. Every internal relationship target must stay inside the package,
+  relative or rooted at it with one `/`; one that names no part is
+  allowed, as it loads nothing. A reference with a control character,
+  white space at either end, a ":" before its first "/", a scheme, a
+  leading `//` or `\`, a backslash or an escape above the root refuses,
+  in its text and percent-decoded. Refused: a VBA project, ActiveX controls,
   macro-enabled content types, any part under `embeddings/` other than a
   raster image by extension and signature, an OLE object, package, altChunk
   (`afChunk`), control or VBA relationship wherever its part sits,
@@ -168,7 +175,9 @@ with that reason, never the content.
   hyperlink element, fields whose code starts with DDE or DDEAUTO,
   external workbook links, and OpenDocument OLE objects, applets,
   plugins, DDE links, an `href` on anything but a hyperlink that is not a
-  relative reference inside the package, Basic or script folders, event
+  relative reference inside the package (a `meta:template` in `meta.xml`
+  may also climb above it or be a `file:///` URL with no host), Basic or
+  script folders, event
   listeners, scripts and `vnd.sun.star.script:` links. The parts read
   inflate within four times the largest upload, `min(uploadBytes,
   fileBytes)`.
@@ -178,13 +187,15 @@ with that reason, never the content.
   data action, additional actions (`/AA`), embedded files or attachments,
   rich media or an XFA form, or a `/URI` to `javascript:` (escapes
   decoded, indirect values resolved); when it is encrypted; or when an
-  object or cross-reference stream (by `/Type`, by an `/N`, `/First`,
-  `/Extends` or `/W` key, or named one by a cross-reference stream) cannot
-  be decoded completely: only Flate (at most four layers) with no
-  parameters or a PNG predictor is accepted, under the full key names.
-  Every other Flate stream is inflated and scanned as far as it decodes,
-  so a font or image whose bytes happen to spell a refused name refuses
-  too; such a stream that does not decode is let through. All inflating
+  object or cross-reference stream (by `/Type`, a `/First` or `/W` key, or
+  named one by a cross-reference stream; `/N` alone does not count, as ICC
+  profiles carry it) cannot be decoded completely: only Flate (at most
+  four layers) with no parameters or a PNG predictor is accepted, under
+  the full key names. Every other Flate stream is inflated and scanned as
+  far as it decodes, except image and font program data (`/Subtype`
+  Image, Type1C, CIDFontType0C or OpenType, a `/Length1`-`3` key, or the
+  target of a `/FontFile` reference); one that does not decode is let
+  through. All inflating
   stays within four times the largest upload. A dictionary followed by
   `stream` that no object header claims refuses, as does a file the
   parser cannot check within four characters examined per byte. This is a

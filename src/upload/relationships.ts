@@ -48,12 +48,27 @@ export function sourceOf(rels: string): string | undefined {
 }
 
 /**
+ * Whether a reference is one a reader may read differently than this check:
+ * a C0 control or DEL anywhere, white space at either end, or a ":" before
+ * its first "/" (a scheme a reader may reach by trimming).
+ */
+export function unsafeReference(text: string): boolean {
+  // eslint-disable-next-line no-control-regex -- control characters are what this refuses
+  if (/[\0-\x1f\x7f]/u.test(text) || /^\s|\s$/u.test(text)) return true;
+  const colon = text.indexOf(":");
+  const slash = text.indexOf("/");
+  return colon !== -1 && (slash === -1 || colon < slash);
+}
+
+/**
  * A relative reference resolved against `base` (a folder path, "" or
  * ending in "/") to a lowercased package path; undefined unless it stays
- * inside the package: no leading `/` or `\`, no backslash, no scheme, no
- * empty segment and no `..` above the root, percent escapes decoded.
+ * inside the package: not an unsafeReference, no leading `/` (unless
+ * `rooted`, when one resolves against the package root) or `//`, no
+ * backslash, no scheme, no empty segment and no `..` above the root, in
+ * the raw text and with percent escapes decoded.
  */
-export function resolveInside(base: string, reference: string): string | undefined {
+export function resolveInside(base: string, reference: string, rooted = false): string | undefined {
   let decoded: string;
   try {
     decoded = decodeURIComponent(reference);
@@ -61,10 +76,12 @@ export function resolveInside(base: string, reference: string): string | undefin
     return undefined;
   }
   for (const text of [reference, decoded]) {
-    if (text === "" || /^[/\\]/u.test(text) || text.includes("\\") || /^[a-z][a-z0-9+.-]*:/iu.test(text)) return undefined;
+    if (text === "" || unsafeReference(text) || text.includes("\\") || /^[a-z][a-z0-9+.-]*:/iu.test(text)) return undefined;
+    if (text.startsWith("//") || (text.startsWith("/") && !rooted)) return undefined;
   }
+  const root = rooted && decoded.startsWith("/");
   const path: string[] = [];
-  for (const segment of `${base}${decoded}`.split("/")) {
+  for (const segment of (root ? decoded.slice(1) : `${base}${decoded}`).split("/")) {
     if (segment === "") return undefined;
     if (segment === ".") continue;
     if (segment === "..") {
