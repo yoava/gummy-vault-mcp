@@ -105,8 +105,10 @@ documents every option. Access is set by rules
 - A 0.1 `grants` list still loads, converted to rules with a warning; run
   `migrate-config` to rewrite it. A pattern the rules cannot express exactly
   refuses the start.
-- `stateDir` (outside the root) keeps the last accepted configuration;
-  `ack` accepts a change that widens access.
+- `stateDir` (outside the root, writable only by the server's user) keeps
+  the last accepted configuration; `ack` accepts a change that widens
+  access, turns on writes, adds a type, or changes the root or Cloudflare
+  settings. The first start needs the ack `diff --config <file>` prints.
 
 ## Documentation
 

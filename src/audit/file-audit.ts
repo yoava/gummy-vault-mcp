@@ -3,6 +3,7 @@ import { constants, type Stats } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 
 import type { Audit, AuditRecord } from "../contracts.js";
+import { requireOwner } from "../fs/owner.js";
 
 const KEY_BYTES = 32;
 const MAX_KEY_BYTES = 4096;
@@ -174,12 +175,7 @@ async function requireWholeLines(log: FileHandle, size: number): Promise<void> {
 function requirePrivateFile(stat: Stats, what: string): void {
   if (!stat.isFile()) throw new Error(`${what} is not a regular file`);
   if (stat.nlink !== 1) throw new Error(`${what} has more than one link`);
-  if (stat.uid !== process.getuid?.()) {
-    throw new Error(`${what} is not owned by the server's user`);
-  }
-  if ((stat.mode & GROUP_OTHER_BITS) !== 0) {
-    throw new Error(`${what} is accessible to group or other; set mode 0600`);
-  }
+  requireOwner(stat, what, GROUP_OTHER_BITS, "accessible to group or other; set mode 0600");
 }
 
 function isCode(error: unknown, code: string): boolean {

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Config } from "./contracts.js";
 import { run, WIDENED } from "./cli.js";
 import { ACCEPTED_FILE } from "./config/accepted.js";
-import { parseConfig } from "./config/config.js";
+import { DEFAULT_TYPES, parseConfig } from "./config/config.js";
 import { CONVERTED_WARNING, migrateGrants } from "./config/migrate.js";
 import { normalizeRules } from "./policy/diff.js";
 import type { Wiring } from "./wiring.js";
@@ -128,6 +128,27 @@ function hashOf(lines: readonly string[]): string {
   return line.slice(-65, -1);
 }
 
+/** The first start with a fresh stateDir: refused, then started with the ack it printed. */
+async function accept(rules: string, extra: string): Promise<void> {
+  const first = await serve(configText(rules, extra));
+  expect(first.code).toBe(WIDENED);
+  expect((await serve(configText(rules, `${extra}ack: "${hashOf(first.err)}"\n`))).code).toBe(0);
+}
+
+/** The accepted state a start records for `rules` under `head`. */
+function recordedFor(rules: string): unknown {
+  return {
+    ...normalizeRules(parseConfig(configText(rules)).accessSource),
+    writes: false,
+    root: "/srv/vault",
+    types: DEFAULT_TYPES,
+    cloudflare: { teamDomain: "https://example.cloudflareaccess.com", audience: "example-audience" },
+  };
+}
+
+const FIRST_REFUSAL =
+  /^serve: stateDir holds no accepted configuration, so every allow and setting widens; review them \(diff --config <file>\) and set ack: "[0-9a-f]{64}"$/u;
+
 describe("PRD-001.R64: diff command (AC-10)", () => {
   it("PRD-001.R64: prints each widening and the ack hash, exit 3", async () => {
     const result = await capture(["diff", "--config", file("old.yaml", configText(narrow)), file("new.yaml", configText(wide))]);
@@ -190,29 +211,31 @@ describe("PRD-001.R64: start warnings and ack (AC-11, AC-15, AC-20)", () => {
     expect(result.err).toContain(OFF_WARNING);
   });
 
-  it("PRD-001.R64: a first start accepts and records the normalized rules, folder 0700 and file 0600", async () => {
+  it("PRD-001.R64: an acked first start records the normalized configuration, folder 0700 and file 0600", async () => {
     const state = join(dir, "state");
     const result = await serve(configText(narrow, `stateDir: ${state}\n`));
-    expect(result.code).toBe(0);
+    expect(result.code).toBe(WIDENED);
     expect(result.err).not.toContain(OFF_WARNING);
+    expect(existsSync(state)).toBe(false);
+    expect((await serve(configText(narrow, `stateDir: ${state}\nack: "${hashOf(result.err)}"\n`))).code).toBe(0);
     const path = join(state, ACCEPTED_FILE);
     expect(statSync(state).mode & 0o777).toBe(0o700);
     expect(statSync(path).mode & 0o777).toBe(0o600);
     expect(readdirSync(state)).toEqual([ACCEPTED_FILE]);
     const recorded: unknown = JSON.parse(readFileSync(path, "utf8"));
-    expect(recorded).toEqual(normalizeRules(parseConfig(configText(narrow)).accessSource));
+    expect(recorded).toEqual(recordedFor(narrow));
   });
 
   it("PRD-001.R64: a widening start without the ack refuses before listening and records nothing", async () => {
     const state = join(dir, "state");
     const extra = `stateDir: ${state}\n`;
-    expect((await serve(configText(narrow, extra))).code).toBe(0);
+    await accept(narrow, extra);
     const before = readFileSync(join(state, ACCEPTED_FILE), "utf8");
     const result = await serve(configText(wide, extra));
     expect(result.code).toBe(WIDENED);
     expect(result.calls).toEqual([]);
     expect(result.err).toContain('widening limit-removed: limit "private-ro" removed');
-    expect(result.err.at(-1)).toMatch(/^serve: the access rules widen the last accepted ones; review them and set ack: "[0-9a-f]{64}"$/u);
+    expect(result.err.at(-1)).toMatch(/^serve: the configuration widens the last accepted one; review the widenings and set ack: "[0-9a-f]{64}"$/u);
     expect(readFileSync(join(state, ACCEPTED_FILE), "utf8")).toBe(before);
 
     const wrong = await serve(configText(wide, `${extra}ack: "${"0".repeat(64)}"\n`));
@@ -220,9 +243,7 @@ describe("PRD-001.R64: start warnings and ack (AC-11, AC-15, AC-20)", () => {
 
     const acked = await serve(configText(wide, `${extra}ack: "${hashOf(result.err)}"\n`));
     expect(acked.code).toBe(0);
-    expect(JSON.parse(readFileSync(join(state, ACCEPTED_FILE), "utf8"))).toEqual(
-      normalizeRules(parseConfig(configText(wide)).accessSource),
-    );
+    expect(JSON.parse(readFileSync(join(state, ACCEPTED_FILE), "utf8"))).toEqual(recordedFor(wide));
     // The acked rules are now the baseline: the same file starts again, and the stale ack is harmless.
     expect((await serve(configText(wide, extra))).code).toBe(0);
   });
@@ -230,7 +251,7 @@ describe("PRD-001.R64: start warnings and ack (AC-11, AC-15, AC-20)", () => {
   it("PRD-001.R64: the ack equals the hash diff prints", async () => {
     const state = join(dir, "state");
     const extra = `stateDir: ${state}\n`;
-    await serve(configText(narrow, extra));
+    await accept(narrow, extra);
     const refused = await serve(configText(wide, extra));
     const printed = await capture(["diff", "--config", file("old.yaml", configText(narrow)), file("new.yaml", configText(wide, extra))]);
     expect(hashOf(printed.out)).toBe(hashOf(refused.err));
@@ -239,33 +260,34 @@ describe("PRD-001.R64: start warnings and ack (AC-11, AC-15, AC-20)", () => {
   it("ADR-003 AC-20: a start that does not widen needs no ack and records the new rules", async () => {
     const state = join(dir, "state");
     const extra = `stateDir: ${state}\n`;
-    await serve(configText(narrow, extra));
+    await accept(narrow, extra);
     const result = await serve(configText(narrower, extra));
     expect(result.code).toBe(0);
-    expect(JSON.parse(readFileSync(join(state, ACCEPTED_FILE), "utf8"))).toEqual(
-      normalizeRules(parseConfig(configText(narrower)).accessSource),
-    );
+    expect(JSON.parse(readFileSync(join(state, ACCEPTED_FILE), "utf8"))).toEqual(recordedFor(narrower));
   });
 
   it("PRD-001.R64: a start that fails before listening records nothing", async () => {
     const state = join(dir, "state");
-    const result = await serve(configText(narrow, `stateDir: ${state}\n`), [], { toolsFail: true });
+    const ack = hashOf((await serve(configText(narrow, `stateDir: ${state}\n`))).err);
+    const result = await serve(configText(narrow, `stateDir: ${state}\nack: "${ack}"\n`), [], { toolsFail: true });
     expect(result.code).toBe(1);
     expect(existsSync(join(state, ACCEPTED_FILE))).toBe(false);
   });
 
   it("PRD-001.R64: an unreadable accepted state refuses the start", async () => {
     const state = join(dir, "state");
-    await serve(configText(narrow, `stateDir: ${state}\n`));
+    await accept(narrow, `stateDir: ${state}\n`);
     writeFileSync(join(state, ACCEPTED_FILE), "{");
     const result = await serve(configText(narrow, `stateDir: ${state}\n`));
     expect(result.code).toBe(1);
     expect(result.err.at(-1)).toMatch(/accepted-rules\.json: not JSON$/u);
     writeFileSync(join(state, ACCEPTED_FILE), '{"rules":[]}');
-    expect((await serve(configText(narrow, `stateDir: ${state}\n`))).err.at(-1)).toMatch(/not a valid rules document$/u);
+    expect((await serve(configText(narrow, `stateDir: ${state}\n`))).err.at(-1)).toMatch(/not a valid accepted configuration$/u);
     // Roles and selectors may be absent, as in a configuration.
-    const { principals: p, rules } = parseConfig(configText(narrow)).accessSource;
-    writeFileSync(join(state, ACCEPTED_FILE), JSON.stringify({ principals: p, rules }));
+    const rest = { ...(recordedFor(narrow) as Record<string, unknown>) };
+    delete rest.roles;
+    delete rest.selectors;
+    writeFileSync(join(state, ACCEPTED_FILE), JSON.stringify(rest));
     expect((await serve(configText(narrow, `stateDir: ${state}\n`))).code).toBe(0);
   });
 
@@ -297,9 +319,10 @@ describe("PRD-001.R64: dry-run reports warnings and the ack verdict", () => {
     const extra = `stateDir: ${state}\n`;
     const first = await dryRun(configText(narrow, extra));
     expect(first.code).toBe(0);
-    expect(first.out).toEqual(["a.md"]);
+    expect(first.out[0]).toBe("a.md");
+    expect(first.out.at(-1)).toMatch(/^start would refuse: set ack: "[0-9a-f]{64}"$/u);
     expect(existsSync(join(state, ACCEPTED_FILE))).toBe(false);
-    await serve(configText(narrow, extra));
+    await accept(narrow, extra);
     const widened = await dryRun(configText(wide, extra));
     expect(widened.out).toContain('widening limit-removed: limit "private-ro" removed');
     expect(widened.out.at(-1)).toMatch(/^start would refuse: set ack: "[0-9a-f]{64}"$/u);
@@ -309,5 +332,79 @@ describe("PRD-001.R64: dry-run reports warnings and the ack verdict", () => {
   it("ADR-003 AC-15: prints load warnings, and that checks are off without stateDir", async () => {
     const result = await dryRun(configText(grants));
     expect(result.err).toEqual([`warning: ${CONVERTED_WARNING}`, OFF_WARNING]);
+  });
+});
+
+describe("ADR-003 review2: settings widen, and a missing accepted state needs an ack", () => {
+  const teamDomain = "teamDomain: https://example.cloudflareaccess.com";
+
+  it("ADR-003 review2 F3 (PRD-001.R64): diff lists writes on, a root, type, team domain or audience change", async () => {
+    const old = configText(narrow, "types:\n  md: text/markdown\n");
+    const cases: readonly (readonly [string, string])[] = [
+      [old.replace("types:", "writes: true\ntypes:"), "writes-enabled: writes turned on"],
+      [old.replace("root: /srv/vault", "root: /srv"), 'root-changed: root "/srv/vault" is now "/srv"'],
+      [old.replace("md: text/markdown", "md: text/markdown\n  env: text/plain"), 'type-added: type "env" served as text/plain'],
+      [old.replace("md: text/markdown", "md: text/plain"), 'type-changed: type "md" served as text/plain, was text/markdown'],
+      [
+        old.replace(teamDomain, "teamDomain: https://other.cloudflareaccess.com"),
+        'team-domain-changed: cloudflare.teamDomain "https://example.cloudflareaccess.com" is now "https://other.cloudflareaccess.com"',
+      ],
+      [old.replace("audience: example-audience", "audience: other-audience"), 'audience-changed: cloudflare.audience "example-audience" is now "other-audience"'],
+    ];
+    for (const [text, widening] of cases) {
+      const result = await capture(["diff", "--config", file("old.yaml", old), file("new.yaml", text)]);
+      expect([result.code, result.out.slice(0, -1)]).toEqual([WIDENED, [widening]]);
+    }
+  });
+
+  it("ADR-003 review2 F3 (PRD-001.R64): writes off and a type removed do not widen", async () => {
+    const old = configText(narrow, "writes: true\ntypes:\n  md: text/markdown\n  txt: text/plain\n");
+    const now = old.replace("writes: true", "writes: false").replace("  txt: text/plain\n", "");
+    expect(await capture(["diff", "--config", file("old.yaml", old), file("new.yaml", now)])).toEqual({ code: 0, out: ["no widenings"], err: [] });
+  });
+
+  it("ADR-003 review2 F3 (PRD-001.R64): a start turning writes on needs its ack, and the state records it", async () => {
+    const state = join(dir, "state");
+    const extra = `stateDir: ${state}\n`;
+    await accept(narrow, extra);
+    const refused = await serve(configText(narrow, `${extra}writes: true\n`));
+    expect(refused.code).toBe(WIDENED);
+    expect(refused.err).toContain("widening writes-enabled: writes turned on");
+    const acked = await serve(configText(narrow, `${extra}writes: true\nack: "${hashOf(refused.err)}"\n`));
+    expect(acked.code).toBe(0);
+    expect(JSON.parse(readFileSync(join(state, ACCEPTED_FILE), "utf8"))).toEqual({ ...(recordedFor(narrow) as object), writes: true });
+  });
+
+  it("ADR-003 review2 F4 (PRD-001.R64): a fresh stateDir refuses until the ack diff prints against an empty configuration", async () => {
+    const state = join(dir, "state");
+    const text = configText(narrow, `stateDir: ${state}\n`);
+    const refused = await serve(text);
+    expect(refused.code).toBe(WIDENED);
+    expect(refused.calls).toEqual([]);
+    expect(refused.err).toContain('widening allow-added: allow "owner-all" grants list, search, read, create, edit, move, delete for owner');
+    expect(refused.err).toContain('widening root-changed: root "" is now "/srv/vault"');
+    expect(refused.err.at(-1)).toMatch(FIRST_REFUSAL);
+    expect(existsSync(join(state, ACCEPTED_FILE))).toBe(false);
+    const printed = await capture(["diff", "--config", file("new.yaml", text)]);
+    expect(printed.code).toBe(WIDENED);
+    expect(printed.out.slice(0, -1)).toEqual(refused.err.filter((l) => l.startsWith("widening ")).map((l) => l.slice("widening ".length)));
+    expect(hashOf(printed.out)).toBe(hashOf(refused.err));
+    expect((await serve(configText(narrow, `stateDir: ${state}\nack: "${hashOf(printed.out)}"\n`))).code).toBe(0);
+  });
+
+  it("ADR-003 review2 F4 (PRD-001.R64): a deleted accepted file or a repointed stateDir needs the ack again", async () => {
+    const state = join(dir, "state");
+    await accept(wide, `stateDir: ${state}\n`);
+    rmSync(join(state, ACCEPTED_FILE));
+    const lost = await serve(configText(wide, `stateDir: ${state}\n`));
+    expect([lost.code, lost.err.at(-1)]).toEqual([WIDENED, expect.stringMatching(FIRST_REFUSAL)]);
+    const repointed = await serve(configText(wide, `stateDir: ${join(dir, "other")}\n`));
+    expect([repointed.code, repointed.err.at(-1)]).toEqual([WIDENED, expect.stringMatching(FIRST_REFUSAL)]);
+  });
+
+  it("ADR-003 review2 F4 (PRD-001.R64): diff with one file is documented in the usage", async () => {
+    const result = await capture(["diff"]);
+    expect(result.code).toBe(2);
+    expect(result.err.join("\n")).toContain("diff --config [<old>] <new>");
   });
 });

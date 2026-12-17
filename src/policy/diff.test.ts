@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import type { RulesDocument } from "../contracts.js";
+import type { RulesDocument, ToolName } from "../contracts.js";
 import { canonicalJson, diffRules, normalizeRules, type WideningKind } from "./diff.js";
 import { loadRules } from "./rules.js";
-import { ISSUER } from "./testing.js";
+import { byEmail, facts, ISSUER } from "./testing.js";
 
 interface Doc {
   principals: Record<string, Record<string, string>>;
@@ -258,7 +258,7 @@ describe("PRD-001.R64: narrowings and reorderings report nothing (AC-10)", () =>
 
   it("PRD-001.R64: extensions, tags and paths compare after normalization", () => {
     const seed = (d: Doc): void => {
-      d.rules.push({ id: "x", files: { any: [{ extension: [".PDF", "md"] }, { tag: ["#Private"] }, { path: ["Café/"] }] }, limit: { owners: ["list"] } });
+      d.rules.push({ id: "x", files: { any: [{ extension: [".pdf", "md"] }, { tag: ["#Private"] }, { path: ["Café/"] }] }, limit: { owners: ["list"] } });
     };
     expect(
       widen((d) => {
@@ -301,5 +301,96 @@ describe("PRD-001.R64: the ack hash", () => {
 
   it("canonicalJson sorts keys at every level", () => {
     expect(canonicalJson({ b: 1, a: { d: [2, { z: 1, y: 2 }], c: 3 } })).toBe('{"a":{"c":3,"d":[2,{"y":2,"z":1}]},"b":1}');
+  });
+});
+
+describe("ADR-003 review2: diff decides callers, extensions and the hash as rules.ts does", () => {
+  /** Two spellings of one email, a subject principal, and an allow naming only the lowercase spelling. */
+  function variants(): Doc {
+    return {
+      principals: {
+        a: { issuer: ISSUER, email: "alice@example.com" },
+        b: { issuer: ISSUER, email: "Alice@example.com" },
+        c: { issuer: ISSUER, subject: "c-1" },
+      },
+      roles: {},
+      selectors: {},
+      rules: [{ id: "all", files: { path: ["**"] }, allow: { a: ["*"] } }],
+    };
+  }
+
+  function allowed(doc: Doc | RulesDocument, action: ToolName, path: string): boolean {
+    const loaded = loadRules(doc);
+    if (!loaded.ok) throw new Error(loaded.problems.join("\n"));
+    return loaded.rules.decide(byEmail("alice@example.com"), action, facts(path)).allowed;
+  }
+
+  function texts(before: Doc, after: Doc): readonly string[] {
+    return diffRules(asDoc(before), asDoc(after)).widenings.map((w) => w.text);
+  }
+
+  it("ADR-003 review2 F1 (PRD-001.R64): a limit entry for a case variant of the caller's email gaining actions widens", () => {
+    const before = variants();
+    before.rules.push({ id: "secret", files: { path: ["secret/"] }, limit: { b: [] } });
+    const after = structuredClone(before);
+    rule(after, "secret").limit = { b: ["list", "read"] };
+    expect([allowed(before, "read", "secret/x.md"), allowed(after, "read", "secret/x.md")]).toEqual([false, true]);
+    expect(texts(before, after)).toEqual(['limit-action-added: limit "secret" now keeps list, read for a+b']);
+  });
+
+  it("ADR-003 review2 F1 (PRD-001.R64): a deny entry for a case variant of the caller's email removed widens", () => {
+    const before = variants();
+    before.rules.push({ id: "d", files: { path: ["secret/"] }, deny: { b: ["read"], c: ["read"] } });
+    const after = structuredClone(before);
+    rule(after, "d").deny = { c: ["read"] };
+    expect([allowed(before, "read", "secret/x.md"), allowed(after, "read", "secret/x.md")]).toEqual([false, true]);
+    expect(texts(before, after)).toEqual(['deny-entry-removed: deny "d" no longer removes read for a+b']);
+  });
+
+  it("ADR-003 review2 F2 (PRD-001.R64): an allow's extension changing case widens", () => {
+    const before = variants();
+    before.rules = [{ id: "md", files: { extension: ["MD"] }, allow: { a: ["read"] } }];
+    const after = structuredClone(before);
+    rule(after, "md").files = { extension: ["md"] };
+    expect([allowed(before, "read", "notes/x.md"), allowed(after, "read", "notes/x.md")]).toEqual([false, true]);
+    expect(texts(before, after)).toEqual(['allow-selector-changed: allow "md" grants read for a']);
+  });
+
+  it("ADR-003 review2 F2 (PRD-001.R64): an extension under not in a limit changing case widens", () => {
+    const before = variants();
+    before.rules.push({ id: "only-md", files: { not: { extension: ["MD"] } }, limit: {} });
+    const after = structuredClone(before);
+    rule(after, "only-md").files = { not: { extension: ["md"] } };
+    expect([allowed(before, "read", "notes/x.md"), allowed(after, "read", "notes/x.md")]).toEqual([false, true]);
+    expect(texts(before, after)).toEqual(['limit-selector-changed: limit "only-md" selector changed']);
+  });
+
+  it("ADR-003 review2 F2 (PRD-001.R64): normalizeRules decides as its input does for case-variant extensions", () => {
+    for (const extension of ["MD", ".Md", "md", ".md"]) {
+      const doc = variants();
+      doc.rules = [
+        { id: "ext", files: { extension: [extension] }, allow: { a: ["list", "read"] } },
+        { id: "not-ext", files: { not: { extension: [extension] } }, limit: { a: ["list"] } },
+      ];
+      const normal = normalizeRules(asDoc(doc));
+      for (const path of ["notes/x.md", "notes/x.MD", "notes/x.Md"]) {
+        for (const action of ["list", "read"] as const) {
+          expect([extension, path, action, allowed(normal, action, path)]).toEqual([extension, path, action, allowed(doc, action, path)]);
+        }
+      }
+    }
+  });
+
+  it("ADR-003 review2 F6 (PRD-001.R64): the hash binds the old document, so an ack does not replay against another baseline", () => {
+    const limited = (path: string): Doc => {
+      const doc = variants();
+      doc.rules.push({ id: "L", files: { path: [path] }, limit: {} });
+      return doc;
+    };
+    const target = variants();
+    const narrowRemoval = diffRules(asDoc(limited("drafts/")), asDoc(target));
+    const wideRemoval = diffRules(asDoc(limited("**")), asDoc(target));
+    expect(narrowRemoval.widenings).toEqual(wideRemoval.widenings);
+    expect(narrowRemoval.hash).not.toBe(wideRemoval.hash);
   });
 });

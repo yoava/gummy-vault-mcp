@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { Config, RulesDocument } from "./contracts.js";
-import { readAccepted, writeAccepted } from "./config/accepted.js";
-import { parseConfig, readConfig, readConfigText } from "./config/config.js";
+import type { Config } from "./contracts.js";
+import { acceptedOf, readAccepted, writeAccepted } from "./config/accepted.js";
+import { parseConfig, readConfigResolved, readConfigText } from "./config/config.js";
 import { migrateConfigText } from "./config/migrate.js";
-import { diffRules, type RulesDiff } from "./policy/diff.js";
+import { type AcceptedConfig, diffConfigs, EMPTY_CONFIG, type RulesDiff } from "./policy/diff.js";
 import { startServer } from "./server.js";
 import { wiring, type Wiring } from "./wiring.js";
 import { packageVersion } from "./version.js";
@@ -25,7 +25,7 @@ export const USAGE = [
   "usage: gummy-vault-mcp --version",
   "       gummy-vault-mcp serve --config <file> [--prev-config <file>]",
   "       gummy-vault-mcp dry-run --config <file> [--prev-config <file>]",
-  "       gummy-vault-mcp diff --config <old> <new>",
+  "       gummy-vault-mcp diff --config [<old>] <new>   (no old: against an empty configuration, the first start's ack)",
   "       gummy-vault-mcp migrate-config --config <file>",
   "exit: 0 ok; 1 error; 2 usage; 3 diff found widenings, or serve refused a widening without its ack",
 ].join("\n");
@@ -37,7 +37,7 @@ type StartCommand = { readonly name: "serve" | "dry-run"; readonly config: strin
 
 type Command =
   | StartCommand
-  | { readonly name: "diff"; readonly old: string; readonly new: string }
+  | { readonly name: "diff"; readonly old?: string; readonly new: string }
   | { readonly name: "migrate-config"; readonly config: string };
 
 function parse(args: readonly string[]): Command | undefined {
@@ -48,6 +48,7 @@ function parse(args: readonly string[]): Command | undefined {
     const [prevFlag, prev] = rest;
     return rest.length === 2 && prevFlag === "--prev-config" && prev !== undefined ? { name, config: file, prev } : undefined;
   }
+  if (name === "diff" && rest.length === 0) return { name, new: file };
   if (name === "diff" && rest.length === 1 && rest[0] !== undefined) return { name, old: file, new: rest[0] };
   if (name === "migrate-config" && rest.length === 0) return { name, config: file };
   return undefined;
@@ -84,11 +85,14 @@ export async function run(
   }
 }
 
-/** Prints every widening from OLD to NEW and the ack accepting them, quoted so YAML keeps it a string (R64). */
-async function diff(oldFile: string, newFile: string, io: Output): Promise<number> {
-  const before = await readConfig(oldFile);
-  const after = await readConfig(newFile);
-  const result = diffRules(before.accessSource, after.accessSource);
+/**
+ * Prints every widening from OLD, or from an empty configuration, to NEW
+ * and the ack accepting them, quoted so YAML keeps it a string (R64).
+ */
+async function diff(oldFile: string | undefined, newFile: string, io: Output): Promise<number> {
+  const before = oldFile === undefined ? EMPTY_CONFIG : acceptedOf(await readConfigResolved(oldFile));
+  const after = acceptedOf(await readConfigResolved(newFile));
+  const result = diffConfigs(before, after);
   if (result.widenings.length === 0) {
     io.out("no widenings");
     return 0;
@@ -106,19 +110,24 @@ async function migrate(file: string, io: Output): Promise<number> {
   return 0;
 }
 
-/** The rules a start compares with: the accepted state (recorded on accept), `--prev-config`, or none. */
+/**
+ * What a start compares with: the accepted state (recorded on accept), an
+ * empty configuration when stateDir holds none yet, `--prev-config`, or nothing.
+ */
 interface Baseline {
-  readonly previous?: RulesDocument;
+  readonly previous?: AcceptedConfig;
   readonly record: boolean;
+  /** stateDir holds no accepted configuration: the first start, or a lost or repointed state. */
+  readonly first?: boolean;
 }
 
 async function baseline(config: Config, prev: string | undefined, io: Output): Promise<Baseline> {
   if (config.stateDir !== undefined) {
     if (prev !== undefined) throw new Error("--prev-config: not used when the configuration sets stateDir");
     const previous = await readAccepted(config.stateDir);
-    return previous === undefined ? { record: true } : { previous, record: true };
+    return previous === undefined ? { previous: EMPTY_CONFIG, record: true, first: true } : { previous, record: true };
   }
-  if (prev !== undefined) return { previous: (await readConfig(prev)).accessSource, record: false };
+  if (prev !== undefined) return { previous: acceptedOf(await readConfigResolved(prev)), record: false };
   io.err("warning: no stateDir, so widening checks are off; set stateDir or pass --prev-config");
   return { record: false };
 }
@@ -126,7 +135,7 @@ async function baseline(config: Config, prev: string | undefined, io: Output): P
 /** The widenings a start would need acknowledged, or undefined when it needs none (R64). */
 function unacknowledged(config: Config, base: Baseline): RulesDiff | undefined {
   if (base.previous === undefined) return undefined;
-  const change = diffRules(base.previous, config.accessSource);
+  const change = diffConfigs(base.previous, acceptedOf(config));
   return change.widenings.length > 0 && config.ack !== change.hash ? change : undefined;
 }
 
@@ -151,7 +160,11 @@ async function start(command: StartCommand, io: Output, deps: CliDeps): Promise<
   }
   if (pending !== undefined) {
     for (const widening of pending.widenings) io.err(`widening ${widening.text}`);
-    io.err(`serve: the access rules widen the last accepted ones; review them and set ack: "${pending.hash}"`);
+    io.err(
+      base.first === true
+        ? `serve: stateDir holds no accepted configuration, so every allow and setting widens; review them (diff --config <file>) and set ack: "${pending.hash}"`
+        : `serve: the configuration widens the last accepted one; review the widenings and set ack: "${pending.hash}"`,
+    );
     return WIDENED;
   }
   const audit = await deps.wiring.audit(config);
@@ -160,7 +173,7 @@ async function start(command: StartCommand, io: Output, deps: CliDeps): Promise<
     try {
       await audit.append({ time: new Date().toISOString(), event: "config", bytes: 0, outcome: "ok", reason: "loaded" });
       // Recorded once everything but listening succeeded, so a refused start never records a configuration.
-      if (base.record && config.stateDir !== undefined) await writeAccepted(config.stateDir, config.accessSource);
+      if (base.record && config.stateDir !== undefined) await writeAccepted(config.stateDir, acceptedOf(config));
       const server = await startServer(config, {
         audit,
         tools: view.tools,

@@ -112,8 +112,10 @@ rules:
   - { id: crypt-names,    files: { gitCrypt: true },      limit: { everyone: [list] } }
   - { id: no-deletes,     files: { path: ["**"] },        deny: { editor: [move, delete] } }
 
-# Folder outside root keeping the last accepted configuration, so a change
-# that widens access can be detected. Optional.
+# Folder outside root, writable only by the server's user, keeping the last
+# accepted configuration, so a change that widens access can be detected.
+# The first start needs the ack "gummy-vault-mcp diff --config <file>"
+# prints. Optional.
 stateDir: /var/lib/gummy-vault-mcp
 
 # The hash "gummy-vault-mcp diff" prints for a widening change; set it to
