@@ -4,8 +4,7 @@ const DECLARATION = /<!(?:doctype|entity|attlist|element)/iu;
 // eslint-disable-next-line no-control-regex -- control characters are what this refuses
 const FORBIDDEN = /[\0-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/u;
 const ENCODING = /^\ufeff?<\?xml[^>]*?\sencoding\s*=\s*["']([^"']*)["']/u;
-const NAME = /[^\s=/>"'<]+/uy;
-const SPACE = /\s*/uy;
+const NO_ATTRIBUTES: ReadonlyMap<string, string> = new Map();
 /** Most tags one part may hold; a part with more is refused, as no real document part comes near. */
 export const MAX_TAGS = 1_000_000;
 
@@ -50,9 +49,18 @@ function stripMarkup(text: string): string | undefined {
   const parts: string[] = [];
   let copied = 0;
   let i = 0;
+  // Only `<!` and `<?` open a construct, so the search skips ordinary tags; each index only moves forward.
+  let bang = -1;
+  let question = -1;
+  const next = (opener: string): number => {
+    const found = text.indexOf(opener, i);
+    return found === -1 ? Infinity : found;
+  };
   for (;;) {
-    const lt = text.indexOf("<", i);
-    if (lt === -1) {
+    if (bang < i) bang = next("<!");
+    if (question < i) question = next("<?");
+    const lt = Math.min(bang, question);
+    if (lt === Infinity) {
       parts.push(text.slice(copied));
       return parts.join("");
     }
@@ -94,9 +102,10 @@ export function* tags(text: string): Generator<Tag | undefined, void, undefined>
   while (lt !== -1) {
     count += 1;
     const end = text[lt + 1] === "/";
-    NAME.lastIndex = lt + (end ? 2 : 1);
-    const name = count > MAX_TAGS ? undefined : NAME.exec(text)?.[0];
-    const read = name === undefined ? undefined : readAttributes(text, NAME.lastIndex, end);
+    const start = lt + (end ? 2 : 1);
+    const stop = nameEnd(text, start);
+    const name = count > MAX_TAGS || stop === start ? undefined : text.slice(start, stop);
+    const read = name === undefined ? undefined : readAttributes(text, stop, end);
     if (name === undefined || read === undefined) {
       yield undefined;
       return;
@@ -127,18 +136,18 @@ export function localName(name: string): string {
   return name.slice(name.indexOf(":") + 1);
 }
 
-function readAttributes(text: string, at: number, end: boolean): { attributes: Map<string, string>; empty: boolean; after: number } | undefined {
-  const attributes = new Map<string, string>();
+function readAttributes(text: string, at: number, end: boolean): { attributes: ReadonlyMap<string, string>; empty: boolean; after: number } | undefined {
+  let attributes: Map<string, string> | undefined;
   let i = at;
   for (;;) {
     i = skipSpace(text, i);
-    if (text[i] === ">") return { attributes, empty: false, after: i + 1 };
-    if (!end && text.startsWith("/>", i)) return { attributes, empty: true, after: i + 2 };
+    if (text[i] === ">") return { attributes: attributes ?? NO_ATTRIBUTES, empty: false, after: i + 1 };
+    if (!end && text.startsWith("/>", i)) return { attributes: attributes ?? NO_ATTRIBUTES, empty: true, after: i + 2 };
     if (end) return undefined;
-    NAME.lastIndex = i;
-    const name = NAME.exec(text)?.[0];
-    if (name === undefined) return undefined;
-    i = skipSpace(text, i + name.length);
+    const stop = nameEnd(text, i);
+    if (stop === i) return undefined;
+    const name = text.slice(i, stop);
+    i = skipSpace(text, stop);
     if (text[i] !== "=") return undefined;
     i = skipSpace(text, i + 1);
     const quote = text[i];
@@ -146,6 +155,7 @@ function readAttributes(text: string, at: number, end: boolean): { attributes: M
     const close = text.indexOf(quote, i + 1);
     if (close === -1) return undefined;
     const key = name.toLowerCase();
+    attributes ??= new Map<string, string>();
     if (attributes.has(key)) return undefined;
     attributes.set(key, decodeXml(text.slice(i + 1, close)));
     i = close + 1;
@@ -154,7 +164,23 @@ function readAttributes(text: string, at: number, end: boolean): { attributes: M
 
 /** The index of the first character at or after `i` that is not white space. */
 function skipSpace(text: string, i: number): number {
-  SPACE.lastIndex = i;
-  SPACE.test(text);
-  return SPACE.lastIndex;
+  let at = i;
+  while (at < text.length && isSpace(text, at)) at += 1;
+  return at;
+}
+
+/** The index just past a name starting at `i`: it runs to white space, `=`, `/`, `>`, a quote or `<`. */
+function nameEnd(text: string, i: number): number {
+  let at = i;
+  for (; at < text.length; at += 1) {
+    const c = text.charCodeAt(at);
+    if (c === 0x3d || c === 0x2f || c === 0x3e || c === 0x22 || c === 0x27 || c === 0x3c || isSpace(text, at)) break;
+  }
+  return at;
+}
+
+/** Whether `text[i]` is white space: ASCII by its code, anything else as `\s` reads it. */
+function isSpace(text: string, i: number): boolean {
+  const c = text.charCodeAt(i);
+  return c < 0x80 ? c === 0x20 || (c >= 0x09 && c <= 0x0d) : /\s/u.test(text.charAt(i));
 }
