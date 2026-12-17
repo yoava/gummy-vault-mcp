@@ -509,3 +509,25 @@ describe("PRD-001.R65 codex: streams and objects are framed by whole keywords an
     expect(check(Buffer.concat([objects("AAAA", "2 0 R", "4"), Buffer.from("2 0 obj\n5\nendobj\n", "latin1")]))).toBe(MALFORMED_STREAM);
   });
 });
+
+describe("PRD-001.R65 codex: only strings of objects a reader's tokenizer frames are skipped (sec-review 1-3)", () => {
+  const raw = (text: string): Buffer => Buffer.from(`%PDF-1.7\n${text}`, "latin1");
+  const JAVASCRIPT = "pdf contains JavaScript";
+
+  it("PRD-001.R65 codex: a string of an unframed last object hides nothing, and /Encrypt counts even inside a framed string", () => {
+    expect(check(raw("1 0 obj\n<< /T (x /JavaScript y) >>\n"))).toBe(JAVASCRIPT);
+    expect(check(raw("1 0 obj\n<< /T (x /JavaScript y) >>\n(z)"))).toBe(JAVASCRIPT);
+    expect(check(raw("1 0 obj\n<< /T (x /Encrypt y) >>\nendobj\n"))).toBe("pdf is encrypted, so it cannot be checked");
+    expect(check(raw("1 0 obj\n<< /T (x /JavaScript y) >>\nendobj\n"))).toBeUndefined();
+  });
+
+  it("PRD-001.R65 codex: a string swallowing a trailer, xref or endobj hides nothing", () => {
+    expect(check(raw("1 0 obj\n<< /T (x\ntrailer\n<< /Root 1 0 R /OpenAction << /S /JavaScript >> >>\n) >>\nendobj\n"))).toBe(JAVASCRIPT);
+    expect(check(raw("1 0 obj\n<< /T (x endobj 2 0 obj << /S /JavaScript >> ) >>\nendobj\n"))).not.toBeUndefined();
+  });
+
+  it("PRD-001.R65 codex: a header inside a comment or stream data starts no skipped string", () => {
+    expect(check(raw("1 0 obj\n<< >>\nendobj\n%2 0 obj (\n/JavaScript\n%)\nendobj\n"))).toBe(JAVASCRIPT);
+    expect(check(raw("1 0 obj\n<< /Length 12 >>\nstream\n2 0 obj (\n/JavaScript\n)\nendstream\nendobj\n"))).toBe(JAVASCRIPT);
+  });
+});
