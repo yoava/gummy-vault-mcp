@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -15,7 +15,8 @@ const accepted: AcceptedConfig = {
   rules: [{ id: "owner-all", files: { path: ["**"] }, allow: { owner: ["list", "read"] } }],
   writes: true,
   root: "/srv/vault",
-  types: { md: "text/markdown" },
+  types: { md: "text/markdown", png: "image/png" },
+  uploads: ["png"],
   cloudflare: { teamDomain: ISSUER, audience: "example-audience" },
 };
 
@@ -77,5 +78,19 @@ describe("ADR-003 review2: the accepted state", () => {
     const state = join(dir, "state");
     mkdirSync(state, { mode: 0o700 });
     expect(await readAccepted(state)).toBeUndefined();
+  });
+});
+
+describe("PRD-001.R64 review: the accepted upload set", () => {
+  it("PRD-001.R64 review: stores the upload set, reads a state without one as none, and refuses a malformed one", async () => {
+    const state = join(dir, "state");
+    await writeAccepted(state, { ...accepted, uploads: ["webp", "png", "png"] });
+    expect((await readAccepted(state))?.uploads).toEqual(["png", "webp"]);
+    const legacy: Record<string, unknown> = { ...accepted };
+    delete legacy.uploads;
+    writeFileSync(join(state, ACCEPTED_FILE), JSON.stringify(legacy));
+    expect((await readAccepted(state))?.uploads).toEqual([]);
+    writeFileSync(join(state, ACCEPTED_FILE), JSON.stringify({ ...accepted, uploads: [1] }));
+    await expect(readAccepted(state)).rejects.toThrow(/not a valid accepted configuration$/u);
   });
 });

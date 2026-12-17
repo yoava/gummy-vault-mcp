@@ -15,6 +15,7 @@ import { type AcceptedConfig, canonicalJson, normalizeConfig } from "../policy/d
 import { loadRules } from "../policy/rules.js";
 import { errorCode } from "../resolver/fd.js";
 import { isRecord } from "../policy/selectors.js";
+import { uploadExtensions } from "../upload/types.js";
 
 export const ACCEPTED_FILE = "accepted-rules.json";
 
@@ -27,6 +28,7 @@ export function acceptedOf(config: Config): AcceptedConfig {
     writes: config.writes,
     root: config.root,
     types: config.types,
+    uploads: [...uploadExtensions(config.types, config.uploadTypes)].sort(),
     cloudflare: { teamDomain: config.cloudflare.teamDomain, audience: config.cloudflare.audience },
   };
 }
@@ -100,17 +102,22 @@ function requireFolder(info: Stats, stateDir: string): void {
   requireOwner(info, stateDir, GROUP_OTHER_WRITE, "writable by group or other; set mode 0700");
 }
 
-/** The settings and a loadable rules document; roles and selectors may be absent, as in a configuration. */
+/**
+ * The settings and a loadable rules document; roles and selectors may be
+ * absent, as in a configuration. A state recorded before uploads has no
+ * upload set and reads as none, so the first start with uploads asks for an ack.
+ */
 function parseAccepted(value: unknown): AcceptedConfig | undefined {
   if (!isRecord(value)) return undefined;
-  const { writes, root, types, cloudflare, ...rules } = value;
+  const { writes, root, types, uploads = [], cloudflare, ...rules } = value;
   if (typeof writes !== "boolean" || typeof root !== "string") return undefined;
+  if (!Array.isArray(uploads) || !uploads.every((extension) => typeof extension === "string")) return undefined;
   if (!isRecord(types) || !Object.values(types).every((type) => typeof type === "string")) return undefined;
   if (!isRecord(cloudflare) || Object.keys(cloudflare).length !== 2) return undefined;
   const { teamDomain, audience } = cloudflare;
   if (typeof teamDomain !== "string" || typeof audience !== "string") return undefined;
   if (!loadRules(rules).ok) return undefined;
-  const doc = rules as unknown as Omit<AcceptedConfig, "writes" | "root" | "types" | "cloudflare" | "roles" | "selectors"> &
+  const doc = rules as unknown as Omit<AcceptedConfig, "writes" | "root" | "types" | "uploads" | "cloudflare" | "roles" | "selectors"> &
     Partial<Pick<AcceptedConfig, "roles" | "selectors">>;
   return {
     ...doc,
@@ -119,6 +126,7 @@ function parseAccepted(value: unknown): AcceptedConfig | undefined {
     writes,
     root,
     types: types as Record<string, string>,
+    uploads,
     cloudflare: { teamDomain, audience },
   };
 }

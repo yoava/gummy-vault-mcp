@@ -41,6 +41,7 @@ export type WideningKind =
   | "root-changed"
   | "type-added"
   | "type-changed"
+  | "upload-type-added"
   | "team-domain-changed"
   | "audience-changed";
 
@@ -65,6 +66,8 @@ export interface AcceptedConfig extends RulesDocument {
   readonly writes: boolean;
   readonly root: string;
   readonly types: Readonly<Record<string, string>>;
+  /** The effective upload set, `uploadExtensions(types, uploadTypes)`, sorted. */
+  readonly uploads: readonly string[];
   readonly cloudflare: { readonly teamDomain: string; readonly audience: string };
 }
 
@@ -77,6 +80,7 @@ export const EMPTY_CONFIG: AcceptedConfig = {
   writes: false,
   root: "",
   types: {},
+  uploads: [],
   cloudflare: { teamDomain: "", audience: "" },
 };
 
@@ -122,7 +126,12 @@ function widening(kind: WideningKind, text: string): Widening {
   return { kind, text: `${kind}: ${text}` };
 }
 
-/** Writes turned on, any root, team domain or audience change, a type added or served as another media type. */
+/**
+ * Writes turned on, any root, team domain or audience change, a type added
+ * or served as another media type, an extension newly uploadable. Bounds,
+ * `uploadBytes` included, are not compared: they cap size and cost, not
+ * which files or types a caller reaches.
+ */
 function settingWidenings(before: AcceptedConfig, after: AcceptedConfig): readonly Widening[] {
   const found: Widening[] = [];
   if (!before.writes && after.writes) found.push(widening("writes-enabled", "writes turned on"));
@@ -131,6 +140,10 @@ function settingWidenings(before: AcceptedConfig, after: AcceptedConfig): readon
     const was = Object.hasOwn(before.types, extension) ? before.types[extension] : undefined;
     if (was === undefined) found.push(widening("type-added", `type ${q(extension)} served as ${type}`));
     else if (was !== type) found.push(widening("type-changed", `type ${q(extension)} served as ${type}, was ${was}`));
+  }
+  const uploadable = new Set(before.uploads);
+  for (const extension of after.uploads) {
+    if (!uploadable.has(extension)) found.push(widening("upload-type-added", `type ${q(extension)} uploadable from bytes`));
   }
   const { teamDomain, audience } = before.cloudflare;
   if (teamDomain !== after.cloudflare.teamDomain) {
@@ -366,6 +379,7 @@ export function normalizeConfig(doc: AcceptedConfig): AcceptedConfig {
     writes: doc.writes,
     root: doc.root,
     types: { ...doc.types },
+    uploads: sortedUnique(doc.uploads),
     cloudflare: { teamDomain: doc.cloudflare.teamDomain, audience: doc.cloudflare.audience },
   };
 }
