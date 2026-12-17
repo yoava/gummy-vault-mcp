@@ -517,7 +517,10 @@ function decodeOnce(text: string): string {
  * link cannot swallow what follows one), each after every WEB_LINK is
  * removed; either refusing refuses. What remains must hold no `\\` or
  * `//`, no scheme followed by optional white space and `/` or `\`, and no
- * REFUSED_SCHEMES name or `ms-` scheme before `:`, anywhere and in any case. Each `:` is judged by
+ * REFUSED_SCHEMES name or `ms-` scheme before `:`, anywhere and in any case,
+ * and no other scheme (a run starting with a letter) whose `:` is followed
+ * by anything but white space, so `mailto:` refuses and prose `Note: x`
+ * passes. Each `:` is judged by
  * the run of scheme characters before it, so the scan is linear.
  */
 function webLinksOnly(code: string): boolean {
@@ -538,6 +541,8 @@ function schemesSafe(decoded: string): boolean {
     while (begin > 0 && SCHEME_CHAR.test(text.charAt(begin - 1))) begin -= 1;
     const run = text.slice(begin, colon).toLowerCase();
     if (run.includes("ms-") || REFUSED_SCHEMES.some((scheme) => run.endsWith(scheme))) return false;
+    // Any other scheme (a letter-led run with no space after its ":"), mailto included, is not a web link.
+    if (/^[a-z]/iu.test(run) && colon + 1 < text.length && !/\s/u.test(text.charAt(colon + 1))) return false;
     let after = colon + 1;
     while (after < text.length && /\s/u.test(text.charAt(after))) after += 1;
     const slash = text.charAt(after) === "/" || text.charAt(after) === "\\";
