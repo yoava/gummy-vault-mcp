@@ -127,7 +127,7 @@ export function pdf(...objects: readonly (string | Buffer | ObjectStream)[]): Bu
     if (Buffer.isBuffer(object)) {
       content = object;
     } else if (Buffer.isBuffer(object.objectStream)) {
-      type = "/Type /ObjStm /N 1 /First 0 ";
+      type = "/Type /ObjStm /N 0 /First 0 ";
       content = object.objectStream;
     } else {
       const offsets: string[] = [];
