@@ -15,6 +15,7 @@ import {
   procPath,
   segmentsOf,
 } from "../resolver/fd.js";
+import type { FileFacts } from "../contracts.js";
 import { readChecked, type OpenStatus } from "../resolver/resolver.js";
 import { revisionOf } from "./revision.js";
 
@@ -44,18 +45,25 @@ export interface Touched {
    * held, so a policy judges these bytes and not a path reopened by name.
    */
   readonly held?: ReadonlyMap<string, OpenStatus>;
+  /** With `Inspection.judge`, in place of `held`: each file's judgment, made as it was read; its bytes are not kept. */
+  readonly judged?: ReadonlyMap<string, Judgment>;
 }
 
-/** Most file bytes a move or delete holds for its policy at once (64 MiB); past it the call fails "too-large". */
+/** What a policy keeps of a held file: whether it is servable and, if so, its facts (coverage may be left unknown). */
+export type Judgment = { readonly servable: false } | { readonly servable: true; readonly facts: FileFacts };
+
+/** Most file bytes a move or delete holds for its policy at once (64 MiB) without `judge`; past it the call fails "too-large". */
 export const MAX_HELD_BYTES = 64 * 1024 * 1024;
 
 /** What a move or delete inspects before `approve`, and its bounds. */
 export interface Inspection {
   /** Read every source file for `approve`, at most this many bytes each. */
   readonly hold?: number;
+  /** Judges each held file as it is read; only the judgment is kept, so no held-bytes bound applies. */
+  readonly judge?: (status: OpenStatus) => Judgment;
   /** Most entries beneath a folder source; past it the call fails "too-large". */
   readonly maxEntries?: number;
-  /** Most bytes held at once; defaults to MAX_HELD_BYTES. */
+  /** Most bytes held at once without `judge`; defaults to MAX_HELD_BYTES. */
   readonly maxHeldBytes?: number;
   /** Called before each entry is inspected; throws to stop the call (a deadline). */
   readonly checkpoint?: () => void;
@@ -498,26 +506,31 @@ export class LinuxWriter {
    * The source's kind, identity and, for a folder, every entry beneath it;
    * refuses anything not a regular single-link file or a folder on the
    * root's mount. `source` judges the source's kind before anything is
-   * read; the walk fails "too-large" past `maxEntries` entries or
-   * `maxHeldBytes` held bytes, and runs `checkpoint` before each entry.
+   * read; the walk fails "too-large" past `maxEntries` entries or, without
+   * `judge`, `maxHeldBytes` held bytes, and runs `checkpoint` before each entry.
    */
   async #inspect(parent: FileHandle, name: string, rel: string, inspection: Inspection): Promise<Inspected> {
-    const { hold, maxEntries = Infinity, maxHeldBytes = MAX_HELD_BYTES, checkpoint, source } = inspection;
+    const { hold, judge, maxEntries = Infinity, maxHeldBytes = MAX_HELD_BYTES, checkpoint, source } = inspection;
     checkpoint?.();
     const handle = await open(procPath(parent, name), FILE_FLAGS);
     try {
       await this.#sameMount(handle);
       const { dev, ino } = await handle.stat({ bigint: true });
-      const held = hold === undefined ? undefined : new Map<string, OpenStatus>();
+      const held = hold === undefined || judge !== undefined ? undefined : new Map<string, OpenStatus>();
+      const judged = hold === undefined || judge === undefined ? undefined : new Map<string, Judgment>();
       let heldBytes = 0;
       const keep = async (file: FileHandle, path: string): Promise<void> => {
-        if (held === undefined || hold === undefined) return;
+        if (hold === undefined) return;
         const status = await readChecked(file, `${this.root}/${path}`, path, hold);
+        if (judge !== undefined) {
+          judged?.set(path, judge(status));
+          return;
+        }
         if (status.ok) heldBytes += status.file.bytes.length;
         if (heldBytes > maxHeldBytes) throw new Refusal("too-large");
-        held.set(path, status);
+        held?.set(path, status);
       };
-      const touched = held === undefined ? {} : { held };
+      const touched = held !== undefined ? { held } : judged !== undefined ? { judged } : {};
       const regular = await this.#isFile(handle);
       const refusal = source?.(regular ? "file" : "folder");
       if (refusal !== undefined) throw new Refused(refusal);
