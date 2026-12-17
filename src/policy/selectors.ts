@@ -36,8 +36,10 @@ export interface Selector {
 export const MAX_SELECTOR_DEPTH = 32;
 /** Most tests and combinators one selector may expand to, through names. */
 export const MAX_SELECTOR_SIZE = 10_000;
-/** Paths one glob matcher tests before it is rebuilt; the matcher library caches every path it tested. */
-export const MATCHER_TESTS = 4096;
+/** Estimated bytes one glob matcher's path cache may retain before it is rebuilt. */
+export const MATCHER_BYTES = 1 << 20;
+/** Per cached entry: the result object, the key's header and the property slot. */
+const ENTRY_BYTES = 192;
 
 const KEYS = ["path", "name", "extension", "property", "tag", "gitCrypt", "all", "any", "not"] as const;
 type Key = (typeof KEYS)[number];
@@ -267,21 +269,36 @@ interface Globs {
 }
 
 /**
- * A matcher from `make`, replaced by a fresh one after `limit` tests: the
- * library caches every path and parent it tested for the matcher's life,
- * and a selector lives as long as the server.
+ * Upper bound on what one test adds to the library's cache: an entry per
+ * segment, each keyed by a prefix no longer than the path, at two bytes a
+ * character.
  */
-export function boundedMatcher(make: () => Ignore, limit = MATCHER_TESTS): Matcher {
+export function cacheCost(rel: string): number {
+  let segments = 1;
+  for (let slash = rel.indexOf("/"); slash !== -1; slash = rel.indexOf("/", slash + 1)) segments++;
+  return segments * (2 * rel.length + ENTRY_BYTES);
+}
+
+/**
+ * A matcher from `make`, replaced by a fresh one once its tests' cacheCost
+ * reaches `budget`: the library caches every path and parent it tested for
+ * the matcher's life, and a selector lives as long as the server. Between
+ * tests, a matcher retains less than `budget`.
+ */
+export function boundedMatcher(make: () => Ignore, budget = MATCHER_BYTES): Matcher {
   let current = make();
-  let tests = 0;
+  let spent = 0;
   return {
     ignores: (rel) => {
-      if (tests >= limit) {
-        current = make();
-        tests = 0;
+      try {
+        return current.ignores(rel);
+      } finally {
+        spent += cacheCost(rel);
+        if (spent >= budget) {
+          current = make();
+          spent = 0;
+        }
       }
-      tests++;
-      return current.ignores(rel);
     },
   };
 }
