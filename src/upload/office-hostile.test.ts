@@ -52,14 +52,19 @@ const hyperlinkRel = (target: string): Buffer =>
 const odtLink = (href: string): Buffer =>
   odf(ODT, [{ name: "styles.xml", data: `<office:document-styles xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><text:a xlink:href="${href}">x</text:a></office:document-styles>` }]);
 
-/** The fewest milliseconds `checkUpload` takes over three runs, so a busy test host's pauses do not count, and its refusal. */
+/**
+ * The fewest CPU milliseconds `checkUpload` spends over three runs, and its
+ * refusal: CPU time, not wall time, so other test files sharing the host's
+ * cores do not count.
+ */
 function timed(extension: string, bytes: Uint8Array): { ms: number; message: string | undefined } {
   let ms = Infinity;
   let message: string | undefined;
   for (let run = 0; run < 3; run += 1) {
-    const started = performance.now();
+    const started = process.cpuUsage();
     message = check(extension, bytes);
-    ms = Math.min(ms, performance.now() - started);
+    const spent = process.cpuUsage(started);
+    ms = Math.min(ms, (spent.user + spent.system) / 1000);
   }
   return { ms, message };
 }
