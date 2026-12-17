@@ -73,10 +73,14 @@ interface Budget {
  * Heuristic, not antivirus. Dictionaries live in the file body or in
  * object streams, so this refuses a PDF whose raw bytes, or any decoded
  * object or cross-reference stream, name an active feature (ACTIVE, names
- * with `#xx` escapes decoded) or a `/URI` to `javascript:`, and one whose
- * raw bytes name `/Encrypt`. An object or cross-reference stream must
- * decode completely: Flate only (at most MAX_LAYERS), each with no
- * `/DecodeParms` or a PNG predictor, which is undone. Other streams
+ * with `#xx` escapes decoded) or a `/URI` to `javascript:` or one it
+ * cannot read, and one whose raw bytes name `/Encrypt`; a name inside a
+ * string of an object a tokenizer frames is text. This physical sweep
+ * covers every revision, a superset of what any reader loads. A
+ * cross-reference chain from `startxref` must also read and resolve (see
+ * `checkXref`). An object or cross-reference stream must decode
+ * completely: Flate only (at most MAX_LAYERS), each with no
+ * `/DecodeParms`, predictor 1, or a PNG predictor, which is undone. Other streams
  * (content, images) need not decode, but each leading Flate layer that
  * does is scanned too; a dictionary followed by `stream`
  * that no object header claims, or two claim, refuses. A stream inside a
