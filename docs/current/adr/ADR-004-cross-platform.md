@@ -1,6 +1,6 @@
 # ADR-004 — Serving on macOS and Windows
 
-**Status:** proposed (research draft, third rework after review, 2026-12-17)
+**Status:** accepted (2026-12-17)
 
 ## Context
 
@@ -498,7 +498,7 @@ W2's calls from TypeScript. One maintainer, no provenance, an install
 script to review; hand-written `OBJECT_ATTRIBUTES` layouts move
 memory-safety risk out of the compiler's view. Not chosen.
 
-## Decision (draft)
+## Decision
 
 This ADR accepts M0 and W0 only.
 
