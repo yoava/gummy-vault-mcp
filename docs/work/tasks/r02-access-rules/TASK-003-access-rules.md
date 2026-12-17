@@ -50,8 +50,10 @@ widening changes. A 0.1 grant configuration still loads (R30).
 - AC-12: Every 0.1 test passes on a converted 0.1 configuration, and
   `migrate-config` output decides the same as the 0.1 grants on the 0.1
   suite (R30).
-- AC-13: Warm list and search over a 10k-note fixture with property
-  selectors stay under 1 s at p95 on Linux; the numbers are recorded.
+- AC-13: Over a 10k-note fixture with property selectors, on Linux, at
+  p95: warm list and a search that stops at its hit limit stay under 1 s,
+  a search that scans every note under 5 s (owner W21, 2026-12-17); the
+  numbers are recorded.
 - AC-14: Every denial in the audit log carries the deciding rule ids
   (`auditLine` keeps them; `src/audit/file-audit.ts` 98-112).
 - AC-15: Load warns when one caller matches several entries of one limit
@@ -188,6 +190,8 @@ last.
   search 0.3 s p95 meet AC-13; a full-scan search is 2.9 to 3.6 s, CPU
   bound (owner decision W21). Folder moves and deletes judge per file, so
   folders over 64 MiB move again.
+- W21 (owner, 2026-12-17): "W21 A now, optimize later": full-scan search
+  target 5 s; the two exact speedups go to plan backlog item 7.
 - Review of S5b: N1 (high) quadratic frontmatter parsing stalled the
   server; fixed by treating frontmatter over 64 KiB as unknown. N2 (low)
   prefetch may hold up to 16 opened files beyond the 64 MiB batch cap

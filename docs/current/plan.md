@@ -42,9 +42,13 @@ Highest first. An item leaves in the commit that does it.
    ancestors (TASK-002 W5).
 6. Request limits: concurrency limit and refusal auditing; cache growth
    and enumeration bounds (0.1 reviews); rate limits (R31).
-7. Content type check (R50).
-8. Other ways in: stdio (R18), OIDC issuers (R26), static tokens (R28).
-9. Packaging for publish (D-03): `bin`, `files` allowlist, tarball smoke
+7. Full-scan search speed (owner: optimize later): fold each path once
+   per request; check the whole text before line-by-line matching; skip
+   the EOF read when the post-read stat matches. Target 1 s at 10k notes
+   may need an index (ADR).
+8. Content type check (R50).
+9. Other ways in: stdio (R18), OIDC issuers (R26), static tokens (R28).
+10. Packaging for publish (D-03): `bin`, `files` allowlist, tarball smoke
    test, npm and container image.
-10. Community files and README template (D-04).
-11. Further evidence (R54).
+11. Community files and README template (D-04).
+12. Further evidence (R54).
