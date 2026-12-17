@@ -258,6 +258,45 @@ describe("PRD-001.R65 review: stream data is framed in one pass", () => {
     await annotate(notes.join("; "));
   }, 120_000);
 
+  it("PRD-001.R65 review: many tiny zlib streams are charged per inflate, at 2 and 8 MiB under 2 s and 256 MB, scaling linearly", async ({ annotate }) => {
+    const empty = deflateSync(Buffer.alloc(0));
+    /** Numbered objects built by `make` up to `size` bytes. */
+    const numbered = (size: number, make: (i: number) => Buffer): Buffer => {
+      const parts: Buffer[] = [Buffer.from("%PDF-1.7\n", "latin1")];
+      let total = parts[0]?.length ?? 0;
+      for (let i = 1; ; i += 1) {
+        const part = make(i);
+        if (total + part.length > size) break;
+        parts.push(part);
+        total += part.length;
+      }
+      return Buffer.concat(parts);
+    };
+    const shapes: Record<string, (scale: 1 | 4) => Buffer> = {
+      "the review's bad zlib streams": (scale) => numbered(2 * 1024 * 1024 * scale, (i) => Buffer.from(`${String(i)} 0 obj<<>>stream\nx\x9cZZZZ\nendstream\nendobj\n`, "latin1")),
+      "empty zlib streams": (scale) =>
+        numbered(2 * 1024 * 1024 * scale, (i) => Buffer.concat([Buffer.from(`${String(i)} 0 obj<</Length ${String(empty.length)}>>stream\n`, "latin1"), empty, Buffer.from("\nendstream\nendobj\n", "latin1")])),
+    };
+    const MB = 1024 * 1024;
+    const notes: string[] = [];
+    for (const [name, make] of Object.entries(shapes)) {
+      const inputs = { 1: make(1), 4: make(4) };
+      for (const scale of [1, 4] as const) {
+        const rss = process.memoryUsage().rss;
+        const peak = process.resourceUsage().maxRSS * 1024;
+        expect(check(inputs[scale]), `${name} at ${String(2 * scale)} MiB`).toBe("pdf is too complex to check");
+        const grown = Math.max(process.memoryUsage().rss - rss, process.resourceUsage().maxRSS * 1024 - peak);
+        notes.push(`${name} ${String(2 * scale)} MiB: +${String(Math.round(grown / MB))} MB`);
+        expect(grown, `${name} at ${String(2 * scale)} MiB: memory growth`).toBeLessThan(256 * MB);
+      }
+      const { large, ratio, note } = scaling(name, (scale) => checkUpload("pdf", inputs[scale], LIMITS));
+      notes.push(note);
+      expect(ratio, `${name}: ratio of 4n to n`).toBeLessThan(LINEAR_RATIO);
+      expect(large, `${name}: CPU ms at 8 MiB`).toBeLessThan(2000);
+    }
+    await annotate(notes.join("; "));
+  }, 120_000);
+
   it("PRD-001.R65 review: a stream starting inside another stream's data, before its first endstream, refuses", () => {
     const shared = body("<< /A 1 >>\nstream\nx\x9c", "<< /B 2 >>\nstream\nx\x9c\nendstream");
     expect(check(shared)).toBe("pdf has a malformed stream");

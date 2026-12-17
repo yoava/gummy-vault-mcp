@@ -46,6 +46,10 @@ const NESTED: Refusal = { code: "pdf-nested", message: "pdf nests object streams
 const TOO_MANY: Refusal = { code: "pdf-streams", message: "pdf has too many object streams to check" };
 /** Characters the parser may examine per character of the file and of inflated output. */
 const WORK_FACTOR = 4;
+/** Work charged per inflate call on top of its bytes: each call has a fixed cost and holds native memory until collected. */
+const INFLATE_CALL_WORK = 4096;
+/** Work every file starts with on top of WORK_FACTOR per byte, so a small file may still inflate its streams. */
+const BASE_WORK = 256 * INFLATE_CALL_WORK;
 
 const FLATE = new Set(["FlateDecode", "Fl"]);
 /** Stream types whose decoded bytes a reader parses into objects or offsets. */
@@ -79,12 +83,13 @@ interface Budget {
  * expression runs over the file: headers and names are found by
  * hand-written lexers, linear in the text. Bounded: inflated output totals
  * at most `inflateBytes` over at most MAX_STREAMS such streams, and
- * parsing examines at most WORK_FACTOR characters per byte of file and of
- * inflated output.
+ * parsing examines at most BASE_WORK plus WORK_FACTOR characters per byte
+ * of file and of inflated output, each inflate call costing
+ * INFLATE_CALL_WORK.
  */
 export function checkPdf(bytes: Uint8Array, inflateBytes: number): Refusal | undefined {
   const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("latin1");
-  const work: Work = { remaining: WORK_FACTOR * text.length };
+  const work: Work = { remaining: BASE_WORK + WORK_FACTOR * text.length };
   const refusal = checkText(text, inflateBytes, work);
   return work.remaining < 0 ? COMPLEX : refusal;
 }
@@ -166,6 +171,7 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
     if (refusal !== undefined) return refusal;
   }
   for (const stream of streams) {
+    if (work.remaining < 0) return COMPLEX;
     if (decoded.has(stream) || isFontOrImage(stream.owner.dict) || fontFiles.has(stream.owner.number)) continue;
     const refusal = scanLoose(stream, budget, uris, work);
     if (refusal !== undefined) return refusal;
@@ -232,7 +238,9 @@ function isFontOrImage(dict: PdfDict): boolean {
  * Inflates a stream that is no container while its data starts with a
  * zlib header, whatever filter it declares, and scans each layer; refuses
  * past the budget, past MAX_LAYERS declared filters, or once the work
- * budget is spent. Every byte sliced or inflated is charged to `work`.
+ * budget is spent. Every byte sliced or inflated, and INFLATE_CALL_WORK
+ * per inflate call, is charged to `work`; no inflated layer outlives its
+ * scan.
  */
 function scanLoose(stream: Stream, budget: Budget, uris: Set<string>, work: Work): Refusal | undefined {
   const { text, at, owner } = stream;
@@ -248,11 +256,11 @@ function scanLoose(stream: Stream, budget: Budget, uris: Set<string>, work: Work
   let layer: Buffer = Buffer.from(text.slice(start, end), "latin1");
   for (let depth = 0; depth < MAX_LAYERS && isZlib(layer); depth += 1) {
     if (budget.remaining <= 0) return OVER_LIMIT;
-    work.remaining -= layer.length;
+    work.remaining -= INFLATE_CALL_WORK + layer.length;
     if (work.remaining < 0) return COMPLEX;
     let inflated: Buffer;
     try {
-      inflated = inflateSync(layer, { maxOutputLength: budget.remaining });
+      inflated = inflate(layer, budget.remaining);
     } catch (error) {
       return tooLarge(error) ? OVER_LIMIT : undefined;
     }
@@ -465,11 +473,11 @@ function decodeContainer(data: Buffer, dict: PdfDict, budget: Budget, work: Work
   for (const parm of parms) {
     if (!isZlib(layer)) return UNDECODABLE;
     if (budget.remaining <= 0) return OVER_LIMIT;
-    work.remaining -= layer.length;
+    work.remaining -= INFLATE_CALL_WORK + layer.length;
     if (work.remaining < 0) return COMPLEX;
     let inflated: Buffer;
     try {
-      inflated = inflateSync(layer, { maxOutputLength: budget.remaining });
+      inflated = inflate(layer, budget.remaining);
     } catch (error) {
       return tooLarge(error) ? OVER_LIMIT : DAMAGED;
     }
@@ -505,6 +513,15 @@ function decodeParms(value: PdfValue | undefined, arrayLength: number | undefine
   if (arrayLength === 0) return undefined;
   if (arrayLength === undefined) return value.kind === "dict" ? [value] : undefined;
   return value.kind === "array" && value.items.length === arrayLength ? value.items : undefined;
+}
+
+/** Smallest and largest output chunk of one inflate call. */
+const MIN_CHUNK = 64;
+const MAX_CHUNK = 16 * 1024;
+
+/** `layer` inflated to at most `limit` bytes; the output chunk scales with the input, so a failing call on a tiny stream holds little memory until collected. */
+function inflate(layer: Buffer, limit: number): Buffer {
+  return inflateSync(layer, { maxOutputLength: limit, chunkSize: Math.min(MAX_CHUNK, Math.max(MIN_CHUNK, 4 * layer.length)) });
 }
 
 /** A zlib header: deflate method, window at most 32 KiB, check bits valid. */
