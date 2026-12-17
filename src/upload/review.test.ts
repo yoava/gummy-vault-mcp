@@ -498,7 +498,9 @@ describe("PRD-001.R65 review: write targets", () => {
     trash: () => Promise.reject(new Error("unused")),
   };
   // Configuration that would allow every name: the view must still refuse.
-  const types = { md: "text/markdown", js: "text/javascript", command: "text/plain", pdf: "application/pdf" };
+  /** Never-listed since review-s6b: scripts, shortcuts, legacy and add-in Office files, installers and images. */
+  const ADDED = ["vbs", "vbe", "jse", "wsf", "wsh", "hta", "scr", "com", "pif", "cpl", "msc", "lnk", "url", "reg", "inf", "psm1", "applescript", "workflow", "terminal", "bash", "zsh", "fish", "pl", "php", "xlsb", "xlam", "ppam", "ppsm", "sldm", "xla", "doc", "xls", "ppt", "dot", "xlt", "pot", "cab", "iso", "img", "zst", "lz", "xar", "apk", "deb", "rpm", "whl", "msix", "appx"];
+  const types = { md: "text/markdown", js: "text/javascript", command: "text/plain", pdf: "application/pdf", html: "text/html", ...Object.fromEntries(ADDED.map((extension) => [extension, "text/plain"])) };
   const tools = createTools({
     vault: new TypeVault({ types }, {} as never),
     audit: new FakeAudit(),
@@ -531,6 +533,18 @@ describe("PRD-001.R65 review: write targets", () => {
     expect(writes).toEqual([]);
     expect(await view.create(alice, { path: "ok.md", content: "x" })).toMatchObject({ ok: true });
     expect(writes).toEqual(["create ok.md"]);
+  });
+
+  it("PRD-001.R65 review: text create refuses scripts, shortcuts, legacy Office files and installers; html follows the text-type rule", async () => {
+    writes.length = 0;
+    for (const extension of ADDED) {
+      expect(await view.create(alice, { path: `notes/x.${extension}`, content: "x" }), extension).toMatchObject({ ok: false });
+      expect(await view.move(alice, { path: "a.md", to: `x.${extension}` }), extension).toMatchObject({ ok: false });
+    }
+    expect(await view.create(alice, { path: "run.hta/a.md", content: "x" })).toMatchObject({ ok: false });
+    expect(writes).toEqual([]);
+    expect(await view.create(alice, { path: "page.html", content: "<p>x</p>" })).toMatchObject({ ok: true });
+    expect(writes).toEqual(["create page.html"]);
   });
 });
 
