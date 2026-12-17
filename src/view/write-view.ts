@@ -6,7 +6,7 @@ import { LimitError } from "./deadline.js";
 import { extensionOf } from "../policy/vault.js";
 import { base64Length, decodeBase64 } from "../upload/base64.js";
 import { checkUpload } from "../upload/check.js";
-import { NEVER_WRITE } from "../upload/types.js";
+import { CODE_BUNDLES, NEVER_WRITE } from "../upload/types.js";
 import { hasBidiControl, parseRel, within } from "./path.js";
 
 export const EXISTS = "already exists";
@@ -314,9 +314,15 @@ export class WriteView {
     return rel;
   }
 
-  /** Whether any segment of a path has a type no write may produce, whatever the configuration: a folder named `x.app` runs as a program. */
-  #neverWritten(rel: string): boolean {
-    return rel.split("/").some((segment) => NEVER_WRITE.includes(extensionOf(segment) ?? ""));
+  /**
+   * Whether a path names what no write may produce, whatever the
+   * configuration: a file whose name has a never-written type, or a folder
+   * on the way (or the path itself, for a folder) that ends in a code
+   * bundle extension, as a folder named `x.app` runs as a program.
+   */
+  #neverWritten(rel: string, kind: "file" | "folder" = "file"): boolean {
+    const segments = rel.split("/");
+    return segments.some((segment, i) => (kind === "file" && i === segments.length - 1 ? NEVER_WRITE : CODE_BUNDLES).includes(extensionOf(segment) ?? ""));
   }
 
   /** Lowercase extension of a path's last segment, "" for none. */
@@ -416,8 +422,8 @@ export class WriteView {
     for (const { rel, kind } of all) {
       const source = from + rel;
       const target = to === undefined ? undefined : to + rel;
-      // A move never makes a name with a bidirectional control or a never-written type in any segment.
-      if (target !== undefined && (hasBidiControl(target) || this.#neverWritten(target))) return DENIED;
+      // A move never makes a name with a bidirectional control, a file of a never-written type, or a code bundle folder.
+      if (target !== undefined && (hasBidiControl(target) || this.#neverWritten(target, kind))) return DENIED;
       for (const path of target === undefined ? [source] : [source, target]) {
         if ((kind === "file" ? this.#vault.pathRule(path) : this.#vault.folderRule(path)) !== undefined) return DENIED;
       }

@@ -204,6 +204,13 @@ export const NEVER_WRITE: readonly string[] = [
 ];
 
 /**
+ * macOS bundle extensions that make a folder run as code: no write makes a
+ * folder (a segment before the last, or a moved folder) ending in one.
+ * Other folder names pass, as a folder never runs as a file of its type.
+ */
+export const CODE_BUNDLES: readonly string[] = ["app", "workflow", "action", "bundle", "plugin", "kext", "prefpane", "saver", "qlgenerator", "framework", "scptd", "mpkg", "pkg", "xpc", "appex"];
+
+/**
  * The extensions `create` may write from bytes: the allowlisted ones that
  * `types` maps to one of their media types, narrowed to `uploadTypes` when
  * the configuration sets it.

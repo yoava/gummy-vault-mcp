@@ -25,8 +25,9 @@ malicious files. Owner request 2026-12-17; decisions as recorded in CHG-003.
 - AC-5: An extension outside `uploadTypes`, outside the allowlist or on the
   never list is not uploadable; `uploadTypes` naming one refuses the start;
   the two lists are disjoint. No create (content or bytes), edit or move
-  target writes a never-listed type or a name with a bidirectional
-  control, whatever `types` lists.
+  target writes a file of a never-listed type, a folder ending in a macOS
+  code bundle extension, or a name with a bidirectional control, whatever
+  `types` lists.
 - AC-6: Office packages with a VBA project, ActiveX, a macro sheet, an
   add-in, an attached template, an embedding that is neither an image nor
   an xlsx or docx passing the same check one level deep, macro-enabled or

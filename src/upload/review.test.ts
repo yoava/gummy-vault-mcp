@@ -541,7 +541,6 @@ describe("PRD-001.R65 review: write targets", () => {
       expect(await view.create(alice, { path: `notes/x.${extension}`, content: "x" }), extension).toMatchObject({ ok: false });
       expect(await view.move(alice, { path: "a.md", to: `x.${extension}` }), extension).toMatchObject({ ok: false });
     }
-    expect(await view.create(alice, { path: "run.hta/a.md", content: "x" })).toMatchObject({ ok: false });
     expect(writes).toEqual([]);
     expect(await view.create(alice, { path: "page.html", content: "<p>x</p>" })).toMatchObject({ ok: true });
     expect(writes).toEqual(["create page.html"]);
@@ -632,7 +631,7 @@ describe("PRD-001.R65 review: write target segments", () => {
     },
     update: () => Promise.reject(new Error("unused")),
     move: async (from: string, to: string, approve: (touched: object) => Promise<string | undefined>) => {
-      const outcome = await approve({ kind: "folder", entries: [{ rel: "a.md", kind: "file" }], made: [] });
+      const outcome = await approve({ kind: "folder", entries: [], made: [] });
       if (outcome !== undefined) return { ok: false as const, reason: "refused" as const, refusal: outcome };
       writes.push(`move ${from} ${to}`);
       return { ok: true as const };
@@ -652,7 +651,7 @@ describe("PRD-001.R65 review: write target segments", () => {
   const view = tools.writes as WriteTools;
 
   it("PRD-001.R65 review: no write makes a folder of a never-written type, such as an x.app bundle", async () => {
-    for (const path of ["tools/x.app/run.md", "x.command/a.md", "a/b.APP/c/d.md"]) {
+    for (const path of ["tools/x.app/run.md", "x.workflow/a.md", "a/b.APP/c/d.md", "p.prefpane/a.md", "k.kext/a.md", "f.framework/a.md"]) {
       expect(await view.create(alice, { path, content: "x" }), path).toMatchObject({ ok: false });
     }
     expect(await view.move(alice, { path: "notes", to: "y.app" })).toMatchObject({ ok: false });
@@ -663,6 +662,48 @@ describe("PRD-001.R65 review: write target segments", () => {
   it("PRD-001.R65 review: the Arabic letter mark counts as a bidirectional control", async () => {
     expect(await view.create(alice, { path: "a؜.md", content: "x" })).toMatchObject({ ok: false });
     expect(writes).toEqual([]);
+  });
+
+  it("PRD-001.R65 review: a folder is refused only for a code bundle extension; the never list judges file names", async () => {
+    const made: string[] = [];
+    const folderWriter = {
+      ...writer,
+      create: (rel: string) => {
+        made.push(`create ${rel}`);
+        return Promise.resolve({ ok: true as const, revision: "r" });
+      },
+      move: async (from: string, to: string, approve: (touched: object) => Promise<string | undefined>) => {
+        const outcome = await approve({ kind: "folder", entries: [], made: [] });
+        if (outcome !== undefined) return { ok: false as const, reason: "refused" as const, refusal: outcome };
+        made.push(`move ${from} ${to}`);
+        return { ok: true as const };
+      },
+    };
+    const folders = createTools({
+      vault: new TypeVault({ types }, {} as never),
+      audit: new FakeAudit(),
+      access: rulesFromGrants([{ issuer: "https://x.example", subject: "alice", tools: ["*"], paths: ["**"] }]),
+      facts: new FactStore({ root: "/private/tmp", maxContentBytes: 1024 }),
+      bounds: DEFAULT_BOUNDS,
+      writes: { writer: folderWriter as never, textPath: () => true, mediaType: (rel) => mediaTypeOf(types, rel), uploads: new Set<string>() },
+    }).writes as WriteTools;
+    for (const path of ["clients/example.com/a.md", "v1.img/a.md", "run.hta/a.md", "x.command/a.md", "x.zip/a.md"]) {
+      expect(await folders.create(alice, { path, content: "x" }), path).toMatchObject({ ok: true });
+    }
+    expect(await folders.move(alice, { path: "notes", to: "example.com" })).toMatchObject({ ok: true });
+    expect(await folders.move(alice, { path: "notes", to: "archive.zip" })).toMatchObject({ ok: true });
+    for (const to of ["y.app", "y.bundle", "y.scptd", "y.appex", "y.qlgenerator", "y.xpc", "y.mpkg", "y.saver", "y.plugin", "y.action", "y.pkg", "y.WORKFLOW"]) {
+      expect(await folders.move(alice, { path: "notes", to }), to).toMatchObject({ ok: false });
+    }
+    expect(made).toEqual([
+      "create clients/example.com/a.md",
+      "create v1.img/a.md",
+      "create run.hta/a.md",
+      "create x.command/a.md",
+      "create x.zip/a.md",
+      "move notes example.com",
+      "move notes archive.zip",
+    ]);
   });
 });
 

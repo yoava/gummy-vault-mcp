@@ -87,7 +87,8 @@ None.
   xlsx, pptx, odt, ods, odp, mp3, m4a, wav, ogg, flac, mp4, mov, webm, svg,
   html, htm, css. The never list covers scripts, shortcuts, executables,
   installers, archives, disk images and macro-enabled, add-in or legacy
-  binary Office files, on every path segment. svg, html, htm and css
+  binary Office files, for file names; a folder refuses only for a macOS
+  code bundle extension (app, framework, kext and the like). svg, html, htm and css
   created from `content` follow the text-type rule, not `uploadTypes`
   (owner decision). Images, audio and video get a signature check only.
   Office packages get a strict, bounded ZIP parse (one end record, local
