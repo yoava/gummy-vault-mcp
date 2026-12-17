@@ -48,8 +48,10 @@ Highest first. An item leaves in the commit that does it.
    and enumeration bounds (0.1 reviews); rate limits (R31).
 7. Full-scan search speed (owner: optimize later): fold each path once
    per request; check the whole text before line-by-line matching; skip
-   the EOF read when the post-read stat matches. Target 1 s at 10k notes
-   may need an index (ADR).
+   the EOF read when the post-read stat matches; a file found only by
+   name with every decision final by path is read whole just for the
+   vault's size, link and path checks, which a stat-only probe could do.
+   Target 1 s at 10k notes may need an index (ADR).
 8. Content type check (R50).
 9. Other ways in: stdio (R18), OIDC issuers (R26), static tokens (R28).
 10. Packaging for publish (D-03): `bin`, `files` allowlist, tarball smoke

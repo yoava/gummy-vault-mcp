@@ -548,7 +548,7 @@ describe("PRD-001.R52: bounds", () => {
       value: { hits: [{ path: "a.md" }, { path: "b.md" }] },
     });
     const three = { ...files, "c.md": { text: "x" } };
-    expect(await setup(three, { bounds: { searchFiles: 2 } }).tools.search(alice, { query: "x" })).toEqual(SEARCH_LIMIT);
+    expect(await setup(three, { bounds: { searchFiles: 2 } }).tools.search(alice, { query: "." })).toMatchObject({ ok: false, outcome: "limit" });
   });
 
   it("PRD-001.R52: a search reading more than searchBytes fails whole", async () => {
@@ -557,7 +557,7 @@ describe("PRD-001.R52: bounds", () => {
       "b.md": { text: "0123456789" },
       "c.md": { text: "0123456789" },
     };
-    expect(await setup(files, { bounds: { searchBytes: 25 } }).tools.search(alice, { query: "5" })).toEqual(SEARCH_LIMIT);
+    expect(await setup(files, { bounds: { searchBytes: 25 } }).tools.search(alice, { query: "." })).toMatchObject({ ok: false, outcome: "limit" });
     expect(await setup(files, { bounds: { searchBytes: 30 } }).tools.search(alice, { query: "5" })).toMatchObject({
       ok: true,
       value: { hits: [{ path: "a.md" }, { path: "b.md" }, { path: "c.md" }] },
@@ -984,14 +984,14 @@ describe("ADR-003 codex fixes: the read tools over the type vault", () => {
   const encode = (text: string): Uint8Array => new TextEncoder().encode(text);
   const TYPES = { md: "text/markdown", pdf: "application/pdf", png: "image/png" };
 
-  function typed(files: Record<string, Uint8Array>, access: AccessRules): { tools: Tools; audit: FakeAudit } {
+  function typed(files: Record<string, Uint8Array>, access: AccessRules, bounds: Partial<Bounds> = {}): { tools: Tools; audit: FakeAudit } {
     const audit = new FakeAudit();
     const tools = createTools({
       vault: new TypeVault({ types: TYPES }, new FakeResolver(files)),
       audit,
       access,
       facts: new FakeFacts(),
-      bounds: BOUNDS,
+      bounds: { ...BOUNDS, ...bounds },
       searchable: (rel) => isTextPath(TYPES, rel),
     });
     return { tools, audit };
@@ -1019,6 +1019,19 @@ describe("ADR-003 codex fixes: the read tools over the type vault", () => {
       value: { hits: [{ path: "docs/report.pdf" }] },
     });
     expect(await tools.search(alice, { query: "%PDF" })).toMatchObject({ ok: true, value: { hits: [] } });
+  });
+
+  it("ADR-003 fix A2 R5 (PRD-001.R52): the bytes of a file found only by name count toward searchBytes", async () => {
+    const access = rulesOf({
+      principals: { alice: { issuer: ISSUER, subject: "alice" } },
+      rules: [{ id: "alice-all", files: { path: ["**"] }, allow: { alice: ["list", "search", "read"] } }],
+    });
+    const files = { "a.png": new Uint8Array(20), "b.png": new Uint8Array(20) };
+    expect(await typed(files, access, { searchBytes: 39 }).tools.search(alice, { query: "." })).toMatchObject({ ok: false, outcome: "limit" });
+    expect(await typed(files, access, { searchBytes: 40 }).tools.search(alice, { query: "." })).toMatchObject({
+      ok: true,
+      value: { hits: [{ path: "a.png" }, { path: "b.png" }] },
+    });
   });
 
   it("ADR-003 codex F15 (ADR-003 step 1): a read a built-in restriction refuses is audited as the built-in, not as a rule", async () => {
