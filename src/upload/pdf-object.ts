@@ -54,6 +54,122 @@ export function skipSpace(text: string, at: number, work?: Work): number {
   }
 }
 
+const LF = 0x0a;
+const CR = 0x0d;
+const PERCENT = 0x25;
+
+/**
+ * `skipSpace` for many starting points, linear in total when they come in
+ * increasing order: a walk that reaches an end of line or a `%` inside the
+ * furthest earlier walk ends where that walk did, as the walk depends on
+ * nothing but its position.
+ */
+export function spaceSkipper(text: string, work: Work): (from: number) => number {
+  let start = 0;
+  let end = 0;
+  return (from) => {
+    let i = from;
+    for (;;) {
+      const code = text.charCodeAt(i);
+      if (i >= start && i < end && (code === LF || code === CR || code === PERCENT)) {
+        work.remaining -= i - from;
+        return end;
+      }
+      if (WHITE.has(code)) {
+        i += 1;
+      } else if (code === PERCENT) {
+        while (i < text.length && text.charCodeAt(i) !== LF && text.charCodeAt(i) !== CR) i += 1;
+      } else {
+        break;
+      }
+    }
+    work.remaining -= i - from;
+    if (i > end) {
+      start = from;
+      end = i;
+    }
+    return i;
+  };
+}
+
+/** Where an object's value starts: just past its `obj` keyword in the file body, or at its offset in an object stream. */
+export interface ObjectStart {
+  readonly number: number;
+  readonly at: number;
+}
+
+/** An object header `N G obj`. */
+export interface Header extends ObjectStart {
+  readonly generation: number;
+}
+
+/**
+ * Every `N G obj` header in the text, wherever it sits, white space
+ * between its tokens and comments on earlier lines too. A hand-written
+ * lexer, linear in the text: it walks back from each `obj` keyword, and
+ * each stretch between tokens is walked at most twice.
+ */
+export function objectHeaders(text: string, work: Work): Header[] {
+  const found: Header[] = [];
+  for (let at = text.indexOf("obj"); at !== -1 && work.remaining >= 0; at = text.indexOf("obj", at + 3)) {
+    if (isRegular(text.charCodeAt(at - 1)) || isRegular(text.charCodeAt(at + 3))) continue;
+    const generationEnd = tokenBefore(text, at, work);
+    const generation = digitsBefore(text, generationEnd, 5);
+    if (generation === -1) continue;
+    const numberEnd = tokenBefore(text, generation, work);
+    const number = digitsBefore(text, numberEnd, 10);
+    if (number === -1) continue;
+    found.push({ number: Number(text.slice(number, numberEnd)), generation: Number(text.slice(generation, generationEnd)), at: at + 3 });
+  }
+  return found;
+}
+
+/**
+ * The end of the token before `from`, past white space and, on earlier
+ * lines, comments; -1 when nothing separates them. A `%` on the line of
+ * `from` is text there, so a header written inside a comment is found.
+ * A `%` in a string on an earlier line also reads as a comment, which can
+ * only hide a header, and an unclaimed stream refuses.
+ */
+function tokenBefore(text: string, from: number, work: Work): number {
+  let i = from - 1;
+  let crossed = false;
+  while (i >= 0) {
+    const code = text.charCodeAt(i);
+    if (code === LF || code === CR) {
+      crossed = true;
+    } else if (!WHITE.has(code)) {
+      const comment = crossed ? commentStart(text, i, work) : -1;
+      if (comment === -1) break;
+      i = comment;
+    }
+    i -= 1;
+  }
+  work.remaining -= from - i;
+  return i + 1 < from ? i + 1 : -1;
+}
+
+/** The first `%` on the line of offset `at`, when it is at or before `at`; else -1. */
+function commentStart(text: string, at: number, work: Work): number {
+  let start = at;
+  while (start > 0 && text.charCodeAt(start - 1) !== LF && text.charCodeAt(start - 1) !== CR) start -= 1;
+  work.remaining -= 2 * (at - start);
+  for (let i = start; i <= at; i += 1) if (text.charCodeAt(i) === PERCENT) return i;
+  return -1;
+}
+
+/** The start of the word of 1 to `max` digits that ends at `end`, or -1. */
+function digitsBefore(text: string, end: number, max: number): number {
+  if (end <= 0) return -1;
+  let start = end;
+  while (start > 0 && end - start <= max && isDigit(text.charCodeAt(start - 1))) start -= 1;
+  return start === end || end - start > max || isRegular(text.charCodeAt(start - 1)) ? -1 : start;
+}
+
+function isDigit(code: number): boolean {
+  return code >= 0x30 && code <= 0x39;
+}
+
 /** A name's characters (after the slash) with `#xx` hex escapes decoded. */
 export function decodeName(raw: string): string {
   let name = "";

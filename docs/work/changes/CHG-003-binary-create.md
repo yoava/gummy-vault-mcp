@@ -49,8 +49,9 @@ refused, and no writes under `.obsidian/`. Canonical PRD: PRD-001.
     script, or is not the kind its extension names, or are a PDF whose body
     or object streams name JavaScript, a launch, remote go-to, submit-form
     or import-data action, additional actions, embedded files, rich media,
-    XFA or a `javascript:` URI, that is encrypted, or whose object or
-    cross-reference stream cannot be decoded completely, or a check that
+    XFA or a `javascript:` URI, that is encrypted, whose object or
+    cross-reference stream cannot be decoded completely, or that nests
+    object streams more than four deep, or a check that
     inflates past four times `min(bounds.uploadBytes, bounds.fileBytes)`,
     THEN the server shall refuse the create, unchanged, with a reason the
     caller can act on.
@@ -85,8 +86,10 @@ None.
   entries matching the central directory one to one, contiguous) and a
   scan of every XML part with references decoded, no new dependency. PDFs
   get a name scan of the body and of object streams decoded completely
-  (Flate with an optional PNG predictor); other streams are not decoded,
-  since dictionaries live only in the body or object streams. A heuristic,
+  (Flate with an optional PNG predictor), recursively to four levels;
+  other streams are not decoded, since dictionaries live only in the body
+  or object streams. Every scan over upload bytes is linear: no pattern
+  with nested or overlapping quantifiers runs on them. A heuristic,
   not antivirus. svg, html and css are stored unsanitized and
   never rendered; the server serves no pages. `.obsidian/` stays unwritable
   through the existing dot-segment built-in.
