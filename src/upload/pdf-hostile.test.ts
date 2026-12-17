@@ -379,3 +379,39 @@ describe("PRD-001.R65 codex: a /URI value the check cannot read refuses (F31)", 
     expect(check(body("<< /S /URI /URI -2 0 R >>", "(https://example.com/)"))).toBe(JS_LINK);
   });
 });
+
+describe("PRD-001.R65 codex: object stream offsets are read as a reader reads them (F33)", () => {
+  const UNDECODABLE = "pdf has an object stream the check cannot decode";
+  /** Object 2: an object stream whose content is `index` then `members`, with `/N n` and `/First` at the members. */
+  const withIndex = (index: string, members: string, n: number, first = index.length): Buffer => {
+    const data = deflateSync(Buffer.from(index + members, "latin1"));
+    return Buffer.concat([Buffer.from(`<< /Type /ObjStm /N ${String(n)} /First ${String(first)} /Filter /FlateDecode /Length ${String(data.length)} >>\nstream\n`, "latin1"), data, Buffer.from("\nendstream", "latin1")]);
+  };
+  const LINK = "<< /S /URI /URI 101 0 R >>";
+  const MEMBERS = "<< /Type /Annot >>\n(https://example.com/)\n";
+
+  it("PRD-001.R65 codex: reads the pairs through comments and finds each member", () => {
+    expect(check(body(LINK, withIndex("100 0 % the annotation\n101 19\n", MEMBERS, 2)))).toBeUndefined();
+    expect(check(body(LINK, withIndex("100 0 101 19\n", MEMBERS, 2)))).toBeUndefined();
+  });
+
+  it("PRD-001.R65 codex: refuses fewer pairs than /N, pairs past /First, offsets out of order or past the content, and a non-integer", () => {
+    const refusals: [string, number, number?][] = [
+      ["100 0\n", 2],
+      ["100 0          \n", 2],
+      ["100 0 101 19\n", 2, 8],
+      ["100 19 101 0\n", 2],
+      ["100 0 101 19 102 900\n", 3],
+      ["100 0 101 1.5\n", 2],
+      ["100 0 101 -19\n", 2],
+      ["100 0 101 19 R\n", 2],
+    ];
+    for (const [index, n, first] of refusals) expect(check(body(LINK, withIndex(index, MEMBERS, n, first))), index).toBe(UNDECODABLE);
+  });
+
+  it("PRD-001.R65 codex: refuses a huge /N before reading any pair", () => {
+    const started = performance.now();
+    expect(check(body(LINK, withIndex("100 0 101 19\n", MEMBERS, 1_000_000_000)))).toBe(UNDECODABLE);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+});
