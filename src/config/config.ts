@@ -349,7 +349,8 @@ export function validateConfig(value: unknown): Config {
     include: [],
     exclude: [],
     types,
-    ...(uploadTypes === undefined ? {} : { uploadTypes }),
+    // A 0.1 file had no uploads; it keeps none until the owner lists them.
+    ...(uploadTypes === undefined ? (top.grants === undefined ? {} : { uploadTypes: [] }) : { uploadTypes }),
     frontmatter: [],
     tags: [],
     bounds,

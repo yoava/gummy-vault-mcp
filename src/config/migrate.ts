@@ -47,6 +47,26 @@ function narrowed(grant: Grant, index: number): string[] {
   ];
 }
 
+/**
+ * 0.1 moved only within one grant (`coversAll`); access rules need move on
+ * each end from any allow (ADR-003 G7), so an identity with move in two
+ * grants may now move between them.
+ */
+function crossGrantMoves(grants: readonly Grant[], owner: readonly string[]): string[] {
+  const moving = new Map<string, number[]>();
+  grants.forEach((grant, index) => {
+    if (!grant.tools.includes("move") && !grant.tools.includes("*")) return;
+    const id = owner[index] ?? "";
+    moving.set(id, [...(moving.get(id) ?? []), index]);
+  });
+  return [...moving.values()]
+    .filter((indexes) => indexes.length > 1)
+    .map(
+      (indexes) =>
+        `${indexes.map((index) => `grants[${String(index)}]`).join(", ")}: 0.1 moved a file only within one grant; access rules need move on each end from any grant, so this caller may now move between them`,
+    );
+}
+
 export function migrateGrants(grants: readonly Grant[]): Migration {
   const problems: string[] = [];
   const principals: Record<string, PrincipalSpec> = {};
@@ -100,7 +120,11 @@ export function migrateGrants(grants: readonly Grant[]): Migration {
       });
     });
   });
-  return { ok: true, rules: { principals, roles: {}, selectors: {}, rules }, warnings: grants.flatMap(narrowed) };
+  return {
+    ok: true,
+    rules: { principals, roles: {}, selectors: {}, rules },
+    warnings: [...grants.flatMap(narrowed), ...crossGrantMoves(grants, owner)],
+  };
 }
 
 /** Access rules compare paths after NFC and without U+FE0F; 0.1 matched the pattern as written, so such a pattern decides differently. */
@@ -117,8 +141,9 @@ function unconvertible(pattern: string): string | undefined {
 /**
  * A 0.1 configuration file rewritten in the access rules format
  * (`migrate-config`): `grants` replaced by the converted principals and
- * rules, every other key and its comments kept. `grants` must be the
- * file's validated grants.
+ * rules, every other key and its comments kept, and `uploadTypes: []`
+ * added when absent, since 0.1 had no uploads. `grants` must be the file's
+ * validated grants.
  */
 export function migrateConfigText(text: string, grants: readonly Grant[]): string {
   const migration = migrateGrants(grants);
@@ -129,5 +154,6 @@ export function migrateConfigText(text: string, grants: readonly Grant[]): strin
   const { principals, rules } = migration.rules;
   doc.set("principals", principals);
   doc.set("rules", rules);
+  if (!doc.has("uploadTypes")) doc.set("uploadTypes", []);
   return doc.toString();
 }
