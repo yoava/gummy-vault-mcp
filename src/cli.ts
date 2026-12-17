@@ -196,6 +196,7 @@ async function inspect(command: InspectCommand, io: Output, deps: CliDeps): Prom
       types: config.types,
       uploads: uploadExtensions(config.types, config.uploadTypes),
       fileBytes: config.bounds.fileBytes,
+      writes: config.writes,
     });
     if (command.name === "explain") {
       const explanation = await explain(inspection(true), {
@@ -207,7 +208,7 @@ async function inspect(command: InspectCommand, io: Output, deps: CliDeps): Prom
       for (const line of formatExplanation(explanation, config.access.propertyKeys)) io.out(line);
     } else {
       // The server's own facts: content only where a rule reads it.
-      const report = await auditAccess(inspection(false), { caller, doc: config.accessSource, writes: config.writes });
+      const report = await auditAccess(inspection(false), { caller, doc: config.accessSource });
       for (const line of formatAudit(report, caller, command.list)) io.out(line);
     }
     return 0;

@@ -37,6 +37,8 @@ export interface Inspection {
   /** Extensions create may write from bytes (R65); none when absent. */
   readonly uploads?: ReadonlySet<string>;
   readonly fileBytes: number;
+  /** Whether the server offers the write tools (`writes: true`). */
+  readonly writes: boolean;
 }
 
 /**
@@ -75,7 +77,7 @@ export interface Explanation {
   readonly caller: Identity;
   readonly action: ToolName;
   readonly allowed: boolean;
-  /** Why it was refused: builtin, no-allow, limit, deny, sheds-restriction, gains-action or type-change. */
+  /** Why it was refused: writes-off, builtin, no-allow, limit, deny, sheds-restriction, gains-action, type-change or exists. */
   readonly reason?: string;
   /** The deciding rule ids: the granting allows, or the restrictions that refused. */
   readonly rules: readonly string[];
@@ -108,7 +110,6 @@ export async function explain(
       builtin = builtinOf(types, inspection.uploads, action, rel, true);
       if (action === "search") notes.push("ciphertext on disk: search finds it by name only");
     }
-    if (action === "create") notes.push("the file exists: create would conflict");
   } else {
     const covered = (await access.coverage([rel])).get(rel);
     const creates = action === "create" && verdict?.rule === "missing";
@@ -126,7 +127,8 @@ export async function explain(
     }
   }
   const from: End = { path: rel, ...(builtin === undefined ? {} : { builtin }), needs: needs(access, caller, action, facts), facts };
-  if (args.to === undefined) return conclude(caller, action, from, undefined, undefined, notes);
+  const state = { writesOff: WRITES.has(action) && !inspection.writes, exists: action === "create" && verdict?.servable === true };
+  if (args.to === undefined) return conclude(caller, action, from, undefined, undefined, state, notes);
 
   const target = vaultPath(args.to, "--to");
   const covered = (await access.coverage([target])).get(target);
@@ -144,7 +146,7 @@ export async function explain(
   const typeChange = mediaTypeOf(types, rel) !== mediaTypeOf(types, target);
   const first = gained[0];
   const gainedBy = first === undefined ? [] : access.decide(caller, first, moved).rules;
-  return conclude(caller, action, from, to, { shed, gained, gainedBy, typeChange }, notes);
+  return conclude(caller, action, from, to, { shed, gained, gainedBy, typeChange }, state, notes);
 }
 
 /** The built-in restriction (ADR-003 step 1) an opened file's type or ciphertext puts on an action. */
@@ -186,6 +188,7 @@ function conclude(
   from: End,
   to: End | undefined,
   move: MoveCheck | undefined,
+  state: { readonly writesOff: boolean; readonly exists: boolean },
   notes: readonly string[],
 ): Explanation {
   const base = {
@@ -197,12 +200,16 @@ function conclude(
     notes,
   };
   const ends = to === undefined ? [from] : [from, to];
+  // With writes off the server offers no write tool, whatever the rules.
+  if (state.writesOff) return { ...base, allowed: false, reason: "writes-off", rules: [] };
   if (ends.some((end) => end.builtin !== undefined)) return { ...base, allowed: false, reason: "builtin", rules: [] };
   const refusal = ends.flatMap((end) => end.needs).find((need) => !need.decision.allowed)?.decision;
   if (refusal !== undefined) return { ...base, allowed: false, reason: refusal.reason ?? "denied", rules: refusal.rules };
   if (move !== undefined && move.shed.length > 0) return { ...base, allowed: false, reason: "sheds-restriction", rules: move.shed };
   if (move !== undefined && move.gained.length > 0) return { ...base, allowed: false, reason: "gains-action", rules: move.gainedBy };
   if (move?.typeChange === true) return { ...base, allowed: false, reason: "type-change", rules: [] };
+  // Create never overwrites; the rules allow it, but this file is in the way.
+  if (state.exists) return { ...base, allowed: false, reason: "exists", rules: [] };
   const granting = ends.flatMap((end) => end.needs.filter((need) => need.action === action).flatMap((need) => need.decision.rules));
   return { ...base, allowed: true, rules: [...new Set(granting)].sort() };
 }
@@ -300,7 +307,7 @@ export interface AuditReport {
  */
 export async function auditAccess(
   inspection: Inspection,
-  args: { readonly caller: Identity; readonly doc: RulesDocument; readonly writes: boolean },
+  args: { readonly caller: Identity; readonly doc: RulesDocument },
 ): Promise<AuditReport> {
   const { vault, access, types } = inspection;
   const { caller } = args;
@@ -345,7 +352,7 @@ export async function auditAccess(
     files,
     actions: ACTIONS.map((action) => {
       const paths = actions.get(action) ?? [];
-      return !args.writes && WRITES.has(action) ? { action, count: undefined, paths: [] } : { action, count: paths.length, paths };
+      return !inspection.writes && WRITES.has(action) ? { action, count: undefined, paths: [] } : { action, count: paths.length, paths };
     }),
     restrictions: [...restrictions].map(([id, counted]) => ({
       id,

@@ -39,6 +39,7 @@ function inspection(allFacts: boolean): Inspection {
     }),
     types: config.types,
     fileBytes: config.bounds.fileBytes,
+    writes: true,
   };
 }
 
@@ -147,6 +148,18 @@ rules:
     );
   });
 
+  it("ADR-003 codex F20 (AC-10): explain refuses a write when writes are off, and a create on an existing file", async () => {
+    expect(await explained(owner, "create", "notes/a.md")).toContain("decision: refused (exists)");
+    const off = { ...inspection(true), writes: false };
+    for (const [action, path] of [["create", "notes/new.md"], ["edit", "notes/a.md"], ["delete", "notes/a.md"]] as const) {
+      const lines = formatExplanation(await explain(off, { caller: owner, action, path }), config.access.propertyKeys);
+      expect(lines).toContain("decision: refused (writes-off)");
+    }
+    const move = await explain(off, { caller: owner, action: "move", path: "notes/a.md", to: "drafts/a.md" });
+    expect(move).toMatchObject({ allowed: false, reason: "writes-off" });
+    expect((await explain(off, { caller: owner, action: "read", path: "notes/a.md" })).allowed).toBe(true);
+  });
+
   it("AC-10: create judges an empty note at the path, and notes it", async () => {
     const lines = await explained(owner, "create", "notes/new.md");
     expect(lines).toEqual(expect.arrayContaining(["decision: allowed", "builtin: none", "fact property sensitive: absent"]));
@@ -181,6 +194,7 @@ rules:
         }),
         types: pathOnly.types,
         fileBytes: pathOnly.bounds.fileBytes,
+        writes: true,
       },
       { caller: owner, action: "read", path: "notes/a.md" },
     );
@@ -207,7 +221,7 @@ rules:
 
 describe("PRD-001.R64 TASK-003 AC-10: audit counts files per action and per restriction", () => {
   it("AC-10: counts the owner's files on a small vault without naming any", async () => {
-    const report = await auditAccess(inspection(false), { caller: owner, doc: config.accessSource, writes: true });
+    const report = await auditAccess(inspection(false), { caller: owner, doc: config.accessSource });
     const lines = formatAudit(report, owner, false);
     expect(lines).toEqual([
       `caller: ${ISSUER} alice@example.com`,
@@ -229,7 +243,7 @@ describe("PRD-001.R64 TASK-003 AC-10: audit counts files per action and per rest
   });
 
   it("AC-10 (AC-4): counts what a limit not naming the caller and a deny naming it remove; writes off are shown off", async () => {
-    const report = await auditAccess(inspection(false), { caller: assistant, doc: config.accessSource, writes: false });
+    const report = await auditAccess({ ...inspection(false), writes: false }, { caller: assistant, doc: config.accessSource });
     const lines = formatAudit(report, assistant, false);
     expect(lines).toEqual(
       expect.arrayContaining([
@@ -245,7 +259,7 @@ describe("PRD-001.R64 TASK-003 AC-10: audit counts files per action and per rest
   });
 
   it("AC-10: --list names the files under each count, and never prints content", async () => {
-    const report = await auditAccess(inspection(false), { caller: owner, doc: config.accessSource, writes: true });
+    const report = await auditAccess(inspection(false), { caller: owner, doc: config.accessSource });
     const lines = formatAudit(report, owner, true);
     const at = lines.indexOf("create: 2");
     expect(lines.slice(at, at + 3)).toEqual(["create: 2", "  drafts/d.md", "  notes/a.md"]);
