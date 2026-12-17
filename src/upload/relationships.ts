@@ -1,5 +1,5 @@
 import type { Refusal } from "./refusal.js";
-import { attribute, startTags } from "./xml.js";
+import { attribute, repeatsLocal, startTags } from "./xml.js";
 
 const NOT_RASTER: Refusal = { code: "embedded-object", message: "embeds an object that is not a raster image" };
 const ACTIVEX: Refusal = { code: "activex", message: "contains ActiveX controls" };
@@ -69,9 +69,13 @@ export interface Relationship {
   readonly target: string;
 }
 
-/** The relationships of a `.rels` part (see `xmlText`); undefined when a `Relationship` tag does not parse. */
+const RELATIONSHIP_ATTRIBUTES: ReadonlySet<string> = new Set(["id", "type", "target", "targetmode"]);
+
+/** The relationships of a `.rels` part (see `xmlText`); undefined when a `Relationship` tag does not parse or repeats an attribute it is read by under two prefixes. */
 export function readRelationships(text: string): Relationship[] | undefined {
-  return startTags(text, "relationship")?.map((attributes) => {
+  const found = startTags(text, "relationship");
+  if (found === undefined || found.some((attributes) => repeatsLocal(attributes, RELATIONSHIP_ATTRIBUTES))) return undefined;
+  return found.map((attributes) => {
     const mode = attribute(attributes, "targetmode");
     const type = (attribute(attributes, "type") ?? "").trim().toLowerCase();
     return {

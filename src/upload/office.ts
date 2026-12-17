@@ -3,7 +3,7 @@ import { ADD_IN, isSafeLink, OBJECT_TYPES, readRelationships, resolveInside, sou
 import { blankDoctype, hasSvgRoot } from "./svg.js";
 import type { Refusal } from "./refusal.js";
 import { UPLOAD_TYPES, type UploadType } from "./types.js";
-import { attribute, decodeXml, localName, type Tag, tags, xmlText } from "./xml.js";
+import { attribute, decodeXml, localName, repeatsLocal, type Tag, tags, xmlText } from "./xml.js";
 import { listZip, readEntry, type ZipEntry } from "./zip.js";
 
 /** Largest `[Content_Types].xml` read. */
@@ -307,6 +307,11 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
 }
 
 const UNREADABLE: Refusal = { code: "malformed-package", message: "has an unreadable XML part" };
+/** An element naming an attribute the check reads twice, under two prefixes. */
+const TWO_NAMES: Refusal = { code: "malformed-package", message: "has an element naming one attribute twice" };
+const FIELD_ATTRIBUTES: ReadonlySet<string> = new Set(["instr", "fldchartype"]);
+const ODF_ATTRIBUTES: ReadonlySet<string> = new Set(["href"]);
+const CONTENT_TYPE_ATTRIBUTES: ReadonlySet<string> = new Set(["extension", "partname", "contenttype"]);
 
 /** An svg part without an `<svg>` root, or one holding what runs script in a browser (see `markupRefusal`). */
 function svgPartRefusal(content: Uint8Array): Refusal | undefined {
@@ -355,6 +360,7 @@ function ooxmlPart(text: string, name: string, mode: LinkMode, hyperlinks: Reado
       }
     }
     if (tag.local === "attachedtemplate") return EXTERNAL_LINK;
+    if ((tag.local === "fldchar" || tag.local === "fldsimple") && repeatsLocal(tag.attributes, FIELD_ATTRIBUTES)) return TWO_NAMES;
     const kind = tag.local === "fldchar" ? (attribute(tag.attributes, "fldchartype") ?? "").trim().toLowerCase() : undefined;
     if (tag.local === "fldsimple" || kind === "begin") {
       const outer = fields.at(-1);
@@ -641,6 +647,7 @@ function odfPart(text: string, name: string): Refusal | undefined {
     if (tag.end) continue;
     const refusal = ODF_ELEMENTS.get(tag.local);
     if (refusal !== undefined) return refusal;
+    if (repeatsLocal(tag.attributes, ODF_ATTRIBUTES)) return TWO_NAMES;
     const href = attribute(tag.attributes, "href");
     if (href === undefined) continue;
     if (tag.local === "a") {
@@ -728,6 +735,9 @@ function checkContentTypes(bytes: Uint8Array, extension: string, type: UploadTyp
   for (const tag of tags(text)) {
     if (tag === undefined) return unreadable;
     if (tag.end) continue;
+    if ((tag.local === "default" || tag.local === "override") && repeatsLocal(tag.attributes, CONTENT_TYPE_ATTRIBUTES)) {
+      return { code: TWO_NAMES.code, message: `${extension} ${TWO_NAMES.message}` };
+    }
     if (tag.local === "default") defaults.set((attribute(tag.attributes, "extension") ?? "").trim().toLowerCase(), contentType(tag.attributes));
     if (tag.local === "override") overrides.set((attribute(tag.attributes, "partname") ?? "").trim().toLowerCase(), contentType(tag.attributes));
   }
