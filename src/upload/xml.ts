@@ -125,10 +125,31 @@ export function startTags(text: string, local: string): ReadonlyMap<string, stri
   return found;
 }
 
-/** The first attribute value whose lowercased local name is `local`, any prefix. */
+/** The first attribute value whose lowercased local name is `local`, any prefix; a namespace declaration (`xmlns:local`) is not one. */
 export function attribute(attributes: ReadonlyMap<string, string>, local: string): string | undefined {
-  for (const [name, value] of attributes) if (localName(name) === local) return value;
+  for (const [name, value] of attributes) if (!isNamespaceDeclaration(name) && localName(name) === local) return value;
   return undefined;
+}
+
+function isNamespaceDeclaration(name: string): boolean {
+  return name === "xmlns" || name.startsWith("xmlns:");
+}
+
+/**
+ * Whether two attributes (namespace declarations apart) share a local
+ * name in `locals`: `attribute` reads the first, a reader may resolve the
+ * namespace and read the other.
+ */
+export function repeatsLocal(attributes: ReadonlyMap<string, string>, locals: ReadonlySet<string>): boolean {
+  const seen = new Set<string>();
+  for (const name of attributes.keys()) {
+    if (isNamespaceDeclaration(name)) continue;
+    const local = localName(name);
+    if (!locals.has(local)) continue;
+    if (seen.has(local)) return true;
+    seen.add(local);
+  }
+  return false;
 }
 
 /** A qualified name's part after its prefix. */

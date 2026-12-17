@@ -180,6 +180,10 @@ their prefix (README says so).
   - F11: every OpenDocument member inflates within the budget, svg
     members checked as svg; the template-link half was already enforced
     (`isTemplateHref`, tested in review.test.ts).
+  - F7: an attribute the check reads, named twice under two prefixes,
+    refuses; `xmlns:` declarations are no longer read as attributes.
+    Scoped to looked-up names: `<p:sldId id r:id>` and ODS
+    `office:value-type` beside `calcext:value-type` are real.
 
 ## Outcome
 
