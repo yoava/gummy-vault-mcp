@@ -24,7 +24,9 @@ malicious files. Owner request 2026-12-17; decisions as recorded in CHG-003.
   `requestBytes` fits a maximal upload.
 - AC-5: An extension outside `uploadTypes`, outside the allowlist or on the
   never list is not uploadable; `uploadTypes` naming one refuses the start;
-  the two lists are disjoint.
+  the two lists are disjoint. No create (content or bytes), edit or move
+  target writes a never-listed type or a name with a bidirectional
+  control, whatever `types` lists.
 - AC-6: Office packages with a VBA project, ActiveX, a non-image embedding,
   macro-enabled or external-link content types (character references
   decoded), an external non-hyperlink relationship, a DDE field, an ODF
@@ -50,7 +52,7 @@ malicious files. Owner request 2026-12-17; decisions as recorded in CHG-003.
 
 Expected files: `src/upload/` (types, base64, check, zip, office, pdf,
 pdf-object, predictor, relationships, xml, svg, refusal, testing, tests), `src/view/write-view.ts`, `src/view/tools.ts`,
-`src/view/caller-view.ts`, `src/mcp/tools.ts`, `src/http/handler.ts`,
+`src/view/caller-view.ts`, `src/view/path.ts`, `src/mcp/tools.ts`, `src/http/handler.ts`,
 `src/http/testing.ts`, `src/config/config.ts`, `src/contracts.ts`,
 `src/audit/file-audit.ts`, `src/policy/explain.ts`, `src/cli.ts`,
 `src/wiring.ts`, `src/e2e.uploads.test.ts`, existing tests touched by the

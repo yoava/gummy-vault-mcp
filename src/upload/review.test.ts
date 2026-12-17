@@ -476,3 +476,59 @@ describe("PRD-001.R65 review: inflate budget", () => {
     expect(created).toEqual([]);
   });
 });
+
+describe("PRD-001.R65 review: write targets", () => {
+  const writes: string[] = [];
+  const writer = {
+    create: (rel: string) => {
+      writes.push(`create ${rel}`);
+      return Promise.resolve({ ok: true as const, revision: "r" });
+    },
+    update: (rel: string) => {
+      writes.push(`update ${rel}`);
+      return Promise.resolve({ ok: true as const, revision: "r" });
+    },
+    move: async (from: string, to: string, approve: (touched: object) => Promise<string | undefined>) => {
+      const outcome = await approve({ kind: "file", entries: [], made: [] });
+      if (outcome !== undefined) return { ok: false as const, reason: "refused" as const, refusal: outcome };
+      writes.push(`move ${from} ${to}`);
+      return { ok: true as const };
+    },
+    trash: () => Promise.reject(new Error("unused")),
+  };
+  // Configuration that would allow every name: the view must still refuse.
+  const types = { md: "text/markdown", js: "text/javascript", command: "text/plain", pdf: "application/pdf" };
+  const tools = createTools({
+    vault: new TypeVault({ types }, {} as never),
+    audit: new FakeAudit(),
+    access: rulesFromGrants([{ issuer: "https://x.example", subject: "alice", tools: ["*"], paths: ["**"] }]),
+    facts: new FactStore({ root: "/private/tmp", maxContentBytes: 1024 }),
+    bounds: DEFAULT_BOUNDS,
+    writes: { writer: writer as never, textPath: () => true, mediaType: (rel) => mediaTypeOf(types, rel), uploads: new Set(["js", "pdf"]) },
+  });
+  const alice: Identity = { issuer: "https://x.example", subject: "alice", email: "a@example.com" };
+  const view = tools.writes as WriteTools;
+
+  it("PRD-001.R65 review: the never list refuses create from content or bytes, edit and move targets whatever types says", async () => {
+    const refused = [
+      await view.create(alice, { path: "x.js", content: "alert(1)" }),
+      await view.create(alice, { path: "notes/run.command", content: "open -a Calculator" }),
+      await view.create(alice, { path: "x.js", bytes: Buffer.from("alert(1)").toString("base64") }),
+      await view.edit(alice, { path: "x.js", revision: "r", content: "alert(2)" }),
+      await view.move(alice, { path: "a.md", to: "run.command" }),
+    ];
+    for (const reply of refused) expect(reply).toMatchObject({ ok: false });
+    expect(writes).toEqual([]);
+  });
+
+  it("PRD-001.R65 review: no write makes a name holding a bidirectional control", async () => {
+    const names = ["notes/‮txt.exe.md", "a⁦.md", "‏b.md", "‪c/d.md"];
+    for (const path of names) {
+      expect(await view.create(alice, { path, content: "x" }), path).toMatchObject({ ok: false });
+      expect(await view.move(alice, { path: "a.md", to: path }), path).toMatchObject({ ok: false });
+    }
+    expect(writes).toEqual([]);
+    expect(await view.create(alice, { path: "ok.md", content: "x" })).toMatchObject({ ok: true });
+    expect(writes).toEqual(["create ok.md"]);
+  });
+});

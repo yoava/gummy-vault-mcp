@@ -84,6 +84,10 @@ Off by default. With `writes: true` the server also offers `create`,
   written), the file size bound, no symlink, hard link, special file or
   other mount anywhere on the path. A folder moves or is deleted only when
   every file in it is servable.
+- No write (create from `content` or `bytes`, edit, or move target) makes
+  a never-written type (see Uploads), whatever `types` lists, or a name
+  holding a bidirectional control character (U+200E, U+200F,
+  U+202A-U+202E, U+2066-U+2069), which can make `x.exe` read as `x.txt`.
 - Access rules grant the write actions (`create`, `edit`, `move`,
   `delete`) like the read ones; see the configuration below. The caller must
   be allowed the action on every path a call touches: both ends of a move,
@@ -101,13 +105,16 @@ The path's extension decides the type; access rules decide where, as for any
 create: [examples/uploads.example.yaml](examples/uploads.example.yaml) lets
 an agent upload into `attachments/` only.
 
-- Types: a built-in allowlist that configuration can only narrow: png, jpg,
+- Types: `uploadTypes` governs writes from `bytes` only; svg, html and css
+  written from `content` follow the text-type rule like any text file. A
+  built-in allowlist that configuration can only narrow: png, jpg,
   jpeg, gif, webp, avif, heic, bmp, tiff, pdf, docx, xlsx, pptx, odt, ods,
   odp, mp3, m4a, wav, ogg, flac, mp4, mov, webm, svg, html, htm and css. A
   type is uploadable only when `types` maps it to its media type (the
   defaults cover png, jpg, jpeg, gif, webp and pdf; the uploads example
   lists the rest) and, when set, `uploadTypes` names it.
-- Never uploadable, whatever the configuration: js, mjs, cjs, xhtml,
+- Never written, from `bytes` or `content`, by edit or by move, whatever
+  the configuration: js, mjs, cjs, xhtml,
   macro-enabled Office files (docm, xlsm, pptm, dotm, xltm, potm), archives
   (zip, 7z, rar, tar, gz and others), executables and scripts (exe, dll,
   msi, app, dmg, pkg, sh, bat, cmd, ps1, jar, py, rb, scpt, command), svgz.

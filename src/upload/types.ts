@@ -111,12 +111,13 @@ export const UPLOAD_TYPES: Readonly<Record<string, UploadType>> = {
 };
 
 /**
- * Extensions never written from bytes, whatever the configuration: scripts,
- * macro-enabled Office files, executables, and archives, which can carry any
- * of them. Listed so configuration naming one is
- * refused with this reason; anything outside UPLOAD_TYPES is refused anyway.
+ * Extensions no write produces, whatever `types` or `uploadTypes` say: a
+ * create from content or bytes, an edit, or a move target. Scripts,
+ * macro-enabled Office files, executables, and archives, which can carry
+ * any of them. Configuration naming one in `uploadTypes` is refused with
+ * this reason.
  */
-export const NEVER_UPLOAD: readonly string[] = [
+export const NEVER_WRITE: readonly string[] = [
   "svgz",
   "xhtml",
   "js",
@@ -168,7 +169,7 @@ export function uploadExtensions(
 
 /** Why `uploadTypes` may not name an extension, or undefined when it may. */
 export function uploadProblem(types: Readonly<Record<string, string>>, extension: string): string | undefined {
-  if (NEVER_UPLOAD.includes(extension)) return "is never uploadable: it can run or carry other files";
+  if (NEVER_WRITE.includes(extension)) return "is never uploadable: it can run or carry other files";
   const type = Object.hasOwn(UPLOAD_TYPES, extension) ? UPLOAD_TYPES[extension] : undefined;
   if (type === undefined) return "is not an uploadable type";
   const mediaType = Object.hasOwn(types, extension) ? types[extension] : undefined;
