@@ -669,3 +669,59 @@ describe("PRD-001.R65 codex: reader-shaped PDFs pass and each cross-reference de
     expect(check(compressed((rows) => [rows[0] ?? row(0, 0, 0), row(1, 3, 0), ...rows.slice(2)]))).toBe(NO_XREF);
   });
 });
+
+describe("PRD-001.R65 review: an object a cross-reference entry loads from inside a skipped string refuses (H1)", () => {
+  const NO_XREF = "pdf has no cross-reference section the check can read";
+  const HIDDEN = ["5 000000 obj", "00000000005 0 obj"];
+
+  /** Catalog opening object 5; object 4's /Title string holds `header` and an action; returns the writer and the hidden header's offset. */
+  const hiding = (header: string): { writer: PdfWriter; hidden: number } => {
+    const writer = new PdfWriter();
+    writer.object(1, "<< /Type /Catalog /Pages 2 0 R /OpenAction 5 0 R >>");
+    writer.object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+    writer.object(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>");
+    const value = `<< /Title (pad\n${header}<< /S /JavaScript /JS (app.alert\\(1\\)) >>\n) >>`;
+    const at = writer.size;
+    writer.object(4, value);
+    return { writer, hidden: at + "4 0 obj\n".length + value.indexOf(header) };
+  };
+
+  it("PRD-001.R65 review: a classic entry pointing inside another object's string refuses, for either header form", () => {
+    for (const header of HIDDEN) {
+      const { writer, hidden } = hiding(header);
+      writer.table([[0, 6]], "<< /Size 6 /Root 1 0 R >>", (n) => (n === 5 ? `${String(hidden).padStart(10, "0")} 00000 n \n` : writer.entry(n)));
+      expect(check(writer.bytes()), header).toBe(NO_XREF);
+    }
+  });
+
+  it("PRD-001.R65 review: a cross-reference stream row pointing inside another object's string refuses, for either header form", () => {
+    for (const header of HIDDEN) {
+      const { writer, hidden } = hiding(header);
+      const at = writer.size;
+      const rows = [Buffer.from([0, 0, 0, 255])];
+      for (let n = 1; n <= 6; n += 1) {
+        const offset = n === 5 ? hidden : n === 6 ? at : (writer.offsets.get(n) ?? 0);
+        rows.push(Buffer.from([1, offset >> 8, offset & 0xff, 0]));
+      }
+      writer.object(6, "<< /Type /XRef /Size 7 /W [1 2 1] /Root 1 0 R /Filter /FlateDecode >>", deflateSync(Buffer.concat(rows)));
+      writer.push(`startxref\n${String(at)}\n%%EOF\n`);
+      expect(check(writer.bytes()), header).toBe(NO_XREF);
+    }
+  });
+
+  it("PRD-001.R65 review: a file a reader rebuilds refuses when a skipped string holds an object header", () => {
+    for (const header of HIDDEN) {
+      const { writer } = hiding(header);
+      writer.table([[0, 5]], "<< /Size 5 /Root 1 0 R >>");
+      const broken = Buffer.from(writer.bytes().toString("latin1").replace(/startxref\n(\d+)\n/u, (_, at: string) => `startxref\n${String(Number(at) - 3)}\n`), "latin1");
+      expect(check(broken), header).not.toBeUndefined();
+    }
+  });
+
+  it("PRD-001.R65 review: the same files with object 5 a plain string pass", () => {
+    const { writer } = hiding("");
+    writer.object(5, "(benign)");
+    writer.table([[0, 6]], "<< /Size 6 /Root 1 0 R >>");
+    expect(check(writer.bytes())).toBeUndefined();
+  });
+});
