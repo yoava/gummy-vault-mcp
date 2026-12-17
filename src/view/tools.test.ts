@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import type {
+  AccessRules,
   Bounds,
   Grant,
   Identity,
@@ -11,6 +12,9 @@ import type {
   Verdict,
 } from "../contracts.js";
 import { FakeAudit } from "../audit/testing.js";
+import { FakeFacts, rulesFromGrants, rulesOf } from "../policy/testing.js";
+import { TypeVault } from "../policy/vault.js";
+import { FakeResolver, statOf } from "../resolver/testing.js";
 import { createTools } from "./tools.js";
 
 type FakeFile =
@@ -50,10 +54,11 @@ class FakeVault implements Vault {
     if ("denied" in file) return Promise.resolve({ servable: false, rule: file.denied });
     const bytes = "text" in file ? new TextEncoder().encode(file.text) : file.bytes;
     if (bytes.length > maxBytes) return Promise.resolve({ servable: false, rule: "too-large" });
+    const stat = statOf(bytes);
     return Promise.resolve(
       "text" in file
-        ? { servable: true, rel, mediaType: file.mediaType ?? "text/markdown", text: file.text, bytes }
-        : { servable: true, rel, mediaType: file.mediaType, bytes },
+        ? { servable: true, rel, mediaType: file.mediaType ?? "text/markdown", text: file.text, bytes, stat }
+        : { servable: true, rel, mediaType: file.mediaType, bytes, stat },
     );
   }
 
@@ -82,20 +87,26 @@ const BOUNDS: Bounds = {
 
 const ALL: Grant = { issuer: ISSUER, subject: "alice", tools: ["list", "search", "read"], paths: ["**"] };
 
+/**
+ * The 0.1 tests run on 0.1 grants converted as a 0.1 configuration is at
+ * load (AC-12); `access` sets access rules directly.
+ */
 function setup(
   files: Record<string, FakeFile>,
-  options: { grants?: Grant[]; bounds?: Partial<Bounds> } = {},
-): { tools: Tools; vault: FakeVault; audit: FakeAudit } {
+  options: { grants?: Grant[]; access?: AccessRules; bounds?: Partial<Bounds>; covered?: (rel: string) => boolean } = {},
+): { tools: Tools; vault: FakeVault; audit: FakeAudit; facts: FakeFacts } {
   const vault = new FakeVault(files);
   const audit = new FakeAudit();
+  const facts = new FakeFacts(options.covered);
   const tools = createTools({
     vault,
     audit,
-    grants: options.grants ?? [ALL],
+    access: options.access ?? rulesFromGrants(options.grants ?? [ALL]),
+    facts,
     bounds: { ...BOUNDS, ...options.bounds },
     now: () => new Date("2026-01-01T00:00:00.000Z"),
   });
-  return { tools, vault, audit };
+  return { tools, vault, audit, facts };
 }
 
 const PUBLIC_FILES: Record<string, FakeFile> = {
@@ -515,12 +526,16 @@ describe("PRD-001.R52: bounds", () => {
     expect(audit.records[0]).toMatchObject({ outcome: "limit", reason: "search-limit", bytes: 0 });
   });
 
-  it("PRD-001.R52: denied files opened count toward searchFiles", async () => {
+  it("PRD-001.R52 and ADR-003 AC-8: only files the caller may search and list count toward searchFiles", async () => {
+    // 0.1 counted denied files too; a hidden file now adds nothing to limits (TASK-003 plan, R51).
     const files: Record<string, FakeFile> = { "a.md": { text: "x" }, "b.md": { text: "x" } };
     const denied: Record<string, FakeFile> = { "a1.md": { denied: "tag" }, "a2.md": { denied: "frontmatter" } };
-    const bounds = { searchFiles: 3 };
-    expect(await setup(files, { bounds }).tools.search(alice, { query: "x" })).toMatchObject({ ok: true });
-    expect(await setup({ ...files, ...denied }, { bounds }).tools.search(alice, { query: "x" })).toEqual(SEARCH_LIMIT);
+    expect(await setup({ ...files, ...denied }, { bounds: { searchFiles: 2 } }).tools.search(alice, { query: "x" })).toMatchObject({
+      ok: true,
+      value: { hits: [{ path: "a.md" }, { path: "b.md" }] },
+    });
+    const three = { ...files, "c.md": { text: "x" } };
+    expect(await setup(three, { bounds: { searchFiles: 2 } }).tools.search(alice, { query: "x" })).toEqual(SEARCH_LIMIT);
   });
 
   it("PRD-001.R52: a search reading more than searchBytes fails whole", async () => {
@@ -573,5 +588,245 @@ describe("PRD-001.R52: bounds", () => {
     vault.hangCandidates = true;
     expect(await tools.list(alice, {})).toEqual(timeLimit);
     expect(audit.records.map((r) => r.reason)).toEqual(["time-limit", "time-limit", "time-limit"]);
+  });
+});
+
+const GIT_CRYPT_HEADER = new Uint8Array([0, 0x47, 0x49, 0x54, 0x43, 0x52, 0x59, 0x50, 0x54, 0]);
+const NOT_FOUND = { ok: false, outcome: "unavailable", message: "not found" };
+
+/** Rules for alice over the G10 action table: one folder per combination of list, search and read. */
+const TABLE_RULES = rulesOf({
+  principals: { alice: { issuer: ISSUER, subject: "alice" } },
+  rules: [
+    { id: "alice-all", files: { path: ["**"] }, allow: { alice: ["list", "search", "read"] } },
+    { id: "names-only", files: { path: ["names/"] }, limit: { alice: ["list", "search"] } },
+    { id: "listed-only", files: { path: ["listed/"] }, limit: { alice: ["list"] } },
+    { id: "unlisted", files: { path: ["unlisted/"] }, limit: { alice: ["search", "read"] } },
+    { id: "hidden", files: { path: ["hidden/"] }, limit: {} },
+    { id: "secret-prop", files: { property: { secret: true } }, limit: {} },
+    { id: "no-read-tag", files: { tag: ["draft"] }, deny: { alice: ["read"] } },
+  ],
+});
+
+/** Files alice may see in some way under TABLE_RULES. */
+const SEEN: Record<string, FakeFile> = {
+  "index.md": { text: "garden index\n" },
+  "names/garden-plan.md": { text: "the garden plan, private\n" },
+  "listed/garden-list.md": { text: "garden list\n" },
+  "notes/open.md": { text: "---\nsecret: false\n---\ngarden open\n" },
+  "notes/draft.md": { text: "a garden draft #draft\n" },
+  // Read without list: absent from list and search, but read by its path (G10: read needs only read).
+  "unlisted/garden.md": { text: "garden unlisted\n" },
+};
+
+/** Files alice may not list under TABLE_RULES, several named or holding what she searches for. */
+const UNSEEN: Record<string, FakeFile> = {
+  "hidden/garden.md": { text: "garden hidden\n" },
+  "notes/secret.md": { text: "---\nsecret: true\n---\ngarden secret\n" },
+  "notes/broken.md": { text: "---\nsecret: [\n---\ngarden broken\n" },
+  "notes/aaa-garden.md": { text: "---\nsecret: true\n---\n" },
+  "zz/garden.md": { text: "---\nsecret: true\n---\ngarden\n" },
+};
+
+describe("ADR-003 G10 and PRD-001.R56: the action table in the read tools", () => {
+  it("PRD-001.R56: list needs list; a name hit needs list and search; content and snippets need read", async () => {
+    const { tools } = setup({ ...SEEN, ...UNSEEN }, { access: TABLE_RULES });
+    expect(await tools.list(alice, {})).toMatchObject({
+      ok: true,
+      value: {
+        entries: [
+          { path: "index.md", kind: "file" },
+          { path: "listed", kind: "folder" },
+          { path: "names", kind: "folder" },
+          { path: "notes", kind: "folder" },
+        ],
+      },
+    });
+    expect(await tools.list(alice, { path: "notes" })).toMatchObject({
+      ok: true,
+      value: { entries: [{ path: "notes/draft.md" }, { path: "notes/open.md" }] },
+    });
+    expect(await tools.search(alice, { query: "GARDEN" })).toMatchObject({
+      ok: true,
+      value: {
+        hits: [
+          { path: "index.md", line: 1, snippet: "garden index" },
+          { path: "names/garden-plan.md", line: 0, snippet: "" },
+          { path: "notes/open.md", line: 4, snippet: "garden open" },
+        ],
+      },
+    });
+    // A file without read is found by its name only, never by its content.
+    expect(await tools.search(alice, { query: "private" })).toMatchObject({ ok: true, value: { hits: [] } });
+    expect(await tools.search(alice, { query: "draft" })).toMatchObject({ ok: true, value: { hits: [{ path: "notes/draft.md", line: 0 }] } });
+    for (const path of ["names/garden-plan.md", "listed/garden-list.md", "notes/draft.md", ...Object.keys(UNSEEN)]) {
+      expect(await tools.read(alice, { path })).toEqual(NOT_FOUND);
+    }
+    for (const path of ["notes/open.md", "unlisted/garden.md"]) expect(await tools.read(alice, { path })).toMatchObject({ ok: true });
+    for (const path of ["hidden", "unlisted", "zz"]) {
+      expect(await tools.list(alice, { path })).toEqual(NOT_FOUND);
+      expect(await tools.search(alice, { query: "garden", path })).toEqual(NOT_FOUND);
+    }
+    // A folder the caller may list but not search in is not found to search.
+    expect(await tools.search(alice, { query: "garden", path: "listed" })).toEqual(NOT_FOUND);
+  });
+
+  it("PRD-001.R30: a caller no allow names, or no allow grants the tool, is forbidden before any file is touched", async () => {
+    const access = rulesOf({
+      principals: { alice: { issuer: ISSUER, subject: "alice" } },
+      rules: [{ id: "alice-list", files: { path: ["notes/"] }, allow: { alice: ["list"] } }],
+    });
+    const { tools, vault, audit } = setup(SEEN, { access });
+    expect(await tools.read(alice, { path: "notes/open.md" })).toMatchObject({ ok: false, outcome: "forbidden" });
+    expect(await tools.list(stranger, {})).toMatchObject({ ok: false, outcome: "forbidden" });
+    expect(vault.gets).toEqual([]);
+    expect(audit.records.map((r) => [r.outcome, r.reason, r.rules])).toEqual([
+      ["forbidden", "tool-not-granted", []],
+      ["forbidden", "no-grant", []],
+    ]);
+  });
+
+  it("ADR-003 step 2: no file content is parsed when no rule reads content, and only undecided files otherwise", async () => {
+    const plain = setup({ ...SEEN, ...UNSEEN });
+    await plain.tools.list(alice, {});
+    await plain.tools.search(alice, { query: "garden" });
+    await plain.tools.read(alice, { path: "notes/open.md" });
+    expect(plain.facts.calls).toBe(0);
+    const ruled = setup({ ...SEEN, ...UNSEEN }, { access: TABLE_RULES });
+    await ruled.tools.read(alice, { path: "notes/open.md" });
+    expect(ruled.vault.gets).toEqual(["notes/open.md"]);
+    expect(ruled.facts.calls).toBe(1);
+    await ruled.tools.list(alice, { path: "notes" });
+    expect(ruled.facts.calls).toBe(2);
+    expect(ruled.facts.reads).toBe(6);
+  });
+});
+
+describe("ADR-003 AC-8 and PRD-001.R10, R11, R51: paired vaults differing only in files the caller may not list", () => {
+  async function transcript(files: Record<string, FakeFile>, bounds: Partial<Bounds>): Promise<string> {
+    const { tools } = setup(files, { access: TABLE_RULES, bounds });
+    const out: unknown[] = [];
+    const folders = [undefined, "notes", "names", "listed", "hidden", "unlisted", "zz", "nowhere"];
+    for (const path of folders) {
+      let cursor: string | undefined;
+      let guard = 0;
+      do {
+        const args = { ...(path === undefined ? {} : { path }), ...(cursor === undefined ? {} : { cursor }) };
+        const result = await tools.list(alice, args);
+        out.push(result);
+        cursor = result.ok ? result.value.cursor : undefined;
+      } while (cursor !== undefined && ++guard < 50);
+    }
+    for (const query of ["garden", "secret", "broken", "aaa", "zzz-no-hit"]) {
+      for (const path of folders) {
+        out.push(await tools.search(alice, { query, ...(path === undefined ? {} : { path }) }));
+        out.push(await tools.search(alice, { query, limit: 1, ...(path === undefined ? {} : { path }) }));
+      }
+    }
+    for (const path of [...Object.keys(SEEN), ...Object.keys(UNSEEN), "missing.md"]) {
+      out.push(await tools.read(alice, { path }));
+    }
+    return JSON.stringify(out);
+  }
+
+  it("AC-8: list, search, counts, cursors, limits and errors are byte-identical", async () => {
+    for (const bounds of [{}, { listEntries: 1 }, { listEntries: 2 }, { searchFiles: 1 }, { searchFiles: 2 }, { searchBytes: 30 }]) {
+      const withHidden = await transcript({ ...SEEN, ...UNSEEN }, bounds);
+      const without = await transcript(SEEN, bounds);
+      expect(withHidden).toBe(without);
+    }
+  });
+});
+
+describe("ADR-003 AC-14: denials in the audit carry the deciding rule ids", () => {
+  it("AC-14: a limit, a deny and a missing allow each name their rules", async () => {
+    const access = rulesOf({
+      principals: { alice: { issuer: ISSUER, subject: "alice" } },
+      rules: [
+        { id: "alice-notes", files: { path: ["notes/", "names/", "hidden/"] }, allow: { alice: ["list", "search", "read"] } },
+        { id: "names-only", files: { path: ["names/"] }, limit: { alice: ["list", "search"] } },
+        { id: "hidden", files: { path: ["hidden/"] }, limit: {} },
+        { id: "no-read-tag", files: { tag: ["draft"] }, deny: { alice: ["read"] } },
+      ],
+    });
+    const { tools, audit, vault } = setup({ ...SEEN, ...UNSEEN }, { access });
+    for (const path of ["hidden/garden.md", "names/garden-plan.md", "notes/draft.md", "index.md", "notes/open.md"]) {
+      await tools.read(alice, { path });
+    }
+    // A missing allow is final from the path alone, even with content rules: that file is never opened.
+    expect(vault.gets).not.toContain("index.md");
+    expect(audit.records.map(({ pathHash, path, outcome, reason, rules }) => ({ pathHash, path, outcome, reason, rules }))).toEqual([
+      { pathHash: "hash(hidden/garden.md)", path: undefined, outcome: "unavailable", reason: "limit", rules: ["hidden"] },
+      { pathHash: "hash(names/garden-plan.md)", path: undefined, outcome: "unavailable", reason: "limit", rules: ["names-only"] },
+      { pathHash: "hash(notes/draft.md)", path: undefined, outcome: "unavailable", reason: "deny", rules: ["no-read-tag"] },
+      { pathHash: "hash(index.md)", path: undefined, outcome: "unavailable", reason: "no-allow", rules: [] },
+      { pathHash: undefined, path: "notes/open.md", outcome: "ok", reason: "ok", rules: undefined },
+    ]);
+  });
+});
+
+describe("ADR-003 AC-7 and PRD-001.R6: ciphertext is never served or searched, whatever the rules", () => {
+  const crypt = (text: string): FakeFile => ({
+    bytes: new Uint8Array([...GIT_CRYPT_HEADER, ...new TextEncoder().encode(text)]),
+    mediaType: "text/markdown",
+  });
+
+  it("AC-7: an allow-all caller sees the name, never the content", async () => {
+    const { tools, audit } = setup({ "crypt/needle.md": crypt("needle inside"), "plain.md": { text: "needle" } });
+    expect(await tools.list(alice, { path: "crypt" })).toMatchObject({ ok: true, value: { entries: [{ path: "crypt/needle.md" }] } });
+    expect(await tools.read(alice, { path: "crypt/needle.md" })).toEqual(NOT_FOUND);
+    expect(audit.records.at(-1)).toMatchObject({ pathHash: "hash(crypt/needle.md)", rule: "git-crypt", reason: "denied" });
+    expect(await tools.search(alice, { query: "inside" })).toMatchObject({ ok: true, value: { hits: [] } });
+    expect(await tools.search(alice, { query: "needle" })).toMatchObject({
+      ok: true,
+      value: { hits: [{ path: "crypt/needle.md", line: 0, snippet: "" }, { path: "plain.md", line: 1 }] },
+    });
+  });
+
+  it("PRD-001.R62: a gitCrypt limit matches by coverage or by header and keeps only list", async () => {
+    const access = rulesOf({
+      principals: { alice: { issuer: ISSUER, subject: "alice" } },
+      rules: [
+        { id: "alice-all", files: { path: ["**"] }, allow: { alice: ["list", "search", "read"] } },
+        { id: "crypt-names", files: { gitCrypt: true }, limit: { alice: ["list"] } },
+      ],
+    });
+    const files = { "covered/a.md": { text: "plain text under a git-crypt attribute" }, "b.md": crypt("x"), "c.md": { text: "c" } };
+    const { tools, audit } = setup(files, { access, covered: (rel) => rel.startsWith("covered/") });
+    expect(await tools.list(alice, {})).toMatchObject({ ok: true, value: { entries: [{ path: "b.md" }, { path: "c.md" }, { path: "covered" }] } });
+    expect(await tools.read(alice, { path: "covered/a.md" })).toEqual(NOT_FOUND);
+    expect(audit.records.at(-1)).toMatchObject({ reason: "limit", rules: ["crypt-names"] });
+    expect(await tools.search(alice, { query: "plain" })).toMatchObject({ ok: true, value: { hits: [] } });
+    expect(await tools.read(alice, { path: "c.md" })).toMatchObject({ ok: true });
+  });
+});
+
+describe("ADR-003 AC-17: built-in restrictions hold under any rules", () => {
+  it("AC-17: dot segments, the trash and types outside the allowlist stay hidden from an allow-all caller", async () => {
+    const encode = (text: string): Uint8Array => new TextEncoder().encode(text);
+    const resolver = new FakeResolver({
+      ".obsidian/garden.md": encode("garden"),
+      ".trash/20260101T000000Z-0a1b2c3d/garden.md": encode("garden"),
+      "notes/.garden.md": encode("garden"),
+      "notes/garden.exe": encode("garden"),
+      "notes/garden.md": encode("garden"),
+    });
+    const access = rulesOf({
+      principals: { alice: { issuer: ISSUER, subject: "alice" } },
+      rules: [{ id: "alice-all", files: { any: [{ path: ["**", ".*", "**/.*"] }, { name: ["*"] }] }, allow: { alice: ["*"] } }],
+    });
+    const tools = createTools({
+      vault: new TypeVault({ types: { md: "text/markdown" } }, resolver),
+      audit: new FakeAudit(),
+      access,
+      bounds: BOUNDS,
+    });
+    expect(await tools.list(alice, {})).toMatchObject({ ok: true, value: { entries: [{ path: "notes", kind: "folder" }] } });
+    expect(await tools.list(alice, { path: "notes" })).toMatchObject({ ok: true, value: { entries: [{ path: "notes/garden.md" }] } });
+    expect(await tools.search(alice, { query: "garden" })).toMatchObject({ ok: true, value: { hits: [{ path: "notes/garden.md" }] } });
+    for (const path of [".obsidian/garden.md", ".trash/20260101T000000Z-0a1b2c3d/garden.md", "notes/.garden.md", "notes/garden.exe"]) {
+      expect(await tools.read(alice, { path })).toEqual(NOT_FOUND);
+    }
+    for (const path of [".obsidian", ".trash"]) expect(await tools.list(alice, { path })).toEqual(NOT_FOUND);
   });
 });

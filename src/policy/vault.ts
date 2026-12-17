@@ -57,15 +57,15 @@ export class TypeVault implements Vault {
       if (!status.ok) return { servable: false, rule: status.reason };
       const mediaType = mediaTypeOf(this.config.types, rel);
       if (mediaType === undefined) return { servable: false, rule: "type" };
-      const { bytes } = status.file;
-      if (!isTextType(mediaType)) return { servable: true, rel, mediaType, bytes };
+      const { bytes, stat } = status.file;
+      if (!isTextType(mediaType)) return { servable: true, rel, mediaType, bytes, stat };
       let text: string;
       try {
         text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       } catch {
         return { servable: false, rule: "unparseable" };
       }
-      return { servable: true, rel, mediaType, text, bytes };
+      return { servable: true, rel, mediaType, text, bytes, stat };
     } catch {
       return { servable: false, rule: "unparseable" };
     }

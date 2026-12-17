@@ -80,6 +80,27 @@ describe("PRD-001.R19: audit log", () => {
     ]);
   });
 
+  it("ADR-003 AC-14: a denial keeps the ids of the rules that decided it", async () => {
+    const audit = await openFileAudit({ file, keyFile, root: ROOT });
+    const denied: AuditRecord = {
+      time: record.time,
+      identity: "https://example.cloudflareaccess.com#user-1",
+      event: "read",
+      pathHash: "ab",
+      bytes: 12,
+      outcome: "unavailable",
+      reason: "limit",
+      rules: ["a", "b"],
+    };
+    await audit.append(denied);
+    await audit.append({ ...denied, reason: "no-allow", rules: [] });
+    await audit.close();
+    expect(await lines()).toEqual([
+      { time: record.time, identity: record.identity, event: "read", pathHash: "ab", bytes: 12, outcome: "unavailable", reason: "limit", rules: ["a", "b"] },
+      { time: record.time, identity: record.identity, event: "read", pathHash: "ab", bytes: 12, outcome: "unavailable", reason: "no-allow", rules: [] },
+    ]);
+  });
+
   it("PRD-001.R19: concurrent appends never interleave", async () => {
     const audit = await openFileAudit({ file, keyFile, root: ROOT });
     await Promise.all(

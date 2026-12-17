@@ -106,6 +106,7 @@ function auditLine(record: AuditRecord): AuditRecord {
     ...(record.to === undefined ? {} : { to: record.to }),
     ...(record.toHash === undefined ? {} : { toHash: record.toHash }),
     ...(record.rule === undefined ? {} : { rule: record.rule }),
+    ...(record.rules === undefined ? {} : { rules: [...record.rules] }),
     bytes: record.bytes,
     outcome: record.outcome,
     reason: record.reason,

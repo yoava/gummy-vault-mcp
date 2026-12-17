@@ -1,8 +1,8 @@
 import type {
+  AccessRules,
   Audit,
   AuditRecord,
   Bounds,
-  Grant,
   Identity,
   ToolName,
   ToolResult,
@@ -11,9 +11,9 @@ import type {
   WriteTools,
 } from "../contracts.js";
 import type { Writer } from "../write/writer.js";
+import { FileAccess, type FactsSource } from "./access.js";
 import { CallerView, INVALID, type Handled, type Trail } from "./caller-view.js";
 import { LimitError } from "./deadline.js";
-import { Grants, type PathScope } from "./grants.js";
 import { WriteView } from "./write-view.js";
 
 export const FORBIDDEN = "forbidden";
@@ -28,7 +28,10 @@ const WRITE_TOOLS: ReadonlySet<ToolName> = new Set(["create", "edit", "move", "d
 export interface ToolsOptions {
   readonly vault: Vault;
   readonly audit: Audit;
-  readonly grants: readonly Grant[];
+  /** Compiled access rules (ADR-003). */
+  readonly access: AccessRules;
+  /** Content facts and git-crypt coverage; required when a rule reads content. */
+  readonly facts?: FactsSource;
   readonly bounds: Bounds;
   /** See CallerViewOptions.searchable. */
   readonly searchable?: (rel: string) => boolean;
@@ -48,17 +51,24 @@ export function identityLabel(caller: Identity): string {
 }
 
 /**
- * The tools the MCP layer calls (R12, R19, R30): authorize per identity,
- * run the caller view, and append exactly one audit record per call. When
+ * The tools the MCP layer calls (R12, R19, R30): refuse a caller no allow
+ * names, or a tool no allow grants it, as forbidden; run the views, which
+ * decide per file through the access rules; and append exactly one audit
+ * record per call. When
  * the record cannot be written, the call returns no result, except a write
  * that already committed: it reports the write with the audit failure
  * flagged (ADR-002).
  */
 export function createTools(options: ToolsOptions): Tools {
-  const grants = new Grants(options.grants);
+  const access = new FileAccess({
+    rules: options.access,
+    ...(options.facts === undefined ? {} : { source: options.facts }),
+    maxContentBytes: options.bounds.fileBytes,
+  });
   const view = new CallerView({
     vault: options.vault,
     bounds: options.bounds,
+    access,
     ...(options.searchable === undefined ? {} : { searchable: options.searchable }),
   });
   const now = options.now ?? (() => new Date());
@@ -67,19 +77,20 @@ export function createTools(options: ToolsOptions): Tools {
   async function run<T>(
     caller: Identity,
     tool: ToolName,
-    handle: (scope: PathScope, signal: AbortSignal) => Promise<Handled<T>>,
+    handle: (signal: AbortSignal) => Promise<Handled<T>>,
   ): Promise<ToolResult<T>> {
-    const decision = grants.decide(caller, tool);
     // No change is made once its record could not be kept (ADR-002).
     const stopped = WRITE_TOOLS.has(tool) && audit.failed;
     let handled: Handled<T>;
     if (stopped) {
       handled = { ok: false, outcome: "error", message: WRITES_STOPPED, trail: { reason: "audit-failed" } };
-    } else if (!decision.allowed) {
-      handled = { ok: false, outcome: "forbidden", message: FORBIDDEN, trail: { reason: decision.reason } };
+    } else if (!options.access.known(caller)) {
+      handled = forbidden("no-grant");
+    } else if (!options.access.grantsAction(caller, tool)) {
+      handled = forbidden("tool-not-granted");
     } else {
       try {
-        handled = await handle(decision.scope, AbortSignal.timeout(bounds.timeMs));
+        handled = await handle(AbortSignal.timeout(bounds.timeMs));
       } catch (error) {
         handled = failure(error);
       }
@@ -112,7 +123,7 @@ export function createTools(options: ToolsOptions): Tools {
 
   let writes: WriteTools | undefined;
   if (options.writes !== undefined) {
-    const writeView = new WriteView({ vault: options.vault, bounds, ...options.writes });
+    const writeView = new WriteView({ vault: options.vault, bounds, access, ...options.writes });
     // A write and its audit record finish before the next write starts, so none commits after a failed record.
     let queue: Promise<unknown> = Promise.resolve();
     const serial = <T>(write: () => Promise<T>): Promise<T> => {
@@ -121,19 +132,17 @@ export function createTools(options: ToolsOptions): Tools {
       return result;
     };
     writes = {
-      create: (caller, args) => serial(() => run(caller, "create", (scope) => writeView.create(scope, args))),
-      edit: (caller, args) => serial(() => run(caller, "edit", (scope) => writeView.edit(scope, args))),
-      move: (caller, args) => serial(() => run(caller, "move", (scope, signal) => writeView.move(scope, args, signal))),
-      delete: (caller, args) =>
-        serial(() => run(caller, "delete", (scope, signal) => writeView.delete(scope, args, signal))),
+      create: (caller, args) => serial(() => run(caller, "create", () => writeView.create(caller, args))),
+      edit: (caller, args) => serial(() => run(caller, "edit", () => writeView.edit(caller, args))),
+      move: (caller, args) => serial(() => run(caller, "move", (signal) => writeView.move(caller, args, signal))),
+      delete: (caller, args) => serial(() => run(caller, "delete", (signal) => writeView.delete(caller, args, signal))),
     };
   }
 
   return {
-    list: (caller, args) => run(caller, "list", (scope, signal) => view.list(scope, args, signal)),
-    search: (caller, args) =>
-      run(caller, "search", (scope, signal) => view.search(scope, args, signal)),
-    read: (caller, args) => run(caller, "read", (scope, signal) => view.read(scope, args, signal)),
+    list: (caller, args) => run(caller, "list", (signal) => view.list(caller, args, signal)),
+    search: (caller, args) => run(caller, "search", (signal) => view.search(caller, args, signal)),
+    read: (caller, args) => run(caller, "read", (signal) => view.read(caller, args, signal)),
     ...(writes === undefined ? {} : { writes }),
     invalid: (caller, tool) =>
       audit.append(
@@ -142,6 +151,11 @@ export function createTools(options: ToolsOptions): Tools {
         ),
       ),
   };
+}
+
+/** A refusal before any file is touched: no allow names the caller, or none grants it this tool (R30). */
+function forbidden<T>(reason: "no-grant" | "tool-not-granted"): Handled<T> {
+  return { ok: false, outcome: "forbidden", message: FORBIDDEN, trail: { rules: [], reason } };
 }
 
 function failure<T>(error: unknown): Handled<T> {
@@ -174,6 +188,7 @@ function record<T>(
     ...(trail.to === undefined ? {} : { to: trail.to }),
     ...(trail.toHidden === undefined ? {} : { toHash: hashPath(trail.toHidden) }),
     ...(trail.rule === undefined ? {} : { rule: trail.rule }),
+    ...(trail.rules === undefined ? {} : { rules: trail.rules }),
     bytes: result.ok ? (trail.bytes ?? result.bytes) : 0,
     outcome: result.ok ? "ok" : result.outcome,
     reason: trail.reason,

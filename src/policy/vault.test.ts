@@ -2,36 +2,12 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { OpenedFile } from "../contracts.js";
-import { LinuxResolver, type OpenStatus, type StatusResolver, type WalkEntry } from "../resolver/resolver.js";
+import { LinuxResolver } from "../resolver/resolver.js";
+import { FakeResolver, statOf } from "../resolver/testing.js";
 import { isTextPath, TypeVault } from "./vault.js";
 
 const types = { md: "text/markdown", json: "application/json", png: "image/png" };
 const encode = (text: string): Uint8Array => new TextEncoder().encode(text);
-
-class FakeResolver implements StatusResolver {
-  constructor(private readonly files: Record<string, Uint8Array | OpenStatus>) {}
-  openStatus(rel: string): Promise<OpenStatus> {
-    const entry = this.files[rel];
-    if (entry === undefined) return Promise.resolve({ ok: false, reason: "missing" });
-    if (entry instanceof Uint8Array) return Promise.resolve({ ok: true, file: { rel, bytes: entry } });
-    return Promise.resolve(entry);
-  }
-  async open(rel: string): Promise<OpenedFile | undefined> {
-    const status = await this.openStatus(rel);
-    return status.ok ? status.file : undefined;
-  }
-  async *walk(includeDot: (rel: string) => boolean): AsyncIterable<string> {
-    for await (const entry of this.entries(includeDot)) yield entry.rel;
-  }
-  async *entries(includeDot: (rel: string) => boolean): AsyncIterable<WalkEntry> {
-    await Promise.resolve();
-    for (const rel of Object.keys(this.files).sort()) {
-      if (rel.split("/").some((s) => s.startsWith(".")) && !includeDot(rel)) continue;
-      yield { rel, kind: "file" };
-    }
-  }
-}
 
 describe("type vault", () => {
   it("PRD-001.R14: marks only text types as searchable, by path alone", () => {
@@ -77,8 +53,9 @@ describe("type vault", () => {
       mediaType: "text/markdown",
       text: "# hi",
       bytes: encode("# hi"),
+      stat: statOf(encode("# hi")),
     });
-    expect(await vault.get("b.png", 100)).toEqual({ servable: true, rel: "b.png", mediaType: "image/png", bytes: png });
+    expect(await vault.get("b.png", 100)).toEqual({ servable: true, rel: "b.png", mediaType: "image/png", bytes: png, stat: statOf(png) });
     expect(await vault.get("bad.md", 100)).toEqual({ servable: false, rule: "unparseable" });
   });
 

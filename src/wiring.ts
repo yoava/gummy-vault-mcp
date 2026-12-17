@@ -3,6 +3,7 @@ import { openFileAudit } from "./audit/file-audit.js";
 import { createAccessAuthenticator, type Authenticate } from "./auth/access.js";
 import { loadConfig } from "./config/config.js";
 import { dryRun, type DryRunReport } from "./dryrun/dryrun.js";
+import { FactStore } from "./policy/facts.js";
 import { isTextPath, mediaTypeOf, TypeVault } from "./policy/vault.js";
 import { LinuxResolver } from "./resolver/resolver.js";
 import { createTools } from "./view/tools.js";
@@ -38,11 +39,18 @@ export const wiring: Wiring = {
     try {
       const textPath = (rel: string): boolean => isTextPath(config.types, rel);
       const mediaType = (rel: string): string | undefined => mediaTypeOf(config.types, rel);
+      const facts = new FactStore({ root: config.root, maxContentBytes: config.bounds.fileBytes });
+      // A rule over git-crypt coverage needs a working probe (ADR-003, R9).
+      if (config.usesGitCrypt) {
+        const problem = await facts.probe();
+        if (problem !== undefined) throw new Error(`git-crypt coverage probe failed: ${problem}`);
+      }
       if (config.writes) writer = await LinuxWriter.create(config.root);
       const tools = createTools({
         vault: new TypeVault(config, resolver),
         audit,
-        grants: config.grants,
+        access: config.access,
+        facts,
         bounds: config.bounds,
         searchable: textPath,
         ...(writer === undefined ? {} : { writes: { writer, textPath, mediaType } }),
