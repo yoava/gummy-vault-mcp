@@ -200,10 +200,19 @@ with that reason, never the content.
   remote template), an external hyperlink named by anything but a
   hyperlink element, an external hyperlink (relationship or ODF link) to
   any scheme but http, https or mailto or to a rooted or network path,
-  fields DDE, DDEAUTO, INCLUDEPICTURE, INCLUDETEXT, INCLUDE, IMPORT, LINK,
-  DATABASE and MACROBUTTON, a HYPERLINK field to anything but http, https,
-  mailto or a place in the document (simple or complex fields, codes split
-  across runs, any case), an XML part over 1,000,000 tags, external
+  any Word field not on the safe list (simple or complex, codes split
+  across runs, any case; tokenized as Word does). Safe: PAGE, NUMPAGES,
+  SECTIONPAGES, DATE, TIME, CREATEDATE, SAVEDATE, PRINTDATE, AUTHOR,
+  TITLE, SUBJECT, FILENAME without `\p`, REF, PAGEREF, NOTEREF, SEQ, TOC,
+  TOA, TC, XE, INDEX, STYLEREF, SYMBOL, EQ, FORMTEXT, FORMCHECKBOX,
+  FORMDROPDOWN, IF, COMPARE, `=`, NUMWORDS, NUMCHARS, DOCPROPERTY,
+  BIBLIOGRAPHY, CITATION, ADDIN when empty or a Zotero, Mendeley, CSL or
+  EndNote payload naming no URL (so citations carrying item URIs refuse),
+  and HYPERLINK with only its `\l`, `\m`, `\n`, `\o` and `\t` switches
+  and an http, https or mailto target, or an empty one with a `\l`
+  bookmark. Refused too: a field inside another's code before its
+  separator that supplies its name or sits in a HYPERLINK; an XML part
+  over 1,000,000 tags; external
   workbook links, and OpenDocument OLE objects, applets,
   plugins, DDE links, an `href` on anything but a hyperlink that is not a
   relative reference inside the package (a `meta:template` in `meta.xml`

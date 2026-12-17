@@ -32,7 +32,8 @@ malicious files. Owner request 2026-12-17; decisions as recorded in CHG-003.
   an xlsx or docx passing the same check one level deep, macro-enabled or
   external-link content types (character references decoded), an external
   non-hyperlink relationship, a hyperlink to a scheme other than http,
-  https or mailto, a DDE or remote-load field (split runs, any case), an
+  https or mailto, a Word field not on the safe-field list or whose name
+  or hyperlink a nested field supplies (split runs, any case), an
   ODF event listener, script or macro folder, an XML part with a DTD or
   over 1,000,000 tags, any ZIP structure but
   one end record and local entries matching the directory contiguously, or
@@ -151,7 +152,10 @@ their prefix (README says so).
   add-ins, unsafe hyperlink schemes, an eager tag list (+569 MB), and real
   media, HD Photo, tif, svg DOCTYPE, signature and chart-workbook content
   refused; fixed with a linear field scan, lazy capped tags and the
-  rules above. Each has a regression test that failed before; the timing
+  rules above. Its automated review then required a safe-field allowlist
+  instead of a denylist, refusal of nested fields supplying a name or a
+  hyperlink's parts, and Word's own tokenizing of switches. Each has a
+  regression test that failed before; the timing
   guards hung. A textutil odt names `Manifest.dtd` and stays refused.
 
 ## Outcome
