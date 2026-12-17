@@ -128,6 +128,10 @@ their prefix (README says so).
   container; the loose PDF scan skips font and image data. References
   with control characters, edge white space or a ":" before the first
   "/" refuse. Positive tests cover each.
+- Review of the calibration: a relationship's existing target must fit
+  its type (printer settings, fonts, images only under their own types);
+  VML `src`/`href` stay inside the package and macro bindings (FmlaMacro,
+  any macro-named element or attribute, macro sheets) refuse.
 
 ## Outcome
 
