@@ -193,11 +193,12 @@ describe("PRD-001.R30: the 0.1 conversion", () => {
           { id: "grant-2", files: { path: ["archive/"] }, allow: { "principal-0": ["list"] } },
         ],
       },
+      warnings: [],
     });
   });
 
   it("R30: no grants convert to no rules", () => {
-    expect(migrateGrants([])).toEqual({ ok: true, rules: { principals: {}, roles: {}, selectors: {}, rules: [] } });
+    expect(migrateGrants([])).toEqual({ ok: true, rules: { principals: {}, roles: {}, selectors: {}, rules: [] }, warnings: [] });
   });
 
   it("R30: refuses, naming each, a pattern or identity the rules cannot express exactly", () => {
@@ -230,5 +231,17 @@ describe("PRD-001.R30: the 0.1 conversion", () => {
       expect([path, scope.scope.covers(path), loaded.rules.decide(alice, "read", factsOf(path)).allowed]).toEqual([path, false, true]);
     }
     expect(CONVERTED_WARNING).toContain("names that differ only by U+FE0F or Unicode normalization are one name (R62)");
+  });
+
+  it("ADR-003 G10 and PRD-001.R30: a 0.1 write grant without list or read converts narrower, with a warning", () => {
+    const migration = migrateGrants([
+      { issuer: "https://id.example.com", subject: "writer", tools: ["create", "edit"], paths: ["notes/"] },
+      { issuer: "https://id.example.com", subject: "full", tools: ["*"], paths: ["**"] },
+      { issuer: "https://id.example.com", subject: "editor", tools: ["list", "read", "edit"], paths: ["**"] },
+    ]);
+    if (!migration.ok) throw new Error("conversion failed");
+    expect(migration.warnings).toEqual([
+      expect.stringMatching(/^grants\[0\]: gives create, edit without list and read; /u),
+    ]);
   });
 });
