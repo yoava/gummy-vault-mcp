@@ -39,7 +39,8 @@ as 1 − Π(1 − p), p at 0.5, 5, 20, 50 and 85%.
 
 Checked 2026-12-17. "Local" means macOS 27.3 (xnu-13432.61.2), Node
 v26.15.0: `evidence/run.sh` builds its own fixtures and prints every result
-to `evidence/macos-probe-output.txt` (cited as "out:N"). "xnu src" is
+to `evidence/macos-probe-output.txt` ("out:N"); `evidence/run-verify.sh`
+likewise to `evidence/macos-verify-output.txt` ("vout:N"). "xnu src" is
 https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/bsd/vfs/vfs_lookup.c.
 
 - F1 Node `fs`: "On Windows, only `O_APPEND`, `O_CREAT`, `O_EXCL`, … are
@@ -67,33 +68,36 @@ https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/bsd/vfs/vfs_
   | --- | --- | --- |
   | `O_NOFOLLOW_ANY` | 11 | 7195 |
   | `AT_SYMLINK_NOFOLLOW_ANY`, `RENAME_NOFOLLOW_ANY` | 13 | 8792 |
-  | `/.nofollow/`, `/.resolve/1/` path prefixes (absent in 15.1, 11215.41.3) | 15.2 | 11215.61.5 |
+  | `/.nofollow/`, `/.resolve/1/` prefixes, flag 1 only (vout:70-71; absent in 15.1) | 15.2 | 11215.61.5 |
   | `O_RESOLVE_BENEATH` (absent in 15.3, 11215.81.4) | 15.4 | 11417.101.15 |
-  | `O_UNIQUE`, `AT_RESOLVE_BENEATH`, `RENAME_RESOLVE_BENEATH`, prefix flags 2-256 | 26.0 | 12377.1.9 |
+  | `O_UNIQUE`, `AT_RESOLVE_BENEATH`, `RENAME_RESOLVE_BENEATH`, prefix flags 2-64 | 26.0 | 12377.1.9 |
   | `AT_UNIQUE` | 26.1 | 12377.41.6 |
+  | prefix flags 128, 256 (`RESOLVE_VALIDMASK` 0x7F → 0x1FF, vout:64-69) | 26.4 | 12377.101.15 |
   | prefix `BENEATH` 0x200, `NOCROSSMOUNT` 0x400 (local SDK only, out:95-108) | 27 | unpublished |
 
 - F6 Path prefixes (xnu src lines 402-445, 895-940): namei strips
   `/.nofollow/` or `/.resolve/<n>/` (decimal, checked against
   `RESOLVE_VALIDMASK`) from any path syscall and applies the flags:
-  `NOFOLLOW_ANY` 1, `LOCAL` 4 ("prevent a path lookup into a network
-  filesystem"), `UNIQUE` 32, `NOXATTRS` 64 ("named streams"); header
+  `NOFOLLOW_ANY` 1, `NODOTDOT` 2, `LOCAL` 4 ("prevent a path lookup into a
+  network filesystem"), `UNIQUE` 32, `NOXATTRS` 64 ("named streams"); header
   `__APPLE_API_PRIVATE`, no man page. Local: `open`, `link`,
   `rename`, `unlink`, `mkdir`, `readdir` through a swapped-in symlink fail
   `ELOOP` and leave the outside untouched (out:42-49); `NOXATTRS` and
-  `UNIQUE` fail `ENOTCAPABLE` (out:50, 53); flags 5, 65, 1025 pass a plain
-  file (out:51-52, 55); an unknown flag fails `EINVAL` (out:57); `BENEATH`
-  fails on the absolute remainder (out:54). `LOCAL` on a real network mount
-  is unverified.
-- F7 volfs (xnu src lines 459-529, `CONFIG_VOLFS`, commented "future
-  versions of the OS may not support them"): `/.vol/<dev>/<ino>/<name>` is
-  translated to the inode's current path (`vfs_getrealpath_with_vp`), then
-  looked up as an ordinary path; it needs `VFS_VGET`. Local: `open`,
-  `readdir`, `mkdir`, `rmdir`, `link` (`EEXIST` on an existing name),
-  `rename`, `unlink` work; `O_NOFOLLOW` on a symlink child fails `ELOOP`;
-  `/.nofollow/.vol/…` composes (out:23-32); after the parent moved outside
-  the root the child still resolves (out:38); `realpath.native` on any
-  `/.vol` path fails `ENOENT`, so there is no read-back (out:33-34, 68-74).
+  `UNIQUE` fail `ENOTCAPABLE` (out:50, 53); an unknown flag fails `EINVAL`
+  (out:57). `LOCAL` admits same-user msdos
+  (FSKit), HFS+ and APFS disk images; `statfs` type tells them from `/`
+  (24, 25, 26 against 26; vout:47-61). `LOCAL` on a network mount is
+  unverified.
+- F7 volfs (xnu src 459-529, `CONFIG_VOLFS`): `/.vol/<dev>/<ino>/<rel>` is
+  translated to the inode's current path plus `<rel>`
+  (`vfs_getrealpath_with_vp`, 492-507), then looked up, inside the same
+  syscall; it needs `VFS_VGET` (msdos FSKit images lack it, vout:51). The
+  comment "future versions of the OS may not support them" is in xnu-1228
+  (macOS 10.5, vout:72-73) and volfs still works on 27.3. Local: `open`,
+  `readdir`, `mkdir`, `rmdir`, `link` (`EEXIST`), `rename`, `unlink` work;
+  `O_NOFOLLOW` on a symlink child fails `ELOOP` (out:23-32); the child of a
+  folder moved out of the root still resolves (out:38); `realpath.native`
+  fails on `/.vol` (out:33-34), `lstat` works (vout:19).
 - F8 Named forks: with `chdir(root)` and
   `O_RESOLVE_BENEATH|O_NOFOLLOW_ANY|O_UNIQUE`, `a/b/fork.md/..namedfork/rsrc`
   opens; `fstat` says regular, nlink 1, the data file's inode; the bytes are
@@ -111,10 +115,8 @@ https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/bsd/vfs/vfs_
   `realpath.native(p) === p` refuses aliases (out:16-17, 81-82); with the
   root renamed, cwd-relative opens still work and
   `lstat("/.nofollow/<old root>")` fails `ENOENT` (out:60-61);
-  `rename(2)` of a folder replaces an empty folder (out:83-84); comparing an
-  open file's `fstat` with `lstat("/.nofollow/<abs>")` detects an ancestor
-  moved out (`ENOENT`) or replaced (mismatch) (out:77-80). Node's `statfs`
-  gives only `f_type`, which `man 2 statfs` calls reserved (out:91-94).
+  `rename(2)` of a folder replaces an empty folder (out:83-84). Node's
+  `statfs` gives only `f_type` (`man 2 statfs`: reserved; out:91-94).
 - F10 `RESOLVE_BENEATH` in xnu refuses an absolute path, `..` at the start
   vnode and absolute symlinks (xnu src lines 604-618, 1538-1543, 1607, 1957,
   2189); it has no rename-race check like Linux `openat2`.
@@ -154,95 +156,113 @@ https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/bsd/vfs/vfs_
   User Account Control (UAC) disabled"; free on public repositories.
   https://docs.github.com/en/actions/reference/runners/github-hosted-runners
 
+- F16 Anchored form `/.resolve/<n>/.vol/<dev>/<rootIno>/<rel>`: symlinks,
+  two-link files and four fork spellings refused (vout:10-16);
+  `..` leaves the root (vout:17) unless `NODOTDOT` (vout:32-33); `mkdir`,
+  `rmdir`, `link` (no-replace), `rename`, `unlink`, `readdir`, `lstat` and
+  `O_CREAT|O_EXCL` work (vout:18-24, 35-36). With another tree moved to the
+  root path, plain M5 serves its bytes and passes both checks (vout:5-6);
+  the anchored form still reads the vault and the root check fails
+  (vout:25-27); after the root moves, the anchor follows it (vout:28-29).
+  A 1040-byte absolute path fails plain and in `realpath.native`
+  (`ENAMETOOLONG`); its 1001-byte anchored form opens (vout:39-43).
+
 ## Options considered
 
 ### macOS
 
-Shared by M1, M4 and M5: `validSegment` refuses segments starting with `..`
-(F8); served opens and write parents need `realpath.native(abs) === abs`
-(F9); root dev/ino against `lstat("/.nofollow/<root>")` per request and
-commit (F9); non-local roots refused; a self-test in a hidden folder inside
-the vault expects every refusal relied on, else no start; `fstat` checks
-stay (`resolver.ts:132-153`). Folder moves `mkdir` the target, then
-`rename` onto it (F9); file moves `link`, then `unlink`. Updates by rename
-drop target xattrs (Finder tags), as on Linux.
+Shared by M1, M4 and M5: the root is `realpath.native` once at start
+(`/var` is a symlink, which every no-follow call refuses); `validSegment` refuses segments
+starting with `..` (F8); served opens and write parents need
+`realpath.native(abs) === abs` (F9), so notes whose absolute path exceeds
+1024 bytes are refused (F16); root dev/ino against
+`lstat("/.nofollow/<root>")` per request and commit (F9); a root is refused
+unless `statfs(root).type === statfs("/").type`, compared on the same boot
+(F6); a self-test in a hidden folder inside the vault expects every refusal
+relied on, else no start; `fstat` checks stay (`resolver.ts:132-153`).
+Folder moves `mkdir` the target, then `rename` onto it (F9); file moves
+`link`, then `unlink`. Updates by rename drop target xattrs, as on Linux.
 
 #### M0. Stay Linux-only on macOS
 
 Nothing served, nothing at risk. Value lost: no macOS host; the owner cannot
 run the product end to end on the macOS machine he develops on.
 
-#### M5. Absolute no-follow paths with per-open read-back (recommended)
+#### M5. No-follow prefix over a volfs root anchor (recommended)
 
-- Every call names `<root>/<rel>`: file opens through `/.resolve/101/`
-  (`NOFOLLOW_ANY|LOCAL|UNIQUE|NOXATTRS`) with `O_NOFOLLOW_ANY|O_NONBLOCK`;
-  folder opens, `link`, `rename`, `unlink`, `mkdir`, `rmdir`, `readdir` and
-  `lstat` through `/.resolve/69/` (`NOFOLLOW_ANY|LOCAL|NOXATTRS`) (F6,
-  out:88-90). No `chdir`.
-- G1: kernel refusal at every component of every syscall (out:42-49).
-- G2 as on Linux: after open, `fstat` dev/ino must equal
-  `lstat("/.resolve/69/<abs>")`, and `realpath.native(abs) === abs` (F9); a
-  move after the check is ADR-001's residual.
-- G3: temporary file `O_CREAT|O_EXCL|O_NOFOLLOW_ANY`, `fsync` (F2), `link`
-  for create (`EEXIST`, out:86), `rename` for update.
-- G4 as on Linux: each held folder's prefixed `lstat` against its fd's
-  `fstat`, plus the root check. After G4, a swapped ancestor can redirect a
-  commit only to another real folder under the root path.
+- Every call names `/.resolve/<n>/.vol/<dev>/<rootIno>/<rel>` (F16): file
+  opens `n` = 103 (`NOFOLLOW_ANY|NODOTDOT|LOCAL|UNIQUE|NOXATTRS`) with
+  `O_NOFOLLOW_ANY|O_NONBLOCK`; folder opens, `link`, `rename`, `unlink`,
+  `mkdir`, `rmdir`, `readdir`, `lstat` `n` = 71 (without `UNIQUE`). No
+  `chdir`. Rejected variant, plain M5: the same flags on `<root>/<rel>`;
+  a tree substituted at the root path is served and passes every check
+  (vout:5-6).
+- G1: kernel refusal at every component of every syscall (vout:10-17,
+  32-33).
+- G2: the open's window is one syscall (F7); after it, `fstat` dev/ino must
+  equal the anchored `lstat` (vout:26) and the exact-name check passes. A
+  substituted root fails the root check (vout:27).
+- G3: temporary file `O_CREAT|O_EXCL|O_NOFOLLOW_ANY` (vout:24), `fsync`
+  (F2), `link` for create (`EEXIST`, vout:36), `rename` for update.
+- G4: each held folder's anchored `lstat` against its fd's `fstat`, plus
+  the root check. After G4, an ancestor change can redirect a commit only
+  to another folder beneath the root inode.
 - G5: `st_dev` of every held folder and served file equals the root's (a
-  same-user disk-image mount has its own, review p4). `NOCROSSMOUNT` is
-  27-only (F5); not used.
-- Floor 26.0 (`LOCAL`, `UNIQUE`, `NOXATTRS`, F5): on 15.2-15.7 the flags
-  fail `EINVAL` (out:57), below 15.2 the prefix is an absent folder
-  (inferred); the self-test refuses both.
-- Costs: about 350 changed lines (inferred), no dependency, a private
-  interface gated by the self-test. Multi-root and worker threads work.
+  same-user disk-image mount has its own, review p4).
+- Floor 26.0 (`NODOTDOT`, `LOCAL`, `UNIQUE`, `NOXATTRS`, F5): on
+  15.2-15.7 the xnu source refuses flags other than 1 with `EINVAL`
+  (vout:70-71); below 15.2 the prefix is an absent folder (inferred). No
+  volfs (msdos FSKit, vout:51): `ENOENT`. The self-test refuses all three;
+  no fallback to plain M5, which would bring back the substitution row.
+- Costs: about 350 changed lines (inferred), no dependency, two private
+  interfaces gated by the self-test. Multi-root and worker threads work.
 
 | Risk (M5) | I | Inh. P | Inh. | Mitigation | Res. P | Res. |
 | --- | --- | --- | --- | --- | --- | --- |
-| Named fork read under a path policy never sees (F8) | 4 | 3 | 12 | `..` refusal, `NOXATTRS`, `realpath.native`; views already refuse (F8) | 1 | 4 |
+| Named fork read under a path policy never sees (F8) | 4 | 3 | 12 | `..` refusal, `NOXATTRS` (vout:13-16); views already refuse (F8) | 1 | 4 |
 | A symlink in the vault is followed out | 4 | 3 | 12 | `NOFOLLOW_ANY` on every syscall; self-test | 1 | 4 |
-| Racer moves an ancestor out between open and read | 4 | 2 | 8 | dev/ino read-back and exact name (F9) | 1 | 4 |
-| Commit lands in another folder via an ancestor changed after G4 | 4 | 2 | 8 | G4 per commit; prefixed path stays under the root | 1 | 4 |
-| Case or Unicode alias reaches a file under an unchecked spelling | 4 | 3 | 12 | `realpath.native` equality on reads and write parents | 1 | 4 |
-| Network or FUSE root: server follows its own links | 4 | 2 | 8 | `LOCAL` on every path; untested on a real share | 2 | 8 |
-| Private prefix changes meaning and stops refusing | 4 | 2 | 8 | self-test in the vault at every start | 1 | 4 |
-| Moved root keeps serving | 3 | 2 | 6 | root dev/ino per request and commit | 1 | 3 |
+| Racer moves an ancestor out between open and read | 4 | 2 | 8 | one-syscall window; anchored read-back | 1 | 4 |
+| Tree substituted at the root path is served (F16) | 4 | 2 | 8 | root-inode anchor; root check | 1 | 4 |
+| Commit lands elsewhere via an ancestor changed after G4 | 4 | 2 | 8 | G4 per commit; anchored path | 1 | 4 |
+| Case or Unicode alias reaches a file under an unchecked spelling | 4 | 3 | 12 | `realpath.native` equality | 1 | 4 |
+| Network, FUSE or non-APFS root (server-side links, weak sync) | 4 | 2 | 8 | `LOCAL`; `statfs` type equals `/` (vout:47-61) | 1 | 4 |
+| Private prefix or volfs changes meaning and stops refusing | 4 | 2 | 8 | self-test in the vault at every start | 1 | 4 |
+| Moved root keeps serving (anchor follows it, vout:28) | 3 | 2 | 6 | root dev/ino per request and commit | 1 | 3 |
 | Private prefix removed: macOS service lost | 3 | 2 | 6 | self-test fails closed | 2 | 6 |
-| Durability weaker without `F_FULLFSYNC` (F2) | 3 | 2 | 6 | local roots only (APFS) | 1 | 3 |
+| volfs removed: macOS service lost (F7) | 3 | 2 | 6 | self-test fails closed | 2 | 6 |
+| Durability weaker without `F_FULLFSYNC` (F2) | 3 | 2 | 6 | root type equals `/` (APFS) | 1 | 3 |
 | Folder move replaces an empty folder (F9) | 2 | 3 | 6 | `mkdir` claim, then `rename` | 1 | 2 |
 | Crash between `link` and `unlink` leaves two links | 2 | 2 | 4 | nlink check refuses serving until fixed | 2 | 4 |
+| Notes with an absolute path over 1024 bytes unservable (F16) | 2 | 2 | 4 | clean refusal; `ENAMETOOLONG` test | 2 | 4 |
 | FIFO or device stalls a read (F9) | 2 | 2 | 4 | `O_NONBLOCK`, `fstat` type | 1 | 2 |
 
-Highest 12 inherent, 8 residual. Impact-4+ chance: 58% inherent, 8%
-residual.
+Highest 12 inherent, 6 residual. Impact-4+ chance: 60% inherent, 4%
+residual (plain M5: substitution residual 4×2=8, chance 8%).
 
-#### M4. `/.vol/<dev>/<ino>/<name>` anchoring
+#### M4. Per-folder volfs anchors
 
 - Mirrors Linux: folders held by inode; each segment opened as
-  `/.vol/<dev>/<parentIno>/<seg>` with `O_NOFOLLOW|O_DIRECTORY` (files
-  `O_NOFOLLOW`); mutations named through held folders (F7). One segment per
-  call: `O_DIRECTORY` blocks forks (out:26), a multi-segment name does not
-  (out:27).
-- G1 holds. G2: the kernel translates the inode to a path (F7), so race
-  strength equals M5; with no read-back (out:33-34), G2 and G4 need an
-  inode chain (`lstat` each `/.vol/<dev>/<parentIno>/<seg>` from the root
-  down) and exact names a `readdir` per held folder. Root check as M5.
-- Floor: volfs and `O_NOFOLLOW` (any macOS); `LOCAL` needs 26.0. About 450
-  lines (inferred); N extra `lstat` per check.
-- Risk rows as M5, plus: the source-commented removal of volfs, 3×3=9 both
-  (the self-test only fails closed); a reused inode naming another folder,
-  4×1=4 both (APFS reuse unverified). Highest 12 inherent, 9 residual; 8%.
-- Versus M5: lower floor, same race strength, but an interface marked for
-  removal, no read-back and more calls.
+  `/.resolve/71/.vol/<dev>/<parentIno>/<seg>` (files 103); mutations named
+  through held folders (F7). G1 holds; G2 has a one-syscall window per
+  segment and M5's anchored read-back (`lstat` works on `/.vol`, F7); an
+  in-vault ancestor rename between calls does not redirect later segments.
+- Floor, interfaces and self-test as M5. About 400 lines (inferred).
+- Risk rows as M5, plus a reused inode naming another held folder, 4×1=4
+  both (APFS reuse unverified). Highest 12 inherent, 6 residual; chance
+  61% inherent, 4% residual.
+- Versus M5: same interfaces and residuals; finer anchoring that only
+  changes where an in-vault move sends a commit (both stay beneath the
+  root), for more code and one more row. M5 is simpler at equal risk.
 
 #### M1. `chdir(root)` and relative opens with `O_RESOLVE_BENEATH`
 
-M5 plus `chdir(root)` and relative opens. The flag adds only defense in
-depth: the resolver never sends `..`, `NOFOLLOW_ANY` refuses absolute
-symlinks, and it detects no racer (F10). Extra costs: one root per process,
-no worker threads (F11), a guard on later `process.chdir`, every configured
-path asserted absolute before `chdir` (`config.ts:114`). Risk rows as M5
-plus "a dependency changes the cwd", 4×2=8 → 4×1=4. Dominated by M5.
+`chdir` holds the root vnode, so relative opens survive a substituted root
+path (out:60; substitution inferred) like M5's anchor. M1 trades worker threads (F11), multi-root
+and a guard on later `process.chdir` (configured paths asserted absolute
+first, `config.ts:114`) for that anchoring, which M5 gets without `chdir`;
+`O_RESOLVE_BENEATH` adds only defense in depth (F10). Risk rows as M5 plus
+"a dependency changes the cwd", 4×2=8 → 4×1=4. Dominated by M5; it was not
+dominated by plain M5.
 
 #### M2. Native addon: descriptor-relative calls
 
@@ -344,15 +364,15 @@ memory-safety risk out of the compiler's view. Not chosen.
 
 ## Decision (draft)
 
-- macOS: M5, floor macOS 26.0. Beats M0 by serving at all; M4 by keeping a
-  read-back and avoiding an interface marked for removal at equal race
-  strength; M1 by dropping the cwd limits for no loss (F10); M2 by needing
-  no build now; M3 fails the screen. M2 follows with the Linux `openat2`
-  helper (plan item 5).
+- macOS: M5, floor macOS 26.0. Beats M0 by serving at all; plain M5 by
+  resisting root substitution (F16); M4 by less code at equal risk; M1 by
+  the same anchoring without the cwd limits; M2 by needing no build now; M3
+  fails the screen. M2 follows with the Linux `openat2` helper (plan item
+  5).
 - Windows: W0 now; W2 next, unless the W1b probe shows pins coexist with
   Obsidian, which would make W1b the cheaper path. W1 cannot keep G1.
-- Components: `src/resolver/darwin.ts` (reads by no-follow path),
-  `src/write/darwin.ts` (writes by no-follow path), `src/fs/platform.ts`
+- Components: `src/resolver/darwin.ts` (reads by anchored path),
+  `src/write/darwin.ts` (writes by anchored path), `src/fs/platform.ts`
   (picks one, runs the self-test), `src/fs/root-type.ts` (refuses non-local
   roots), later `native/`.
 
@@ -362,8 +382,9 @@ memory-safety risk out of the compiler's view. Not chosen.
    Windows-reserved segments (Breaks 5), flag assertion (Breaks 2), root
    fs-type allowlist (Breaks 12), attack test for the fork path.
 2. macOS walking skeleton on `macos-26`: self-test, `DarwinResolver`,
-   read-only list, search and read end to end; a `macos-15` job proves the
-   clean refusal. Only the self-test gates macOS 27 (no runner, F15).
+   read-only list, search and read end to end, with root-substitution and
+   `ENAMETOOLONG` refusal tests; a `macos-15` job proves the clean refusal.
+   Only the self-test gates macOS 27 (no runner, F15).
 3. `DarwinWriter` with the attack suite; the `strace` case
    (`writer.attack.test.ts:254`) becomes a never-replace test.
 4. W0 documentation and WSL check; `windows-2025` proves the clean refusal.
@@ -387,7 +408,7 @@ memory-safety risk out of the compiler's view. Not chosen.
 | 9 | `src/cli.ts:302-311` | `SIGTERM` never raised on Windows (F11); a torn audit tail blocks start (`file-audit.ts:45`, `file-audit.ts:166`) | console-close and service-stop handlers; explicit torn-tail repair |
 | 10 | `src/audit/file-audit.ts:10`, `file-audit.ts:30-37` | Windows drops `O_NOFOLLOW`, `O_NONBLOCK`, mode 0600; exclusive create follows a dangling symlink (F12) | Breaks 2; open through the W2 addon; ACL check |
 | 11 | `src/http/listen.ts:56-64`, `src/config/config.ts:242-243` | Unix socket with umask and `chmod`; Windows `listen(path)` is a named pipe | loopback TCP or a pipe with an ACL; refuse `socketMode` |
-| 12 | `src/resolver/resolver.ts:98`, `writer.ts:408`, `config.ts:114`, `config.ts:442` | `${root}/${rel}` comparisons; `\`, drive letters, `\\?\`; network roots on every platform (SMB follows server-side links unseen) | one platform path function; fs-type allowlist (Linux), `LOCAL` (macOS), local-volume check (Windows) |
+| 12 | `src/resolver/resolver.ts:98`, `writer.ts:408`, `config.ts:114`, `config.ts:442` | `${root}/${rel}` comparisons; `\`, drive letters, `\\?\`; network roots on every platform (SMB follows server-side links unseen) | one platform path function; fs-type allowlist (Linux), `LOCAL` and `statfs` type equal to `/` (macOS), local-volume check (Windows) |
 | 13 | `src/config/accepted.ts:73`, `accepted.ts:77` | `mkdir` 0700 and `open` 0600 ignored on Windows; exclusive create as row 10 | ACL check; W2 create |
 | 14 | `src/resolver/resolver.test.ts:9-17`, `src/write/writer.attack.test.ts:30-50`, `.github/workflows/ci.yml:17` | suites skip off Linux; CI is Ubuntu only | port suites; CI matrix (Order of work 2, 4) |
 
@@ -407,18 +428,19 @@ package.
 
 ## Overall risk
 
-Recommended now (M5, W0): highest 12 inherent, 8 residual (`LOCAL`
-untested on a share). Impact-4+ chance per year: 67% inherent, 8% residual;
-with W2 later, 76% and 10%. Value lost by M0 and W0 alone: no macOS host,
+Recommended now (M5, W0): highest 12 inherent, 6 residual (loss of a
+private macOS interface, W0's Obsidian row). Impact-4+ chance per year: 68%
+inherent, 4% residual; with W2 later, 77% and 6%. Value lost by M0 and W0 alone: no macOS host,
 no end-to-end run on the owner's development machine.
 
 ## Consequences
 
 - Easier: macOS hosting and testing; non-local roots refused everywhere.
-- Harder: three implementations behind one interface; a private macOS
-  interface; a native Windows build later.
+- Harder: three implementations behind one interface; two private macOS
+  interfaces (prefix, volfs); a native Windows build later.
 - Locked in: the self-test gate; exact on-disk names as the only names
   policy sees; macOS 26.0 floor.
-- Open (unverified): `LOCAL` on SMB, NFS and macFUSE mounts; W1b pins with
+- Open (unverified): `LOCAL` and `statfs` type on SMB, NFS and macFUSE
+  mounts; APFS inode reuse (M4 only); W1b pins with
   Node's raw flag bit; NTFS rename atomicity and directory flush; Node's
   Windows dangling-symlink create (F12); `koffi` under `--ignore-scripts`.
