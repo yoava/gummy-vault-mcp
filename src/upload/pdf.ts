@@ -181,11 +181,44 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
     const refusal = scanLoose(stream, budget, uris, work);
     if (refusal !== undefined) return refusal;
   }
+  // Only an indirect `/URI` or `/Length` needs the body objects by number, so most files never index them.
+  let index: Map<string, Located[]> | undefined;
+  const objects = (): Map<string, Located[]> => {
+    if (index !== undefined) return index;
+    index = new Map();
+    for (const { number, generation, at } of headers) append(index, `${String(number)} ${String(generation)}`, { text, at });
+    return index;
+  };
+  for (const stream of streams) {
+    const length = stream.owner.dict.entries.get("Length");
+    if (length?.kind !== "ref") continue;
+    const refusal = checkIndirectLength(stream, [...(objects().get(length.key) ?? []), ...(compressed.get(length.key) ?? [])], work);
+    if (refusal !== undefined) return refusal;
+  }
   if (uris.size === 0) return undefined;
-  // Only an indirect `/URI` needs the body objects by number, so most files never index them.
-  const objects = new Map<string, Located[]>();
-  for (const { number, generation, at } of headers) append(objects, `${String(number)} ${String(generation)}`, { text, at });
-  return resolveUris(uris, objects, compressed, work);
+  return resolveUris(uris, objects(), compressed, work);
+}
+
+/**
+ * Refuses a stream whose indirect `/Length`, defined at `definitions`, is
+ * not one non-negative integer, or places its `endstream` other than where
+ * the check framed it, as a reader resolving it frames the data there. A
+ * length defined nowhere passes: a reader then searches for `endstream`,
+ * as the check did.
+ */
+function checkIndirectLength(stream: Stream, definitions: readonly Located[], work: Work): Refusal | undefined {
+  if (definitions.length === 0) return undefined;
+  const values = new Set(definitions.map(({ text, at }) => {
+    const value = parseObject(text, at, work)?.value;
+    return value?.kind === "number" && Number.isInteger(value.value) && value.value >= 0 ? value.value : -1;
+  }));
+  const [length = -1] = values;
+  if (values.size !== 1 || length < 0) return MALFORMED;
+  const start = dataStart(stream.text, stream.at + "stream".length);
+  const framed = start === undefined ? undefined : dataEnd(stream, start);
+  if (start === undefined || framed === undefined) return MALFORMED;
+  const resolved = endstreamAt(stream.text, start + length);
+  return resolved === undefined || resolved !== endstreamAt(stream.text, framed) ? MALFORMED : undefined;
 }
 
 /** An object's dictionary directly before a `stream` keyword, its object number, and its reference key `N G`. */
@@ -375,9 +408,10 @@ function ownedStreams(text: string, starts: readonly ObjectStart[], level: numbe
   if (level === 1) {
     const byKeyword = new Map(streams.map((stream) => [stream.at, stream]));
     const close = closer(text, valueEnds, byKeyword, work);
-    for (let i = 1; i < sorted.length; i += 1) {
+    // Every object closes before the next header, and the last one closes too.
+    for (let i = 1; i <= sorted.length; i += 1) {
       const closed = close(i - 1);
-      if (closed === undefined || closed > (sorted[i]?.at ?? 0) - "obj".length) return MALFORMED;
+      if (closed === undefined || closed > (sorted[i]?.at ?? Infinity) - "obj".length) return MALFORMED;
     }
   }
   return streams;
@@ -387,7 +421,8 @@ function ownedStreams(text: string, starts: readonly ObjectStart[], level: numbe
  * Where object `index` closes: just past the `endobj` keyword that is the
  * next token after its value; for a dictionary claiming a stream, past the
  * `endobj` after its framed `endstream`, or past that `endstream` when no
- * `endobj` follows; undefined when it does not close so.
+ * `endobj` follows; at an `xref`, `trailer` or `startxref` keyword next
+ * after its value; undefined when it does not close so.
  * Tokens are found past white space and comments, never inside a string,
  * comment or name, as the value's own parse consumed those.
  */
@@ -410,9 +445,14 @@ function closer(text: string, valueEnds: readonly (number | undefined)[], byKeyw
       // Some writers omit endobj after a stream; its end is framed by /Length or the first endstream, never found in a string.
       return keyword(at, "endobj") ? at + "endobj".length : closed;
     }
-    return keyword(at, "endobj") ? at + "endobj".length : undefined;
+    if (keyword(at, "endobj")) return at + "endobj".length;
+    // Some writers omit endobj before the cross-reference section; the value's own parse framed it.
+    return SECTION_KEYWORDS.some((word) => keyword(at, word)) ? at : undefined;
   };
 }
+
+/** Keywords that start a cross-reference section, which may follow an object's value in place of `endobj`. */
+const SECTION_KEYWORDS = ["xref", "trailer", "startxref"];
 
 /** Offsets of every `word` in `text`, ascending. */
 function positions(text: string, word: string): number[] {
@@ -433,11 +473,26 @@ function dataStart(text: string, after: number): number | undefined {
   return text[start] === "\n" ? start + 1 : undefined;
 }
 
-/** Where stream data ends: at a direct `/Length` when `endstream` follows it, else at the first `endstream` after it; undefined when none follows. */
+/** Most white space between stream data framed by `/Length` and its `endstream`. */
+const MAX_GAP = 7;
+
+/** Where a whole `endstream` token starts, at `at` or after at most MAX_GAP white-space characters; undefined when none does. */
+function endstreamAt(text: string, at: number): number | undefined {
+  let i = at;
+  while (i - at < MAX_GAP && "\0\t\n\f\r ".includes(text.charAt(i) || "x")) i += 1;
+  return text.startsWith("endstream", i) && !isRegular(text.charCodeAt(i + "endstream".length)) ? i : undefined;
+}
+
+/**
+ * Where stream data ends: at a direct `/Length` when a whole `endstream`
+ * follows it, else at the first `endstream` after it, as a reader
+ * searching for the word finds it; undefined when none follows or that
+ * one is not a whole token (`endstreaming`).
+ */
 function dataEnd(stream: Stream, start: number): number | undefined {
   const { text, ends } = stream;
   const length = stream.owner.dict.entries.get("Length");
-  if (length?.kind === "number" && Number.isInteger(length.value) && length.value >= 0 && /^[\0\t\n\f\r ]*endstream/u.test(text.slice(start + length.value, start + length.value + 16))) {
+  if (length?.kind === "number" && Number.isInteger(length.value) && length.value >= 0 && endstreamAt(text, start + length.value) !== undefined) {
     return start + length.value;
   }
   let low = 0;
@@ -447,7 +502,8 @@ function dataEnd(stream: Stream, start: number): number | undefined {
     if ((ends[middle] ?? Infinity) < start) low = middle + 1;
     else high = middle;
   }
-  return ends[low];
+  const found = ends[low];
+  return found !== undefined && !isRegular(text.charCodeAt(found + "endstream".length)) ? found : undefined;
 }
 
 /** A non-negative integer `/N` or `/First`, or undefined. */
