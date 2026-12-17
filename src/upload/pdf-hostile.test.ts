@@ -2,6 +2,7 @@ import { deflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_BOUNDS } from "../config/config.js";
 import { checkUpload } from "./check.js";
+import { CEILING_MS, LINEAR_RATIO, scaling } from "./testing.js";
 
 /** The production limits at the default bounds: inflate budget four times the largest upload. */
 const LIMITS = { inflateBytes: 4 * DEFAULT_BOUNDS.uploadBytes };
@@ -9,12 +10,13 @@ const check = (bytes: Uint8Array): string | undefined => checkUpload("pdf", byte
 const JS = "<< /S /JavaScript /JS (app.alert(1)) >>";
 const NESTED = "pdf nests object streams deeper than the check decodes";
 
-/** CPU milliseconds `checkUpload` spends on the bytes: CPU time, so other test files sharing the cores do not count. */
-function timed(bytes: Uint8Array): number {
-  const started = process.cpuUsage();
-  checkUpload("pdf", bytes, LIMITS);
-  const spent = process.cpuUsage(started);
-  return (spent.user + spent.system) / 1000;
+/** Expects the check of `make(n)` and `make(4n)` to scale linearly (see `scaling`), the larger under CEILING_MS; adds the timing note to `notes`. */
+function expectLinear(name: string, make: (scale: 1 | 4) => Uint8Array, notes: string[]): void {
+  const inputs = { 1: make(1), 4: make(4) };
+  const { large, ratio, note } = scaling(name, (scale) => checkUpload("pdf", inputs[scale], LIMITS));
+  notes.push(note);
+  expect(ratio, `${name}: ratio of 4n to n`).toBeLessThan(LINEAR_RATIO);
+  expect(large, `${name}: ms at 4n`).toBeLessThan(CEILING_MS);
 }
 
 /** `unit` repeated after a PDF header to exactly `size` bytes. */
@@ -137,22 +139,25 @@ const ADVERSARIAL: Readonly<Record<string, string>> = {
 };
 
 describe("PRD-001.R65 review: PDF headers are found by a linear lexer", () => {
-  it("PRD-001.R65 review: the review's comment sample finishes at once", () => {
-    const bytes = Buffer.from(`%PDF-1.7\n1 ${"% ".repeat(40)}x`, "latin1");
-    expect(timed(bytes)).toBeLessThan(200);
+  it("PRD-001.R65 review: the review's comment sample scales linearly", async ({ annotate }) => {
+    const notes: string[] = [];
+    expectLinear("comment sample", (scale) => Buffer.from(`%PDF-1.7\n1 ${"% ".repeat(40 * scale)}x`, "latin1"), notes);
+    await annotate(notes.join("; "));
   });
 
-  it("PRD-001.R65 review: each adversarial shape of 64 KiB finishes in under 200 ms", () => {
-    for (const [name, unit] of Object.entries(ADVERSARIAL)) {
-      timed(repeated(unit, 1024));
-      expect(timed(repeated(unit, 64 * 1024)), name).toBeLessThan(200);
-    }
+  it("PRD-001.R65 review: each adversarial shape scales linearly from 16 to 64 KiB", async ({ annotate }) => {
+    const notes: string[] = [];
+    for (const [name, unit] of Object.entries(ADVERSARIAL)) expectLinear(name, (scale) => repeated(unit, 16 * 1024 * scale), notes);
+    await annotate(notes.join("; "));
   });
 
-  it("PRD-001.R65 review: each adversarial shape and random noise at the upload limit finishes in under 1 s", () => {
-    for (const [name, unit] of Object.entries(ADVERSARIAL)) expect(timed(repeated(unit, DEFAULT_BOUNDS.uploadBytes)), name).toBeLessThan(1000);
-    for (const seed of [1, 2, 3, 4]) expect(timed(noise(seed, DEFAULT_BOUNDS.uploadBytes)), `seed ${String(seed)}`).toBeLessThan(1000);
-  }, 60_000);
+  it("PRD-001.R65 review: each adversarial shape and random noise scales linearly up to the upload limit", async ({ annotate }) => {
+    const quarter = DEFAULT_BOUNDS.uploadBytes / 4;
+    const notes: string[] = [];
+    for (const [name, unit] of Object.entries(ADVERSARIAL)) expectLinear(name, (scale) => repeated(unit, quarter * scale), notes);
+    for (const seed of [1, 2, 3, 4]) expectLinear(`seed ${String(seed)}`, (scale) => noise(seed, quarter * scale), notes);
+    await annotate(notes.join("; "));
+  }, 120_000);
 
   it("PRD-001.R65 review: a header split by comments on separate lines still owns its stream", () => {
     expect(check(Buffer.from("%PDF-1.7\n1 %a\n0 %b\nobj\n<< /Length 4 >>\nstream\nabcd\nendstream\nendobj\n", "latin1"))).toBeUndefined();

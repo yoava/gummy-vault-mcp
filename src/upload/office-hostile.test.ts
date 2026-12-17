@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_BOUNDS } from "../config/config.js";
 import { checkUpload } from "./check.js";
-import { odf, PPTX_MAIN, XLSX_MAIN, zip, type TestEntry } from "./testing.js";
+import { CEILING_MS, LINEAR_RATIO, odf, PPTX_MAIN, scaling, XLSX_MAIN, zip, type TestEntry } from "./testing.js";
 
 /** The production limits at the default bounds: inflate budget four times the largest upload. */
 const LIMITS = { inflateBytes: 4 * DEFAULT_BOUNDS.uploadBytes };
@@ -52,47 +52,60 @@ const hyperlinkRel = (target: string): Buffer =>
 const odtLink = (href: string): Buffer =>
   odf(ODT, [{ name: "styles.xml", data: `<office:document-styles xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><text:a xlink:href="${href}">x</text:a></office:document-styles>` }]);
 
-/**
- * The fewest CPU milliseconds `checkUpload` spends over three runs, and its
- * refusal: CPU time, not wall time, so other test files sharing the host's
- * cores do not count.
- */
-function timed(extension: string, bytes: Uint8Array): { ms: number; message: string | undefined } {
-  let ms = Infinity;
-  let message: string | undefined;
-  for (let run = 0; run < 3; run += 1) {
-    const started = process.cpuUsage();
-    message = check(extension, bytes);
-    const spent = process.cpuUsage(started);
-    ms = Math.min(ms, (spent.user + spent.system) / 1000);
-  }
-  return { ms, message };
+/** Expects the docx check of `make(n)` and `make(4n)` to scale linearly (see `scaling`), the larger under CEILING_MS; adds the timing note to `notes` and returns the refusal at 4n. */
+function expectLinear(name: string, make: (scale: 1 | 4) => Uint8Array, notes: string[]): string | undefined {
+  const inputs = { 1: make(1), 4: make(4) };
+  const { large, ratio, note } = scaling(name, (scale) => check("docx", inputs[scale]));
+  notes.push(note);
+  expect(ratio, `${name}: ratio of 4n to n`).toBeLessThan(LINEAR_RATIO);
+  expect(large, `${name}: ms at 4n`).toBeLessThan(CEILING_MS);
+  return check("docx", inputs[4]);
 }
 
 describe("PRD-001.R65 review: Office fields are checked in linear time", () => {
-  it("PRD-001.R65 review: the review's field of a million spaces then 20,000 separate marks finishes at once", () => {
-    const doc = document(`<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve">${" ".repeat(1_000_000)}</w:instrText></w:r>${'<w:fldChar w:fldCharType="separate"/>'.repeat(20_000)}`);
-    const result = timed("docx", docx(doc));
-    expect(result.message).toBeUndefined();
-    expect(result.ms).toBeLessThan(1000);
+  it("PRD-001.R65 review: the review's field of a million spaces then 20,000 separate marks scales linearly", async ({ annotate }) => {
+    const notes: string[] = [];
+    const field = (scale: 1 | 4): Buffer =>
+      docx(document(`<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve">${" ".repeat(250_000 * scale)}</w:instrText></w:r>${'<w:fldChar w:fldCharType="separate"/>'.repeat(5_000 * scale)}`));
+    expect(expectLinear("review field", field, notes)).toBeUndefined();
+    await annotate(notes.join("; "));
   });
 
-  it("PRD-001.R65 review: field shapes at the inflate limit each finish in under 1 s", () => {
-    const fill = (unit: string): string => unit.repeat(Math.floor((LIMITS.inflateBytes - 4096) / unit.length));
+  it("PRD-001.R65 review: ADDIN payload shapes scale linearly up to the field code limit", async ({ annotate }) => {
+    const notes: string[] = [];
     const shapes: Record<string, string> = {
-      "code runs between separate marks": fill('<w:instrText> PAGE</w:instrText><w:fldChar w:fldCharType="separate"/>'),
-      "nested begins": fill('<w:fldChar w:fldCharType="begin"/><w:instrText> IF </w:instrText>'),
-      "fields in a row": fill('<w:fldChar w:fldCharType="begin"/><w:instrText> PAGE </w:instrText><w:fldChar w:fldCharType="separate"/><w:fldChar w:fldCharType="end"/>'),
-      "nesting fields in a row": fill('<w:fldChar w:fldCharType="begin"/><w:instrText> IF </w:instrText><w:fldChar w:fldCharType="begin"/><w:instrText> PAGE </w:instrText><w:fldChar w:fldCharType="end"/><w:fldChar w:fldCharType="separate"/><w:fldChar w:fldCharType="end"/>'),
-      "hyperlink switches": `<w:fldChar w:fldCharType="begin"/><w:instrText>HYPERLINK ${fill("\\l x ")}</w:instrText><w:fldChar w:fldCharType="end"/>`,
-      "simple fields": fill('<w:fldSimple w:instr=" HYPERLINK \\l x "/>'),
+      "ms- runs": "ms-",
+      "colons after scheme characters": "a:",
+      "colons over white space": ": ",
+      "nested entity escapes": "&amp;amp;",
+      "percent escapes": "%25",
+      "json escapes": "\\u0041",
+      "web link prefixes": "http:/",
+    };
+    for (const [name, unit] of Object.entries(shapes)) {
+      const payload = (scale: 1 | 4): string => unit.repeat(Math.floor((15_000 * scale) / unit.length));
+      expectLinear(name, (scale) => docx(complex(` ADDIN ${payload(scale)} `)), notes);
+    }
+    await annotate(notes.join("; "));
+  }, 120_000);
+
+  it("PRD-001.R65 review: field shapes scale linearly up to the inflate limit", async ({ annotate }) => {
+    const notes: string[] = [];
+    const fill = (unit: string, scale: 1 | 4): string => unit.repeat(Math.floor(((LIMITS.inflateBytes - 4096) * scale) / 4 / unit.length));
+    const shapes: Record<string, (scale: 1 | 4) => string> = {
+      "code runs between separate marks": (scale) => fill('<w:instrText> PAGE</w:instrText><w:fldChar w:fldCharType="separate"/>', scale),
+      "nested begins": (scale) => fill('<w:fldChar w:fldCharType="begin"/><w:instrText> IF </w:instrText>', scale),
+      "fields in a row": (scale) => fill('<w:fldChar w:fldCharType="begin"/><w:instrText> PAGE </w:instrText><w:fldChar w:fldCharType="separate"/><w:fldChar w:fldCharType="end"/>', scale),
+      "nesting fields in a row": (scale) =>
+        fill('<w:fldChar w:fldCharType="begin"/><w:instrText> IF </w:instrText><w:fldChar w:fldCharType="begin"/><w:instrText> PAGE </w:instrText><w:fldChar w:fldCharType="end"/><w:fldChar w:fldCharType="separate"/><w:fldChar w:fldCharType="end"/>', scale),
+      "hyperlink switches": (scale) => `<w:fldChar w:fldCharType="begin"/><w:instrText>HYPERLINK ${fill("\\l x ", scale)}</w:instrText><w:fldChar w:fldCharType="end"/>`,
+      "simple fields": (scale) => fill('<w:fldSimple w:instr=" HYPERLINK \\l x "/>', scale),
     };
     for (const [name, inner] of Object.entries(shapes)) {
-      const result = timed("docx", docx(document(inner)));
-      expect(result.message, name).not.toBe("docx expands past the check limit");
-      expect(result.ms, name).toBeLessThan(1000);
+      expect(expectLinear(name, (scale) => docx(document(inner(scale))), notes), name).not.toBe("docx expands past the check limit");
     }
-  }, 60_000);
+    await annotate(notes.join("; "));
+  }, 120_000);
 });
 
 describe("PRD-001.R65 review: Office remote-load fields", () => {
@@ -126,8 +139,55 @@ describe("PRD-001.R65 review: Word fields are allowed by name", () => {
 
   it("PRD-001.R65 review: only safe fields pass; every other name refuses", () => {
     const safe = [" PAGE ", " NUMPAGES \\* Arabic ", " DATE \\@ &quot;d MMMM yyyy&quot; ", " = 2+3 ", " =SUM(ABOVE) ", " TOC \\o &quot;1-3&quot; \\h ", " DOCPROPERTY Title ", " REF _Ref1 \\h ", " FILENAME ", " ADDIN ", ' ADDIN ZOTERO_ITEM CSL_CITATION {&quot;citationID&quot;:&quot;a1&quot;} ', " ADDIN EN.CITE.DATA ", ""];
+    // Word never loads or runs an ADDIN payload; only the add-in reads it, so unknown payloads and http(s) item URIs pass.
+    safe.push(' ADDIN ZOTERO_ITEM CSL_CITATION {&quot;uris&quot;:[&quot;http://zotero.example/i/1&quot;]} ', " ADDIN Unknown.Payload ", ' ADDIN CSL_CITATION {&quot;URL&quot;:&quot;https://example.com/paper&quot;} ');
     for (const code of safe) expect(check("docx", docx(simple(code))), code).toBeUndefined();
-    for (const code of [" RD &quot;other.docx&quot; ", " AUTOTEXTLIST x ", " PRINT x ", " MyBookmark ", " SET a b ", " FILENAME \\p ", " ADDIN Unknown.Payload ", ' ADDIN ZOTERO_ITEM CSL_CITATION {&quot;uris&quot;:[&quot;http://zotero.example/i/1&quot;]} ']) {
+    // Payloads are XML text: `&amp;` is one level of escaping the docx parser undoes before the check.
+    const ADDIN = (payload: string): Buffer => docx(complex(` ADDIN ${payload} `));
+    const zotero =
+      'ZOTERO_ITEM CSL_CITATION {"citationID":"a1b2c3","properties":{"formattedCitation":"(Doe, 2020)","plainCitation":"(Doe, 2020)","noteIndex":0},"citationItems":[{"id":12,"uris":["http://zotero.org/users/1/items/ABCD1234"],"itemData":{"id":12,"type":"article-journal","title":"Note: a study of TCP/IP","container-title":"Journal","DOI":"10.1000/xyz","URL":"https://example.com/paper","author":[{"family":"Doe","given":"Jane"}],"issued":{"date-parts":[["2020"]]}}}],"schema":"https://github.com/citation-style-language/schema/raw/master/csl-citation.json"}';
+    for (const payload of [zotero, 'CSL_CITATION {"URL":"https:\\/\\/example.com\\/paper","time":"12:30"}', "EN.CITE &lt;EndNote&gt;&lt;url&gt;https://example.com/x&lt;/url&gt;&lt;/EndNote&gt;", "Mendeley Citation{12ab} HTTP://example.com/a", 'CSL_CITATION {"title":"Tabs\\tand \\\\ slashes","URL":"https://example.com/a,b","note":"AT&amp;amp;T"}']) {
+      expect(check("docx", ADDIN(payload)), payload).toBeUndefined();
+    }
+    const bypasses = [
+      'ZOTERO_ITEM {"uris":["file:///C:/x.docx"]}',
+      '{"u":"x=file:///C:/x"}',
+      '{"u":"file&amp;#58;//attacker.example/s"}',
+      '{"u":"file&amp;amp;#x3a;//attacker.example/s"}',
+      '{"u":"file%3A%2F%2Fattacker.example/s"}',
+      '{"u":"file\\u003a//attacker.example/s"}',
+      '{"u":"\\/\\/attacker.example/s"}',
+      '{"u":"ｆｉｌｅ：／／attacker.example/s"}',
+      '{"u":"smb: /attacker.example/s"}',
+      '{"u":"\\\\\\\\attacker.example\\\\s"}',
+      '{"u":"//attacker.example/s"}',
+      '{"u":"http:\\\\\\\\attacker.example"}',
+      '{"u":"javascript:alert(1)"}',
+      '{"u":"VBScript:x"}',
+      '{"u":"data:text/html,x"}',
+      '{"u":"mhtml:x"}',
+      '{"u":"search-ms:query=x"}',
+      '{"u":"ms-word:ofe|u|https://example.com/x"}',
+      '{"u":"%2566ile%253A//x"}',
+      // An entity reference left after three decoding passes refuses (the parser undoes the first level).
+      '{"u":"file&amp;amp;amp;amp;#58;//attacker.example/s"}',
+      "Payload &amp;amp;amp;amp;amp; left encoded",
+      // JSON escapes, C0 controls and zero-width characters cannot split a scheme.
+      '{"u":"java\\tscript:alert(1)"}',
+      '{"u":"vb\\u0001script:x"}',
+      '{"u":"java\\u200Bscript:alert(1)"}',
+      '{"u":"fi\u2060le:x","v":"java\uFEFFscript:x"}',
+      '{"u":"\\\\\\\\attacker.example\\\\s"}',
+      // A web link ends at list punctuation and backslashes, so what follows is judged.
+      // A link ends at a control or zero-width character too, so what follows it is judged.
+      '{"u":"https://example.com\\u0001javascript:alert(1)"}',
+      '{"u":"https://example.com\u200Bjavascript:alert(1)"}',
+      '{"u":"https://example.com,file:///x"}',
+      '{"u":"http://example.com)javascript:alert(1)"}',
+      '{"u":"https://example.com\\\\\\\\attacker.example\\\\s"}',
+    ];
+    for (const payload of bypasses) expect(check("docx", ADDIN(payload)), payload).toBe(`docx ${UNSAFE}`);
+    for (const code of [" RD &quot;other.docx&quot; ", " AUTOTEXTLIST x ", " PRINT x ", " MyBookmark ", " SET a b ", " FILENAME \\p "]) {
       expect(check("docx", docx(simple(code))), code).toMatch(/^docx contains a field/u);
     }
     expect(check("docx", docx(complex(" AUTOTEXT", "LIST x ")))).toBe(FIELD);
@@ -310,7 +370,8 @@ describe("PRD-001.R65 review: real Office content passes", () => {
 });
 
 describe("PRD-001.R65 review: XML parts are read lazily and capped", () => {
-  it("PRD-001.R65 review: a part over a million tags refuses, and reading tags holds no list of them", () => {
+  it("PRD-001.R65 review: a part over a million tags refuses, reading tags holds no list of them, and its time scales linearly", async ({ annotate }) => {
+    const notes: string[] = [];
     const tagged = (count: number): Buffer => docx(`<w:document>${"<a/>".repeat(count - 2)}</w:document>`);
     expect(check("docx", tagged(1_000_001))).toBe("docx has an unreadable XML part");
     const bytes = tagged(1_000_000);
@@ -318,8 +379,8 @@ describe("PRD-001.R65 review: XML parts are read lazily and capped", () => {
     const message = check("docx", bytes);
     const grown = process.memoryUsage().heapUsed - before;
     expect(message).toBeUndefined();
-    const result = timed("docx", bytes);
-    expect(result.ms).toBeLessThan(1000);
     expect(grown).toBeLessThan(100 * 1024 * 1024);
-  }, 30_000);
+    expect(expectLinear("empty tags", (scale) => (scale === 4 ? bytes : tagged(250_000)), notes)).toBeUndefined();
+    await annotate(notes.join("; "));
+  }, 60_000);
 });
