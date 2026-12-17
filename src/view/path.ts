@@ -28,6 +28,14 @@ export function parseFolder(input: unknown): string | undefined {
   return parseRel(input.endsWith("/") ? input.slice(0, -1) : input);
 }
 
+/** Bidirectional controls, which make a name read other than it is (an `.exe` shown as `.txt`). */
+const BIDI = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+
+/** True when a path holds a bidirectional control character; no write may create such a name. */
+export function hasBidiControl(rel: string): boolean {
+  return BIDI.test(rel);
+}
+
 /** True when `rel` is `folder` itself or lies beneath it; the root ("") holds every path. */
 export function within(folder: string, rel: string): boolean {
   return folder === "" || rel === folder || rel.startsWith(`${folder}/`);

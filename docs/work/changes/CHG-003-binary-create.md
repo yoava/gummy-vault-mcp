@@ -22,9 +22,13 @@ refused, and no writes under `.obsidian/`. Canonical PRD: PRD-001.
     built-in safe-type allowlist that `types` maps to that type's media
     type, narrowed by the optional `uploadTypes`; configuration shall not
     widen the allowlist.
-  - The server shall never accept an upload of a script (js, mjs, cjs,
-    xhtml), a macro-enabled Office type, an archive, an executable or a
-    shell or interpreter script.
+  - The server shall never write a script (js, mjs, cjs, xhtml), a
+    macro-enabled Office type, an archive, an executable or a shell or
+    interpreter script, by create from `content` or `bytes`, edit or move
+    target, whatever `types` or `uploadTypes` list; `uploadTypes` governs
+    writes from `bytes` only.
+  - The server shall refuse any write whose target name holds a
+    bidirectional control character.
   - IF the bytes are not strict standard base64, exceed
     `bounds.uploadBytes` or `bounds.fileBytes` decoded, lack their type's
     signature, are not valid UTF-8 for svg, html or css, are an svg without

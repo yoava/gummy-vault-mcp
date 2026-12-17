@@ -6,7 +6,7 @@ import { checkUpload } from "./check.js";
 import { checkPdf } from "./pdf.js";
 import { hasSvgRoot } from "./svg.js";
 import { cleanPdf, docx, odf, pdf, PPTX_MAIN, SAMPLES, XLSX_MAIN, zip } from "./testing.js";
-import { NEVER_UPLOAD, UPLOAD_TYPES, uploadExtensions, uploadProblem } from "./types.js";
+import { NEVER_WRITE, UPLOAD_TYPES, uploadExtensions, uploadProblem } from "./types.js";
 import { listZip, MAX_ENTRIES, readEntry } from "./zip.js";
 
 const LIMITS = { inflateBytes: 8 * 1024 * 1024 };
@@ -16,8 +16,8 @@ const ODT = "application/vnd.oasis.opendocument.text";
 
 describe("PRD-001.R65 upload types", () => {
   it("PRD-001.R65: the allowlist and the never list are disjoint", () => {
-    expect(NEVER_UPLOAD.filter((extension) => Object.hasOwn(UPLOAD_TYPES, extension))).toEqual([]);
-    for (const never of ["js", "mjs", "cjs", "docm", "xlsm", "pptm", "zip", "exe", "sh", "xhtml"]) expect(NEVER_UPLOAD).toContain(never);
+    expect(NEVER_WRITE.filter((extension) => Object.hasOwn(UPLOAD_TYPES, extension))).toEqual([]);
+    for (const never of ["js", "mjs", "cjs", "docm", "xlsm", "pptm", "zip", "exe", "sh", "xhtml"]) expect(NEVER_WRITE).toContain(never);
     for (const safe of ["svg", "html", "htm", "css", "png", "pdf", "docx", "odt", "mp4"]) expect(Object.keys(UPLOAD_TYPES)).toContain(safe);
   });
 
