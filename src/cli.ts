@@ -105,8 +105,9 @@ async function diff(oldFile: string | undefined, newFile: string, io: Output): P
 /** Prints a 0.1 file rewritten in the access rules format, and nothing else on stdout (R30). */
 async function migrate(file: string, io: Output): Promise<number> {
   const text = await readConfigText(file);
-  const config = parseConfig(text);
-  io.out(migrateConfigText(text, config.grants).replace(/\n$/u, ""));
+  const { legacyGrants } = parseConfig(text);
+  if (legacyGrants === undefined) throw new Error("grants: absent; the file already uses access rules");
+  io.out(migrateConfigText(text, legacyGrants).replace(/\n$/u, ""));
   return 0;
 }
 

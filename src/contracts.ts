@@ -181,6 +181,8 @@ export interface Config {
   readonly access: AccessRules;
   /** The plain rules `access` was compiled from, compared by `diff` and `ack` (R64). */
   readonly accessSource: RulesDocument;
+  /** The 0.1 grants as written, present only when the file used them; read by migrate-config alone. */
+  readonly legacyGrants?: readonly Grant[];
   /** Load warnings: a converted 0.1 file, a caller matching several entries of one limit (ADR-003). */
   readonly warnings: readonly string[];
   /** A rule uses a gitCrypt selector, so start must require the coverage probe (R9). */
