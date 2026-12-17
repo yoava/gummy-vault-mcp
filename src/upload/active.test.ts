@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_BOUNDS } from "../config/config.js";
 import { activeContent } from "./active.js";
 import { checkUpload } from "./check.js";
-import { CEILING_MS, contentTypes, LINEAR_RATIO, scaling, zip } from "./testing.js";
+import { CEILING_MS, contentTypes, LINEAR_RATIO, packageRels, scaling, zip } from "./testing.js";
 
 const LIMITS = { inflateBytes: 4 * DEFAULT_BOUNDS.uploadBytes };
 const check = (extension: string, text: string): string | undefined => checkUpload(extension, Buffer.from(text, "utf8"), LIMITS)?.message;
@@ -124,6 +124,7 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       zip([
         { name: "[Content_Types].xml", data: contentTypes(DOCX_MAIN).replace("</Types>", '<Override PartName="/word/media/image1.svg" ContentType="image/svg+xml"/></Types>') },
         { name: "word/document.xml", data: "<w:document/>" },
+        packageRels("word/document.xml"),
         { name: "word/media/image1.svg", data: svg },
       ]);
     expect(checkUpload("docx", docx(SVG('<rect width="1" height="1"/>')), LIMITS)).toBeUndefined();

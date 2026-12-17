@@ -8,7 +8,7 @@ import { rulesFromGrants } from "../policy/testing.js";
 import { isTextPath, mediaTypeOf, TypeVault } from "../policy/vault.js";
 import { createTools } from "../view/tools.js";
 import { checkUpload } from "./check.js";
-import { contentTypes, docx, odf, pdf, SAMPLES, zip } from "./testing.js";
+import { contentTypes, docx, odf, packageRels, pdf, SAMPLES, zip } from "./testing.js";
 
 const LIMITS = { inflateBytes: 8 * 1024 * 1024 };
 const check = (extension: string, bytes: Uint8Array): string | undefined => checkUpload(extension, bytes, LIMITS)?.message;
@@ -131,12 +131,48 @@ describe("PRD-001.R65 review: PDF object streams decode completely", () => {
   });
 });
 
+describe("PRD-001.R65 review: the Office main part", () => {
+  const NO_MAIN = "docx has no main part its package relationship names with its type";
+  const TWICE = "docx declares a content type or relationship id twice";
+  const R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  const relationship = (id: string, target: string, kind = "officeDocument"): string => `<Relationship Id="${id}" Type="${R}/${kind}" Target="${target}"/>`;
+  const built = (rels: string | undefined, types = contentTypes(DOCX_MAIN)): Buffer =>
+    zip([
+      { name: "[Content_Types].xml", data: types },
+      { name: "word/document.xml", data: "<w:document/>" },
+      { name: "word/other.xml", data: "<w:document/>" },
+      ...(rels === undefined ? [] : [{ name: "_rels/.rels", data: `<Relationships>${rels}</Relationships>` }]),
+    ]);
+
+  it("PRD-001.R65 review: the officeDocument relationship must name one existing part of the main type", () => {
+    expect(check("docx", built(relationship("rId1", "word/document.xml")))).toBeUndefined();
+    expect(check("docx", built(relationship("rId1", "/word/document.xml")))).toBeUndefined();
+    expect(check("docx", built(undefined))).toBe(NO_MAIN);
+    expect(check("docx", built(""))).toBe(NO_MAIN);
+    expect(check("docx", built(relationship("rId1", "word/missing.xml")))).toBe(NO_MAIN);
+    expect(check("docx", built(relationship("rId1", "word/other.xml")))).toBe(NO_MAIN);
+    expect(check("docx", built(relationship("rId1", "word/document.xml") + relationship("rId2", "word/other.xml")))).toBe(NO_MAIN);
+    // The main type declared on an absent part, as the old helper did, no longer passes.
+    const elsewhere = contentTypes(DOCX_MAIN).replace('PartName="/word/document.xml"', 'PartName="/part0.xml"');
+    expect(check("docx", built(relationship("rId1", "word/document.xml"), elsewhere))).toBe(NO_MAIN);
+  });
+
+  it("PRD-001.R65 review: refuses a content type declared twice and a relationship id repeated in one part", () => {
+    const main = relationship("rId1", "word/document.xml");
+    expect(check("docx", built(main, contentTypes(DOCX_MAIN).replace("</Types>", '<Default Extension="XML" ContentType="application/xml"/></Types>')))).toBe(TWICE);
+    expect(check("docx", built(main, contentTypes(DOCX_MAIN).replace("</Types>", '<Override PartName="/word/document.xml" ContentType="application/xml"/></Types>')))).toBe(TWICE);
+    expect(check("docx", built(main + relationship("rId1", "word/other.xml", "styles")))).toBe(TWICE);
+    expect(check("docx", built(main + relationship("rId2", "word/other.xml", "styles")))).toBeUndefined();
+  });
+});
+
 describe("PRD-001.R65 review: Office XML parts", () => {
   it("PRD-001.R65 review: decodes character references in content types", () => {
     const withType = (override: string): Buffer =>
       zip([
         { name: "[Content_Types].xml", data: contentTypes(DOCX_MAIN).replace("</Types>", `${override}</Types>`) },
         { name: "word/document.xml", data: "<w:document/>" },
+        packageRels("word/document.xml"),
       ]);
     expect(check("docx", withType('<Override PartName="/a.bin" ContentType="application/vnd.ms-office.vba&#80;roject"/>'))).toBe("docx declares macro-enabled content");
     expect(check("docx", withType('<Override PartName="/c.xml" ContentType="application/vnd.ms-office.active&#x58;+xml"/>'))).toBe("docx contains ActiveX controls");
@@ -150,6 +186,7 @@ describe("PRD-001.R65 review: Office XML parts", () => {
     const types = zip([
       { name: "[Content_Types].xml", data: doctype + contentTypes(DOCX_MAIN) },
       { name: "word/document.xml", data: "<w:document/>" },
+      packageRels("word/document.xml"),
     ]);
     expect(check("docx", types)).toBe("docx has an unreadable [Content_Types].xml");
     expect(check("docx", docx([{ name: "word/_rels/document.xml.rels", data: `${doctype}<Relationships/>` }]))).toBe("docx has an unreadable XML part");
@@ -221,6 +258,7 @@ describe("PRD-001.R65 review: second opinion", () => {
     zip([
       { name: "[Content_Types].xml", data: contentTypes(DOCX_MAIN) },
       { name: "word/document.xml", data: document },
+      packageRels("word/document.xml"),
       { name: rels, data: `<Relationships><Relationship Id="r1" ${hyperlink}/></Relationships>` },
     ]);
   const external = "docx links an external template or object";
@@ -233,6 +271,7 @@ describe("PRD-001.R65 review: second opinion", () => {
     const shadowed = zip([
       { name: "[Content_Types].xml", data: contentTypes(DOCX_MAIN) },
       { name: "word/document.xml", data: '<w:document><a:blip r:link="r1"/></w:document>' },
+      packageRels("word/document.xml"),
       { name: "word/_rels/document.xml.rels", data: `<Relationships><Relationship Id="r1" ${hyperlink}/></Relationships>` },
       { name: "word/x_rels/document.xml.rels", data: `<Relationships><Relationship Id="r9" ${hyperlink}/></Relationships>` },
     ]);
@@ -398,6 +437,7 @@ function records(options: LocalOptions = {}, hidden?: Buffer): { locals: Buffer[
   const parts: [string, Buffer][] = [
     ["[Content_Types].xml", Buffer.from(contentTypes(DOCX_MAIN))],
     ["word/document.xml", Buffer.from("<w:document/>")],
+    ["_rels/.rels", Buffer.from(packageRels("word/document.xml").data)],
   ];
   let offset = 0;
   const locals: Buffer[] = [];
@@ -422,10 +462,10 @@ describe("PRD-001.R65 review: strict ZIP structure", () => {
     // One defect: a second end record inside the first's comment; the entries and directory are otherwise exact.
     const plain = records();
     const plainDirectory = Buffer.concat(plain.directory);
-    const inner = endRecord(2, plainDirectory.length, plain.offset, 5);
-    const twoEnds = Buffer.concat([...plain.locals, plainDirectory, endRecord(2, plainDirectory.length, plain.offset, inner.length), inner]);
+    const inner = endRecord(3, plainDirectory.length, plain.offset, 5);
+    const twoEnds = Buffer.concat([...plain.locals, plainDirectory, endRecord(3, plainDirectory.length, plain.offset, inner.length), inner]);
     expect(check("docx", twoEnds)).toBe("docx is not a well-formed package: more than one end of central directory record");
-    const gap = Buffer.concat([...locals, clean, endRecord(2, clean.length, offset, 0)]);
+    const gap = Buffer.concat([...locals, clean, endRecord(3, clean.length, offset, 0)]);
     expect(check("docx", gap)).toBe("docx is not a well-formed package: unlisted bytes between entries");
   });
 
@@ -433,7 +473,7 @@ describe("PRD-001.R65 review: strict ZIP structure", () => {
     const build = (options: LocalOptions): Buffer => {
       const { locals, directory, offset } = records(options);
       const all = Buffer.concat(directory);
-      return Buffer.concat([...locals, all, endRecord(2, all.length, offset, 0)]);
+      return Buffer.concat([...locals, all, endRecord(3, all.length, offset, 0)]);
     };
     expect(check("docx", build({}))).toBeUndefined();
     expect(check("docx", build({ method: 0 }))).toBe("docx is not a well-formed package: local header flags or method differ from the central directory");
@@ -447,7 +487,7 @@ describe("PRD-001.R65 review: strict ZIP structure", () => {
     const build = (options: LocalOptions): Buffer => {
       const { locals, directory, offset } = records(options);
       const all = Buffer.concat(directory);
-      return Buffer.concat([...locals, all, endRecord(2, all.length, offset, 0)]);
+      return Buffer.concat([...locals, all, endRecord(3, all.length, offset, 0)]);
     };
     const field = (id: number, data: Buffer): Buffer => {
       const head = Buffer.alloc(4);
@@ -627,6 +667,7 @@ describe("PRD-001.R65 review: round three", () => {
     zip([
       { name: "[Content_Types].xml", data: contentTypes(DOCX_MAIN).replace("</Types>", `${overrides}</Types>`) },
       { name: "word/document.xml", data: "<w:document/>" },
+      packageRels("word/document.xml"),
       ...extra,
     ]);
 
@@ -771,12 +812,12 @@ describe("PRD-001.R65 review: calibration on real files", () => {
         data: types(
           `${SHEET}.sheet.main+xml`,
           `<Default Extension="vml" ContentType="${DRAWING}.vmlDrawing"/>`,
-          `<Override PartName="/xl/workbook.xml" ContentType="${SHEET}.sheet.main+xml"/>`,
           `<Override PartName="/xl/comments1.xml" ContentType="${SHEET}.comments+xml"/>`,
           `<Override PartName="/xl/printerSettings/printerSettings1.bin" ContentType="${SHEET}.printerSettings"/>`,
         ),
       },
       { name: "xl/workbook.xml", data: "<workbook/>" },
+      packageRels("xl/workbook.xml"),
       { name: "xl/worksheets/sheet1.xml", data: '<worksheet><legacyDrawing r:id="rId2"/></worksheet>' },
       {
         name: "xl/worksheets/_rels/sheet1.xml.rels",
@@ -807,6 +848,7 @@ describe("PRD-001.R65 review: calibration on real files", () => {
       zip([
         { name: "[Content_Types].xml", data: types(DOCX_MAIN, `<Override PartName="/word/media/${name}" ContentType="${type}"/>`) },
         { name: "word/document.xml", data: "<w:document/>" },
+        packageRels("word/document.xml"),
         { name: `word/media/${name}`, data },
       ]);
     expect(check("docx", media("image1.emf", "image/x-emf", EMF))).toBeUndefined();
@@ -823,6 +865,7 @@ describe("PRD-001.R65 review: calibration on real files", () => {
       zip([
         { name: "[Content_Types].xml", data: types(`${SLIDES}.presentation.main+xml`, `<Override PartName="/${name}" ContentType="${type}"/>`) },
         { name: "ppt/presentation.xml", data: "<p:presentation/>" },
+        packageRels("ppt/presentation.xml"),
         { name, data: Buffer.from([0, 1, 0, 0, 0, 9]) },
       ]);
     expect(check("pptx", font("ppt/fonts/font1.fntdata", "application/x-fontdata"))).toBeUndefined();
@@ -863,6 +906,7 @@ describe("PRD-001.R65 review: calibration on real files", () => {
       zip([
         { name: "[Content_Types].xml", data: contentTypes(DOCX_MAIN) },
         { name: "word/document.xml", data: "<w:document/>" },
+        packageRels("word/document.xml"),
         { name: "word/_rels/document.xml.rels", data: `<Relationships><Relationship Id="r1" Type="http://example.com/styles" Target="${target}"/></Relationships>` },
       ]);
     for (const target of ["&#9;javascript:alert(1)", "&#10;\\\\host\\x", " //host/x", "styles.xml ", "a&#127;.xml", "%09javascript:x", "%0a//host/x", "c:x.xml", "a:b/c.xml"]) {
@@ -889,6 +933,7 @@ describe("PRD-001.R65 review: relationship kinds and VML", () => {
         ),
       },
       { name: "xl/workbook.xml", data: "<workbook/>" },
+      packageRels("xl/workbook.xml"),
       { name: "xl/printerSettings/printerSettings1.bin", data: "x" },
       { name: "xl/media/i.png", data: SAMPLES.png ?? "" },
       ...extra,
@@ -917,6 +962,7 @@ describe("PRD-001.R65 review: relationship kinds and VML", () => {
           ),
         },
         { name: "ppt/presentation.xml", data: "<p:presentation/>" },
+        packageRels("ppt/presentation.xml"),
         { name: "ppt/fonts/f.fntdata", data: "x" },
         { name: "ppt/_rels/presentation.xml.rels", data: `<Relationships><Relationship Id="r1" Type="http://example.com/relationships/${kind}" Target="fonts/f.fntdata"/></Relationships>` },
       ]);
@@ -957,6 +1003,7 @@ describe("PRD-001.R65 review: custom XML, link attributes and svg fragments", ()
         data: contentTypes(DOCX_MAIN).replace("</Types>", options.type === undefined ? "</Types>" : `<Override PartName="/${name}" ContentType="${options.type}"/></Types>`),
       },
       { name: "word/document.xml", data: "<w:document/>" },
+      packageRels("word/document.xml"),
       { name, data: options.body ?? '<data><link href="https://example.com/x"/></data>' },
       {
         name: "word/_rels/document.xml.rels",
@@ -990,6 +1037,7 @@ describe("PRD-001.R65 review: custom XML, link attributes and svg fragments", ()
           data: contentTypes(`${SHEET}.sheet.main+xml`).replace("</Types>", '<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/></Types>'),
         },
         { name: "xl/workbook.xml", data: "<workbook/>" },
+        packageRels("xl/workbook.xml"),
         { name: "xl/drawings/vmlDrawing1.vml", data: `<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">${body}</xml>` },
       ]);
     for (const attribute of ['o:target="https://example.com/x"', 'v:file="\\\\host\\share\\x.png"', 'title="//host/x"', 'o:link="file:x"']) {
@@ -1009,6 +1057,7 @@ describe("PRD-001.R65 review: custom XML, link attributes and svg fragments", ()
       zip([
         { name: "[Content_Types].xml", data: contentTypes(DOCX_MAIN).replace("</Types>", '<Default Extension="svg" ContentType="image/svg+xml"/></Types>') },
         { name: "word/document.xml", data: "<w:document/>" },
+        packageRels("word/document.xml"),
         { name: "word/media/image1.svg", data: svg(body) },
       ]);
     const pptxSvg = (body: string): Buffer =>
@@ -1021,6 +1070,7 @@ describe("PRD-001.R65 review: custom XML, link attributes and svg fragments", ()
           ),
         },
         { name: "ppt/presentation.xml", data: "<p:presentation/>" },
+        packageRels("ppt/presentation.xml"),
         { name: "ppt/media/image1.svg", data: svg(body) },
         { name: "ppt/slides/_rels/slide1.xml.rels", data: '<Relationships><Relationship Id="r1" Type="http://example.com/relationships/image" Target="../media/image1.svg"/></Relationships>' },
       ]);
