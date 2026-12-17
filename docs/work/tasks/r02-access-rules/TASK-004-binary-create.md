@@ -166,6 +166,13 @@ their prefix (README says so).
   switches. Each has a
   regression test that failed before; the timing
   guards hung. A textutil odt names `Manifest.dtd` and stays refused.
+- Review `review-s6c` approved the Office checks and found a quadratic
+  PDF scan and readers splitting objects differently from the checker;
+  streams are now framed in one pass, objects close only at a parsed
+  `endobj` and any split refuses. Review `review-s6d` approved both and
+  found inflate calls uncharged (8 MiB: 10.4 s, 2.4 GB); each call now
+  costs 4 KiB of work, with a 1 MiB allowance per file so 72 real PDFs
+  pass (343 ms, +217 MB).
 
 ## Outcome
 

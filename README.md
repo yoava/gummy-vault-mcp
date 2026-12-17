@@ -9,8 +9,10 @@ A secure MCP server that lets AI agents read and use a folder of Markdown
 notes. Works with Obsidian vaults (unofficial; not affiliated with or endorsed
 by Obsidian).
 
-**Status:** 0.1.0: list, search, read, create, edit, move and delete (to a
-trash folder) over HTTP behind Cloudflare Access; writes are off by default.
+**Status:** 0.2.0: list, search, read, create, edit, move and delete (to a
+trash folder) over HTTP behind Cloudflare Access, per-action access rules by
+path, name, type, frontmatter property and tag, and uploads of images,
+audio, video, PDF and Office files; writes are off by default.
 Works with Claude and ChatGPT (unofficial; not affiliated
 with or endorsed by Anthropic or OpenAI).
 
@@ -22,6 +24,9 @@ Requires Node 26.15.0 on Linux (the path resolver refuses other platforms).
 npm ci && npm run build
 node dist/cli.js dry-run --config config.yaml   # what would be served, denied counts per rule
 node dist/cli.js serve --config config.yaml     # MCP at /mcp on the configured socket
+node dist/cli.js explain --config config.yaml --as owner --action read --path notes/a.md   # which rules decide
+node dist/cli.js diff --config old.yaml new.yaml   # what a change widens
+node dist/cli.js migrate-config --config config.yaml   # rewrite 0.1 grants as rules
 node dist/cli.js --version
 ```
 
@@ -31,16 +36,21 @@ Cloudflare Access assertion. Deploy it behind Cloudflare Tunnel and Access:
 
 ## What the server reads, stores, logs and sends
 
-0.1 has one mode, HTTP, and no optional modules.
+The server has one mode, HTTP, and no optional modules.
 
 - **Reads:** its YAML configuration file; the audit HMAC key file; files
   under the configured root, only through its path resolver, and only those
-  of a configured type outside dot folders. It never follows a symlink.
+  of a configured type outside dot folders; the last accepted configuration
+  in `stateDir`. It never follows a symlink.
+- **Runs:** with writes on, `mv` to move files; when a rule selects by
+  `gitCrypt`, `git rev-parse` and `git check-attr` in the vault's
+  repository, to learn which files git-crypt covers. Nothing else.
 - **Writes** (only with `writes: true`; see below): the notes a caller's
   access rules let it create, edit, move or delete, and the vault's `.trash/`
   folder. It never removes note content.
-- **Stores:** the audit log and the HMAC key file (created with mode 0600 if
-  missing), both at configured paths outside the root. No index, cache or
+- **Stores:** the audit log, the HMAC key file (created with mode 0600 if
+  missing) and the last accepted configuration (in `stateDir`), all at
+  configured paths outside the root. No index, cache or
   copy of note content. With writes on, deleted notes stay in `.trash/`
   until the owner empties it.
 - **Logs:** one JSON line per call to the audit log: time, verified identity
