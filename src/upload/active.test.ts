@@ -128,6 +128,19 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       ]);
     expect(checkUpload("docx", docx(SVG('<rect width="1" height="1"/>')), LIMITS)).toBeUndefined();
     expect(checkUpload("docx", docx(SVG('<rect width="1" height="1" onclick="alert(1)"/>')), LIMITS)?.message).toBe("docx has an svg part that contains an event handler attribute");
+    const entity = '<!DOCTYPE svg [<!ENTITY x "&#60;script&#62;alert(1)&#60;/script&#62;">]><svg xmlns="http://www.w3.org/2000/svg">&x;</svg>';
+    expect(checkUpload("docx", docx(entity), LIMITS)?.message).toBe("docx holds an image part its content does not match");
+  });
+
+  it("PRD-001.R65 review (sec-review DTD): a DTD internal subset or an entity or attribute-list declaration refuses", () => {
+    const script = '<!ENTITY x "&#60;script&#62;alert(1)&#60;/script&#62;">';
+    for (const extension of ["svg", "html"]) {
+      expect(activeContent(extension, `<!DOCTYPE svg [${script}]><svg>&x;</svg>`)?.message).toBe(`${extension} contains a DTD internal subset`);
+      expect(activeContent(extension, `<!doctype svg\n  [ <!ATTLIST svg onload CDATA "alert(1)"> ]><svg/>`)?.message).toBe(`${extension} contains a DTD internal subset`);
+      expect(activeContent(extension, `<svg>${script}&x;</svg>`)?.message).toBe(`${extension} contains an entity or attribute-list declaration`);
+    }
+    expect(activeContent("svg", '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"><svg/>')).toBeUndefined();
+    expect(activeContent("html", "<!doctype html><p>[x]</p>")).toBeUndefined();
   });
 
   it("PRD-001.R65 review: the markup check scales linearly on hostile shapes", ({ annotate }) => {
@@ -140,6 +153,7 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       ["style elements", (n) => "<style>".repeat(n)],
       ["css comments", (n) => `<style>${"/*".repeat(n)}`],
       ["long names", (n) => ` ${"x".repeat(n)}`],
+      ["doctype starts", (n) => "<!doctype x".repeat(n)],
     ];
     const notes: string[] = [];
     for (const [name, make] of shapes) {
