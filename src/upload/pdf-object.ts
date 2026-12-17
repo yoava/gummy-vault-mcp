@@ -104,23 +104,52 @@ export interface Header extends ObjectStart {
   readonly generation: number;
 }
 
+/** Most digits of an object number and of a generation; every reader of headers here uses these, so the sweep and the cross-reference check agree on what a header is. */
+const NUMBER_DIGITS = 10;
+const GENERATION_DIGITS = 5;
+
+/**
+ * The header `N G obj` starting at `at`, N of at most NUMBER_DIGITS
+ * digits and G of at most GENERATION_DIGITS, with the offset past `obj`;
+ * undefined when none starts there. The one header parser: every check
+ * that asks whether a header starts somewhere calls it.
+ */
+export function headerAt(text: string, at: number, work: Work): Header | undefined {
+  const integer = (from: number, max: number): number => {
+    let end = from;
+    while (end < text.length && end - from <= max && isDigit(text.charCodeAt(end))) end += 1;
+    work.remaining -= end - from;
+    return end > from && end - from <= max && !isRegular(text.charCodeAt(end)) ? end : -1;
+  };
+  const numberEnd = integer(at, NUMBER_DIGITS);
+  if (numberEnd < 0) return undefined;
+  const generationAt = skipSpace(text, numberEnd, work);
+  const generationEnd = integer(generationAt, GENERATION_DIGITS);
+  if (generationEnd < 0) return undefined;
+  const objAt = skipSpace(text, generationEnd, work);
+  if (!text.startsWith("obj", objAt) || isRegular(text.charCodeAt(objAt + "obj".length))) return undefined;
+  return { number: Number(text.slice(at, numberEnd)), generation: Number(text.slice(generationAt, generationEnd)), at: objAt + "obj".length };
+}
+
 /**
  * Every `N G obj` header in the text, wherever it sits, white space
  * between its tokens and comments on earlier lines too. A hand-written
- * lexer, linear in the text: it walks back from each `obj` keyword, and
- * each stretch between tokens is walked at most twice.
+ * lexer, linear in the text: it walks back from each `obj` keyword to
+ * where a header would start, and each stretch between tokens is walked
+ * at most three times; `headerAt` then reads the header from there.
  */
 export function objectHeaders(text: string, work: Work): Header[] {
   const found: Header[] = [];
   for (let at = text.indexOf("obj"); at !== -1 && work.remaining >= 0; at = text.indexOf("obj", at + 3)) {
     if (isRegular(text.charCodeAt(at - 1)) || isRegular(text.charCodeAt(at + 3))) continue;
     const generationEnd = tokenBefore(text, at, work);
-    const generation = digitsBefore(text, generationEnd, 5);
+    const generation = digitsBefore(text, generationEnd, GENERATION_DIGITS);
     if (generation === -1) continue;
     const numberEnd = tokenBefore(text, generation, work);
-    const number = digitsBefore(text, numberEnd, 10);
+    const number = digitsBefore(text, numberEnd, NUMBER_DIGITS);
     if (number === -1) continue;
-    found.push({ number: Number(text.slice(number, numberEnd)), generation: Number(text.slice(generation, generationEnd)), at: at + 3 });
+    const header = headerAt(text, number, work);
+    if (header?.at === at + 3) found.push(header);
   }
   return found;
 }
