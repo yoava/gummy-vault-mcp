@@ -114,11 +114,17 @@ an agent upload into `attachments/` only.
   type is uploadable only when `types` maps it to its media type (the
   defaults cover png, jpg, jpeg, gif, webp and pdf; the uploads example
   lists the rest) and, when set, `uploadTypes` names it.
-- Never written, from `bytes` or `content`, by edit or by move, whatever
-  the configuration: js, mjs, cjs, xhtml,
-  macro-enabled Office files (docm, xlsm, pptm, dotm, xltm, potm), archives
-  (zip, 7z, rar, tar, gz and others), executables and scripts (exe, dll,
-  msi, app, dmg, pkg, sh, bat, cmd, ps1, jar, py, rb, scpt, command), svgz.
+- Never written, from `bytes` or `content`, by edit or by move, as a file
+  or folder name, whatever the configuration: js, mjs, cjs, xhtml, svgz;
+  macro-enabled, add-in and legacy binary Office files (docm, xlsm, pptm,
+  dotm, xltm, potm, xlsb, xlam, ppam, ppsm, sldm, xla, doc, xls, ppt, dot,
+  xlt, pot); archives and disk images (zip, 7z, rar, tar, gz, cab, iso,
+  img, zst, lz, xar and others); installers (msi, msix, appx, apk, deb,
+  rpm, whl, dmg, pkg); executables, scripts and shortcuts (exe, dll, com,
+  scr, pif, cpl, msc, app, jar, sh, bash, zsh, fish, bat, cmd, ps1, psm1,
+  vbs, vbe, jse, wsf, wsh, hta, py, rb, pl, php, scpt, applescript,
+  workflow, terminal, command, lnk, url, reg, inf). A folder such as
+  `example.com/` is refused too.
 - Size: at most `bounds.uploadBytes` decoded (default 2 MiB) and
   `bounds.fileBytes`. The request carries base64, 4/3 of the file, so
   `bounds.requestBytes` (default 3 MiB) must exceed 4/3 of `uploadBytes`
