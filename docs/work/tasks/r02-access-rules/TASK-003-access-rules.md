@@ -218,6 +218,14 @@ last.
   - F26: a 0.1 file keeps uploads off, and cross-grant moves are warned about. 6df8b7c
   - F27: the frontmatter cap counts UTF-8 bytes. 3584662
   - F28: attribute tracking and .gitattributes reads are bounded; cancellation is still open. 98f17fe
+- Review of fix A, fix round A2 (r02-fix-a2):
+  - R1 (high): glob matcher caches are bounded at 1 MiB of estimated bytes, not 4096 tests. 7d58cbb
+  - R2: a move may gain create at its target (G7 reworded). 6eecce9
+  - R3: raised responseBytes and requestBytes are widenings. 4ae4ba0
+  - R4b: a --prev-config file inside the root is refused. 5544a1c
+  - R4a: case-insensitive Linux mounts go to plan backlog item 2, unfixed.
+  - R5: a name-only search hit's bytes count toward searchBytes. a72f15d
+    Skipping its open would show files the vault refuses; plan backlog item 7.
 
 ## Independent review
 
