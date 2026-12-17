@@ -217,10 +217,9 @@ export function decodeName(raw: string): string {
 
 /**
  * The object starting at the next token after `at` in latin1 `text`, or
- * undefined when it is not well formed. When `strings` is given, the start
- * and end of each string in it are pushed there, in order.
+ * undefined when it is not well formed.
  */
-export function parseObject(text: string, at: number, work: Work = { remaining: Infinity }, depth = 0, strings?: number[]): Parsed | undefined {
+export function parseObject(text: string, at: number, work: Work = { remaining: Infinity }, depth = 0): Parsed | undefined {
   if (depth > MAX_DEPTH || work.remaining < 0) return undefined;
   const i = skipSpace(text, at, work);
   switch (text[i]) {
@@ -229,20 +228,14 @@ export function parseObject(text: string, at: number, work: Work = { remaining: 
       return { value: { kind: "name", name: decodeName(text.slice(i + 1, end)) }, end };
     }
     case "<":
-      return text[i + 1] === "<" ? parseDict(text, i + 2, work, depth, strings) : noted(hexString(text, i, work), i, strings);
+      return text[i + 1] === "<" ? parseDict(text, i + 2, work, depth) : hexString(text, i, work);
     case "(":
-      return noted(literalString(text, i, work), i, strings);
+      return literalString(text, i, work);
     case "[":
-      return parseArray(text, i + 1, work, depth, strings);
+      return parseArray(text, i + 1, work, depth);
     default:
       return isRegular(text.charCodeAt(i)) ? parseWord(text, i, work) : undefined;
   }
-}
-
-/** `parsed`, a string starting at `start`, its span pushed to `strings`. */
-function noted(parsed: Parsed | undefined, start: number, strings: number[] | undefined): Parsed | undefined {
-  if (parsed !== undefined) strings?.push(start, parsed.end);
-  return parsed;
 }
 
 function regularRun(text: string, from: number, work: Work): number {
@@ -255,7 +248,7 @@ function regularRun(text: string, from: number, work: Work): number {
 /** The conflicts of a dictionary with none, shared so most dictionaries allocate no set. */
 const NO_CONFLICTS: ReadonlySet<string> = new Set();
 
-function parseDict(text: string, from: number, work: Work, depth: number, strings: number[] | undefined): Parsed | undefined {
+function parseDict(text: string, from: number, work: Work, depth: number): Parsed | undefined {
   const entries = new Map<string, PdfValue>();
   const sources = new Map<string, string>();
   let conflicts: Set<string> | undefined;
@@ -265,7 +258,7 @@ function parseDict(text: string, from: number, work: Work, depth: number, string
     if (text.startsWith(">>", i)) return { value: { kind: "dict", entries, conflicts: conflicts ?? NO_CONFLICTS }, end: i + 2 };
     const key = parseObject(text, i, work, depth + 1);
     if (key?.value.kind !== "name") return undefined;
-    const value = parseObject(text, key.end, work, depth + 1, strings);
+    const value = parseObject(text, key.end, work, depth + 1);
     if (value === undefined) return undefined;
     const name = key.value.name;
     const source = text.slice(skipSpace(text, key.end, work), value.end);
@@ -277,13 +270,13 @@ function parseDict(text: string, from: number, work: Work, depth: number, string
   }
 }
 
-function parseArray(text: string, from: number, work: Work, depth: number, strings: number[] | undefined): Parsed | undefined {
+function parseArray(text: string, from: number, work: Work, depth: number): Parsed | undefined {
   const items: PdfValue[] = [];
   let i = from;
   for (;;) {
     i = skipSpace(text, i, work);
     if (text[i] === "]") return { value: { kind: "array", items }, end: i + 1 };
-    const item = parseObject(text, i, work, depth + 1, strings);
+    const item = parseObject(text, i, work, depth + 1);
     if (item === undefined) return undefined;
     items.push(item.value);
     i = item.end;

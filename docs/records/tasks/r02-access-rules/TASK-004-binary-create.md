@@ -255,6 +255,15 @@ review. The owner's merge decision covers this gap.
   - M1: a markup token inside a quoted value or text no longer hides an
     attribute after a quote or `<` (refresh, animated link or handler,
     style css); value reads are capped at four times the text.
+- Review `review-a2-b2` of round B2, fixed in round B3:
+  - N1: a header in a comment (`%a5 0 obj`) opened a hex string a
+    lenient reader ran into another object's string, so pdf.js ran
+    JavaScript the sweep took as text. Fixed as a class: every byte,
+    strings and comments included, raw and decoded, is scanned for
+    active names; the string-skipping machinery is gone. 2292 system
+    PDFs: results unchanged (0 newly refused).
+  - N2 (Low): glob-cache memory per selector, in the plan backlog's
+    request limits item.
 
 ## Outcome
 
@@ -278,8 +287,8 @@ tests named; `src/e2e.uploads.test.ts` runs on Linux only:
   hyperlinks, real content passing, XML parts capped, linear scans.
 - [x] AC-7: upload.test.ts PDF; pdf-hostile.test.ts linear lexer up to the
   upload limit, open streams at 2 and 8 MiB under 2 s, nesting four deep,
-  framing, cross-reference chain (F29, F36, H1); mcp/tools.test.ts "an
-  svg is read back as text".
+  framing, cross-reference chain (F29, F36, H1), names in strings
+  (N1); mcp/tools.test.ts "an svg is read back as text".
 - [x] AC-8: upload.test.ts UTF-8 and svg root; active.test.ts;
   write-view.test.ts "html, svg and css written from content or by an
   edit hold nothing that runs script".

@@ -54,7 +54,9 @@ Highest first. An item leaves in the commit that does it.
    0.2.0 Codex review: cancel the vault walk, git subprocesses and upload
    checks when a request ends or times out (F28, A4; upload checks are
    bounded under 5 s meanwhile); `diff`'s subject-by-email caller pairs
-   stay quadratic (F21).
+   stay quadratic (F21). Glob-cache memory grows with the number of
+   `path:`/`name:` selectors, each matcher capped on its own (N2); a
+   shared budget would bound the total.
 7. Full-scan search speed (owner: optimize later): fold each path once
    per request; check the whole text before line-by-line matching; skip
    the EOF read when the post-read stat matches; a file found only by
