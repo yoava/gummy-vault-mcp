@@ -312,8 +312,8 @@ the gummy-vault-mcp system.
   - The documentation shall state that write refusals reveal, at names the
     caller supplied, what the access rules hide: a file at a create or move
     target; a file where the caller named a folder in a create or move
-    path; that a folder being moved or deleted holds a file the caller may
-    not list; and that a folder over the entry or size bound of a move or
+    path; that a folder being moved or deleted holds a file hidden from the
+    caller; and that a folder over the entry or size bound of a move or
     delete exists.
 - **PRD-001.R35** — Append. Priority: P1.
   - WHEN a caller appends to a servable file, the server shall add the text
