@@ -216,20 +216,18 @@ https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.121.6/bsd/vfs/vfs_
 
 ## Options considered
 
-### macOS
-
-Pure Node (M1, M4, M5) shares three limits no flag removes: no
+macOS options are M0 to M5, Windows options W0 to W3. On macOS, pure Node (M1, M4, M5) shares three limits no flag removes: no
 descriptor-relative mutation, so every commit is a path walked again (F6,
 F7); no `renameatx_np`, so a no-replace move is two steps (F4, F9); and
 no way to see whether `fsync` reached stable storage (F2).
 
-#### M0. Stay Linux-only on macOS until M2 ships (recommended)
+### M0. Stay Linux-only on macOS until M2 ships (recommended)
 
 Nothing served, nothing at risk. Value lost: no macOS host; the owner cannot
 run the product end to end on the macOS machine he develops on until M2
 passes its acceptance suite.
 
-#### M2. Native addon: descriptor-relative calls (planned native path)
+### M2. Native addon: descriptor-relative calls (planned native path)
 
 Planned, not accepted: building it needs a revision of this ADR that
 defines trusted root acquisition, binds policy facts to that root or fails
@@ -284,7 +282,7 @@ closed, and makes G1-G5 release gates (Decision).
 Highest 12 inherent, 5 residual. Impact-4+ chance: 20-70% inherent
 (independent: 53%), 0.5-4% residual (4%).
 
-#### M5. No-follow prefix over a volfs root anchor
+### M5. No-follow prefix over a volfs root anchor
 
 - Every call names `/.resolve/<n>/.vol/<dev>/<rootIno>/<rel>` (F16): file
   opens `n` = 103 with `O_NOFOLLOW_ANY|O_NONBLOCK`; folder opens, `link`,
@@ -339,7 +337,7 @@ Highest 12 inherent, 8 residual. Impact-4+ chance: 20-100% inherent
 (independent: 66%), 5-15% residual (14%); plain M5 adds substitution
 between calls, 4×2=8: 5-19% (18%).
 
-#### M4. Per-folder volfs anchors
+### M4. Per-folder volfs anchors
 
 - Each segment opened as `/.resolve/71/.vol/<dev>/<parentIno>/<seg>`
   (files 103); mutations named through held folders. Each name is still a
@@ -351,7 +349,7 @@ between calls, 4×2=8: 5-19% (18%).
   20-100% inherent (66%), 5-15% residual (14%). More code than M5 for no
   closed row.
 
-#### M1. `chdir(root)` and relative opens with `O_RESOLVE_BENEATH`
+### M1. `chdir(root)` and relative opens with `O_RESOLVE_BENEATH`
 
 - `chdir` holds the root vnode, so relative opens never reached a tree
   swapped in at the root path (0 of 1.4 million, rout:18), a real
@@ -374,15 +372,13 @@ between calls, 4×2=8: 5-19% (18%).
   Highest 12 inherent, 8 residual; chance 20-100% inherent (68%), 5-15%
   residual (14%).
 
-#### M3. `@openclaw/fs-safe` 0.29.0
+### M3. `@openclaw/fs-safe` 0.29.0
 
 Rust addon; calls its own macOS mode "best-effort" (security model line
 316). Fails the maturity screen (0.x, 42 releases in 90 days). Rejected;
 useful as a reference.
 
-### Windows
-
-#### W0. Stay Linux-only; WSL 2 is the supported Windows setup (interim, with M0)
+### W0. Stay Linux-only; WSL 2 is the supported Windows setup (interim, with M0)
 
 - Deployment profile: the vault in the distro's own ext4, the server
   inside WSL with Linux code unchanged (`/proc/self/fd`, `mnt_id`, GNU
@@ -409,7 +405,7 @@ useful as a reference.
 Highest 12 inherent, 6 residual. Impact-4+ chance: 20% inherent, 0.5%
 residual (one row, so no range).
 
-#### W1. Pure Node: per-segment `lstat` checks
+### W1. Pure Node: per-segment `lstat` checks
 
 `lstat` each segment, open the full path, compare `fstat` identity with a
 second walk. G1 is detected, never prevented (F12).
@@ -421,7 +417,7 @@ second walk. G1 is detected, never prevented (F12).
 | ADS, 8.3 alias or reserved name reaches unchecked bytes | 4 | 3 | 12 | refusal (Breaks 5), exact name | 1 | 4 |
 | A move replaces a file (`MOVEFILE_REPLACE_EXISTING`) | 3 | 3 | 9 | existence check | 2 | 6 |
 
-#### W1b. Pure Node with `UV_FS_O_EXLOCK` pins
+### W1b. Pure Node with `UV_FS_O_EXLOCK` pins
 
 Open the root and each ancestor with bit 0x10000000 (share mode 0, F12) and
 compare each handle's identity with `lstat`'s. The pinning open follows a
@@ -437,7 +433,7 @@ watcher, Explorer, indexer, antivirus). Rejected as a write candidate.
 | Pin fails while Obsidian watches the root: no service | 3 | 4 | 12 | bounded retry, then refuse | 4 | 12 |
 | ADS, 8.3 alias or reserved name | 4 | 3 | 12 | refusal, exact name | 1 | 4 |
 
-#### W2. Native helper: handle-relative opens (planned native path after W0)
+### W2. Native helper: handle-relative opens (planned native path after W0)
 
 Planned, not accepted, on the same terms as M2: the revision defines how
 the root itself is opened without following a reparse point, since every
@@ -492,7 +488,7 @@ handle-relative open starts from it (F13).
 Highest 12 inherent, 6 residual. Impact-4+ chance: 20-55% inherent
 (independent: 45%), 0.5-2.5% residual (2.5%).
 
-#### W3. FFI instead of an addon (`koffi` 3.5.0)
+### W3. FFI instead of an addon (`koffi` 3.5.0)
 
 W2's calls from TypeScript. One maintainer, no provenance, an install
 script to review; hand-written `OBJECT_ATTRIBUTES` layouts move
