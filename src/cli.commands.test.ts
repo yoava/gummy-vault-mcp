@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Config } from "./contracts.js";
 import { run, WIDENED } from "./cli.js";
 import { ACCEPTED_FILE, acceptedOf } from "./config/accepted.js";
-import { DEFAULT_TYPES, parseConfig } from "./config/config.js";
+import { DEFAULT_BOUNDS, DEFAULT_TYPES, parseConfig } from "./config/config.js";
 import { CONVERTED_WARNING, migrateGrants } from "./config/migrate.js";
 import { normalizeRules } from "./policy/diff.js";
 import { uploadExtensions } from "./upload/types.js";
@@ -145,6 +145,9 @@ function recordedFor(rules: string): unknown {
     root: "/srv/vault",
     types: DEFAULT_TYPES,
     uploads: [...uploadExtensions(DEFAULT_TYPES, undefined)].sort(),
+    fileBytes: DEFAULT_BOUNDS.fileBytes,
+    uploadBytes: Math.min(DEFAULT_BOUNDS.uploadBytes, DEFAULT_BOUNDS.fileBytes),
+    origins: [],
     cloudflare: { teamDomain: "https://example.cloudflareaccess.com", audience: "example-audience" },
   };
 }

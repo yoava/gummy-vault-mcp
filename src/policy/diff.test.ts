@@ -408,6 +408,22 @@ describe("PRD-001.R64 review: upload set in the diff", () => {
   });
 });
 
+describe("ADR-003 codex F25: bounds and origins in the diff", () => {
+  const base: AcceptedConfig = { ...EMPTY_CONFIG, fileBytes: 1000, uploadBytes: 500, origins: ["https://a.example.com"] };
+
+  it("ADR-003 codex F25 (PRD-001.R64): a raised file or upload bound and an added origin widen; lowering or removing does not", () => {
+    const wider = diffConfigs(base, { ...base, fileBytes: 2000, uploadBytes: 600, origins: ["https://a.example.com", "https://b.example.com"] });
+    expect(wider.widenings.map((w) => w.text)).toEqual([
+      "file-bytes-raised: fileBytes 1000 is now 2000",
+      'origin-added: origin "https://b.example.com" admitted',
+      "upload-bytes-raised: the upload bound 500 is now 600",
+    ]);
+    expect(diffConfigs(base, { ...base, fileBytes: 900, uploadBytes: 400, origins: [] }).widenings).toEqual([]);
+    // The ack binds the values, so one ack cannot be reused for another raise.
+    expect(diffConfigs(base, { ...base, fileBytes: 3000 }).hash).not.toBe(diffConfigs(base, { ...base, fileBytes: 2000 }).hash);
+  });
+});
+
 describe("ADR-003 codex F21: diff work stays bounded", () => {
   it("ADR-003 codex F21 (PRD-001.R64): diff inlines each named selector once and indexes callers' principals", () => {
     const selectors: Record<string, unknown> = { s0: { path: ["/notes/"] } };
