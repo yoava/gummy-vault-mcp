@@ -22,6 +22,11 @@ refused, and no writes under `.obsidian/`. Canonical PRD: PRD-001.
     built-in safe-type allowlist that `types` maps to that type's media
     type, narrowed by the optional `uploadTypes`; configuration shall not
     widen the allowlist.
+  - `diff` and the start ack (R64) shall report each extension that newly
+    enters the effective upload set as an `upload-type-added` widening; an
+    accepted state recorded without an upload set reads as none.
+    Raising `bounds.uploadBytes` is not a widening, as no bound is: it caps
+    size, not which files or types a caller reaches.
   - The server shall never write a script (js, mjs, cjs, xhtml), a
     macro-enabled Office type, an archive, an executable or a shell or
     interpreter script, by create from `content` or `bytes`, edit or move
@@ -96,7 +101,6 @@ None.
   turns uploads off.
 - Audit: a create record gains `mediaType`.
 - `explain` treats create of an upload type as allowed by type.
-- `diff` does not yet report a widening of the upload set.
 - Rollback: revert the commit; uploaded files stay as ordinary vault files.
 - Documentation: README Uploads and Upload safety sections,
   `examples/uploads.example.yaml`.

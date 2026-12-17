@@ -4,10 +4,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Config } from "./contracts.js";
 import { run, WIDENED } from "./cli.js";
-import { ACCEPTED_FILE } from "./config/accepted.js";
+import { ACCEPTED_FILE, acceptedOf } from "./config/accepted.js";
 import { DEFAULT_TYPES, parseConfig } from "./config/config.js";
 import { CONVERTED_WARNING, migrateGrants } from "./config/migrate.js";
 import { normalizeRules } from "./policy/diff.js";
+import { uploadExtensions } from "./upload/types.js";
 import type { Wiring } from "./wiring.js";
 
 const OFF_WARNING = "warning: no stateDir, so widening checks are off; set stateDir or pass --prev-config";
@@ -143,6 +144,7 @@ function recordedFor(rules: string): unknown {
     writes: false,
     root: "/srv/vault",
     types: DEFAULT_TYPES,
+    uploads: [...uploadExtensions(DEFAULT_TYPES, undefined)].sort(),
     cloudflare: { teamDomain: "https://example.cloudflareaccess.com", audience: "example-audience" },
   };
 }
@@ -407,5 +409,46 @@ describe("ADR-003 review2: settings widen, and a missing accepted state needs an
     const result = await capture(["diff"]);
     expect(result.code).toBe(2);
     expect(result.err.join("\n")).toContain("diff --config [<old>] <new>");
+  });
+});
+
+describe("PRD-001.R64 review: the upload set", () => {
+  it("PRD-001.R64 review: an extension newly uploadable widens, and the ack covers it", async () => {
+    const state = join(dir, "state");
+    const extra = `stateDir: ${state}\n`;
+    await accept(narrow, `${extra}uploadTypes: [png]\n`);
+    const result = await serve(configText(narrow, extra));
+    expect(result.code).toBe(WIDENED);
+    expect(result.err).toContain('widening upload-type-added: type "pdf" uploadable from bytes');
+    expect(result.err.join("\n")).not.toContain('type "png" uploadable');
+    const acked = await serve(configText(narrow, `${extra}ack: "${hashOf(result.err)}"\n`));
+    expect(acked.code).toBe(0);
+    expect(JSON.parse(readFileSync(join(state, ACCEPTED_FILE), "utf8"))).toEqual(recordedFor(narrow));
+    // Narrowing the set back needs no ack.
+    expect((await serve(configText(narrow, `${extra}uploadTypes: []\n`))).code).toBe(0);
+  });
+
+  it("PRD-001.R64 review: a state recorded before uploads has no upload set, so the first start with uploads asks for an ack", async () => {
+    const state = join(dir, "state");
+    const extra = `stateDir: ${state}\n`;
+    await accept(narrow, extra);
+    const legacy = { ...(recordedFor(narrow) as Record<string, unknown>) };
+    delete legacy.uploads;
+    writeFileSync(join(state, ACCEPTED_FILE), JSON.stringify(legacy));
+    const result = await serve(configText(narrow, extra));
+    expect(result.code).toBe(WIDENED);
+    expect(result.err).toContain('widening upload-type-added: type "png" uploadable from bytes');
+    expect((await serve(configText(narrow, `${extra}uploadTypes: []\n`))).code).toBe(0);
+  });
+
+  it("PRD-001.R64 review: the diff command reports the upload set", async () => {
+    const printed = await capture(["diff", "--config", file("old.yaml", configText(narrow, "uploadTypes: []\n")), file("new.yaml", configText(narrow, "uploadTypes: [pdf]\n"))]);
+    expect(printed.code).toBe(WIDENED);
+    expect(printed.out).toContain('upload-type-added: type "pdf" uploadable from bytes');
+  });
+
+  it("PRD-001.R64 review: the accepted upload set is the effective one, sorted", () => {
+    const config = parseConfig(configText(narrow, "uploadTypes: [webp, pdf, png]\n"));
+    expect(acceptedOf(config).uploads).toEqual(["pdf", "png", "webp"]);
   });
 });

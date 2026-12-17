@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { RulesDocument, ToolName } from "../contracts.js";
-import { canonicalJson, diffRules, normalizeRules, type WideningKind } from "./diff.js";
+import { type AcceptedConfig, canonicalJson, diffConfigs, diffRules, EMPTY_CONFIG, normalizeRules, type WideningKind } from "./diff.js";
 import { loadRules } from "./rules.js";
 import { byEmail, facts, ISSUER } from "./testing.js";
 
@@ -392,5 +392,18 @@ describe("ADR-003 review2: diff decides callers, extensions and the hash as rule
     const wideRemoval = diffRules(asDoc(limited("**")), asDoc(target));
     expect(narrowRemoval.widenings).toEqual(wideRemoval.widenings);
     expect(narrowRemoval.hash).not.toBe(wideRemoval.hash);
+  });
+});
+
+describe("PRD-001.R64 review: upload set in the diff", () => {
+  const base: AcceptedConfig = { ...EMPTY_CONFIG, types: { png: "image/png", pdf: "application/pdf" }, uploads: ["png"] };
+
+  it("PRD-001.R64 review: each extension newly uploadable is an upload-type-added widening, and the hash binds the set", () => {
+    const wider = diffConfigs(base, { ...base, uploads: ["pdf", "png"] });
+    expect(wider.widenings.map((w) => w.text)).toEqual(['upload-type-added: type "pdf" uploadable from bytes']);
+    const narrower = diffConfigs(base, { ...base, uploads: [] });
+    expect(narrower.widenings).toEqual([]);
+    expect(narrower.hash).not.toBe(diffConfigs(base, base).hash);
+    expect(diffConfigs(base, { ...base, uploads: ["png", "png"] }).hash).toBe(diffConfigs(base, base).hash);
   });
 });

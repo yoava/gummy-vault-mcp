@@ -47,6 +47,9 @@ malicious files. Owner request 2026-12-17; decisions as recorded in CHG-003.
 - AC-10: The audit log never holds upload content; refusals carry the reason.
 - AC-11: Every HTTP response is JSON with `X-Content-Type-Options: nosniff`.
 - AC-12: `explain` treats create of an upload type as allowed by type.
+- AC-13: `diff` and the start ack report an extension newly uploadable
+  (`upload-type-added`) and bind the upload set into the ack hash; a state
+  stored before uploads reads as an empty set.
 
 ## Scope
 
@@ -60,8 +63,8 @@ pdf-object, predictor, relationships, xml, svg, refusal, testing, tests), `src/v
 
 Negative scope: no edit of binary files, no resizing or conversion, no
 change to read, list, search, move or delete semantics, the resolver, or
-`rules.ts`; no change to `DEFAULT_TYPES`; no `diff` support for upload
-types; no new dependency; nothing under `docs/current/`.
+`rules.ts`; no change to `DEFAULT_TYPES`; no bounds in `diff` (bounds cap
+size, not reach); no new dependency; nothing under `docs/current/`.
 
 ## Plan
 
