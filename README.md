@@ -163,7 +163,12 @@ with that reason, never the content.
   under `fonts/` with the obfuscatedFont or `application/x-fontdata`
   type. Every internal relationship target must stay inside the package,
   relative or rooted at it with one `/`; one that names no part is
-  allowed, as it loads nothing. A reference with a control character,
+  allowed, as it loads nothing. A part it names must fit its type:
+  printer settings only for printerSettings, fonts only for font types,
+  images only for image or thumbnail, anything else only XML. In VML
+  (and VML inside other parts) a `src` or `href` must stay inside the
+  package; any element or attribute naming a macro refuses (outside VML,
+  a non-empty one), as does a declared macro sheet. A reference with a control character,
   white space at either end, a ":" before its first "/", a scheme, a
   leading `//` or `\`, a backslash or an escape above the root refuses,
   in its text and percent-decoded. Refused: a VBA project, ActiveX controls,

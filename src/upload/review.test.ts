@@ -770,3 +770,74 @@ describe("PRD-001.R65 review: calibration on real files", () => {
     }
   });
 });
+
+describe("PRD-001.R65 review: relationship kinds and VML", () => {
+  const SHEET = "application/vnd.openxmlformats-officedocument.spreadsheetml";
+  const VML_TYPE = "application/vnd.openxmlformats-officedocument.vmlDrawing";
+  const xlsx = (extra: { name: string; data: string | Buffer }[], overrides = ""): Buffer =>
+    zip([
+      {
+        name: "[Content_Types].xml",
+        data: contentTypes(`${SHEET}.sheet.main+xml`).replace(
+          "</Types>",
+          `<Default Extension="vml" ContentType="${VML_TYPE}"/><Override PartName="/xl/printerSettings/printerSettings1.bin" ContentType="${SHEET}.printerSettings"/>${overrides}</Types>`,
+        ),
+      },
+      { name: "xl/workbook.xml", data: "<workbook/>" },
+      { name: "xl/printerSettings/printerSettings1.bin", data: "x" },
+      { name: "xl/media/i.png", data: SAMPLES.png ?? "" },
+      ...extra,
+    ]);
+  const linking = (kind: string, target: string): Buffer =>
+    xlsx([{ name: "xl/_rels/workbook.xml.rels", data: `<Relationships><Relationship Id="r1" Type="http://example.com/relationships/${kind}" Target="${target}"/></Relationships>` }]);
+
+  it("PRD-001.R65 review: a relationship's target part must fit its type: printer settings, fonts and images only under their own types", () => {
+    const misfit = "xlsx links a part its relationship type does not fit";
+    expect(check("xlsx", linking("printerSettings", "printerSettings/printerSettings1.bin"))).toBeUndefined();
+    expect(check("xlsx", linking("image", "media/i.png"))).toBeUndefined();
+    expect(check("xlsx", linking("styles", "printerSettings/printerSettings1.bin"))).toBe(misfit);
+    expect(check("xlsx", linking("worksheet", "media/i.png"))).toBe(misfit);
+    expect(check("xlsx", linking("attachedTemplate", "printerSettings/printerSettings1.bin"))).toBe(misfit);
+    expect(check("xlsx", linking("image", "printerSettings/printerSettings1.bin"))).toBe(misfit);
+    expect(check("xlsx", linking("styles", "workbook.xml"))).toBeUndefined();
+    expect(check("xlsx", linking("styles", "missing.bin"))).toBeUndefined();
+    const fonts = (kind: string): Buffer =>
+      zip([
+        {
+          name: "[Content_Types].xml",
+          data: contentTypes("application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml").replace(
+            "</Types>",
+            '<Override PartName="/ppt/fonts/f.fntdata" ContentType="application/x-fontdata"/></Types>',
+          ),
+        },
+        { name: "ppt/presentation.xml", data: "<p:presentation/>" },
+        { name: "ppt/fonts/f.fntdata", data: "x" },
+        { name: "ppt/_rels/presentation.xml.rels", data: `<Relationships><Relationship Id="r1" Type="http://example.com/relationships/${kind}" Target="fonts/f.fntdata"/></Relationships>` },
+      ]);
+    expect(check("pptx", fonts("font"))).toBeUndefined();
+    expect(check("pptx", fonts("slide"))).toBe("pptx links a part its relationship type does not fit");
+  });
+
+  it("PRD-001.R65 review: VML refuses src and href outside the package and any macro binding, and allows relationship ids", () => {
+    const vml = (body: string): Buffer => xlsx([{ name: "xl/drawings/vmlDrawing1.vml", data: `<xml xmlns:v="urn:schemas-microsoft-com:vml">${body}</xml>` }]);
+    const outside = "xlsx links a target outside the package";
+    expect(check("xlsx", vml('<v:shape><v:imagedata o:relid="rId1" r:id="rId2" o:title=""/></v:shape>'))).toBeUndefined();
+    expect(check("xlsx", vml('<v:shape><v:imagedata src="../media/i.png"/></v:shape>'))).toBeUndefined();
+    for (const attribute of ['src="\\\\host\\x.png"', 'o:href="https://example.com/x"', 'href="file:///x"', 'z:href="//host/x"', 'src="&#9;javascript:x"']) {
+      expect(check("xlsx", vml(`<v:shape><v:imagedata ${attribute}/></v:shape>`)), attribute).toBe(outside);
+    }
+    const macro = "xlsx binds a macro";
+    expect(check("xlsx", vml('<v:shape><x:ClientData ObjectType="Button"><x:FmlaMacro>[0]!Run</x:FmlaMacro></x:ClientData></v:shape>'))).toBe(macro);
+    expect(check("xlsx", vml('<v:shape o:macro=""/>'))).toBe(macro);
+    expect(check("xlsx", vml('<v:shape><x:ClientData ObjectType="Note"><x:Row>1</x:Row><x:FmlaLink>A1</x:FmlaLink></x:ClientData></v:shape>'))).toBeUndefined();
+    // Outside VML parts, VML links still refuse, and only a non-empty macro attribute binds one.
+    const drawing = (body: string): Buffer => xlsx([{ name: "xl/drawings/drawing1.xml", data: body }]);
+    expect(check("xlsx", drawing('<xdr:wsDr><xdr:sp macro="" textlink=""/></xdr:wsDr>'))).toBeUndefined();
+    expect(check("xlsx", drawing('<xdr:wsDr><xdr:sp macro="[0]!Run"/></xdr:wsDr>'))).toBe(macro);
+    expect(check("xlsx", drawing('<formControlPr objectType="Button" fmlaMacro="[1]!Run"/>'))).toBe(macro);
+    expect(check("docx", docx([{ name: "word/x.xml", data: '<w:pict><v:imagedata src="\\\\host\\x.png"/></w:pict>' }]))).toBe("docx links a target outside the package");
+    expect(check("xlsx", xlsx([], `<Override PartName="/xl/macrosheets/sheet1.xml" ContentType="application/vnd.ms-excel.macrosheet+xml"/>`))).toBe(
+      "xlsx declares macro-enabled content",
+    );
+  });
+});
