@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AuditRecord, Config, Tools } from "./contracts.js";
 import { createAccessAuthenticator } from "./auth/access.js";
 import { AUD, mint, TEAM, teamKeys, type Signer } from "./auth/testing.js";
+import { rulesFromGrants } from "./policy/testing.js";
 import { startServer, type RunningServer } from "./server.js";
 
 interface Reply {
@@ -90,9 +91,7 @@ function config(dir: string, overrides: Partial<Config["http"]> = {}): Config {
       ...overrides,
     },
     cloudflare: { teamDomain: TEAM, audience: AUD },
-    grants: [{ issuer: TEAM, subject: "user-1", tools: ["list", "search", "read"], paths: ["**"] }],
-    // The server reads grants until the views switch to access rules (TASK-003 S3a).
-    access: { known: () => true, decide: () => ({ allowed: false, rules: [], reason: "no-allow" }), restrictions: () => [] },
+    access: rulesFromGrants([{ issuer: TEAM, subject: "user-1", tools: ["list", "search", "read"], paths: ["**"] }]),
     accessSource: { principals: {}, roles: {}, selectors: {}, rules: [] },
     warnings: [],
     usesGitCrypt: false,

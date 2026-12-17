@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { link, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -55,6 +55,13 @@ describe.skipIf(!linux)("resolver on Linux", () => {
     expect(await r.openStatus("absent.md", 100)).toEqual({ ok: false, reason: "missing" });
     expect(await r.openStatus("a/b", 100)).toEqual({ ok: false, reason: "missing" });
     expect(await r.openStatus("note.md/x", 100)).toEqual({ ok: false, reason: "missing" });
+  });
+
+  it("ADR-003 AC-19: an opened file carries the nanosecond stat of the descriptor its bytes came from", async () => {
+    const r = await make();
+    const file = await r.open("a/b/deep.md", 100);
+    const { dev, ino, size, mtimeNs, ctimeNs } = await lstat(join(root, "a", "b", "deep.md"), { bigint: true });
+    expect(file?.stat).toEqual({ dev, ino, size, mtimeNs, ctimeNs });
   });
 
   it.each(["../outside/deep.md", "a/../note.md", "/etc/passwd", "./note.md", "a//b/deep.md", "", "a\\b", "note.md\0", "a/b/"])(

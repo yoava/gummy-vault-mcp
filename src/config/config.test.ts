@@ -53,7 +53,7 @@ describe("configuration", () => {
     expect(config.bounds).toEqual(DEFAULT_BOUNDS);
     expect(config.types).toEqual(DEFAULT_TYPES);
     expect(config.http).toEqual({ socket: "/run/gummy/mcp.sock", socketMode: 0o600, allowNonLoopback: false, origins: [] });
-    expect(config.grants).toHaveLength(1);
+    expect(config.accessSource.rules).toHaveLength(1);
     expect(config.include).toEqual([]);
   });
 
@@ -156,7 +156,7 @@ describe("example configuration", () => {
     const config = parseConfig(text);
     expect(config.bounds).toEqual(DEFAULT_BOUNDS);
     expect(config.types).toEqual(DEFAULT_TYPES);
-    expect(config.grants).toEqual([]);
+    expect(Object.hasOwn(config, "grants")).toBe(false);
     expect(config.warnings).toEqual([]);
     for (const key of ["include", "exclude", "frontmatter", "tags", "socketMode", "host", "port", "allowNonLoopback", "origins", "keyFile", "teamDomain", "audience", "principals", "roles", "selectors", "rules", "issuer", "subject", "email", "stateDir", "ack", ...Object.keys(DEFAULT_BOUNDS)]) {
       expect(text).toContain(`${key}:`);
@@ -180,13 +180,12 @@ describe("PRD-001.R33 and R60 write configuration", () => {
     paths: ["**"]
 `,
     );
-    expect(config.grants[0]?.tools).toEqual(["list", "search", "read", "create", "edit", "move", "delete", "*"]);
-    expect(config.grants[1]).toEqual({
-      issuer: "https://example.cloudflareaccess.com",
-      email: "user@example.com",
-      tools: ["read"],
-      paths: ["**"],
-    });
+    for (const action of ["list", "search", "read", "create", "edit", "move", "delete"] as const) {
+      expect(config.access.decide(user, action, note).allowed).toBe(true);
+    }
+    const byEmail = { issuer: ISSUER, subject: "opaque", email: "user@example.com" };
+    expect(config.access.decide(byEmail, "read", note).allowed).toBe(true);
+    expect(config.access.decide(byEmail, "list", note).allowed).toBe(false);
   });
 
   it("PRD-001.R60: a grant names exactly one of subject or email, and only known actions", () => {
@@ -205,7 +204,7 @@ describe("PRD-001.R33 and R60 write configuration", () => {
 describe("ADR-003 access rules configuration", () => {
   it("AC-1: loads access rules, compiled and as plain data, with no grants", () => {
     const config = parseConfig(rulesMinimal);
-    expect(config.grants).toEqual([]);
+    expect(Object.hasOwn(config, "grants")).toBe(false);
     expect(config.warnings).toEqual([]);
     expect(config.usesGitCrypt).toBe(false);
     expect(config.accessSource).toEqual({
@@ -222,7 +221,7 @@ describe("ADR-003 access rules configuration", () => {
   it("AC-12 and AC-15: a 0.1 grant file loads converted, with a warning naming migrate-config", () => {
     const config = parseConfig(minimal);
     expect(config.warnings).toEqual([CONVERTED_WARNING]);
-    expect(config.grants).toHaveLength(1);
+    expect(Object.hasOwn(config, "grants")).toBe(false);
     expect(config.accessSource.rules).toEqual([
       { id: "grant-0", files: { path: ["**"] }, allow: { "principal-0": ["list", "search", "read"] } },
     ]);

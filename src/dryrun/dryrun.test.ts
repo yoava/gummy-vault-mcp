@@ -16,7 +16,7 @@ cloudflare: { teamDomain: "https://example.cloudflareaccess.com", audience: exam
 }
 
 describe.skipIf(process.platform !== "linux")("dry run", () => {
-  it("PRD-001.R16: lists servable files and counts denials per rule without naming them", async () => {
+  it("PRD-001.R16 and ADR-003 AC-7: lists servable files and counts denials per rule, ciphertext included, without naming them", async () => {
     const base = await realpath(await mkdtemp(join(tmpdir(), "dryrun-")));
     try {
       const root = join(base, "vault");
@@ -32,10 +32,11 @@ describe.skipIf(process.platform !== "linux")("dry run", () => {
       await symlink(join(root, "notes", "a.md"), join(root, "secret-link.md"));
       execFileSync("mkfifo", [join(root, "secret-pipe.md")]);
       await writeFile(join(root, "secret-bad.md"), new Uint8Array([0xff]));
+      await writeFile(join(root, "secret-crypt.md"), new Uint8Array([0, 0x47, 0x49, 0x54, 0x43, 0x52, 0x59, 0x50, 0x54, 0, 1]));
 
       const report = await dryRun(configFor(root));
       expect(report.servable).toEqual(["notes/a.md", "notes/b.png"]);
-      expect(report.denied).toEqual({ dot: 2, type: 1, special: 3, unparseable: 1 });
+      expect(report.denied).toEqual({ dot: 2, type: 1, special: 3, unparseable: 1, "git-crypt": 1 });
       expect(JSON.stringify(report)).not.toContain("secret");
     } finally {
       await rm(base, { recursive: true, force: true });

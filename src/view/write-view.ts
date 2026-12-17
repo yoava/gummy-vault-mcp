@@ -1,8 +1,8 @@
-import type { Bounds, Vault, WriteValue } from "../contracts.js";
+import type { AccessDecision, Bounds, FileFacts, Identity, ToolName, Vault, WriteValue } from "../contracts.js";
 import type { Touched, Writer, Written } from "../write/writer.js";
-import { invalid, unavailable, type Handled, type Trail } from "./caller-view.js";
+import { isCiphertext, type FileAccess } from "./access.js";
+import { invalid, refusedBy, unavailable, type Handled, type Trail } from "./caller-view.js";
 import { LimitError } from "./deadline.js";
-import type { PathScope } from "./grants.js";
 import { parseRel, within } from "./path.js";
 
 export const EXISTS = "already exists";
@@ -13,11 +13,14 @@ export const OLD_SEVERAL = "old text occurs more than once";
 export const TYPE_CHANGE = "a moved file keeps its file type";
 
 const REVISION = /^[0-9a-f]{64}$/u;
+/** The writer refusal code for an access-rule or built-in denial whose answer the view already built. */
+const DENIED = "denied";
 
 export interface WriteViewOptions {
   readonly vault: Vault;
   readonly writer: Writer;
   readonly bounds: Bounds;
+  readonly access: FileAccess;
   /** True for a path of an allowlisted text type: the only files create and edit write. */
   readonly textPath: (rel: string) => boolean;
   /** The allowlisted media type of a path, or undefined. */
@@ -26,13 +29,15 @@ export interface WriteViewOptions {
 
 /**
  * Writes in the caller's view (R33-R38, R57-R60): every path a write
- * touches must be servable and inside one grant, and every refusal leaves
- * the vault unchanged. Writes run one at a time.
+ * touches must pass the built-in restrictions and the access rules must
+ * allow the caller the write's action on each of them (ADR-003 G7), and
+ * every refusal leaves the vault unchanged. Writes run one at a time.
  */
 export class WriteView {
   readonly #vault: Vault;
   readonly #writer: Writer;
   readonly #bounds: Bounds;
+  readonly #access: FileAccess;
   readonly #textPath: (rel: string) => boolean;
   readonly #mediaType: (rel: string) => string | undefined;
   #queue: Promise<unknown> = Promise.resolve();
@@ -41,22 +46,34 @@ export class WriteView {
     this.#vault = options.vault;
     this.#writer = options.writer;
     this.#bounds = options.bounds;
+    this.#access = options.access;
     this.#textPath = options.textPath;
     this.#mediaType = options.mediaType;
   }
 
   create(
-    scope: PathScope,
+    caller: Identity,
     args: { readonly path?: unknown; readonly content?: unknown },
   ): Promise<Handled<WriteValue>> {
     return this.#serial(async () => {
-      const rel = this.#textTarget(scope, args.path);
+      const rel = this.#textTarget(args.path);
       if (typeof rel !== "string") return rel;
+      const judged = this.#access.byPath(caller, "create", rel);
+      if (judged.final && !judged.decision.allowed) return refusedBy(rel, judged.decision);
       if (typeof args.content !== "string") return invalid({ hidden: rel, reason: "invalid-content" });
       const bytes = Buffer.from(args.content, "utf8");
       if (bytes.length > this.#bounds.fileBytes) return limit(rel);
-      const written = await this.#writer.create(rel, bytes, (made) => Promise.resolve(this.#approveFolders(scope, rel, made)));
-      if (!written.ok) return refused(written, rel);
+      if (!judged.final) {
+        const covered = await this.#access.coverage([rel]);
+        const decision = this.#access.decide(caller, "create", this.#access.ofBytes(rel, this.#mediaType(rel), bytes, covered.get(rel)));
+        if (!decision.allowed) return refusedBy(rel, decision);
+      }
+      let denial: Handled<WriteValue> | undefined;
+      const written = await this.#writer.create(rel, bytes, async (made) => {
+        denial = await this.#approveFolders(caller, rel, made);
+        return denial === undefined ? undefined : DENIED;
+      });
+      if (!written.ok) return denial ?? refused(written, rel);
       return {
         ok: true,
         value: { path: rel, revision: written.revision, ...cleanup(written) },
@@ -66,7 +83,7 @@ export class WriteView {
   }
 
   edit(
-    scope: PathScope,
+    caller: Identity,
     args: {
       readonly path?: unknown;
       readonly revision?: unknown;
@@ -77,14 +94,32 @@ export class WriteView {
     },
   ): Promise<Handled<WriteValue>> {
     return this.#serial(async () => {
-      const rel = this.#textTarget(scope, args.path);
+      const rel = this.#textTarget(args.path);
       if (typeof rel !== "string") return rel;
+      const judged = this.#access.byPath(caller, "edit", rel);
+      if (judged.final && !judged.decision.allowed) return refusedBy(rel, judged.decision);
       const change = editOf(args);
       if (change === undefined || typeof args.revision !== "string" || !REVISION.test(args.revision)) {
         return invalid({ hidden: rel, reason: "invalid-edit" });
       }
+      // Coverage is probed before the writer's synchronous callback, which may not await.
+      const covered = judged.final ? undefined : (await this.#access.coverage([rel])).get(rel);
+      const mediaType = this.#mediaType(rel);
+      let denial: Handled<WriteValue> | undefined;
       let size = 0;
       const written = await this.#writer.update(rel, args.revision, this.#bounds.fileBytes, (current) => {
+        // Ciphertext on disk is never edited, whatever the rules (R6).
+        if (isCiphertext(current)) {
+          denial = unavailable({ hidden: rel, rule: "git-crypt", reason: "denied" });
+          return DENIED;
+        }
+        if (!judged.final) {
+          const decision = this.#access.decide(caller, "edit", this.#access.ofBytes(rel, mediaType, current, covered));
+          if (!decision.allowed) {
+            denial = refusedBy(rel, decision);
+            return DENIED;
+          }
+        }
         let text: string;
         try {
           text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(current);
@@ -97,7 +132,7 @@ export class WriteView {
         size = bytes.length;
         return bytes;
       });
-      if (!written.ok) return refused(written, rel);
+      if (!written.ok) return denial ?? refused(written, rel);
       return {
         ok: true,
         value: { path: rel, revision: written.revision, ...cleanup(written) },
@@ -107,7 +142,7 @@ export class WriteView {
   }
 
   move(
-    scope: PathScope,
+    caller: Identity,
     args: { readonly path?: unknown; readonly to?: unknown },
     signal: AbortSignal,
   ): Promise<Handled<WriteValue>> {
@@ -116,10 +151,13 @@ export class WriteView {
       const to = parseRel(args.to);
       if (from === undefined || to === undefined) return unavailable({ reason: "invalid-path" });
       if (within(from, to)) return invalid({ hidden: from, toHidden: to, reason: "into-itself" });
-      const written = await this.#writer.move(from, to, (touched) =>
-        this.#approve(scope, touched, from, to, signal),
-      );
-      if (!written.ok) return refused(written, from, to);
+      let denied: Denied | undefined;
+      const written = await this.#writer.move(from, to, async (touched) => {
+        const outcome = await this.#approve(caller, "move", touched, from, to, signal);
+        if (typeof outcome === "object") denied = outcome;
+        return typeof outcome === "object" ? DENIED : outcome;
+      });
+      if (!written.ok) return denied === undefined ? refused(written, from, to) : deniedAnswer(denied, from, to);
       return {
         ok: true,
         value: { path: from, to, ...cleanup(written) },
@@ -128,12 +166,17 @@ export class WriteView {
     });
   }
 
-  delete(scope: PathScope, args: { readonly path?: unknown }, signal: AbortSignal): Promise<Handled<WriteValue>> {
+  delete(caller: Identity, args: { readonly path?: unknown }, signal: AbortSignal): Promise<Handled<WriteValue>> {
     return this.#serial(async () => {
       const rel = parseRel(args.path);
       if (rel === undefined) return unavailable({ reason: "invalid-path" });
-      const written = await this.#writer.trash(rel, (touched) => this.#approve(scope, touched, rel, undefined, signal));
-      if (!written.ok) return refused(written, rel);
+      let denied: Denied | undefined;
+      const written = await this.#writer.trash(rel, async (touched) => {
+        const outcome = await this.#approve(caller, "delete", touched, rel, undefined, signal);
+        if (typeof outcome === "object") denied = outcome;
+        return typeof outcome === "object" ? DENIED : outcome;
+      });
+      if (!written.ok) return denied === undefined ? refused(written, rel) : deniedAnswer(denied, rel);
       return {
         ok: true,
         value: { path: rel, trash: written.trash, ...cleanup(written) },
@@ -142,55 +185,78 @@ export class WriteView {
     });
   }
 
-  /** The path of a create or edit when it names an allowlisted text file inside the grant, else the refusal. */
-  #textTarget(scope: PathScope, input: unknown): string | Handled<WriteValue> {
+  /** The path of a create or edit when it names an allowlisted text file the built-ins allow, else the refusal. */
+  #textTarget(input: unknown): string | Handled<WriteValue> {
     const rel = parseRel(input);
     if (rel === undefined) return unavailable({ reason: "invalid-path" });
-    if (!scope.covers(rel)) return unavailable({ hidden: rel, reason: "outside-grant" });
     const rule = this.#vault.pathRule(rel);
     if (rule !== undefined) return unavailable({ hidden: rel, rule, reason: "denied" });
     if (!this.#textPath(rel)) return unavailable({ hidden: rel, rule: "type", reason: "denied" });
     return rel;
   }
 
-  /** Allows the folders a create would make when each passes the folder rules and one grant covers them with the file. */
-  #approveFolders(scope: PathScope, rel: string, made: readonly string[]): string | undefined {
-    if (made.some((folder) => this.#vault.folderRule(folder) !== undefined)) return "denied";
-    return scope.coversAll([rel, ...made.map((folder) => `${folder}/`)]) ? undefined : "outside-grant";
+  /** Allows the folders a create would make when each passes the folder rules and the caller may create there. */
+  async #approveFolders(caller: Identity, rel: string, made: readonly string[]): Promise<Handled<WriteValue> | undefined> {
+    if (made.some((folder) => this.#vault.folderRule(folder) !== undefined)) return unavailable({ hidden: rel, reason: "denied" });
+    const facts = await this.#access.folders(made);
+    const decision = firstDenial(facts.map((f) => this.#access.decide(caller, "create", f)));
+    return decision === undefined ? undefined : refusedBy(rel, decision);
   }
 
   /**
    * Allows a move or delete when every touched path, at the source and at
-   * `to`, and every folder the move would make, passes the path rules, one
-   * grant covers them all, every source file is servable now, and a moved
-   * file keeps its media type.
+   * `to`, and every folder the move would make, passes the path rules,
+   * every source file is servable now, the caller has the action on each
+   * of them (a moved file judged at `to` with its own content), and a
+   * moved file keeps its media type.
    */
   async #approve(
-    scope: PathScope,
+    caller: Identity,
+    action: Extract<ToolName, "move" | "delete">,
     touched: Touched,
     from: string,
     to: string | undefined,
     signal: AbortSignal,
-  ): Promise<string | undefined> {
-    const touchedPaths: string[] = [];
-    const sourceFiles: string[] = [];
-    for (const root of to === undefined ? [from] : [from, to]) {
-      const all = [{ rel: root, kind: touched.kind }, ...touched.entries.map((e) => ({ rel: `${root}/${e.rel}`, kind: e.kind }))];
-      for (const { rel, kind } of all) {
-        const rule = kind === "file" ? this.#vault.pathRule(rel) : this.#vault.folderRule(rel);
-        if (rule !== undefined) return "denied";
-        touchedPaths.push(kind === "file" ? rel : `${rel}/`);
-        if (root === from && kind === "file") sourceFiles.push(rel);
+  ): Promise<string | Denied | undefined> {
+    const files: { readonly rel: string; readonly at?: string }[] = [];
+    const folders: string[] = [...touched.made];
+    const all = [{ rel: "", kind: touched.kind }, ...touched.entries.map((e) => ({ rel: `/${e.rel}`, kind: e.kind }))];
+    for (const { rel, kind } of all) {
+      const source = from + rel;
+      const target = to === undefined ? undefined : to + rel;
+      for (const path of target === undefined ? [source] : [source, target]) {
+        if ((kind === "file" ? this.#vault.pathRule(path) : this.#vault.folderRule(path)) !== undefined) return DENIED;
       }
+      if (kind === "file") files.push(target === undefined ? { rel: source } : { rel: source, at: target });
+      else folders.push(source, ...(target === undefined ? [] : [target]));
     }
-    for (const folder of touched.made) {
-      if (this.#vault.folderRule(folder) !== undefined) return "denied";
-      touchedPaths.push(`${folder}/`);
-    }
-    if (!scope.coversAll(touchedPaths)) return "outside-grant";
-    for (const rel of sourceFiles) {
+    for (const folder of touched.made) if (this.#vault.folderRule(folder) !== undefined) return DENIED;
+    // Path facts settle most decisions before any file is opened.
+    const paths = [
+      ...files.flatMap(({ rel, at }) => [rel, ...(at === undefined ? [] : [at])].map((path) => ({ path, kind: "file" as const }))),
+      ...folders.map((path) => ({ path, kind: "folder" as const })),
+    ];
+    const byPath = paths.map(({ path, kind }) => this.#access.byPath(caller, action, path, kind));
+    const settled = firstDenial(byPath.filter(({ final }) => final).map(({ decision }) => decision));
+    if (settled !== undefined) return { decision: settled };
+    const opened = [];
+    for (const { rel } of files) {
       if (signal.aborted) throw new LimitError("time");
-      if (!(await this.#vault.get(rel, this.#bounds.fileBytes)).servable) return "denied";
+      const verdict = await this.#vault.get(rel, this.#bounds.fileBytes);
+      if (!verdict.servable) return DENIED;
+      opened.push(verdict);
+    }
+    if (byPath.some(({ final }) => !final)) {
+      const sourceFacts = await this.#access.opened(opened);
+      const targets = files.flatMap(({ at }) => (at === undefined ? [] : [at]));
+      const covered = await this.#access.coverage(targets);
+      const facts: FileFacts[] = [...sourceFacts, ...(await this.#access.folders(folders))];
+      files.forEach(({ at }, i) => {
+        const source = sourceFacts[i];
+        if (at !== undefined && source !== undefined) facts.push(this.#access.moved(source, at, covered.get(at)));
+      });
+      const denial = firstDenial(facts.map((f) => this.#access.decide(caller, action, f)));
+      if (denial !== undefined) return { decision: denial };
     }
     // Checked last, so only a caller who may see both paths learns of it.
     if (to !== undefined && touched.kind === "file" && this.#mediaType(from) !== this.#mediaType(to)) return "type-change";
@@ -203,6 +269,26 @@ export class WriteView {
     this.#queue = result.catch(() => undefined);
     return result;
   }
+}
+
+/** An access-rule refusal of a move or delete, answered as not found with the deciding rule ids. */
+interface Denied {
+  readonly decision: AccessDecision;
+}
+
+function deniedAnswer(denied: Denied, rel: string, to?: string): Handled<WriteValue> {
+  const { decision } = denied;
+  return unavailable({
+    hidden: rel,
+    ...(to === undefined ? {} : { toHidden: to }),
+    rules: decision.rules,
+    reason: decision.reason ?? DENIED,
+  });
+}
+
+/** The first refusing decision, or undefined when every one allows. */
+function firstDenial(decisions: readonly AccessDecision[]): AccessDecision | undefined {
+  return decisions.find((decision) => !decision.allowed);
 }
 
 /** The text change an edit asks for, or undefined unless exactly one mode is given. */

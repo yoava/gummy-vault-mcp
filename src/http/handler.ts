@@ -12,7 +12,7 @@ export interface HandlerOptions {
   readonly origins: readonly string[];
   readonly requestBytes: number;
   readonly authenticate: Authenticate;
-  /** False for a caller with no grant at all, who is refused with 403 (R30). */
+  /** False for a caller no allow rule names, who is refused with 403 (R30); `access.known`. */
   readonly granted: (caller: Identity) => boolean;
   readonly audit: Audit;
   readonly tools: Tools;

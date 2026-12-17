@@ -336,7 +336,6 @@ export function validateConfig(value: unknown): Config {
     audit: { file: audit.file, keyFile: audit.keyFile },
     http,
     cloudflare: { teamDomain: cloudflare.teamDomain.replace(/\/$/u, ""), audience: cloudflare.audience },
-    grants,
     ...access,
     ...(stateDir === undefined ? {} : { stateDir }),
     ...(ack === undefined ? {} : { ack }),
