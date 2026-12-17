@@ -181,6 +181,19 @@ last.
   p95 1.8 to 3.0 s, full-scan search p95 9.5 s at 10,000 notes. Causes
   and a fix are recorded there; S5b implements it after the S3 fix
   round, which already batches search facts (F4).
+- Review of the S3 fix round: F1, F4, F5 fixed; F2 fixed (Linux-only
+  test); V1 (overlong paths) and V2 (path-hidden folders answering the
+  file limit) fixed in S5b (d4141b3).
+- S5b (d4141b3, 30ec62f, cd65fae): warm list 0.5 s and early-stopping
+  search 0.3 s p95 meet AC-13; a full-scan search is 2.9 to 3.6 s, CPU
+  bound (owner decision W21). Folder moves and deletes judge per file, so
+  folders over 64 MiB move again.
+- Review of S5b: N1 (high) quadratic frontmatter parsing stalled the
+  server; fixed by treating frontmatter over 64 KiB as unknown. N2 (low)
+  prefetch may hold up to 16 opened files beyond the 64 MiB batch cap
+  (about 384 MiB per call at the default fileBytes): accepted, impact 3 x
+  probability 1 = 3 (needs a caller with create planting large files);
+  closes with plan backlog item 6 (request concurrency limit).
 
 ## Independent review
 
