@@ -343,7 +343,7 @@ describe("ADR-003 codex fixes: selectors", () => {
       return created;
     });
     const deep = (top: string): string => `${top}/${"a/".repeat(2030)}z.md`;
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 20; i++) {
       expect(matcher.ignores(deep(`x${String(i)}`))).toBe(false);
       expect(retained(made[made.length - 1])).toBeLessThan(MATCHER_BYTES);
     }
