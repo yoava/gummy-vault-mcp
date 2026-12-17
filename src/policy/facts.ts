@@ -3,7 +3,7 @@ import type { BigIntStats, Dirent } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
-import { isMap, isScalar, parseDocument } from "yaml";
+import { type Document, isMap, isScalar, parseDocument, visit } from "yaml";
 
 import type { FileFacts, Tri } from "../contracts.js";
 import { closeQuietly, errorCode, FILE_FLAGS } from "../resolver/fd.js";
@@ -68,11 +68,11 @@ const GITCRYPT_HEADER = new Uint8Array([0, 0x47, 0x49, 0x54, 0x43, 0x52, 0x59, 0
 const EMPTY_PROPERTIES: ReadonlyMap<string, unknown> = new Map();
 
 /**
- * Frontmatter longer than this, in UTF-16 code units, is not parsed: its
+ * Frontmatter longer than this, in UTF-8 bytes, is not parsed: its
  * properties and tags are unknown. YAML parsing grows faster than linearly
  * and runs synchronously, so one large note would stall every request.
  */
-export const MAX_FRONTMATTER_CHARS = 64 * 1024;
+export const MAX_FRONTMATTER_BYTES = 64 * 1024;
 const EMPTY_TAGS: ReadonlySet<string> = new Set();
 const UNKNOWN: ContentFacts = { properties: "unknown", tags: "unknown", encrypted: undefined };
 const run = promisify(execFile);
@@ -91,7 +91,8 @@ export function pathFacts(rel: string, kind: "file" | "folder"): Pick<FileFacts,
  * file's configured media type is text/markdown. Non-Markdown files and
  * notes without frontmatter have known-empty properties; unreadable bytes,
  * ciphertext, invalid UTF-8, unparseable frontmatter, a duplicate or
- * non-string top-level key, frontmatter over MAX_FRONTMATTER_CHARS, and notes over `maxBytes` make properties and
+ * non-string top-level key, a YAML merge key (`<<`) anywhere, frontmatter
+ * over MAX_FRONTMATTER_BYTES, and notes over `maxBytes` make properties and
  * tags unknown (ADR-003).
  */
 export function contentFacts(bytes: Uint8Array | undefined, markdown: boolean, maxBytes: number): ContentFacts {
@@ -107,7 +108,7 @@ export function contentFacts(bytes: Uint8Array | undefined, markdown: boolean, m
   const split = splitFrontmatter(text);
   if (split === undefined) return { ...UNKNOWN, encrypted };
   const { yaml, body } = split;
-  if (yaml !== undefined && yaml.length > MAX_FRONTMATTER_CHARS) return { ...UNKNOWN, encrypted };
+  if (yaml !== undefined && Buffer.byteLength(yaml, "utf8") > MAX_FRONTMATTER_BYTES) return { ...UNKNOWN, encrypted };
   const properties = yaml === undefined ? EMPTY_PROPERTIES : parseProperties(yaml);
   if (properties === undefined) return { ...UNKNOWN, encrypted };
   const declared = declaredTags(properties);
@@ -143,12 +144,27 @@ function parseProperties(yaml: string): ReadonlyMap<string, unknown> | undefined
     if (doc.contents === null) return EMPTY_PROPERTIES;
     if (!isMap(doc.contents)) return undefined;
     if (!doc.contents.items.every(({ key }) => isScalar(key) && typeof key.value === "string")) return undefined;
+    // YAML 1.2 keeps `<<` as a plain key, but YAML 1.1 readers such as Obsidian's merge it: the facts would differ.
+    if (hasMergeKey(doc)) return undefined;
     const js: unknown = doc.toJS({ maxAliasCount: 100 });
     if (typeof js !== "object" || js === null) return undefined;
     return new Map(Object.entries(js));
   } catch {
     return undefined;
   }
+}
+
+/** True when any mapping in the document has a plain `<<` key, a merge in YAML 1.1. */
+function hasMergeKey(doc: Document): boolean {
+  let found = false;
+  visit(doc, {
+    Pair(_, pair) {
+      if (!isScalar(pair.key) || pair.key.value !== "<<" || pair.key.type !== "PLAIN") return undefined;
+      found = true;
+      return visit.BREAK;
+    },
+  });
+  return found;
 }
 
 /**

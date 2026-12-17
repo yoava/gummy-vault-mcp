@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { Tri } from "../contracts.js";
-import { contentFacts, FactStore, MAX_FRONTMATTER_CHARS, pathFacts, type FactsEntry, type FileStat } from "./facts.js";
+import { contentFacts, FactStore, MAX_FRONTMATTER_BYTES, pathFacts, type FactsEntry, type FileStat } from "./facts.js";
 
 const BOUND = 4096;
 const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
@@ -597,12 +597,35 @@ describe("ADR-003 review fixes: coverage", () => {
   it("ADR-003 review s5b N1: frontmatter over the bound is unknown and not parsed", () => {
     const line = (i: number) => `k${String(i)}: [a${String(i)}, b, c]\n`;
     let yaml = "";
-    for (let i = 0; yaml.length <= MAX_FRONTMATTER_CHARS; i++) yaml += line(i);
+    for (let i = 0; yaml.length <= MAX_FRONTMATTER_BYTES; i++) yaml += line(i);
     const started = performance.now();
     const facts = contentFacts(utf8(`---\nsensitive: true\n${yaml}---\nbody\n`), true, 16 * 1024 * 1024);
     expect(performance.now() - started).toBeLessThan(200);
     expect(facts.properties).toBe("unknown");
     expect(facts.tags).toBe("unknown");
     expect(note(`---\n${line(0)}---\n`).properties).not.toBe("unknown");
+  });
+
+  it("ADR-003 codex F27 (ADR-003 cap): the frontmatter bound counts UTF-8 bytes, not UTF-16 units", () => {
+    // A block of exactly `bytes` UTF-8 bytes, mostly "é" (one UTF-16 unit, two bytes).
+    const block = (bytes: number): string => {
+      const rest = bytes - 'sensitive: true\nx: ""'.length;
+      return `sensitive: true\nx: "${"é".repeat(Math.floor(rest / 2))}${rest % 2 === 1 ? "a" : ""}"`;
+    };
+    const at = (bytes: number) => contentFacts(utf8(`---\n${block(bytes)}\n---\nbody\n`), true, 1 << 24);
+    expect(new TextEncoder().encode(block(MAX_FRONTMATTER_BYTES)).length).toBe(MAX_FRONTMATTER_BYTES);
+    expect(block(MAX_FRONTMATTER_BYTES + 1).length).toBeLessThan(MAX_FRONTMATTER_BYTES);
+    expect(at(MAX_FRONTMATTER_BYTES).properties).not.toBe("unknown");
+    expect(at(MAX_FRONTMATTER_BYTES + 1).properties).toBe("unknown");
+    expect(at(MAX_FRONTMATTER_BYTES + 1).tags).toBe("unknown");
+  });
+
+  it("ADR-003 codex F5 (ADR-003 facts): a YAML merge key anywhere makes properties and tags unknown", () => {
+    for (const yaml of ["base: &b {sensitive: true}\n<<: *b\n", "a: &b {x: 1}\nc:\n  <<: *b\n", "<<: {tags: [secret]}\n"]) {
+      const facts = note(`---\n${yaml}---\nbody\n`);
+      expect(facts.properties).toBe("unknown");
+      expect(facts.tags).toBe("unknown");
+    }
+    expect(note("---\nkey: \"<<\"\n---\n").properties).not.toBe("unknown");
   });
 });
