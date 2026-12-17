@@ -1,5 +1,4 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Audit, AuditRecord } from "./contracts.js";
 import { createAccessAuthenticator } from "./auth/access.js";
 import { AUD, mint, TEAM, teamKeys, type Signer } from "./auth/testing.js";
+import { postMcp } from "./http/testing.js";
 import { startServer, type RunningServer } from "./server.js";
 import { wiring, type Closable } from "./wiring.js";
 
@@ -81,31 +81,7 @@ describe.skipIf(process.platform !== "linux")("PRD-001.R45 end to end over a Uni
 
   async function post(method: string, params: object, subject = "user-1") {
     id += 1;
-    const token = await mint(key, { sub: subject });
-    const body = JSON.stringify({ jsonrpc: "2.0", id, method, params });
-    return new Promise<{ status: number; body: string }>((resolve, reject) => {
-      const req = request(
-        {
-          socketPath: socket,
-          method: "POST",
-          path: "/mcp",
-          headers: {
-            "content-type": "application/json",
-            accept: "application/json, text/event-stream",
-            "cf-access-jwt-assertion": token,
-          },
-        },
-        (res) => {
-          const chunks: Buffer[] = [];
-          res.on("data", (c: Buffer) => chunks.push(c));
-          res.on("end", () => {
-            resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") });
-          });
-        },
-      );
-      req.on("error", reject);
-      req.end(body);
-    });
+    return postMcp(socket, await mint(key, { sub: subject }), { id, method, params });
   }
 
   /** Calls one tool; checks it wrote exactly one audit line and returns both. */

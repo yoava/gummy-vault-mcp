@@ -37,11 +37,12 @@ export interface ToolsOptions {
   readonly searchable?: (rel: string) => boolean;
   /** Clock for audit timestamps. */
   readonly now?: () => Date;
-  /** Enables the write tools (R33): the writer, and the text types create and edit may write. */
+  /** Enables the write tools (R33): the writer, the text types create and edit may write, and the extensions create may write from bytes. */
   readonly writes?: {
     readonly writer: Writer;
     readonly textPath: (rel: string) => boolean;
     readonly mediaType: (rel: string) => string | undefined;
+    readonly uploads?: ReadonlySet<string>;
   };
 }
 
@@ -190,6 +191,7 @@ function record<T>(
     ...(trail.rule === undefined ? {} : { rule: trail.rule }),
     ...(trail.rules === undefined ? {} : { rules: trail.rules }),
     bytes: result.ok ? (trail.bytes ?? result.bytes) : 0,
+    ...(result.ok && trail.mediaType !== undefined ? { mediaType: trail.mediaType } : {}),
     outcome: result.ok ? "ok" : result.outcome,
     reason: trail.reason,
   };

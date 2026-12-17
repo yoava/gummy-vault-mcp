@@ -108,6 +108,7 @@ function auditLine(record: AuditRecord): AuditRecord {
     ...(record.rule === undefined ? {} : { rule: record.rule }),
     ...(record.rules === undefined ? {} : { rules: [...record.rules] }),
     bytes: record.bytes,
+    ...(record.mediaType === undefined ? {} : { mediaType: record.mediaType }),
     outcome: record.outcome,
     reason: record.reason,
   };

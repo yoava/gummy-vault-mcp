@@ -1,0 +1,163 @@
+import { crc32, inflateRawSync } from "node:zlib";
+import { tooLarge } from "./refusal.js";
+
+/** Most entries a checked package may hold. */
+export const MAX_ENTRIES = 10_000;
+/** Longest entry name, in bytes. */
+export const MAX_NAME_BYTES = 1024;
+
+const EOCD = 0x06054b50;
+const EOCD_BYTES = 22;
+const ZIP64_LOCATOR = 0x07064b50;
+const CENTRAL = 0x02014b50;
+const CENTRAL_BYTES = 46;
+const LOCAL = 0x04034b50;
+const LOCAL_BYTES = 30;
+const MAX_COMMENT = 0xffff;
+/** Encrypted (bit 0), strong encryption (bit 6), masked local header (bit 13). */
+const ENCRYPTED = 0x0001 | 0x0040 | 0x2000;
+const STORED = 0;
+const DEFLATED = 8;
+
+/** One entry as the central directory and its local header agree on it. */
+export interface ZipEntry {
+  readonly name: string;
+  readonly method: number;
+  readonly crc: number;
+  readonly compressedSize: number;
+  readonly size: number;
+  /** Offset of the entry's data, past its local header. */
+  readonly dataOffset: number;
+}
+
+export type ZipListing = { readonly ok: true; readonly entries: readonly ZipEntry[] } | { readonly ok: false; readonly problem: string };
+
+export type ZipContent =
+  | { readonly ok: true; readonly bytes: Uint8Array }
+  | { readonly ok: false; readonly problem: "too-large" | "damaged" };
+
+const bad = (problem: string): ZipListing => ({ ok: false, problem });
+
+/**
+ * The entries of a ZIP file, read from its central directory and checked
+ * against each local header. Strict: one disk, no ZIP64, no encryption,
+ * stored or deflated entries only, UTF-8 names without "..", "\", NUL or a
+ * leading "/", no two names equal ignoring case, entry data in order and
+ * not overlapping, the directory ending exactly at its end record; any
+ * other layout is refused rather than guessed. Bounded: at most
+ * MAX_ENTRIES entries of MAX_NAME_BYTES-byte names, one pass, no inflation.
+ */
+export function listZip(bytes: Uint8Array): ZipListing {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const end = endRecord(bytes, view);
+  if (end === undefined) return bad("no end of central directory record");
+  if (end >= 20 && view.getUint32(end - 20, true) === ZIP64_LOCATOR) return bad("ZIP64 is not supported");
+  const disk = view.getUint16(end + 4, true);
+  const directoryDisk = view.getUint16(end + 6, true);
+  const onDisk = view.getUint16(end + 8, true);
+  const count = view.getUint16(end + 10, true);
+  const directoryBytes = view.getUint32(end + 12, true);
+  const directoryOffset = view.getUint32(end + 16, true);
+  if (count === 0xffff || directoryBytes === 0xffffffff || directoryOffset === 0xffffffff) return bad("ZIP64 is not supported");
+  if (disk !== 0 || directoryDisk !== 0 || onDisk !== count) return bad("multi-disk archives are not supported");
+  if (count === 0) return bad("no entries");
+  if (count > MAX_ENTRIES) return bad(`more than ${String(MAX_ENTRIES)} entries`);
+  if (directoryOffset + directoryBytes !== end) return bad("central directory does not end at its end record");
+
+  const entries: (ZipEntry & { readonly localOffset: number })[] = [];
+  const seen = new Set<string>();
+  const utf8 = new TextDecoder("utf-8", { fatal: true });
+  let at = directoryOffset;
+  for (let i = 0; i < count; i += 1) {
+    if (at + CENTRAL_BYTES > end || view.getUint32(at, true) !== CENTRAL) return bad("damaged central directory");
+    const flags = view.getUint16(at + 8, true);
+    const method = view.getUint16(at + 10, true);
+    const crc = view.getUint32(at + 16, true);
+    const compressedSize = view.getUint32(at + 20, true);
+    const size = view.getUint32(at + 24, true);
+    const nameBytes = view.getUint16(at + 28, true);
+    const extraBytes = view.getUint16(at + 30, true);
+    const commentBytes = view.getUint16(at + 32, true);
+    const startDisk = view.getUint16(at + 34, true);
+    const localOffset = view.getUint32(at + 42, true);
+    if ((flags & ENCRYPTED) !== 0) return bad("encrypted entries are not supported");
+    if (method !== STORED && method !== DEFLATED) return bad("unsupported compression method");
+    if (compressedSize === 0xffffffff || size === 0xffffffff || localOffset === 0xffffffff) return bad("ZIP64 is not supported");
+    if (startDisk !== 0) return bad("multi-disk archives are not supported");
+    if (nameBytes === 0 || nameBytes > MAX_NAME_BYTES) return bad("entry name length out of bounds");
+    const next = at + CENTRAL_BYTES + nameBytes + extraBytes + commentBytes;
+    if (next > end) return bad("damaged central directory");
+    const rawName = bytes.subarray(at + CENTRAL_BYTES, at + CENTRAL_BYTES + nameBytes);
+    let name: string;
+    try {
+      name = utf8.decode(rawName);
+    } catch {
+      return bad("entry name is not UTF-8");
+    }
+    if (name.includes("\0") || name.includes("\\") || name.startsWith("/") || name.split("/").includes("..")) {
+      return bad("unsafe entry name");
+    }
+    const folded = name.toLowerCase();
+    if (seen.has(folded)) return bad("duplicate entry name");
+    seen.add(folded);
+    const local = localData(bytes, view, localOffset, rawName, directoryOffset);
+    if (typeof local === "string") return bad(local);
+    if (local + compressedSize > directoryOffset) return bad("entry data overruns the central directory");
+    if (method === STORED && compressedSize !== size) return bad("stored entry sizes differ");
+    entries.push({ name, method, crc, compressedSize, size, dataOffset: local, localOffset });
+    at = next;
+  }
+  if (at !== end) return bad("central directory size does not match its entries");
+  const ordered = [...entries].sort((a, b) => a.localOffset - b.localOffset);
+  for (let i = 1; i < ordered.length; i += 1) {
+    const before = ordered[i - 1];
+    const after = ordered[i];
+    if (before !== undefined && after !== undefined && after.localOffset < before.dataOffset + before.compressedSize) {
+      return bad("entries overlap");
+    }
+  }
+  return {
+    ok: true,
+    entries: entries.map(({ name, method, crc, compressedSize, size, dataOffset }) => ({ name, method, crc, compressedSize, size, dataOffset })),
+  };
+}
+
+/** An entry's content, refused past `maxBytes` (declared or inflated) or when its size or CRC does not match. */
+export function readEntry(bytes: Uint8Array, entry: ZipEntry, maxBytes: number): ZipContent {
+  if (entry.size > maxBytes) return { ok: false, problem: "too-large" };
+  const data = bytes.subarray(entry.dataOffset, entry.dataOffset + entry.compressedSize);
+  let content: Uint8Array;
+  if (entry.method === STORED) {
+    content = data;
+  } else {
+    try {
+      content = inflateRawSync(data, { maxOutputLength: Math.max(1, maxBytes) });
+    } catch (error) {
+      return { ok: false, problem: tooLarge(error) ? "too-large" : "damaged" };
+    }
+  }
+  if (content.length !== entry.size || crc32(content) !== entry.crc) return { ok: false, problem: "damaged" };
+  return { ok: true, bytes: content };
+}
+
+/** Offset of the end record whose comment runs exactly to the end of the file, searching back from the end. */
+function endRecord(bytes: Uint8Array, view: DataView): number | undefined {
+  const last = bytes.length - EOCD_BYTES;
+  for (let at = last; at >= 0 && at >= last - MAX_COMMENT; at -= 1) {
+    if (view.getUint32(at, true) === EOCD && at + EOCD_BYTES + view.getUint16(at + 20, true) === bytes.length) return at;
+  }
+  return undefined;
+}
+
+/** Offset of an entry's data after its local header, or the problem when the header disagrees with the directory. */
+function localData(bytes: Uint8Array, view: DataView, offset: number, rawName: Uint8Array, limit: number): number | string {
+  if (offset + LOCAL_BYTES > limit || view.getUint32(offset, true) !== LOCAL) return "damaged local header";
+  if ((view.getUint16(offset + 6, true) & ENCRYPTED) !== 0) return "encrypted entries are not supported";
+  const nameBytes = view.getUint16(offset + 26, true);
+  const extraBytes = view.getUint16(offset + 28, true);
+  const start = offset + LOCAL_BYTES;
+  if (start + nameBytes + extraBytes > limit) return "damaged local header";
+  const name = bytes.subarray(start, start + nameBytes);
+  if (name.length !== rawName.length || !name.every((byte, i) => byte === rawName[i])) return "local header names another entry";
+  return start + nameBytes + extraBytes;
+}

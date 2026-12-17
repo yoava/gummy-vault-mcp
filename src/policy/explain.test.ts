@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { Config, Identity, ToolName } from "../contracts.js";
 import { FakeResolver } from "../resolver/testing.js";
+import { uploadExtensions } from "../upload/types.js";
 import { FileAccess } from "../view/access.js";
 import { auditAccess, callerOf, explain, formatAudit, formatExplanation, type Inspection } from "./explain.js";
 import { FactStore } from "./facts.js";
@@ -133,6 +134,16 @@ describe("PRD-001.R64 TASK-003 AC-10: explain on the ADR-003 fixture", () => {
     const lines = await explained(owner, "create", "notes/new.md");
     expect(lines).toEqual(expect.arrayContaining(["decision: allowed", "builtin: none", "fact property sensitive: absent"]));
     expect(lines.some((line) => line.startsWith("note: create:"))).toBe(true);
+  });
+
+  it("PRD-001.R65: create of an upload type is allowed by type, judged as a file that is not Markdown", async () => {
+    expect(await explained(owner, "create", "notes/new.png")).toContain("builtin: type");
+    const uploads = { ...inspection(true), uploads: uploadExtensions(config.types, undefined) };
+    const lines = formatExplanation(await explain(uploads, { caller: owner, action: "create", path: "notes/new.png" }), config.access.propertyKeys);
+    expect(lines).toEqual(expect.arrayContaining(["decision: allowed", "builtin: none", "fact property sensitive: absent"]));
+    expect(lines).toContain("note: create: an upload has the content facts of a file that is not Markdown; the server checks the bytes sent");
+    const edit = await explain(uploads, { caller: owner, action: "edit", path: "img.png" });
+    expect(edit.from.builtin).toBe("type");
   });
 
   it("AC-10: with only path rules, explain still shows content facts, and no property line", async () => {

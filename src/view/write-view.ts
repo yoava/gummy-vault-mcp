@@ -3,6 +3,9 @@ import type { Inspection, Touched, Writer, Written } from "../write/writer.js";
 import { isCiphertext, type FileAccess, type Judged } from "./access.js";
 import { invalid, refusedBy, unavailable, type Handled, type Trail } from "./caller-view.js";
 import { LimitError } from "./deadline.js";
+import { extensionOf } from "../policy/vault.js";
+import { base64Length, decodeBase64 } from "../upload/base64.js";
+import { checkUpload } from "../upload/check.js";
 import { parseRel, within } from "./path.js";
 
 export const EXISTS = "already exists";
@@ -11,6 +14,10 @@ export const FILE_LIMIT = "file limit reached";
 export const OLD_ABSENT = "old text not found";
 export const OLD_SEVERAL = "old text occurs more than once";
 export const TYPE_CHANGE = "a moved file keeps its file type";
+export const BAD_BASE64 = "bytes must be standard base64 with padding";
+
+/** An upload check may inflate this many times `bounds.uploadBytes`. */
+const INFLATE_FACTOR = 4;
 
 const REVISION = /^[0-9a-f]{64}$/u;
 /** The writer refusal code for an access-rule or built-in denial whose answer the view already built. */
@@ -43,6 +50,8 @@ export interface WriteViewOptions {
   readonly textPath: (rel: string) => boolean;
   /** The allowlisted media type of a path, or undefined. */
   readonly mediaType: (rel: string) => string | undefined;
+  /** Extensions create may write from bytes (R65); none when absent. */
+  readonly uploads?: ReadonlySet<string>;
 }
 
 /**
@@ -60,6 +69,7 @@ export class WriteView {
   readonly #access: FileAccess;
   readonly #textPath: (rel: string) => boolean;
   readonly #mediaType: (rel: string) => string | undefined;
+  readonly #uploads: ReadonlySet<string>;
   #queue: Promise<unknown> = Promise.resolve();
 
   constructor(options: WriteViewOptions) {
@@ -69,25 +79,35 @@ export class WriteView {
     this.#access = options.access;
     this.#textPath = options.textPath;
     this.#mediaType = options.mediaType;
+    this.#uploads = options.uploads ?? new Set();
   }
 
   create(
     caller: Identity,
-    args: { readonly path?: unknown; readonly content?: unknown },
+    args: { readonly path?: unknown; readonly content?: unknown; readonly bytes?: unknown },
   ): Promise<Handled<WriteValue>> {
     return this.#serial(async () => {
-      const rel = this.#textTarget(args.path);
+      // Given bytes, the path must be an upload type (R65); else an allowlisted text type.
+      const upload = args.bytes !== undefined;
+      const rel = upload ? this.#uploadTarget(args.path) : this.#textTarget(args.path);
       if (typeof rel !== "string") return rel;
       const needed = this.#needed(caller, "create", rel);
       const settled = settledDenial(needed);
       if (settled !== undefined) return refusedBy(rel, settled);
-      if (typeof args.content !== "string") return invalid({ hidden: rel, reason: "invalid-content" });
-      const bytes = Buffer.from(args.content, "utf8");
-      if (bytes.length > this.#bounds.fileBytes) return limit(rel);
+      const bytes = upload ? this.#decoded(rel, args) : this.#encoded(rel, args);
+      if (!(bytes instanceof Uint8Array)) return bytes;
+      const mediaType = this.#mediaType(rel);
       if (undecided(needed)) {
         const covered = (await this.#access.coverage([rel])).get(rel);
-        const denial = this.#denial(caller, needed, this.#access.ofBytes(rel, this.#mediaType(rel), bytes, covered));
+        const denial = this.#denial(caller, needed, this.#access.ofBytes(rel, mediaType, bytes, covered));
         if (denial !== undefined) return refusedBy(rel, denial);
+      }
+      if (upload) {
+        // The caller's own bytes: the reason reveals nothing it did not send.
+        const refusal = checkUpload(this.#extension(rel), bytes, { inflateBytes: INFLATE_FACTOR * this.#bounds.uploadBytes });
+        if (refusal !== undefined) {
+          return { ok: false, outcome: "invalid", message: refusal.message, trail: { hidden: rel, reason: `upload-${refusal.code}` } };
+        }
       }
       let denial: Handled<WriteValue> | undefined;
       const written = await this.#writer.create(rel, bytes, async (made) => {
@@ -98,9 +118,26 @@ export class WriteView {
       return {
         ok: true,
         value: { path: rel, revision: written.revision, ...cleanup(written) },
-        trail: { path: rel, bytes: bytes.length, reason: reasonOf(written) },
+        trail: { path: rel, bytes: bytes.length, ...(mediaType === undefined ? {} : { mediaType }), reason: reasonOf(written) },
       };
     });
+  }
+
+  /** A text create's bytes: `content` alone, as UTF-8, within the file bound. */
+  #encoded(rel: string, args: { readonly content?: unknown; readonly bytes?: unknown }): Uint8Array | Handled<WriteValue> {
+    if (typeof args.content !== "string") return invalid({ hidden: rel, reason: "invalid-content" });
+    const bytes = Buffer.from(args.content, "utf8");
+    return bytes.length > this.#bounds.fileBytes ? limit(rel) : bytes;
+  }
+
+  /** An upload's bytes: `bytes` alone, strict base64, within the upload and file bounds, measured before decoding too. */
+  #decoded(rel: string, args: { readonly content?: unknown; readonly bytes?: unknown }): Uint8Array | Handled<WriteValue> {
+    if (args.content !== undefined || typeof args.bytes !== "string") return invalid({ hidden: rel, reason: "invalid-content" });
+    const most = Math.min(this.#bounds.uploadBytes, this.#bounds.fileBytes);
+    if (args.bytes.length > base64Length(most)) return limit(rel);
+    const bytes = decodeBase64(args.bytes);
+    if (bytes === undefined) return { ok: false, outcome: "invalid", message: BAD_BASE64, trail: { hidden: rel, reason: "invalid-base64" } };
+    return bytes.length > most ? limit(rel) : bytes;
   }
 
   edit(
@@ -254,12 +291,26 @@ export class WriteView {
 
   /** The path of a create or edit when it names an allowlisted text file the built-ins allow, else the refusal. */
   #textTarget(input: unknown): string | Handled<WriteValue> {
+    return this.#target(input, (rel) => this.#textPath(rel));
+  }
+
+  /** The path of an upload when it names a type create may write from bytes and the built-ins allow it, else the refusal. */
+  #uploadTarget(input: unknown): string | Handled<WriteValue> {
+    return this.#target(input, (rel) => this.#uploads.has(this.#extension(rel)));
+  }
+
+  #target(input: unknown, typed: (rel: string) => boolean): string | Handled<WriteValue> {
     const rel = parseRel(input);
     if (rel === undefined) return unavailable({ reason: "invalid-path" });
     const rule = this.#vault.pathRule(rel);
     if (rule !== undefined) return unavailable({ hidden: rel, rule, reason: "denied" });
-    if (!this.#textPath(rel)) return unavailable({ hidden: rel, rule: "type", reason: "denied" });
+    if (!typed(rel)) return unavailable({ hidden: rel, rule: "type", reason: "denied" });
     return rel;
+  }
+
+  /** Lowercase extension of a path's last segment, "" for none. */
+  #extension(rel: string): string {
+    return extensionOf(rel.slice(rel.lastIndexOf("/") + 1)) ?? "";
   }
 
   /** Allows the folders a create would make when each passes the folder rules and the caller may create and list there. */

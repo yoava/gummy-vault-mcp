@@ -45,8 +45,9 @@ Cloudflare Access assertion. Deploy it behind Cloudflare Tunnel and Access:
   until the owner empties it.
 - **Logs:** one JSON line per call to the audit log: time, verified identity
   (issuer and subject), tool, path (or an HMAC of a denied path), returned
-  byte count (for a write, the bytes stored), a move's target or a delete's
-  trash path, outcome and a reason from a fixed list. Refused requests are
+  byte count (for a write, the bytes stored; for a create, also the media
+  type), a move's target or a delete's trash path, outcome and a reason from
+  a fixed list. Refused requests are
   logged with the failed check. Never a token, raw arguments such as search
   text, or note content. Operational errors go to standard error without
   request content.
@@ -65,17 +66,22 @@ Off by default. With `writes: true` the server also offers `create`,
   must cite it and is refused if the file changed since; it takes exactly
   one of `content` (replace the file), `old` and `new` (replace the one
   exact occurrence of `old`) or `append`.
-- `create` writes a new text file and never overwrites. Its refusal reveals
-  that something exists at the name the caller gave, even a file the caller
-  cannot read.
+- `create` writes a new file and never overwrites: a text file from
+  `content`, or an attachment from `bytes` (see Uploads below).
+- Write refusals reveal, at names the caller supplied, what the caller may
+  not see: a file at a create or move target; a file where the caller named
+  a folder in a create or move path; that a folder being moved or deleted
+  holds a file hidden from the caller; and that a folder over the entry or
+  size bound of a move or delete exists.
 - `move` (also rename) never replaces an existing path, never copies
   across file systems, and keeps a file's type: `a.md` cannot become
   `a.txt`. `delete` moves the file or folder to
   `.trash/<UTC time>-<random>/<path>`; restore it by moving it back.
   `.trash/` is hidden, so callers never see it; the result and the audit
   record both carry that `.trash` path, so the owner can undo the delete.
-- Writes keep the read rules: text types only for `create` and `edit`, no
-  dot segment, the file size bound, no symlink, hard link, special file or
+- Writes keep the read rules: text types only for `edit`, text or upload
+  types for `create`, no dot segment (so nothing under `.obsidian/` is ever
+  written), the file size bound, no symlink, hard link, special file or
   other mount anywhere on the path. A folder moves or is deleted only when
   every file in it is servable.
 - Access rules grant the write actions (`create`, `edit`, `move`,
@@ -86,6 +92,58 @@ Off by default. With `writes: true` the server also offers `create`,
   `"auditFailed": true`; from then on every write is refused until the
   server restarts. One whose cleanup (temporary file, sync) failed after it
   committed is reported with `"cleanupFailed": true`.
+
+## Uploads
+
+With writes on, `create` with `bytes` (standard base64 with padding, instead
+of `content`) writes an attachment a note can embed with `![[name.png]]`.
+The path's extension decides the type; access rules decide where, as for any
+create: [examples/uploads.example.yaml](examples/uploads.example.yaml) lets
+an agent upload into `attachments/` only.
+
+- Types: a built-in allowlist that configuration can only narrow: png, jpg,
+  jpeg, gif, webp, avif, heic, bmp, tiff, pdf, docx, xlsx, pptx, odt, ods,
+  odp, mp3, m4a, wav, ogg, flac, mp4, mov, webm, svg, html, htm and css. A
+  type is uploadable only when `types` maps it to its media type (the
+  defaults cover png, jpg, jpeg, gif, webp and pdf; the uploads example
+  lists the rest) and, when set, `uploadTypes` names it.
+- Never uploadable, whatever the configuration: js, mjs, cjs, xhtml,
+  macro-enabled Office files (docm, xlsm, pptm, dotm, xltm, potm), archives
+  (zip, 7z, rar, tar, gz and others), executables and scripts (exe, dll,
+  msi, app, dmg, pkg, sh, bat, cmd, ps1, jar, py, rb, scpt, command), svgz.
+- Size: at most `bounds.uploadBytes` decoded (default 2 MiB) and
+  `bounds.fileBytes`. The request carries base64, 4/3 of the file, so
+  `bounds.requestBytes` (default 3 MiB) must exceed 4/3 of `uploadBytes`
+  plus about 64 KiB.
+- svg and html are stored and returned as data, never rendered by the
+  server: it serves no pages, only JSON MCP responses marked `nosniff`.
+  They can carry script once opened elsewhere, so they are opt-in.
+
+### Upload safety
+
+Each upload is checked before it is written; a refusal answers with a reason
+the caller can act on (such as "pdf contains JavaScript") and is audited
+with that reason, never the content.
+
+- Images, audio and video must start with their format's signature; a PNG
+  named `.jpg` is refused. Nothing else is checked: they carry no script
+  where Obsidian shows them.
+- svg, html and css must be valid UTF-8; an svg must have an `<svg>` root
+  element (a scan of the prolog, not an XML parse; a DOCTYPE with an
+  internal subset is refused). They are not sanitized.
+- docx, xlsx, pptx, odt, ods and odp must be well-formed ZIP files (one
+  disk, no ZIP64, no encryption, stored or deflated entries, safe and
+  unique names, no overlapping entries, at most 10,000 entries) that
+  declare the main part their extension promises. Refused: a VBA project,
+  ActiveX controls, an embedded executable or OLE object, macro-enabled
+  content types, and OpenDocument Basic or script folders. Not checked:
+  remote template references and other external links.
+- PDF: refused when its raw bytes, or any zlib stream inflated (in total at
+  most four times `uploadBytes`), name JavaScript, a launch action,
+  embedded files, rich media or an XFA form; when it is encrypted or uses a
+  filter the check cannot decode (ASCIIHex, ASCII85, LZW, RunLength,
+  Crypt); or when a compressed stream is damaged. This is a heuristic, not
+  antivirus: a file that passes can still exploit a flawed viewer.
 
 ## Configuration
 
@@ -105,6 +163,8 @@ documents every option. Access is set by rules
 - A 0.1 `grants` list still loads, converted to rules with a warning; run
   `migrate-config` to rewrite it. A pattern the rules cannot express exactly
   refuses the start.
+- `uploadTypes` narrows the types `create` may write from bytes; see
+  Uploads.
 - `stateDir` (outside the root, writable only by the server's user) keeps
   the last accepted configuration; `ack` accepts a change that widens
   access, turns on writes, adds a type, or changes the root or Cloudflare

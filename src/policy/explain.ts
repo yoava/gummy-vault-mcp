@@ -12,7 +12,7 @@ import { fold } from "../view/fold.js";
 import { parseRel } from "../view/path.js";
 import { NEEDS as WRITE_NEEDS } from "../view/write-view.js";
 import { ACTIONS } from "./rules.js";
-import { isTextPath, mediaTypeOf } from "./vault.js";
+import { extensionOf, isTextPath, mediaTypeOf } from "./vault.js";
 
 /** Every action an action needs on its path (G10), as the views require them; search's content hits also need read. */
 const NEEDS: Readonly<Record<ToolName, readonly ToolName[]>> = {
@@ -24,7 +24,7 @@ const NEEDS: Readonly<Record<ToolName, readonly ToolName[]>> = {
 const WRITES: ReadonlySet<ToolName> = new Set(Object.keys(WRITE_NEEDS) as ToolName[]);
 /** Actions the built-in ciphertext restriction refuses whatever the rules (R6); search loses content hits only. */
 const CIPHERTEXT_REFUSES: ReadonlySet<ToolName> = new Set(["read", "edit"]);
-/** Actions the views take only on an allowlisted text type: search opens only text, create and edit write only text. */
+/** Actions the views take only on an allowlisted text type: search opens only text, edit writes only text, create writes text or an upload type. */
 const TEXT_ONLY: ReadonlySet<ToolName> = new Set(["search", "create", "edit"]);
 /** Files judged per facts call, as the list view batches them. */
 const BATCH = 256;
@@ -34,6 +34,8 @@ export interface Inspection {
   readonly vault: Vault;
   readonly access: FileAccess;
   readonly types: Config["types"];
+  /** Extensions create may write from bytes (R65); none when absent. */
+  readonly uploads?: ReadonlySet<string>;
   readonly fileBytes: number;
 }
 
@@ -94,14 +96,14 @@ export async function explain(
   const { caller, action } = args;
   const rel = vaultPath(args.path, "--path");
   const notes: string[] = [];
-  let builtin = vault.pathRule(rel) ?? builtinOf(types, action, rel, false);
+  let builtin = vault.pathRule(rel) ?? builtinOf(types, inspection.uploads, action, rel, false);
   let facts: FileFacts;
   const verdict = builtin === undefined ? await vault.get(rel, inspection.fileBytes) : undefined;
   if (verdict?.servable === true) {
     const [opened] = await access.opened([verdict]);
     facts = opened ?? access.pathOnly(rel);
     if (isCiphertext(verdict.bytes)) {
-      builtin = builtinOf(types, action, rel, true);
+      builtin = builtinOf(types, inspection.uploads, action, rel, true);
       if (action === "search") notes.push("ciphertext on disk: search finds it by name only");
     }
     if (action === "create") notes.push("the file exists: create would conflict");
@@ -112,7 +114,11 @@ export async function explain(
     if (creates) {
       // The server judges the content sent; shown here for a note with no frontmatter or tags.
       facts = access.ofBytes(rel, mediaTypeOf(types, rel), new Uint8Array(), covered);
-      notes.push("create: content facts are those of an empty note; the server judges the content sent");
+      notes.push(
+        isTextPath(types, rel)
+          ? "create: content facts are those of an empty note; the server judges the content sent"
+          : "create: an upload has the content facts of a file that is not Markdown; the server checks the bytes sent",
+      );
     } else {
       facts = { ...access.pathOnly(rel), gitCryptCovered: covered };
     }
@@ -137,8 +143,15 @@ export async function explain(
 }
 
 /** The built-in restriction (ADR-003 step 1) an opened file's type or ciphertext puts on an action. */
-function builtinOf(types: Config["types"], action: ToolName, rel: string, ciphertext: boolean): string | undefined {
-  if (TEXT_ONLY.has(action) && !isTextPath(types, rel)) return "type";
+function builtinOf(
+  types: Config["types"],
+  uploads: ReadonlySet<string> | undefined,
+  action: ToolName,
+  rel: string,
+  ciphertext: boolean,
+): string | undefined {
+  const upload = action === "create" && uploads?.has(extensionOf(rel.slice(rel.lastIndexOf("/") + 1)) ?? "") === true;
+  if (TEXT_ONLY.has(action) && !upload && !isTextPath(types, rel)) return "type";
   if (ciphertext && CIPHERTEXT_REFUSES.has(action)) return "git-crypt";
   return undefined;
 }
@@ -285,7 +298,7 @@ export async function auditAccess(
       const decisions = new Map(ACTIONS.map((action) => [action, access.decide(caller, action, fileFacts)]));
       const ciphertext = isCiphertext(file.bytes);
       for (const action of ACTIONS) {
-        const builtin = builtinOf(types, action, file.rel, ciphertext);
+        const builtin = builtinOf(types, inspection.uploads, action, file.rel, ciphertext);
         if (builtin === undefined && NEEDS[action].every((need) => decisions.get(need)?.allowed === true)) actions.get(action)?.push(file.rel);
         const decision = decisions.get(action);
         if (decision?.reason !== "limit" && decision?.reason !== "deny") continue;

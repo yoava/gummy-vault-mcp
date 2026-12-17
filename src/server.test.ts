@@ -76,6 +76,7 @@ function config(dir: string, overrides: Partial<Config["http"]> = {}): Config {
     bounds: {
       requestBytes: 4096,
       fileBytes: 1,
+      uploadBytes: 1,
       responseBytes: 1,
       searchFiles: 1,
       searchBytes: 1,
@@ -322,6 +323,25 @@ describe("PRD-001.R22 walking skeleton over a Unix socket", () => {
       req.end();
     });
     expect(reply).toBe(413);
+  });
+
+  it("PRD-001.R65: every response is JSON marked nosniff, so no vault bytes are served as a page", async () => {
+    const token = await mint(key);
+    const replies = [
+      await rpc({ jsonrpc: "2.0", id: 12, method: "tools/call", params: { name: "list", arguments: {} } }),
+      await rpc([{ jsonrpc: "2.0", id: 13, method: "ping" }]),
+      await rpc({ jsonrpc: "2.0", id: 14, method: "ping", pad: "x".repeat(5000) }),
+      await rpc({ jsonrpc: "2.0", id: 15, method: "ping" }, [["origin", "https://evil.example.com"]]),
+      await send(socket, { headers: MCP_HEADERS, body: "{}" }),
+      await send(socket, { path: "/other", headers: [["cf-access-jwt-assertion", token]] }),
+      await send(socket, { method: "GET", headers: [["cf-access-jwt-assertion", token]] }),
+    ];
+    expect(replies.map((reply) => reply.status)).toEqual([200, 400, 413, 403, 401, 404, 405]);
+    for (const reply of replies) {
+      expect(reply.headers["x-content-type-options"]).toBe("nosniff");
+      expect(reply.headers["content-type"]).toMatch(/^application\/json/u);
+      expect(reply.headers["content-disposition"]).toBeUndefined();
+    }
   });
 
   it("answers 404 off the MCP path, after authentication", async () => {

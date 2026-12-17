@@ -123,6 +123,8 @@ export interface AuditRecord {
   /** Ids of the access rules that decided a denial (ADR-003, AC-14); empty when no allow matched. */
   readonly rules?: readonly string[];
   readonly bytes: number;
+  /** Media type of the file a create wrote (R65). */
+  readonly mediaType?: string;
   readonly outcome: Outcome;
   /** One of a fixed list, e.g. "bad-signature", "no-grant", "over-limit". */
   readonly reason: string;
@@ -141,6 +143,8 @@ export interface Audit {
 export interface Bounds {
   readonly requestBytes: number;
   readonly fileBytes: number;
+  /** Largest file `create` writes from bytes, decoded (R65); `fileBytes` caps it too. */
+  readonly uploadBytes: number;
   readonly responseBytes: number;
   readonly searchFiles: number;
   readonly searchBytes: number;
@@ -155,6 +159,8 @@ export interface Config {
   readonly exclude: readonly string[];
   /** Lowercase extension without dot -> media type; anything else is denied (R3). */
   readonly types: Readonly<Record<string, string>>;
+  /** Extensions `create` may write from bytes (R65), narrowing the built-in upload allowlist; absent: every allowlisted one in `types`. */
+  readonly uploadTypes?: readonly string[];
   /** Deny a note whose frontmatter `property` holds one of `values` (R7). */
   readonly frontmatter: readonly {
     readonly property: string;
@@ -284,8 +290,15 @@ export interface EditArgs {
 }
 
 /** Write tools (R33-R38, R57-R60); a revision is the SHA-256 hex of a file's bytes. */
+/** Create arguments: exactly one of `content` (text) or `bytes` (standard base64, R65). */
+export interface CreateArgs {
+  readonly path: string;
+  readonly content?: string;
+  readonly bytes?: string;
+}
+
 export interface WriteTools {
-  create(caller: Identity, args: { readonly path: string; readonly content: string }): Promise<ToolResult<WriteValue>>;
+  create(caller: Identity, args: CreateArgs): Promise<ToolResult<WriteValue>>;
   edit(caller: Identity, args: EditArgs): Promise<ToolResult<WriteValue>>;
   move(caller: Identity, args: { readonly path: string; readonly to: string }): Promise<ToolResult<WriteValue>>;
   delete(caller: Identity, args: { readonly path: string }): Promise<ToolResult<WriteValue>>;
