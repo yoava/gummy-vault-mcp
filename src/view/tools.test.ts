@@ -18,7 +18,7 @@ import type {
 import { FakeAudit } from "../audit/testing.js";
 import { FactStore, type FactsEntry } from "../policy/facts.js";
 import { FakeFacts, rulesFromGrants, rulesOf } from "../policy/testing.js";
-import { TypeVault } from "../policy/vault.js";
+import { isTextPath, TypeVault } from "../policy/vault.js";
 import { FakeResolver, statOf } from "../resolver/testing.js";
 import { MAX_HELD_BYTES } from "../write/writer.js";
 import { createTools } from "./tools.js";
@@ -390,7 +390,8 @@ describe("PRD-001.R15: read", () => {
     for (const path of paths) {
       expect(await tools.read(alice, { path } as { path: string })).toEqual(notFound);
     }
-    expect(vault.gets).toEqual(["missing.md", "private/diary.md", "garden/secret-plan.md", "garden/tools/shed.md"]);
+    // A path a built-in restriction refuses (private/diary.md) is never opened.
+    expect(vault.gets).toEqual(["missing.md", "garden/secret-plan.md", "garden/tools/shed.md"]);
   });
 });
 
@@ -976,5 +977,76 @@ describe("ADR-003 review3: bounded work per list or search", () => {
     expect(vault.gets).toHaveLength(1 + 300 + 50);
     // Rounds double per folder: far fewer facts calls than files.
     expect(facts.batches.length).toBeLessThanOrEqual(12);
+  });
+});
+
+describe("ADR-003 codex fixes: the read tools over the type vault", () => {
+  const encode = (text: string): Uint8Array => new TextEncoder().encode(text);
+  const TYPES = { md: "text/markdown", pdf: "application/pdf", png: "image/png" };
+
+  function typed(files: Record<string, Uint8Array>, access: AccessRules): { tools: Tools; audit: FakeAudit } {
+    const audit = new FakeAudit();
+    const tools = createTools({
+      vault: new TypeVault({ types: TYPES }, new FakeResolver(files)),
+      audit,
+      access,
+      facts: new FakeFacts(),
+      bounds: BOUNDS,
+      searchable: (rel) => isTextPath(TYPES, rel),
+    });
+    return { tools, audit };
+  }
+
+  it("ADR-003 codex F14 (PRD-001.R56): search finds an attachment by name, with or without read, and only by name", async () => {
+    const access = rulesOf({
+      principals: { alice: { issuer: ISSUER, subject: "alice" } },
+      rules: [
+        { id: "alice-all", files: { path: ["**"] }, allow: { alice: ["list", "search", "read"] } },
+        { id: "names-only", files: { path: ["docs/"] }, limit: { alice: ["list", "search"] } },
+      ],
+    });
+    const { tools } = typed(
+      { "docs/report.pdf": encode("%PDF report"), "img/report.png": encode("report"), "notes/a.md": encode("no match") },
+      access,
+    );
+    expect(await tools.search(alice, { query: "report" })).toMatchObject({
+      ok: true,
+      value: { hits: [{ path: "docs/report.pdf", line: 0, snippet: "" }, { path: "img/report.png", line: 0, snippet: "" }] },
+    });
+    // A folder holding only name-searchable attachments is searchable; bytes are never searched.
+    expect(await tools.search(alice, { query: "report", path: "docs" })).toMatchObject({
+      ok: true,
+      value: { hits: [{ path: "docs/report.pdf" }] },
+    });
+    expect(await tools.search(alice, { query: "%PDF" })).toMatchObject({ ok: true, value: { hits: [] } });
+  });
+
+  it("ADR-003 codex F15 (ADR-003 step 1): a read a built-in restriction refuses is audited as the built-in, not as a rule", async () => {
+    const access = rulesOf({
+      principals: { alice: { issuer: ISSUER, subject: "alice" } },
+      rules: [{ id: "alice-notes", files: { path: ["notes/"] }, allow: { alice: ["list", "search", "read"] } }],
+    });
+    const { tools, audit } = typed({ "tool.exe": encode("x"), ".obsidian/a.md": encode("x") }, access);
+    expect(await tools.read(alice, { path: "tool.exe" })).toEqual(NOT_FOUND);
+    expect(await tools.read(alice, { path: ".obsidian/a.md" })).toEqual(NOT_FOUND);
+    expect(audit.records.map((r) => [r.rule, r.reason, r.rules])).toEqual([
+      ["type", "denied", undefined],
+      ["dot", "denied", undefined],
+    ]);
+  });
+
+  it("ADR-003 codex F19 (PRD-001.R6): ciphertext that is not UTF-8 is listed where the rules keep list, and never read", async () => {
+    const access = rulesOf({
+      principals: { alice: { issuer: ISSUER, subject: "alice" } },
+      rules: [
+        { id: "alice-all", files: { path: ["**"] }, allow: { alice: ["list", "search", "read"] } },
+        { id: "crypt-names", files: { gitCrypt: true }, limit: { alice: ["list"] } },
+      ],
+    });
+    const ciphertext = new Uint8Array([...GIT_CRYPT_HEADER, 0xff, 0xfe, 0x80]);
+    const { tools, audit } = typed({ "vault/secret.md": ciphertext }, access);
+    expect(await tools.list(alice, { path: "vault" })).toMatchObject({ ok: true, value: { entries: [{ path: "vault/secret.md" }] } });
+    expect(await tools.read(alice, { path: "vault/secret.md" })).toEqual(NOT_FOUND);
+    expect(audit.records.at(-1)).toMatchObject({ rule: "git-crypt", reason: "denied" });
   });
 });

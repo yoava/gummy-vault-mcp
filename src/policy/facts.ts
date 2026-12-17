@@ -115,6 +115,11 @@ export function contentFacts(bytes: Uint8Array | undefined, markdown: boolean, m
   return { properties, tags: new Set([...declared, ...inlineTags(body)]), encrypted };
 }
 
+/** True when the bytes start with the git-crypt header: ciphertext on disk. */
+export function hasGitCryptHeader(bytes: Uint8Array): boolean {
+  return startsWith(bytes, GITCRYPT_HEADER);
+}
+
 function startsWith(bytes: Uint8Array, prefix: Uint8Array): boolean {
   return bytes.length >= prefix.length && prefix.every((byte, i) => bytes[i] === byte);
 }

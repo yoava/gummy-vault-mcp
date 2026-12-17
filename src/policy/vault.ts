@@ -1,5 +1,6 @@
 import type { Config, OpenedFile, RuleType, Vault, Verdict } from "../contracts.js";
 import { segmentsOf, type StatusResolver } from "../resolver/resolver.js";
+import { hasGitCryptHeader } from "./facts.js";
 import { parseRel } from "../view/path.js";
 
 /** Media types served as decoded text; every other configured type is served as bytes. */
@@ -67,7 +68,8 @@ export class TypeVault implements Vault {
     if (rule !== undefined) return { servable: false, rule };
     const mediaType = mediaTypeOf(this.config.types, rel);
     if (mediaType === undefined) return { servable: false, rule: "type" };
-    if (!isTextType(mediaType)) return { servable: true, rel, mediaType, bytes, stat };
+    // Ciphertext is judged before decoding, so it stays listable whatever its bytes (R6); its text is never served.
+    if (!isTextType(mediaType) || hasGitCryptHeader(bytes)) return { servable: true, rel, mediaType, bytes, stat };
     let text: string;
     try {
       text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
