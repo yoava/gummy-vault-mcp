@@ -206,9 +206,10 @@ export class CallerView {
 
   /**
    * Search over the files the caller may search and list (G10): a content
-   * hit or snippet also needs read, and a file without read is found by
-   * name only (R56). Only those files count toward the search bounds; a
-   * folder no such file is in is not found.
+   * hit or snippet also needs read and a text file, and any other file
+   * (no read, ciphertext, or not text) is found by name only (R56). Only
+   * those files count toward the search bounds; a folder no such file is
+   * in is not found.
    */
   async search(
     caller: Identity,
@@ -226,13 +227,14 @@ export class CallerView {
     const folder = parseFolder(args.path);
     if (folder === undefined) return unavailable({ reason: "invalid-path" });
 
+    const needle = fold(query);
+    // A file that cannot hold text is still found by name (R56), so only one whose name matches is opened.
     const rels: string[] = [];
     for await (const rel of untilDeadline(this.#vault.candidates(), signal)) {
-      if (within(folder, rel) && this.#searchable(rel)) rels.push(rel);
+      if (within(folder, rel) && (this.#searchable(rel) || nameMatches(rel, needle))) rels.push(rel);
     }
     rels.sort(comparePaths);
 
-    const needle = fold(query);
     const hits: SearchHit[] = [];
     // Updated by the batch's callback, which TypeScript does not follow.
     const seen = { visible: false, files: 0, bytes: 0 };
@@ -254,11 +256,12 @@ export class CallerView {
           seen.visible = true;
           seen.files++;
           if (seen.files > this.#bounds.searchFiles) throw new LimitError("search");
-          if (allowed.read && !isCiphertext(file.bytes)) {
+          // Content is searched only in text the caller may read; any other file is found by name.
+          if (allowed.read && file.text !== undefined && !isCiphertext(file.bytes)) {
             seen.bytes += file.bytes.length;
             if (seen.bytes > this.#bounds.searchBytes) throw new LimitError("search");
-            if (file.text !== undefined) collectHits(rel, file.text, needle, hits, limit);
-          } else if (fold(rel.slice(rel.lastIndexOf("/") + 1)).includes(needle)) {
+            collectHits(rel, file.text, needle, hits, limit);
+          } else if (nameMatches(rel, needle)) {
             hits.push({ path: rel, line: 0, snippet: "" });
           }
         }
@@ -307,6 +310,9 @@ export class CallerView {
   ): Promise<Handled<ReadValue>> {
     const rel = parseRel(args.path);
     if (rel === undefined) return unavailable({ reason: "invalid-path" });
+    // The built-in restrictions decide first (ADR-003 step 1), so the audit names them, not a rule.
+    const builtin = this.#vault.pathRule(rel);
+    if (builtin !== undefined) return unavailable({ hidden: rel, rule: builtin, reason: "denied" });
     const judged = this.#access.byPath(caller, "read", rel);
     if (judged.final && !judged.decision.allowed) return refusedBy(rel, judged.decision);
     const verdict = await this.#get(rel, signal);
@@ -362,6 +368,11 @@ function allFinal(judged: Judgments): boolean {
 /** The not-found answer to an access-rule denial, audited with the deciding rule ids (AC-14). */
 export function refusedBy<T>(rel: string, decision: AccessDecision): Handled<T> {
   return unavailable({ hidden: rel, rules: decision.rules, reason: decision.reason ?? "denied" });
+}
+
+/** True when the file's name, case-folded, holds the folded query. */
+function nameMatches(rel: string, needle: string): boolean {
+  return fold(rel.slice(rel.lastIndexOf("/") + 1)).includes(needle);
 }
 
 function collectHits(
