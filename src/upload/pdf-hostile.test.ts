@@ -671,7 +671,7 @@ describe("PRD-001.R65 codex: reader-shaped PDFs pass and each cross-reference de
 });
 
 describe("PRD-001.R65 review: an object a cross-reference entry loads from inside a skipped string refuses (H1)", () => {
-  const NO_XREF = "pdf has no cross-reference section the check can read";
+  const JAVASCRIPT = "pdf contains JavaScript";
   const HIDDEN = ["5 000000 obj", "00000000005 0 obj"];
 
   /** Catalog opening object 5; object 4's /Title string holds `header` and an action; returns the writer and the hidden header's offset. */
@@ -690,7 +690,7 @@ describe("PRD-001.R65 review: an object a cross-reference entry loads from insid
     for (const header of HIDDEN) {
       const { writer, hidden } = hiding(header);
       writer.table([[0, 6]], "<< /Size 6 /Root 1 0 R >>", (n) => (n === 5 ? `${String(hidden).padStart(10, "0")} 00000 n \n` : writer.entry(n)));
-      expect(check(writer.bytes()), header).toBe(NO_XREF);
+      expect(check(writer.bytes()), header).toBe(JAVASCRIPT);
     }
   });
 
@@ -705,7 +705,7 @@ describe("PRD-001.R65 review: an object a cross-reference entry loads from insid
       }
       writer.object(6, "<< /Type /XRef /Size 7 /W [1 2 1] /Root 1 0 R /Filter /FlateDecode >>", deflateSync(Buffer.concat(rows)));
       writer.push(`startxref\n${String(at)}\n%%EOF\n`);
-      expect(check(writer.bytes()), header).toBe(NO_XREF);
+      expect(check(writer.bytes()), header).toBe(JAVASCRIPT);
     }
   });
 
@@ -716,6 +716,21 @@ describe("PRD-001.R65 review: an object a cross-reference entry loads from insid
       const broken = Buffer.from(writer.bytes().toString("latin1").replace(/startxref\n(\d+)\n/u, (_, at: string) => `startxref\n${String(Number(at) - 3)}\n`), "latin1");
       expect(check(broken), header).not.toBeUndefined();
     }
+  });
+
+  it("PRD-001.R65 sec-review obj header: a string holding an object header is scanned even when every entry resolves elsewhere", () => {
+    for (const header of [...HIDDEN, "5 0 obj"]) {
+      const { writer } = hiding(header);
+      writer.object(5, "(benign)");
+      writer.table([[0, 6]], "<< /Size 6 /Root 1 0 R >>");
+      expect(check(writer.bytes()), header).not.toBeUndefined();
+    }
+    // Deny-biased: any string holding `obj` is scanned, so a title naming /JS beside the word refuses too.
+    const titled = new PdfWriter();
+    titled.object(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    titled.object(2, "<< /Type /Pages /Kids [] /Count 0 /Title (Paper /JS objects) >>");
+    titled.table([[0, 3]], "<< /Size 3 /Root 1 0 R >>");
+    expect(check(titled.bytes())).toBe(JAVASCRIPT);
   });
 
   it("PRD-001.R65 review: the same files with object 5 a plain string pass", () => {

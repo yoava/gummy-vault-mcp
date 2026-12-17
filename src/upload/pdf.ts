@@ -218,8 +218,7 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
     if (refusal !== undefined) return refusal;
   }
   const unresolved = uris.size === 0 ? undefined : resolveUris(uris, objects(), compressed, work);
-  const rebuildable = (): boolean =>
-    decoded.size === 0 && headers.length > 0 && new Set(headers.map(({ number, generation }) => `${String(number)} ${String(generation)}`)).size === headers.length && !holdsWord(text, skipped, ["obj"], work);
+  const rebuildable = (): boolean => decoded.size === 0 && headers.length > 0 && new Set(headers.map(({ number, generation }) => `${String(number)} ${String(generation)}`)).size === headers.length;
   return unresolved ?? checkXref(text, xrefData, memberCounts, skipped, work, rebuildable);
 }
 
@@ -236,10 +235,10 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
  * object whose names the sweep took as text.
  * One exception: when no `xref` keyword or object header starts at the
  * `startxref` offset, a reader rebuilds the table by scanning for
- * headers, so a file passes if its body has objects, defines each once,
- * has no object or cross-reference stream and no skipped string holding
- * `obj` (`rebuildable`): the rebuilt table can then only load the
- * definitions the sweep saw.
+ * headers, so a file passes if its body has objects, defines each once
+ * and has no object or cross-reference stream (`rebuildable`): the
+ * rebuilt table can then only load the definitions the sweep saw, as no
+ * skipped string holds `obj` (see `plainSpans`).
  */
 function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberCounts: ReadonlyMap<number, number>, skipped: readonly number[], work: Work, rebuildable: () => boolean): Refusal | undefined {
   const last = text.lastIndexOf("startxref");
@@ -893,8 +892,14 @@ function scanOutsideStrings(text: string, raw: boolean, spans: () => number[] | 
   return found;
 }
 
-/** Words that end an object or start a cross-reference section: a string holding one may be text a reader takes as structure. */
-const STRUCTURE_WORDS = ["endobj", "xref", "trailer"];
+/**
+ * Words that start or end an object or start a cross-reference section:
+ * a string holding one may be text a reader takes as structure. `obj`
+ * covers `endobj` and every object header, whose digits readers parse
+ * with differing limits, so a header hidden in a string never hides names
+ * from a reader that seeks to it or rebuilds the table by scanning.
+ */
+const STRUCTURE_WORDS = ["obj", "xref", "trailer"];
 
 /** Whether `at` lies inside one of `spans` (flat pairs sorted by start), past its opening delimiter. */
 function insideSpan(spans: readonly number[], at: number): boolean {
@@ -908,20 +913,15 @@ function insideSpan(spans: readonly number[], at: number): boolean {
   return (spans[2 * low] ?? Infinity) < at;
 }
 
-/** Whether one of `spans` holds one of `words`. */
-function holdsWord(text: string, spans: readonly number[], words: readonly string[], work: Work): boolean {
+/** `spans`, or none when one of them holds a STRUCTURE_WORDS word. */
+function plainSpans(text: string, spans: number[], work: Work): number[] {
   for (let k = 0; k + 1 < spans.length; k += 2) {
     const [from = 0, to = 0] = [spans[k], spans[k + 1]];
     work.remaining -= to - from;
     const inside = text.slice(from, to);
-    if (words.some((word) => inside.includes(word))) return true;
+    if (STRUCTURE_WORDS.some((word) => inside.includes(word))) return [];
   }
-  return false;
-}
-
-/** `spans`, or none when one of them holds a STRUCTURE_WORDS word. */
-function plainSpans(text: string, spans: number[], work: Work): number[] {
-  return holdsWord(text, spans, STRUCTURE_WORDS, work) ? [] : spans;
+  return spans;
 }
 
 /**
