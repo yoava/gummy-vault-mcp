@@ -201,3 +201,98 @@ describe("PRD-001.R65 review: object streams nested in object streams", () => {
     expect(check(body(objectStream(100, member), xrefNaming(100)))).toBe("pdf has an object stream the check cannot decode");
   });
 });
+
+/** The third review's sample: object 5's dictionary holds a second header `6 0 obj << /Length L >>`, so a strict parser gives its stream to object 6; pdf.js reads object 5 as an object stream holding object 7, an OpenAction JavaScript, which a cross-reference stream points to. */
+function shadowedObjStmPdf(): Buffer {
+  const data = deflateSync(Buffer.from(`7 0\n<< /S /JavaScript /JS (app.alert\\(1\\)) >>\n${" ".repeat(1024)}`, "latin1"));
+  const objects: [number, Buffer][] = [
+    [1, Buffer.from("1 0 obj\n<< /Type /Catalog /Pages 2 0 R /OpenAction 7 0 R >>\nendobj\n", "latin1")],
+    [2, Buffer.from("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n", "latin1")],
+    [3, Buffer.from("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>\nendobj\n", "latin1")],
+    [5, Buffer.concat([Buffer.from(`5 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode 6 0 obj << /Length ${String(data.length)} >>\nstream\n`, "latin1"), data, Buffer.from("\nendstream\nendobj\n", "latin1")])],
+  ];
+  const parts: Buffer[] = [Buffer.from("%PDF-1.7\n", "latin1")];
+  const offsets = new Map<number, number>();
+  let size = parts[0]?.length ?? 0;
+  for (const [number, raw] of objects) {
+    offsets.set(number, size);
+    parts.push(raw);
+    size += raw.length;
+  }
+  const row = (type: number, a: number, b: number): Buffer => {
+    const out = Buffer.alloc(7);
+    out.writeUInt8(type, 0);
+    out.writeUInt32BE(a, 1);
+    out.writeUInt16BE(b, 5);
+    return out;
+  };
+  const rows: Buffer[] = [];
+  for (let number = 0; number <= 8; number += 1) {
+    const at = number === 8 ? size : offsets.get(number);
+    rows.push(number === 7 ? row(2, 5, 0) : at !== undefined ? row(1, at, 0) : row(0, 0, number === 0 ? 65535 : 0));
+  }
+  const xref = Buffer.concat(rows);
+  parts.push(Buffer.from(`8 0 obj\n<< /Type /XRef /Size 9 /W [1 4 2] /Root 1 0 R /Length ${String(xref.length)} >>\nstream\n`, "latin1"), xref);
+  parts.push(Buffer.from(`\nendstream\nendobj\nstartxref\n${String(size)}\n%%EOF\n`, "latin1"));
+  return Buffer.concat(parts);
+}
+
+describe("PRD-001.R65 review: stream data is framed in one pass", () => {
+  it("PRD-001.R65 review: streams with no endstream refuse, and their check scales linearly at 2 and 8 MiB under 2 s", async ({ annotate }) => {
+    const unit = "1 0 obj<</F/Fl>>stream\n";
+    // Each stream opens with a zlib header and closes its object, so all of them reach the one endstream at the end.
+    const zlibUnit = "1 0 obj<</F/Fl>>stream\nx\x9c endobj\n";
+    const shapes: Record<string, (scale: 1 | 4) => Buffer> = {
+      "the review's streams with no endstream": (scale) => repeated(unit, 2 * 1024 * 1024 * scale),
+      "zlib streams sharing one endstream": (scale) => Buffer.concat([repeated(zlibUnit, 2 * 1024 * 1024 * scale - 10), Buffer.from("endstream\n", "latin1")]),
+    };
+    const notes: string[] = [];
+    for (const [name, make] of Object.entries(shapes)) {
+      const inputs = { 1: make(1), 4: make(4) };
+      expect(check(inputs[4]), name).not.toBeUndefined();
+      const { large, ratio, note } = scaling(name, (scale) => checkUpload("pdf", inputs[scale], LIMITS));
+      notes.push(note);
+      expect(ratio, `${name}: ratio of 4n to n`).toBeLessThan(LINEAR_RATIO);
+      expect(large, `${name}: CPU ms at 8 MiB`).toBeLessThan(2000);
+    }
+    await annotate(notes.join("; "));
+  }, 120_000);
+
+  it("PRD-001.R65 review: a stream starting inside another stream's data, before its first endstream, refuses", () => {
+    const shared = body("<< /A 1 >>\nstream\nx\x9c", "<< /B 2 >>\nstream\nx\x9c\nendstream");
+    expect(check(shared)).toBe("pdf has a malformed stream");
+    expect(check(body("<< /A 1 >>\nstream\nx\x9c\nendstream", "<< /B 2 >>\nstream\nx\x9c\nendstream"))).toBeUndefined();
+  });
+
+  it("PRD-001.R65 review: a stream with no endstream after it refuses as damaged", () => {
+    const data = deflateSync(Buffer.from("1 0 << /A 1 >>", "latin1"));
+    const open = Buffer.concat([Buffer.from("%PDF-1.7\n1 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode >>\nstream\n", "latin1"), data]);
+    expect(check(open)).toBe("pdf has a damaged compressed stream");
+  });
+});
+
+describe("PRD-001.R65 review: the check fails closed where PDF parsers disagree", () => {
+  it("PRD-001.R65 review: the review's object stream shadowed by a nested header refuses", () => {
+    expect(check(shadowedObjStmPdf())).toBe("pdf has a malformed stream");
+  });
+
+  it("PRD-001.R65 review: an object header inside another object's dictionary refuses, with or without a stream", () => {
+    expect(check(body("<< /A 1 >>", "<< /B 2 3 0 obj << /C 4 >> >>"))).toBe("pdf has a malformed stream");
+    expect(check(body("<< /A 1 >>", "<< /B 2 >>"))).toBeUndefined();
+  });
+
+  it("PRD-001.R65 review: a stream whose owning dictionary the strict parser cannot read refuses", () => {
+    const data = deflateSync(Buffer.from("7 0 << /A 1 >>", "latin1"));
+    const object = Buffer.concat([Buffer.from("<< /Type /ObjStm /N 1 /First 4 6 /Filter /FlateDecode >>\nstream\n", "latin1"), data, Buffer.from("\nendstream", "latin1")]);
+    expect(check(body(object))).toBe("pdf has a malformed stream");
+  });
+
+  it("PRD-001.R65 review: stream data with a zlib header is inflated and scanned whatever filter it declares, images and fonts excepted", () => {
+    const data = deflateSync(Buffer.from(`${JS}\n${" ".repeat(1024)}`, "latin1"));
+    const stream = (dict: string): Buffer => Buffer.concat([Buffer.from(`${dict}\nstream\n`, "latin1"), data, Buffer.from("\nendstream", "latin1")]);
+    expect(check(body(stream(`<< /Length ${String(data.length)} >>`)))).toBe("pdf contains JavaScript");
+    expect(check(body(stream("<< /Filter /DCTDecode >>")))).toBe("pdf contains JavaScript");
+    expect(check(body(stream("<< /Filter /ASCIIHexDecode >>")))).toBe("pdf contains JavaScript");
+    expect(check(body(stream("<< /Subtype /Image /Width 1 /Height 1 /Filter /DCTDecode >>")))).toBeUndefined();
+  });
+});
