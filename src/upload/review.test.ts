@@ -477,6 +477,18 @@ describe("PRD-001.R65 review: inflate budget", () => {
     expect(reply).toMatchObject({ ok: false, message: "pdf expands past the check limit" });
     expect(created).toEqual([]);
   });
+
+  it("PRD-001.R65 review: every OpenDocument member inflates within the budget, and an svg member is checked as svg", () => {
+    const bomb = Buffer.alloc(LIMITS.inflateBytes + 1);
+    for (const name of ["Thumbnails/data.bin", "Pictures/image1.svg", "Configurations2/accelerator/current.dat"]) {
+      expect(check("odt", odf(ODT, [{ name, data: bomb }])), name).toBe("odt expands past the check limit");
+    }
+    const svg = (body: string): Buffer => odf(ODT, [{ name: "Pictures/image1.svg", data: `<svg xmlns="http://www.w3.org/2000/svg">${body}</svg>` }]);
+    expect(check("odt", svg("<script>alert(1)</script>"))).toBe("odt has an svg part that contains a script element");
+    expect(check("odt", svg('<a href="javascript:alert(1)"><rect/></a>'))).toBe("odt has an svg part that contains a javascript: URL");
+    expect(check("odt", odf(ODT, [{ name: "Pictures/image1.svg", data: "<html><svg/></html>" }]))).toBe("odt holds an image part its content does not match");
+    expect(check("odt", svg('<rect width="1" height="1"/>'))).toBeUndefined();
+  });
 });
 
 describe("PRD-001.R65 review: write targets", () => {
