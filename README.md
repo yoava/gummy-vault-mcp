@@ -191,7 +191,8 @@ with that reason, never the content.
   inflate within four times the largest upload, `min(uploadBytes,
   fileBytes)`.
 - PDF: dictionaries live in the file body or in object streams, so the
-  check reads those. Refused when they name JavaScript, a launch action, a
+  check reads those, including object streams inside object streams up to
+  four levels deep; a deeper one refuses. Refused when they name JavaScript, a launch action, a
   go-to action to another file (GoToR, GoToE), a form submit or import
   data action, additional actions (`/AA`), embedded files or attachments,
   rich media or an XFA form, or a `/URI` to `javascript:` (escapes
@@ -207,7 +208,9 @@ with that reason, never the content.
   through. All inflating
   stays within four times the largest upload. A dictionary followed by
   `stream` that no object header claims refuses, as does a file the
-  parser cannot check within four characters examined per byte. This is a
+  parser cannot check within four characters examined per byte read or
+  inflated. Headers and dictionaries are found by linear scans, never a
+  backtracking pattern, so no input slows the check. This is a
   heuristic, not antivirus: a file that passes can still exploit a flawed
   viewer.
 
