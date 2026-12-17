@@ -873,6 +873,39 @@ describe("ADR-003 review3: bounded work per list or search", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  it("ADR-003 review3 V1 (PRD-001.R51, R45): a hidden path over 4096 bytes changes no list or search answer", async () => {
+    const deep = Array.from({ length: 20 }, (_, i) => `${"d".repeat(240)}${String(i)}`).join("/");
+    const rel = `private/${deep}/x.md`;
+    expect(Buffer.byteLength(rel)).toBeGreaterThan(4096);
+    const rules = rulesOf({
+      principals: { alice: { issuer: ISSUER, subject: "alice" }, bob: { issuer: ISSUER, subject: "bob" } },
+      rules: [
+        { id: "all", files: { path: ["**"] }, allow: { alice: ["list", "search", "read"] } },
+        { id: "sensitive", files: { property: { sensitive: true } }, limit: { bob: ["list", "read"] } },
+        { id: "private", files: { path: ["private/"] }, limit: { bob: ["list", "read"] } },
+      ],
+    });
+    const transcript = async (extra: Record<string, string>): Promise<string> => {
+      const files = Object.fromEntries(
+        Object.entries({ "notes/open.md": "hello\n", ...extra }).map(([path, text]) => [path, new TextEncoder().encode(text)]),
+      );
+      const tools = createTools({
+        vault: new TypeVault({ types: { md: "text/markdown" } }, new FakeResolver(files)),
+        audit: new FakeAudit(),
+        access: rules,
+        facts: new FakeFacts(),
+        bounds: BOUNDS,
+      });
+      return JSON.stringify([
+        await tools.list(alice, {}),
+        await tools.list(alice, { path: "private" }),
+        await tools.search(alice, { query: "hello" }),
+        await tools.search(alice, { query: "x" }),
+      ]);
+    };
+    expect(await transcript({ [rel]: "x\n" })).toBe(await transcript({}));
+  });
+
   it("ADR-003 review3 F4 (PRD-001.R52): search probes git-crypt coverage once per request, even right after the index changed", async () => {
     const realGit = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
     const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };

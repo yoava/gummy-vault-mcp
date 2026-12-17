@@ -74,11 +74,16 @@ export class FileAccess {
   /**
    * The decision from path facts alone. It is final when allowed (unknown
    * facts already matched every restriction), when no allow matched (allows
-   * read only the path), or when no rule reads content.
+   * read only the path), when no rule reads content, or when restrictions
+   * that read no content veto it whatever the content; the denial then
+   * names only those.
    */
   byPath(caller: Identity, action: ToolName, rel: string, kind: "file" | "folder" = "file"): Judged {
-    const decision = this.#rules.decide(caller, action, this.pathOnly(rel, kind));
-    return { decision, final: !this.#rules.needsContent || decision.allowed || decision.reason === "no-allow" };
+    const facts = this.pathOnly(rel, kind);
+    const decision = this.#rules.decide(caller, action, facts);
+    if (!this.#rules.needsContent || decision.allowed || decision.reason === "no-allow") return { decision, final: true };
+    const veto = this.#rules.pathVeto(caller, action, facts);
+    return veto === undefined ? { decision, final: false } : { decision: veto, final: true };
   }
 
   decide(caller: Identity, action: ToolName, facts: FileFacts): AccessDecision {

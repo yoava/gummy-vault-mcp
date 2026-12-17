@@ -636,6 +636,30 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     expect(approved).toEqual(["notes/a.md"]);
   });
 
+  it("ADR-003 review3 V2 (PRD-001.R10): a folder hidden by a path limit answers not found, whatever it holds, when a rule reads content", async () => {
+    await mkdir(join(root, "private", "big"), { recursive: true });
+    await mkdir(join(root, "private", "small"));
+    for (let i = 0; i < 5; i++) await writeFile(join(root, "private", "big", `f${String(i)}.md`), "x");
+    await writeFile(join(root, "private", "small", "f.md"), "x");
+    const { tools, writes, vault } = await setup(
+      rules([
+        { id: "private", files: { path: ["private/"] }, limit: { bob: ["list", "read"] } },
+        { id: "sensitive", files: { property: { sensitive: true } }, limit: { bob: ["list", "read"] } },
+      ]),
+      { bounds: { searchFiles: 3 } },
+    );
+    for (const path of ["private/big", "private/small", "private/none"]) {
+      expect(await writes.delete(alice, { path }), path).toEqual(NOT_FOUND);
+      expect(await writes.move(alice, { path, to: "out" }), path).toEqual(NOT_FOUND);
+    }
+    // The path settles the denial, so read, list and search open none of the hidden files.
+    expect(await tools.read(alice, { path: "private/big/f0.md" })).toEqual(NOT_FOUND);
+    expect(await tools.list(alice, { path: "private" })).toEqual(NOT_FOUND);
+    expect(await tools.search(alice, { query: "x" })).toMatchObject({ ok: true });
+    expect(vault.gets.filter((rel) => rel.startsWith("private/"))).toEqual([]);
+    expect(await read("private/big/f0.md")).toBe("x");
+  });
+
   it("ADR-003 review3 F6 (PRD-001.R52): a move or delete inspects at most bounds.searchFiles entries", async () => {
     const { writes } = await setup([ALL], { bounds: { searchFiles: 1 } });
     const limited = { ok: false, outcome: "limit", message: FILE_LIMIT };
