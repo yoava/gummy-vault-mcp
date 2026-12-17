@@ -436,10 +436,10 @@ describe("PRD-001.R65 codex: a stream that is both an object stream and a cross-
   });
 });
 
-describe("PRD-001.R65 codex: names are read as a reader reads them, outside strings, and font programs from real descriptors (F34)", () => {
-  it("PRD-001.R65 codex: a name inside an object's string does not refuse; one outside it, in an unclosed string or in stream data does", () => {
-    expect(check(body("<< /Title (Paper /JS edition) /Subject (see /URI (javascript:x)) >>"))).toBeUndefined();
-    expect(check(pdf({ objectStream: ["<< /Title (Paper /Launch edition) >>"] }))).toBeUndefined();
+describe("PRD-001.R65 codex: names are read in strings too, and font programs from real descriptors (F34)", () => {
+  it("PRD-001.R65 codex: a name inside an object's string, outside it, in an unclosed string or in stream data refuses", () => {
+    expect(check(body("<< /Title (Paper /JS edition) /Subject (see /URI (javascript:x)) >>"))).toBe("pdf contains JavaScript");
+    expect(check(pdf({ objectStream: ["<< /Title (Paper /Launch edition) >>"] }))).toBe("pdf contains a launch action");
     expect(check(body("<< /Title (Paper) /JS (x) >>"))).toBe("pdf contains JavaScript");
     expect(check(body("<< /Title (Paper /JS edition >>"))).toBe("pdf contains JavaScript");
     expect(check(body(Buffer.from("<< /Length 14 >>\nstream\nBT (/JS) Tj ET\nendstream", "latin1")))).toBe("pdf contains JavaScript");
@@ -511,15 +511,15 @@ describe("PRD-001.R65 codex: streams and objects are framed by whole keywords an
   });
 });
 
-describe("PRD-001.R65 codex: only strings of objects a reader's tokenizer frames are skipped (sec-review 1-3)", () => {
+describe("PRD-001.R65 codex: no string is skipped, framed or not (sec-review 1-3)", () => {
   const raw = (text: string): Buffer => withXref(Buffer.from(`%PDF-1.7\n${text}`, "latin1"));
   const JAVASCRIPT = "pdf contains JavaScript";
 
-  it("PRD-001.R65 codex: a string of an unframed last object hides nothing, and /Encrypt counts even inside a framed string", () => {
+  it("PRD-001.R65 codex: a string of an unframed or a framed object hides nothing, /Encrypt included", () => {
     expect(check(raw("1 0 obj\n<< /T (x /JavaScript y) >>\n"))).toBe(JAVASCRIPT);
     expect(check(raw("1 0 obj\n<< /T (x /JavaScript y) >>\n(z)"))).toBe(JAVASCRIPT);
     expect(check(raw("1 0 obj\n<< /T (x /Encrypt y) >>\nendobj\n"))).toBe("pdf is encrypted, so it cannot be checked");
-    expect(check(raw("1 0 obj\n<< /T (x /JavaScript y) >>\nendobj\n"))).toBeUndefined();
+    expect(check(raw("1 0 obj\n<< /T (x /JavaScript y) >>\nendobj\n"))).toBe(JAVASCRIPT);
   });
 
   it("PRD-001.R65 codex: a string swallowing a trailer, xref or endobj hides nothing", () => {
@@ -725,7 +725,7 @@ describe("PRD-001.R65 review: an object a cross-reference entry loads from insid
       writer.table([[0, 6]], "<< /Size 6 /Root 1 0 R >>");
       expect(check(writer.bytes()), header).not.toBeUndefined();
     }
-    // Deny-biased: any string holding `obj` is scanned, so a title naming /JS beside the word refuses too.
+    // Every string is scanned, so a title naming /JS refuses too.
     const titled = new PdfWriter();
     titled.object(1, "<< /Type /Catalog /Pages 2 0 R >>");
     titled.object(2, "<< /Type /Pages /Kids [] /Count 0 /Title (Paper /JS objects) >>");
@@ -733,10 +733,43 @@ describe("PRD-001.R65 review: an object a cross-reference entry loads from insid
     expect(check(titled.bytes())).toBe(JAVASCRIPT);
   });
 
-  it("PRD-001.R65 review: the same files with object 5 a plain string pass", () => {
+  it("PRD-001.R65 review: the same files with object 5 a plain string refuse, as object 4's string names JavaScript", () => {
     const { writer } = hiding("");
     writer.object(5, "(benign)");
     writer.table([[0, 6]], "<< /Size 6 /Root 1 0 R >>");
-    expect(check(writer.bytes())).toBeUndefined();
+    expect(check(writer.bytes())).toBe(JAVASCRIPT);
+  });
+});
+
+describe("PRD-001.R65 review: every byte is scanned for active names, strings and comments included (N1)", () => {
+  const JAVASCRIPT = "pdf contains JavaScript";
+
+  /** The review's probe: object 4 holds a comment `%a5 0 obj` opening a hex string a lenient reader runs into object 4's /T string; the table loads object 5 there. */
+  const desync = (between: boolean): Buffer => {
+    const writer = new PdfWriter();
+    writer.object(1, "<< /Type /Catalog /Pages 2 0 R /OpenAction 5 0 R >>");
+    writer.object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+    writer.object(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>");
+    const hidden = "%a5 0 obj << /Type /Action /Z <\n";
+    const tail = "/T (pad > /S /JavaScript /JS (app.alert\\(1\\)) >> 1 1 1 ) >>";
+    if (between) writer.push(hidden);
+    const at = writer.size;
+    writer.object(4, between ? `<< ${tail}` : `<< /X 1 ${hidden}${tail}`);
+    const text = writer.bytes().toString("latin1");
+    const header = text.indexOf("5 0 obj", between ? 0 : at);
+    writer.table([[0, 6]], "<< /Size 6 /Root 1 0 R >>", (n) => (n === 5 ? `${String(header).padStart(10, "0")} 00000 n \n` : writer.entry(n)));
+    return writer.bytes();
+  };
+
+  it("PRD-001.R65 review: a header in a comment opening a hex string that runs into another string refuses, inside an object or between objects", () => {
+    expect(check(desync(false))).toBe(JAVASCRIPT);
+    expect(check(desync(true))).toBe(JAVASCRIPT);
+  });
+
+  it("PRD-001.R65 review: a name inside a string or a comment refuses, in the file body and in an object stream", () => {
+    expect(check(body("<< /Title (Paper /JS edition) >>"))).toBe(JAVASCRIPT);
+    expect(check(body("<< /Title <2F4A53> /Subject (see /Launch) >>"))).toBe("pdf contains a launch action");
+    expect(check(body("<< /A 1 % note /AA\n>>"))).toBe("pdf contains additional actions");
+    expect(check(pdf({ objectStream: ["<< /Title (Paper /Java#53cript edition) >>"] }))).toBe(JAVASCRIPT);
   });
 });

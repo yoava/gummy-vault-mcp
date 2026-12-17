@@ -302,8 +302,7 @@ with that reason, never the content.
   data action, additional actions (`/AA`), embedded files or attachments,
   rich media or an XFA form, or a `/URI` to `javascript:` (escapes
   decoded, indirect values resolved; a `/URI` value the check cannot read
-  refuses); when it is encrypted (`/Encrypt` counts anywhere, strings
-  included); or when an
+  refuses); when it is encrypted; or when an
   object or cross-reference stream (by `/Type`, a `/First` or `/W` key, or
   named one by a cross-reference stream; `/N` alone does not count, as ICC
   profiles carry it; `/W` beside `/N`, `/First` or `/Type /ObjStm`
@@ -312,9 +311,10 @@ with that reason, never the content.
   accepted, under the full key names, and an object stream must hold
   exactly `/N` ascending offset pairs before `/First`. Coverage is the
   physical sweep: every byte scanned, every zlib stream inflated, a
-  superset of what any revision loads. A name inside a string of an
-  object a tokenizer frames is text, unless any such string holds `obj`,
-  `xref` or `trailer`. Every other stream whose data starts with a zlib
+  superset of what any revision loads. A name counts wherever it sits,
+  inside strings and comments too, as a lenient reader can be steered to
+  parse any byte as an object; a title such as `(Paper /JS edition)`
+  therefore refuses. Every other stream whose data starts with a zlib
   header is inflated and scanned as far as it decodes, whatever filter it
   declares, except image and font program data (`/Subtype` Image, Type1C,
   CIDFontType0C or OpenType, a `/Length1`-`3` key, or a stream a
@@ -324,9 +324,8 @@ with that reason, never the content.
   have a cross-reference chain from its last `startxref` (classic tables
   or cross-reference streams, through `/Prev` and `/XRefStm`) whose
   in-use entries all resolve to a header of that number and generation
-  (at most 10 and 5 digits, as the sweep reads headers) outside any
-  string the sweep took as text, or to a member of a decoded object
-  stream; a file with no readable section
+  (at most 10 and 5 digits, as the sweep reads headers), or to a member
+  of a decoded object stream; a file with no readable section
   there passes only when every object is defined once and it has no
   object or cross-reference streams. Streams end at a whole `endstream`
   token, and an indirect `/Length` must agree with that framing. Where PDF readers

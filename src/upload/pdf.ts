@@ -74,8 +74,9 @@ interface Budget {
  * object streams, so this refuses a PDF whose raw bytes, or any decoded
  * object or cross-reference stream, name an active feature (ACTIVE, names
  * with `#xx` escapes decoded) or a `/URI` to `javascript:` or one it
- * cannot read, and one whose raw bytes name `/Encrypt`; a name inside a
- * string of an object a tokenizer frames is text. This physical sweep
+ * cannot read, and one whose raw bytes name `/Encrypt`. Every `/` counts,
+ * inside strings and comments too: a lenient reader can be steered to
+ * parse any byte as an object, so no byte is exempt. This physical sweep
  * covers every revision, a superset of what any reader loads. A
  * cross-reference chain from `startxref` must also read and resolve (see
  * `checkXref`). An object or cross-reference stream must decode
@@ -115,9 +116,7 @@ interface Stream {
 function checkText(text: string, inflateBytes: number, work: Work): Refusal | undefined {
   const uris = new Set<string>();
   const headers = objectHeaders(text, work);
-  /** The body strings the sweep skipped as text, as flat pairs sorted by start. */
-  let skipped: readonly number[] = [];
-  const found = scanOutsideStrings(text, true, () => (skipped = bodySpans(text, work)), uris, work);
+  const found = scanNames(text, true, uris, work);
   if (found !== undefined) return found;
   const fontFiles = new Set<string>();
   const noteFonts = (dict: PdfDict): void => {
@@ -160,20 +159,9 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
     const data = decodeContainer(Buffer.from(stream.text.slice(start, end), "latin1"), dict, budget, work);
     if (!Buffer.isBuffer(data)) return data;
     const content = data.toString("latin1");
-    let read: ObjectStart[] | Refusal | undefined;
-    const membersOf = (): ObjectStart[] | Refusal => (read ??= objectStreamMembers(content, dict, work));
-    const inside = scanOutsideStrings(
-      content,
-      false,
-      () => {
-        const members = membersOf();
-        return Array.isArray(members) ? memberSpans(content, members, work) : members;
-      },
-      uris,
-      work,
-    );
+    const inside = scanNames(content, false, uris, work);
     if (inside !== undefined) return inside;
-    const members = membersOf();
+    const members = objectStreamMembers(content, dict, work);
     if (!Array.isArray(members)) return members;
     if (dict.entries.has("W")) {
       if (stream.level === 1) xrefData.set(stream.at, data);
@@ -219,7 +207,7 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
   }
   const unresolved = uris.size === 0 ? undefined : resolveUris(uris, objects(), compressed, work);
   const rebuildable = (): boolean => decoded.size === 0 && headers.length > 0 && new Set(headers.map(({ number, generation }) => `${String(number)} ${String(generation)}`)).size === headers.length;
-  return unresolved ?? checkXref(text, xrefData, memberCounts, skipped, work, rebuildable);
+  return unresolved ?? checkXref(text, xrefData, memberCounts, work, rebuildable);
 }
 
 /**
@@ -229,18 +217,13 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
  * from there. Every in-use entry must resolve: an offset to a header of
  * that object number and generation, or an object stream and an index
  * within it. The names are checked elsewhere, by the physical sweep; this
- * only proves a reader has one well-formed revision chain to follow, so
- * no section or in-use entry may start inside a string the sweep skipped
- * (`skipped`): a reader seeking there parses the string's bytes as an
- * object whose names the sweep took as text.
+ * only proves a reader has one well-formed revision chain to follow.
  * One exception: when no `xref` keyword or object header starts at the
  * `startxref` offset, a reader rebuilds the table by scanning for
  * headers, so a file passes if its body has objects, defines each once
- * and has no object or cross-reference stream (`rebuildable`): the
- * rebuilt table can then only load the definitions the sweep saw, as no
- * skipped string holds `obj` (see `plainSpans`).
+ * and has no object or cross-reference stream (`rebuildable`).
  */
-function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberCounts: ReadonlyMap<number, number>, skipped: readonly number[], work: Work, rebuildable: () => boolean): Refusal | undefined {
+function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberCounts: ReadonlyMap<number, number>, work: Work, rebuildable: () => boolean): Refusal | undefined {
   const last = text.lastIndexOf("startxref");
   if (last === -1) return NO_XREF;
   const first = parseObject(text, last + "startxref".length, work)?.value;
@@ -250,11 +233,11 @@ function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberCo
     return rebuildable() ? undefined : NO_XREF;
   }
   const headers = new Map<number, string | undefined>();
-  /** Whether a header `N G obj` for `key` starts at `offset`, past white space, outside the skipped strings. */
+  /** Whether a header `N G obj` for `key` starts at `offset`, past white space. */
   const resolves = (offset: number, key: string): boolean => {
     if (!headers.has(offset)) {
       const start = offset < text.length ? skipSpace(text, offset, work) : undefined;
-      const header = start === undefined || insideSpan(skipped, start) ? undefined : headerAt(text, start, work);
+      const header = start === undefined ? undefined : headerAt(text, start, work);
       headers.set(offset, header === undefined ? undefined : `${String(header.number)} ${String(header.generation)}`);
     }
     return headers.get(offset) === key;
@@ -264,7 +247,7 @@ function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberCo
   for (let offset = pending.pop(); offset !== undefined; offset = pending.pop()) {
     if (seen.has(offset)) continue;
     seen.add(offset);
-    if (!Number.isInteger(offset) || offset < 0 || offset >= text.length || insideSpan(skipped, skipSpace(text, offset, work)) || work.remaining < 0) return NO_XREF;
+    if (!Number.isInteger(offset) || offset < 0 || offset >= text.length || work.remaining < 0) return NO_XREF;
     const section = readSection(text, offset, xrefData, work);
     if (section === undefined) return NO_XREF;
     for (const entry of section.entries) {
@@ -843,177 +826,25 @@ function isZlib(data: Uint8Array): boolean {
 
 /**
  * The first refused name in latin1 `text`, `#xx` escapes decoded, or a
- * `/URI` string starting `javascript:`; `/Encrypt` only when `raw`. An
- * indirect `/URI` goes to `uris` to resolve.
+ * `/URI` string starting `javascript:`; `/Encrypt` only when `raw`. Every
+ * `/` starts a name, wherever it sits. An indirect `/URI` goes to `uris`
+ * to resolve.
  */
-function scanNames(text: string, raw: boolean, uris: Set<string>, work: Work, skip: readonly number[] = []): Refusal | undefined {
-  let span = 0;
+function scanNames(text: string, raw: boolean, uris: Set<string>, work: Work): Refusal | undefined {
   let i = text.indexOf("/");
   while (i !== -1) {
-    while (span < skip.length && (skip[span + 1] ?? 0) <= i) span += 2;
-    // Inside a skipped string only `/Encrypt` still counts: the raw bytes must never name it.
-    const inString = span < skip.length && (skip[span] ?? Infinity) <= i;
     let j = i + 1;
     while (j < text.length && isRegular(text.charCodeAt(j))) j += 1;
     // An escaped character takes three bytes, so a longer name cannot decode to a refused one.
     if (j - i - 1 <= MAX_NAME * 3) {
       const name = decodeName(text.slice(i + 1, j));
       if (raw && name === "Encrypt") return ENCRYPTED;
-      const refusal = inString ? undefined : (ACTIVE.get(name) ?? (name === "URI" ? uriValue(text, j, uris, work) : undefined));
+      const refusal = ACTIVE.get(name) ?? (name === "URI" ? uriValue(text, j, uris, work) : undefined);
       if (refusal !== undefined) return refusal;
     }
     i = text.indexOf("/", j);
   }
   return undefined;
-}
-
-/**
- * `scanNames` over `text`, except inside the strings `spans` finds, which
- * a reader takes as text, not names: a title may say `(Paper /JS
- * edition)`. The spans are found only when the whole text names
- * something, as most files name nothing; everything outside them (stream
- * data, text between objects) is still scanned byte by byte, and
- * `/Encrypt` everywhere. Refuses with the whole-text finding when the
- * spans cannot be found.
- */
-function scanOutsideStrings(text: string, raw: boolean, spans: () => number[] | Refusal, uris: Set<string>, work: Work): Refusal | undefined {
-  const named = new Set<string>();
-  const found = scanNames(text, raw, named, work);
-  if (found === undefined && named.size === 0) return undefined;
-  const skip = found === ENCRYPTED ? [] : spans();
-  if (!Array.isArray(skip)) return found ?? skip;
-  if (skip.length > 0) {
-    named.clear();
-    const outside = scanNames(text, raw, named, work, skip);
-    for (const key of named) uris.add(key);
-    return outside;
-  }
-  for (const key of named) uris.add(key);
-  return found;
-}
-
-/**
- * Words that start or end an object or start a cross-reference section:
- * a string holding one may be text a reader takes as structure. `obj`
- * covers `endobj` and every object header, whose digits readers parse
- * with differing limits, so a header hidden in a string never hides names
- * from a reader that seeks to it or rebuilds the table by scanning.
- */
-const STRUCTURE_WORDS = ["obj", "xref", "trailer"];
-
-/** Whether `at` lies inside one of `spans` (flat pairs sorted by start), past its opening delimiter. */
-function insideSpan(spans: readonly number[], at: number): boolean {
-  let low = 0;
-  let high = spans.length / 2;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if ((spans[2 * middle + 1] ?? 0) <= at) low = middle + 1;
-    else high = middle;
-  }
-  return (spans[2 * low] ?? Infinity) < at;
-}
-
-/** `spans`, or none when one of them holds a STRUCTURE_WORDS word. */
-function plainSpans(text: string, spans: number[], work: Work): number[] {
-  for (let k = 0; k + 1 < spans.length; k += 2) {
-    const [from = 0, to = 0] = [spans[k], spans[k + 1]];
-    work.remaining -= to - from;
-    const inside = text.slice(from, to);
-    if (STRUCTURE_WORDS.some((word) => inside.includes(word))) return [];
-  }
-  return spans;
-}
-
-/**
- * The start and end of every string in the file body's objects, as a
- * reader's tokenizer meets them from the top: each object `N G obj`
- * whose value parses and is closed by `endobj` or a framed stream, past
- * comments, white space and whole cross-reference sections between them.
- * The walk stops at anything else, so a header inside a comment, a string
- * or stream data is never used, and no span reaches past its object's
- * end.
- */
-function bodySpans(text: string, work: Work): number[] {
-  const spans: number[] = [];
-  const ends = positions(text, "endstream");
-  const keyword = (at: number, word: string): boolean => text.startsWith(word, at) && !isRegular(text.charCodeAt(at + word.length));
-  let cursor = 0;
-  while (work.remaining >= 0) {
-    const at = skipSpace(text, cursor, work);
-    if (keyword(at, "xref") || keyword(at, "trailer") || keyword(at, "startxref")) {
-      const next = pastSection(text, at, work);
-      if (next === undefined) break;
-      cursor = next;
-      continue;
-    }
-    const header = headerAt(text, at, work);
-    if (header === undefined) break;
-    const strings: number[] = [];
-    const parsed = parseObject(text, header.at, work, 0, strings);
-    if (parsed === undefined) break;
-    const after = skipSpace(text, parsed.end, work);
-    if (parsed.value.kind === "dict" && isStreamKeyword(text, after)) {
-      const owner = { dict: parsed.value, number: header.number, key: `${String(header.number)} ${String(header.generation)}` };
-      const start = dataStart(text, after + "stream".length);
-      const end = start === undefined ? undefined : dataEnd({ text, at: after, owner, level: 1, ends }, start);
-      const token = end === undefined ? undefined : endstreamAt(text, end);
-      if (token === undefined) break;
-      const closed = skipSpace(text, token + "endstream".length, work);
-      cursor = keyword(closed, "endobj") ? closed + "endobj".length : token + "endstream".length;
-    } else if (keyword(after, "endobj")) {
-      cursor = after + "endobj".length;
-    } else {
-      break;
-    }
-    spans.push(...strings);
-  }
-  return plainSpans(text, spans, work);
-}
-
-/**
- * Past a cross-reference section at `at`: an `xref` table of numbers and
- * `n`/`f` entries, then `trailer` and its dictionary, then `startxref` and
- * its offset, each part optional after the first present; undefined when
- * it does not read so.
- */
-function pastSection(text: string, at: number, work: Work): number | undefined {
-  let i = at;
-  if (text.startsWith("xref", i)) {
-    i += "xref".length;
-    while (i < text.length && "0123456789nf \t\r\n\f\0".includes(text.charAt(i))) i += 1;
-    work.remaining -= i - at;
-    i = skipSpace(text, i, work);
-  }
-  if (text.startsWith("trailer", i) && !isRegular(text.charCodeAt(i + "trailer".length))) {
-    const trailer = parseObject(text, i + "trailer".length, work);
-    if (trailer?.value.kind !== "dict") return undefined;
-    i = skipSpace(text, trailer.end, work);
-  }
-  if (text.startsWith("startxref", i) && !isRegular(text.charCodeAt(i + "startxref".length))) {
-    const offset = parseObject(text, i + "startxref".length, work);
-    if (offset?.value.kind !== "number") return undefined;
-    i = offset.end;
-  }
-  return i > at ? i : undefined;
-}
-
-/**
- * The start and end of every string in the objects of an object stream
- * starting at `starts`, as flat pairs sorted by start. Only an object that
- * parses whole and ends before the next one starts counts: a string
- * running into another object would hide names a reader parsing that
- * object sees.
- */
-function memberSpans(text: string, starts: readonly ObjectStart[], work: Work): number[] {
-  const sorted = [...starts].sort((a, b) => a.at - b.at);
-  const spans: number[] = [];
-  sorted.forEach(({ at }, index) => {
-    if (work.remaining < 0) return;
-    const strings: number[] = [];
-    const parsed = parseObject(text, at, work, 0, strings);
-    if (parsed !== undefined && parsed.end <= (sorted[index + 1]?.at ?? Infinity)) spans.push(...strings);
-  });
-  return plainSpans(text, spans, work);
 }
 
 /** Characters after which no value follows a `/URI` name: it ends a dictionary or array, or the text. */
