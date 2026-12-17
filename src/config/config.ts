@@ -339,6 +339,7 @@ export function validateConfig(value: unknown): Config {
     ...access,
     ...(stateDir === undefined ? {} : { stateDir }),
     ...(ack === undefined ? {} : { ack }),
+    ...(top.grants === undefined ? {} : { legacyGrants: grants }),
     writes,
   };
 }
