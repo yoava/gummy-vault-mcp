@@ -212,7 +212,8 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
     const part = partOf(entry);
     if (part.folder) continue;
     const name = entry.name.toLowerCase();
-    let kind: PartKind | undefined = part.ext === "xml" || part.ext === "rels" ? "xml" : RASTER.has(part.ext) ? "image" : undefined;
+    // An ODF svg member is checked as svg; any other member, though not checked, still inflates within the budget.
+    let kind: PartKind | undefined = part.ext === "xml" || part.ext === "rels" ? "xml" : RASTER.has(part.ext) ? "image" : odf && part.ext === "svg" ? "svg" : undefined;
     let type: string | undefined;
     if (declared !== undefined && name !== "[content_types].xml") {
       type = declared.overrides.get(`/${name}`) ?? declared.defaults.get(part.ext);
@@ -263,7 +264,12 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
     if (source !== "" && ids.size > 0) hyperlinks.set(source, ids);
   }
   for (const [name, { entry, kind, type }] of parts) {
-    if (kind === undefined || kind === "printer" || kind === "font") continue;
+    if (kind === "printer" || kind === "font") continue;
+    if (kind === undefined) {
+      const content = read(entry);
+      if (!(content instanceof Uint8Array)) return content;
+      continue;
+    }
     if (kind === "origin") {
       if (entry.size !== 0) return named(PART_TYPE);
       continue;
@@ -292,7 +298,7 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
     }
     const text = xmlText(content, kind === "svg" ? blankDoctype : undefined);
     const mode: LinkMode = kind === "vml" || kind === "svg" ? kind : isCustomData(name, kind, type, targetedBy.get(name)) ? "data" : "xml";
-    const refusal = text === undefined ? UNREADABLE : odf ? odfPart(text, name) : ooxmlPart(text, name, mode, hyperlinks.get(name));
+    const refusal = text === undefined ? UNREADABLE : odf && kind !== "svg" ? odfPart(text, name) : ooxmlPart(text, name, mode, hyperlinks.get(name));
     if (refusal !== undefined) return named(refusal);
     hyperlinks.delete(name);
   }
