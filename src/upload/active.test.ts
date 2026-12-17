@@ -144,11 +144,30 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     expect(activeContent("html", "<!doctype html><p>[x]</p>")).toBeUndefined();
   });
 
+  it("PRD-001.R65 review (M1): a token inside a quoted value or text hides no attribute after it", () => {
+    const refused: readonly [string, string, string][] = [
+      ["html", '<meta x="y style=z"http-equiv=refresh content=0;url=https://example.com/>', "html contains a refresh"],
+      ["html", "<meta x='y style=z'http-equiv=refresh content=0;url=https://example.com/>", "html contains a refresh"],
+      ["html", '<meta x="y attributename=z"http-equiv=refresh content=0>', "html contains a refresh"],
+      ["html", "<p> style=a<meta/http-equiv=refresh content=0;url=https://example.com/>", "html contains a refresh"],
+      ["svg", SVG('<set x="y style=z"attributeName=href to=https://example.com/ />'), "svg contains an animated link or event handler"],
+      ["svg", SVG("<set x='y http-equiv=z'attributeName=onclick to=alert(1) />"), "svg contains an animated link or event handler"],
+      ["html", '<p x="y http-equiv=z"style=width:expression(alert(1))>x</p>', "html contains css that runs script (expression()"],
+      ["html", '<p x="y style=a/*"style=width:expr/**/ession(alert(1))>x</p>', "html contains css that runs script (expression()"],
+    ];
+    for (const [extension, text, reason] of refused) expect(check(extension, text), text).toBe(reason);
+    expect(check("html", '<p title="a style=b"class=c style=color:red>x</p>')).toBeUndefined();
+    // Each token after a quote reads to the end of the run again; past VALUE_FACTOR reads of the text the check refuses.
+    expect(check("html", `<a style=${'x"style='.repeat(1000)}`)).toBe("html contains attribute values too complex to check");
+  });
+
   it("PRD-001.R65 review: the markup check scales linearly on hostile shapes", ({ annotate }) => {
     const shapes: readonly [string, (n: number) => string][] = [
       ["tag starts", (n) => "<a ".repeat(n)],
       ["unclosed quoted values", (n) => '<a title="'.repeat(n)],
       ["unquoted style values", (n) => `<a/style=${"x/style=".repeat(n)}`],
+      ["style values after quotes", (n) => `<a style=${'x"style=/*'.repeat(n)}`],
+      ["refresh values after tag starts", (n) => `<a http-equiv=${"x<a/http-equiv=".repeat(n)}`],
       ["equals signs", (n) => "=".repeat(n)],
       ["equals before references", (n) => '="&Tab;'.repeat(n)],
       ["style elements", (n) => "<style>".repeat(n)],
