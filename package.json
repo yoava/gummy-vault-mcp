@@ -21,7 +21,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "tsc -p tsconfig.json --noEmit && eslint . --max-warnings 0",
     "test": "vitest run",
-    "audit": "npm audit"
+    "audit": "npm audit",
+    "bench": "tsc -p bench/tsconfig.json && node --expose-gc tmp/bench/bench/run.js"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
