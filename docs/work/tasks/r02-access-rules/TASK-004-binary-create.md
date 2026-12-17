@@ -233,6 +233,17 @@ their prefix (README says so).
     object or xref streams. 2292 system PDFs: results unchanged.
   - Accepted (u2.8): AcroForm fields without actions are inert; AC-7's
     enumerated names stay the rule.
+- Review `review-fix-b` of that round, fixed in round B2:
+  - H1: a PDF entry pointing at an object header hidden in another
+    object's string (`5 000000 obj`, `00000000005 0 obj`) refuses; one
+    header parser with one digit rule serves the sweep and the
+    cross-reference check, and no section or entry may start inside a
+    skipped string. Its automated security review added: a string
+    holding `obj` cancels skipping, whether or not the table resolves.
+    2292 system PDFs: results unchanged.
+  - M1: a markup token inside a quoted value or text no longer hides an
+    attribute after a quote or `<` (refresh, animated link or handler,
+    style css); value reads are capped at four times the text.
 
 ## Outcome
 
