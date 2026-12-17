@@ -148,10 +148,6 @@ const REFUSED_FIELDS: ReadonlyMap<string, Refusal> = new Map([
   ["rd", REMOTE_FIELD],
   ["macrobutton", MACRO],
 ]);
-/** ADDIN payloads (lowercase first argument) citation managers write: Zotero, Mendeley and other CSL tools, EndNote. */
-const CITATION_PAYLOADS = new Set(["zotero_item", "zotero_bibl", "zotero_temp", "csl_citation", "csl_bibliography", "mendeley", "en.cite", "en.cite.data", "en.reflist"]);
-/** What marks a URL or network path in an ADDIN payload, lowercase. */
-const URL_MARKS = ["://", "\\\\", "javascript:", "vbscript:", "file:", "data:", "macro:", "vnd.sun.star.script:", ".uno:", "mailto:"];
 /** Fields whose code may hold another field before its separator: the nested results are only compared or computed. */
 const NESTING_FIELDS = new Set(["if", "=", "compare"]);
 /** Deepest field nesting read; Word documents nest a few levels, so a deeper one refuses. */
@@ -391,8 +387,9 @@ function firstWord(code: string): string {
 /**
  * Why a field code is refused: a name not on SAFE_FIELDS (DDE, remote
  * loads and macro buttons with their own reason); FILENAME with the path
- * switch; ADDIN with a payload no citation manager writes or one naming a
- * URL; a HYPERLINK refused by `hyperlinkRefusal`; or a code longer than
+ * switch; ADDIN with a payload linking to anything but http or https
+ * (see `webLinksOnly`; Word never loads or runs the payload, only the
+ * add-in reads it); a HYPERLINK refused by `hyperlinkRefusal`; or a code longer than
  * MAX_FIELD_CODE. Only a code of white space is an empty field and
  * passes; an empty or quoted-empty first token refuses.
  */
@@ -407,13 +404,70 @@ function fieldRefusal(code: string): Refusal | undefined {
   const rest = tokens.slice(1);
   if (name === "hyperlink") return hyperlinkRefusal(rest);
   if (name === "filename" && rest.some((token) => token.kind === "switch" && token.text.toLowerCase() === "p")) return UNKNOWN_FIELD;
-  if (name === "addin") {
-    const payload = rest[0];
-    if (payload === undefined) return undefined;
-    const lower = code.toLowerCase();
-    if (!CITATION_PAYLOADS.has(payload.text.toLowerCase()) || URL_MARKS.some((mark) => lower.includes(mark))) return UNKNOWN_FIELD;
-  }
+  if (name === "addin" && !webLinksOnly(code)) return UNSAFE_LINK;
   return undefined;
+}
+
+/** Decoding passes of an ADDIN payload; a payload still changing after them, or still holding an XML reference, is refused. */
+const MAX_DECODE_PASSES = 3;
+/** An XML character or entity reference, refused when it survives decoding. */
+const XML_REFERENCE = /&(#[xX][0-9a-fA-F]+|#\d+|[a-zA-Z]+);/u;
+/** JSON escapes undone before the scan; `\uXXXX` and `\/` are undone while decoding. */
+const JSON_ESCAPES: Readonly<Record<string, string>> = { t: "\t", n: "\n", r: "\r", b: "\b", f: "\f", "\\": "\\" };
+/** Zero-width characters, deleted with every C0 control before the scan so they cannot split a scheme. */
+const ZERO_WIDTH = new Set([0x200b, 0x200c, 0x200d, 0x2060, 0xfeff]);
+/** An http or https link, removed from a decoded payload before the check; it ends at white space, quotes, brackets and list punctuation. */
+const WEB_LINK = /https?:\/\/[^\s"'<>`|{}[\](),;\\]*/giu;
+/** Characters of a URL scheme. */
+const SCHEME_CHAR = /[a-z0-9+.-]/iu;
+/** Schemes refused before a ":" anywhere in a payload, besides any ending in "ms-..." (checked apart). */
+const REFUSED_SCHEMES = ["javascript", "vbscript", "file", "data", "mhtml", "res", "its", "search-ms"];
+
+/** One decoding pass: XML references, JSON `\uXXXX` and `\/` escapes, percent escapes, then NFKC. */
+function decodeOnce(text: string): string {
+  return decodeXml(text)
+    .replace(/\\u([0-9a-f]{4})/giu, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
+    .replaceAll("\\/", "/")
+    .replace(/%([0-9a-f]{2})/giu, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
+    .normalize("NFKC");
+}
+
+/**
+ * Whether an ADDIN payload links only to http or https. Deny by default:
+ * the code is decoded (see `decodeOnce`) MAX_DECODE_PASSES times and
+ * refused if another pass would change it or an XML reference remains;
+ * then JSON escapes are undone, and the scan runs twice, with C0 controls and
+ * ZERO_WIDTH characters deleted and with them replaced by spaces (so a
+ * link cannot swallow what follows one), each after every WEB_LINK is
+ * removed; either refusing refuses. What remains must hold no `\\` or
+ * `//`, no scheme followed by optional white space and `/` or `\`, and no
+ * REFUSED_SCHEMES name or `ms-` scheme before `:`, anywhere and in any case. Each `:` is judged by
+ * the run of scheme characters before it, so the scan is linear.
+ */
+function webLinksOnly(code: string): boolean {
+  let text = code;
+  for (let pass = 0; pass < MAX_DECODE_PASSES; pass += 1) text = decodeOnce(text);
+  if (decodeOnce(text) !== text || XML_REFERENCE.test(text)) return false;
+  text = text.replace(/\\([tnrbf\\])/gu, (_, escape: string) => JSON_ESCAPES[escape] ?? "");
+  const invisible = (replacement: string): string => text.replace(/[^ -~]/gu, (char) => (char.charCodeAt(0) < 0x20 || ZERO_WIDTH.has(char.charCodeAt(0)) ? replacement : char));
+  return schemesSafe(invisible("")) && schemesSafe(invisible(" "));
+}
+
+/** Whether `text`, with every WEB_LINK removed, holds no `\\`, no `//`, and no refused scheme (see `webLinksOnly`). */
+function schemesSafe(decoded: string): boolean {
+  const text = decoded.replace(WEB_LINK, " ");
+  if (text.includes("\\\\") || text.includes("//")) return false;
+  for (let colon = text.indexOf(":"); colon !== -1; colon = text.indexOf(":", colon + 1)) {
+    let begin = colon;
+    while (begin > 0 && SCHEME_CHAR.test(text.charAt(begin - 1))) begin -= 1;
+    const run = text.slice(begin, colon).toLowerCase();
+    if (run.includes("ms-") || REFUSED_SCHEMES.some((scheme) => run.endsWith(scheme))) return false;
+    let after = colon + 1;
+    while (after < text.length && /\s/u.test(text.charAt(after))) after += 1;
+    const slash = text.charAt(after) === "/" || text.charAt(after) === "\\";
+    if (slash && /[a-z]/iu.test(run)) return false;
+  }
+  return true;
 }
 
 /**
