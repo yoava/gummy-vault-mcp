@@ -221,7 +221,9 @@ touched path.
 Cache: facts live in memory only, per path, validated on every use by
 device, inode, size, mtime and ctime in nanoseconds; they survive a
 reload, decisions do not (R11). Coverage facts are recomputed when any
-`.gitattributes` under the root or `$GIT_DIR/info/attributes` changes.
+`.gitattributes` under the root or `$GIT_DIR/info/attributes` changes; a
+"no repository" answer is rechecked on every probe against `.git` in the
+root and above it and the `.gitattributes` files it read.
 
 Change safety: `gummy-vault-mcp diff OLD NEW` lists structural widenings:
 a removed or narrowed limit or deny, an entry or action added to a
@@ -229,8 +231,9 @@ limit, a principal, role or action removed from a deny, a member added to
 a role a limit names or removed from a role a deny names, a changed
 selector a limit or deny uses, a new or wider allow. `diff` and the ack
 also cover `writes` turned on, a type added to `types` or served as
-another media type, and any change of `root`, `cloudflare.teamDomain` or
-`cloudflare.audience`; with no accepted state the baseline is an empty
+another media type, a type made uploadable, a raised `bounds.fileBytes`
+or upload bound, an origin added to `http.origins`, and any change of
+`root`, `cloudflare.teamDomain` or `cloudflare.audience`; with no accepted state the baseline is an empty
 configuration. A reload whose config widens loads only if its `ack:`
 equals the hash `diff` prints. `explain --as P --action A --path F [--to G]`
 prints the decision, the deciding rule ids and each fact's value; `audit
