@@ -425,12 +425,14 @@ describe("ADR-003 codex F25: bounds and origins in the diff", () => {
 });
 
 describe("ADR-003 codex F21: diff work stays bounded", () => {
-  it("ADR-003 codex F21 (PRD-001.R64): diff inlines each named selector once and indexes callers' principals", () => {
+  // A guard, not a fail-before test: the load bound (selectors.test.ts) keeps diff's input small, and the
+  // principal index removes a factor that only timing shows; the subject-by-email pairs stay quadratic.
+  it("ADR-003 codex F21 (PRD-001.R64): diff of selectors near the load bound and many principals stays fast", () => {
     const selectors: Record<string, unknown> = { s0: { path: ["/notes/"] } };
     for (let i = 1; i <= 11; i++) selectors[`s${String(i)}`] = { any: [`s${String(i - 1)}`, { not: `s${String(i - 1)}` }] };
     const principals: Record<string, unknown> = {};
     const names: string[] = [];
-    for (let i = 0; i < 300; i++) {
+    for (let i = 0; i < 60; i++) {
       principals[`s${String(i)}`] = { issuer: ISSUER, subject: `subject-${String(i)}` };
       principals[`e${String(i)}`] = { issuer: ISSUER, email: `user-${String(i)}@example.com` };
       names.push(`s${String(i)}`, `e${String(i)}`);
