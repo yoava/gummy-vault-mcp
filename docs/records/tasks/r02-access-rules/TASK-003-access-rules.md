@@ -223,7 +223,7 @@ last.
   - R2: a move may gain create at its target (G7 reworded). 6eecce9
   - R3: raised responseBytes and requestBytes are widenings. 4ae4ba0
   - R4b: a --prev-config file inside the root is refused. 5544a1c
-  - R4a: case-insensitive Linux mounts go to plan backlog item 2, unfixed.
+  - R4a: case-insensitive Linux mounts go to plan backlog item 1, unfixed.
   - R5: a name-only search hit's bytes count toward searchBytes. a72f15d
     Skipping its open would show files the vault refuses; plan backlog item 7.
 
