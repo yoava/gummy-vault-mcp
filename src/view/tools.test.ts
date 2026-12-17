@@ -62,6 +62,11 @@ class FakeVault implements Vault {
     );
   }
 
+  /** The read tools never judge a file opened elsewhere; only moves and deletes do. */
+  judge(): Verdict {
+    throw new Error("not used by the read tools");
+  }
+
   async *candidates(): AsyncIterable<string> {
     this.candidateCalls++;
     await (this.hangCandidates ? new Promise<void>(() => undefined) : Promise.resolve());

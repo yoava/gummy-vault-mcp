@@ -67,6 +67,8 @@ export interface Vault {
   folderRule(rel: string): RuleType | undefined;
   /** Opens the file and applies every rule to the opened bytes. */
   get(rel: string, maxBytes: number): Promise<Verdict>;
+  /** Applies every rule to a file opened elsewhere, as `get` does to the file it opens. */
+  judge(file: OpenedFile): Verdict;
   /** Paths that pass `pathRule`, sorted by path; content rules still apply in `get`. */
   candidates(): AsyncIterable<string>;
 }

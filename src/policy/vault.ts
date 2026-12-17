@@ -1,4 +1,4 @@
-import type { Config, RuleType, Vault, Verdict } from "../contracts.js";
+import type { Config, OpenedFile, RuleType, Vault, Verdict } from "../contracts.js";
 import { segmentsOf, type StatusResolver } from "../resolver/resolver.js";
 
 /** Media types served as decoded text; every other configured type is served as bytes. */
@@ -54,21 +54,26 @@ export class TypeVault implements Vault {
       const rule = this.pathRule(rel);
       if (rule !== undefined) return { servable: false, rule };
       const status = await this.resolver.openStatus(rel, maxBytes);
-      if (!status.ok) return { servable: false, rule: status.reason };
-      const mediaType = mediaTypeOf(this.config.types, rel);
-      if (mediaType === undefined) return { servable: false, rule: "type" };
-      const { bytes, stat } = status.file;
-      if (!isTextType(mediaType)) return { servable: true, rel, mediaType, bytes, stat };
-      let text: string;
-      try {
-        text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-      } catch {
-        return { servable: false, rule: "unparseable" };
-      }
-      return { servable: true, rel, mediaType, text, bytes, stat };
+      return status.ok ? this.judge(status.file) : { servable: false, rule: status.reason };
     } catch {
       return { servable: false, rule: "unparseable" };
     }
+  }
+
+  judge(file: OpenedFile): Verdict {
+    const { rel, bytes, stat } = file;
+    const rule = this.pathRule(rel);
+    if (rule !== undefined) return { servable: false, rule };
+    const mediaType = mediaTypeOf(this.config.types, rel);
+    if (mediaType === undefined) return { servable: false, rule: "type" };
+    if (!isTextType(mediaType)) return { servable: true, rel, mediaType, bytes, stat };
+    let text: string;
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      return { servable: false, rule: "unparseable" };
+    }
+    return { servable: true, rel, mediaType, text, bytes, stat };
   }
 
   async *candidates(): AsyncIterable<string> {
