@@ -19,6 +19,8 @@ const accepted: AcceptedConfig = {
   uploads: ["png"],
   fileBytes: 1_048_576,
   uploadBytes: 1_048_576,
+  responseBytes: 4_194_304,
+  requestBytes: 3_145_728,
   origins: ["https://app.example.com"],
   cloudflare: { teamDomain: ISSUER, audience: "example-audience" },
 };
@@ -103,15 +105,20 @@ describe("PRD-001.R64 review: the accepted upload set", () => {
     expect(await readAccepted(state)).toMatchObject({
       fileBytes: 1_048_576,
       uploadBytes: 1_048_576,
+      responseBytes: 4_194_304,
+      requestBytes: 3_145_728,
       origins: ["https://a.example.com", "https://b.example.com"],
     });
     const legacy: Record<string, unknown> = { ...accepted };
     delete legacy.fileBytes;
     delete legacy.uploadBytes;
+    delete legacy.responseBytes;
+    delete legacy.requestBytes;
     delete legacy.origins;
     writeFileSync(join(state, ACCEPTED_FILE), JSON.stringify(legacy));
-    expect(await readAccepted(state)).toMatchObject({ fileBytes: 0, uploadBytes: 0, origins: [] });
-    for (const bad of [{ fileBytes: -1 }, { uploadBytes: 1.5 }, { origins: [1] }, { origins: "https://a.example.com" }]) {
+    expect(await readAccepted(state)).toMatchObject({ fileBytes: 0, uploadBytes: 0, responseBytes: 0, requestBytes: 0, origins: [] });
+    const bads = [{ fileBytes: -1 }, { uploadBytes: 1.5 }, { responseBytes: "1" }, { requestBytes: -2 }, { origins: [1] }, { origins: "https://a.example.com" }];
+    for (const bad of bads) {
       writeFileSync(join(state, ACCEPTED_FILE), JSON.stringify({ ...accepted, ...bad }));
       await expect(readAccepted(state)).rejects.toThrow(/not a valid accepted configuration$/u);
     }
