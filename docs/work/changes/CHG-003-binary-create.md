@@ -41,7 +41,8 @@ refused, and no writes under `.obsidian/`. Canonical PRD: PRD-001.
     an `<svg>` root element, are an Office package that is not a strictly
     structured ZIP, has an XML part with a DTD, a part that is not
     declared XML, an image matching its signature, printer settings or an
-    embedded font in its folder, or a link outside the package,
+    embedded font in its folder, a relationship to a part its type does
+    not fit, a macro binding, or a link outside the package,
     carries a macro, ActiveX, a
     non-image embedded part, an external non-hyperlink relationship, a DDE
     field, an external workbook link or an OpenDocument event listener or

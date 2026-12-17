@@ -2,7 +2,7 @@ import { OBJECT_TYPES, readRelationships, resolveInside, sourceOf, unsafeReferen
 import { hasSvgRoot } from "./svg.js";
 import type { Refusal } from "./refusal.js";
 import { UPLOAD_TYPES, type UploadType } from "./types.js";
-import { attribute, decodeXml, localName, tags, xmlText } from "./xml.js";
+import { attribute, decodeXml, localName, type Tag, tags, xmlText } from "./xml.js";
 import { listZip, readEntry, type ZipEntry } from "./zip.js";
 
 /** Largest `[Content_Types].xml` read. */
@@ -23,8 +23,8 @@ const PART_TYPE: Refusal = { code: "part-type", message: "holds a part that is n
 const UNDECLARED: Refusal = { code: "part-type", message: "holds a part with no declared content type" };
 const BAD_IMAGE: Refusal = { code: "part-type", message: "holds an image part its content does not match" };
 
-/** How a part is checked: scanned as XML (svg also by its root), matched by signature, or kept as opaque data its place and type allow. */
-type PartKind = "xml" | "svg" | "image" | "opaque";
+/** How a part is checked: scanned as XML (svg also by its root, VML with its own rules), matched by signature, or kept as opaque printer settings or font data its place and type allow. */
+type PartKind = "xml" | "vml" | "svg" | "image" | "printer" | "font";
 
 const OOXML = "application/vnd.openxmlformats-officedocument.";
 const VML = `${OOXML}vmldrawing`;
@@ -36,15 +36,26 @@ const VECTOR: ReadonlyMap<string, { readonly type: string; readonly signature: (
 ]);
 
 /** Binary parts allowed only in their folder under their declared type: printer settings and embedded fonts. */
-const OPAQUE: readonly { readonly folder: string; readonly name: RegExp; readonly types: ReadonlySet<string> }[] = [
+const OPAQUE: readonly { readonly kind: "printer" | "font"; readonly folder: string; readonly name: RegExp; readonly types: ReadonlySet<string> }[] = [
   {
+    kind: "printer",
     folder: "printersettings",
     name: /^printersettings\d*\.bin$/u,
     types: new Set(["spreadsheetml", "wordprocessingml", "presentationml"].map((kind) => `${OOXML}${kind}.printersettings`)),
   },
-  { folder: "fonts", name: /\.odttf$/u, types: new Set([`${OOXML}obfuscatedfont`]) },
-  { folder: "fonts", name: /\.fntdata$/u, types: new Set(["application/x-fontdata"]) },
+  { kind: "font", folder: "fonts", name: /\.odttf$/u, types: new Set([`${OOXML}obfuscatedfont`]) },
+  { kind: "font", folder: "fonts", name: /\.fntdata$/u, types: new Set(["application/x-fontdata"]) },
 ];
+
+/** The relationship types (last segment, lowercase) each part kind may be the target of; a scanned XML part may be the target of any. */
+const LINK_KINDS: ReadonlyMap<PartKind, ReadonlySet<string>> = new Map([
+  ["printer", new Set(["printersettings"])],
+  ["font", new Set(["font", "embeddedfont", "obfuscatedfont", "fontdata"])],
+  ["image", new Set(["image", "thumbnail"])],
+  ["svg", new Set(["image", "thumbnail"])],
+]);
+const LINK_KIND: Refusal = { code: "part-type", message: "links a part its relationship type does not fit" };
+const MACRO: Refusal = { code: "macro", message: "binds a macro" };
 
 /** An enhanced metafile: an EMR_HEADER record with the " EMF" signature at offset 40. */
 function isEmf(bytes: Uint8Array): boolean {
@@ -67,12 +78,15 @@ function ooxmlKind(name: string, ext: string, contentType: string): PartKind | u
   if (ext === "svg") return contentType === "image/svg+xml" ? "svg" : undefined;
   const vector = VECTOR.get(ext);
   if (vector !== undefined) return contentType === vector.type ? "image" : undefined;
-  if (ext === "xml" || ext === "rels" || /[/+]xml$/u.test(contentType) || (ext === "vml" && contentType === VML)) return "xml";
+  // A VML drawing by its type or extension gets the VML rules, whichever XML type it claims.
+  if (contentType === VML || (ext === "vml" && /[/+]xml$/u.test(contentType))) return "vml";
+  if (ext === "vml") return undefined;
+  if (ext === "xml" || ext === "rels" || /[/+]xml$/u.test(contentType)) return "xml";
   if (RASTER.has(ext)) return "image";
   const segments = name.split("/");
   const folder = segments.at(-2);
   const base = segments.at(-1) ?? "";
-  return OPAQUE.some((rule) => rule.folder === folder && rule.name.test(base) && rule.types.has(contentType)) ? "opaque" : undefined;
+  return OPAQUE.find((rule) => rule.folder === folder && rule.name.test(base) && rule.types.has(contentType))?.kind;
 }
 const EXTERNAL_WORKBOOK: Refusal = { code: "dde", message: "links external workbooks" };
 const DDE: Refusal = { code: "dde", message: "contains a DDE field" };
@@ -166,12 +180,14 @@ export function checkOffice(bytes: Uint8Array, extension: string, type: UploadTy
         continue;
       }
       // A target inside the package loads a part checked here, or nothing when it dangles.
-      if (resolveInside(base, relationship.target, true) === undefined) return named(OUTSIDE);
+      const target = resolveInside(base, relationship.target, true);
+      if (target === undefined) return named(OUTSIDE);
+      if (parts.has(target) && !fitsLink(parts.get(target)?.kind, relationship.kind)) return named(LINK_KIND);
     }
     if (source !== "" && ids.size > 0) hyperlinks.set(source, ids);
   }
   for (const [name, { entry, kind }] of parts) {
-    if (kind === undefined || kind === "opaque") continue;
+    if (kind === undefined || kind === "printer" || kind === "font") continue;
     const content = read(entry);
     if (!(content instanceof Uint8Array)) return content;
     const part = partOf(entry);
@@ -183,7 +199,7 @@ export function checkOffice(bytes: Uint8Array, extension: string, type: UploadTy
     if (part.ext === "rels") continue;
     if (kind === "svg" && !hasSvgRoot(Buffer.from(content).toString("utf8"))) return named(BAD_IMAGE);
     const text = xmlText(content);
-    const refusal = text === undefined ? UNREADABLE : odf ? odfPart(text, name) : ooxmlPart(text, hyperlinks.get(name));
+    const refusal = text === undefined ? UNREADABLE : odf ? odfPart(text, name) : ooxmlPart(text, name, kind === "vml", hyperlinks.get(name));
     if (refusal !== undefined) return named(refusal);
     hyperlinks.delete(name);
   }
@@ -199,12 +215,17 @@ const UNREADABLE: Refusal = { code: "malformed-package", message: "has an unread
  * nested fields apart), or an external hyperlink relationship in
  * `hyperlinks` named by anything but a hyperlink element's `id`.
  */
-function ooxmlPart(text: string, hyperlinks: ReadonlySet<string> | undefined): Refusal | undefined {
+function ooxmlPart(text: string, name: string, vml: boolean, hyperlinks: ReadonlySet<string> | undefined): Refusal | undefined {
   const found = tags(text);
   if (found === undefined) return UNREADABLE;
+  const base = name.slice(0, name.lastIndexOf("/") + 1);
+  // Custom XML items are data no writer renders or follows.
+  const data = name.startsWith("customxml/");
   const fields: string[] = [];
   for (const tag of found) {
     if (tag.end) continue;
+    const refusal = data ? undefined : vmlRefusal(tag, base, vml);
+    if (refusal !== undefined) return refusal;
     if (hyperlinks !== undefined) {
       for (const [name, value] of tag.attributes) {
         if (hyperlinks.has(value.trim()) && !(localName(name) === "id" && HYPERLINK_TAGS.has(tag.local))) return EXTERNAL_LINK;
@@ -224,6 +245,31 @@ function ooxmlPart(text: string, hyperlinks: ReadonlySet<string> | undefined): R
     }
   }
   return fields.some((code) => DDE_FIELD.test(code)) ? DDE : undefined;
+}
+
+/** Whether a part of `kind` may be the target of a relationship of type `link`: XML of any, the others only of their own types. */
+function fitsLink(kind: PartKind | undefined, link: string): boolean {
+  if (kind === undefined) return false;
+  if (kind === "xml" || kind === "vml") return true;
+  return LINK_KINDS.get(kind)?.has(link) === true;
+}
+
+/**
+ * A macro binding or a link out of the package on one tag: an element or
+ * attribute whose local name holds "macro" (in VML any; elsewhere a
+ * non-empty attribute, as writers emit `macro=""`), or a `src` or `href`
+ * that does not stay inside the package (VML `o:href`, `v:imagedata src`,
+ * wherever VML appears). Relationship ids (`r:id`, `o:relid`) are checked
+ * through their relationships.
+ */
+function vmlRefusal(tag: Tag, base: string, vml: boolean): Refusal | undefined {
+  if (tag.local.includes("macro")) return MACRO;
+  for (const [key, value] of tag.attributes) {
+    const local = localName(key);
+    if (local.includes("macro") && (vml || value.trim() !== "")) return MACRO;
+    if ((local === "src" || local === "href") && resolveInside(base, value, true) === undefined) return OUTSIDE;
+  }
+  return undefined;
 }
 
 /**
@@ -305,7 +351,7 @@ function checkContentTypes(bytes: Uint8Array, extension: string, type: UploadTyp
   const unreadable: Refusal = { code: "malformed-package", message: `${extension} has an unreadable [Content_Types].xml` };
   if (typeof text !== "string") return text.missing ? { code: "malformed-package", message: `${extension} has no [Content_Types].xml` } : unreadable;
   const folded = decodeXml(text).toLowerCase();
-  if (folded.includes("macroenabled") || folded.includes("vbaproject")) {
+  if (folded.includes("macroenabled") || folded.includes("vbaproject") || folded.includes("macrosheet")) {
     return { code: "macro", message: `${extension} declares macro-enabled content` };
   }
   if (folded.includes("activex")) return { code: "activex", message: `${extension} contains ActiveX controls` };
