@@ -440,7 +440,8 @@ the gummy-vault-mcp system.
     XFA or a `javascript:` URI, holds a URI value the check cannot read,
     is encrypted, has an object or cross-reference stream that does not
     decode completely or object streams nested more than four deep, has a
-    cross-reference chain from its last `startxref` whose in-use entries
+    cross-reference chain from its last `startxref`, and in a linearized
+    file from its first-page section, whose in-use entries
     do not all resolve to object headers outside strings or to object
     stream members of the entry's own object number, has no readable
     chain while it defines an object twice or holds object or

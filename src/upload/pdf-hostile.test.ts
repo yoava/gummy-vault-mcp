@@ -953,3 +953,53 @@ describe("PRD-001.R65 codex final recheck: a compressed entry resolves in consta
     expect(check(shared(3, 2, { index: (k) => (k === 1 ? 1 : 0) }))).toBe(NO_XREF);
   });
 });
+
+describe("PRD-001.R65 codex recheck: a linearized file's first-page cross-reference chain is checked too (TASK-007 AC-3)", () => {
+  const NO_XREF = "pdf has no cross-reference section the check can read";
+  const LINK = "<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /A << /S /URI /URI 5 0 R >> >>";
+
+  /**
+   * A linearized file: the linearization dictionary (object 10, on the
+   * header line when `inline`, padded by `pad` bytes), the first-page
+   * table naming object 5 at object `firstPage`'s offset with /Prev to the
+   * main table, the objects, and the main table, all of whose entries are
+   * right. The last `startxref` names the main table, or the first-page
+   * table when `lastToFirst`, as writers place it.
+   */
+  const linearized = ({ firstPage = 5, inline = false, lastToFirst = false, pad = 0 } = {}): Buffer => {
+    const build = (known: ReadonlyMap<string, number>): { bytes: Buffer; found: Map<string, number> } => {
+      const at = (key: string): string => String(known.get(key) ?? 0).padStart(10, "0");
+      const lin = `<< /Linearized 1 /L ${at("L")} /O 3 /E 0 /N 1 /T 0 /H [1 1] /Pad (${"x".repeat(pad)}) >>`;
+      const writer = new PdfWriter(inline ? `1.7 10 0 obj ${lin} endobj` : "1.7");
+      if (!inline) writer.object(10, lin);
+      const first = writer.table([[5, 1]], `<< /Size 11 /Prev ${at("main")} >>`, () => `${at(`o${String(firstPage)}`)} 00000 n \n`);
+      writer.object(1, "<< /Type /Catalog /Pages 2 0 R >>");
+      writer.object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+      writer.object(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [4 0 R] >>");
+      writer.object(4, LINK);
+      writer.object(5, "(https://example.com/)");
+      writer.object(9, "(https://example.com/other)");
+      const main = writer.table([[0, 11]], "<< /Size 11 /Root 1 0 R >>");
+      if (lastToFirst) writer.push(`startxref\n${String(first)}\n%%EOF\n`);
+      return { bytes: writer.bytes(), found: new Map([["L", writer.size], ["main", main], ["o5", writer.offsets.get(5) ?? 0], ["o9", writer.offsets.get(9) ?? 0]]) };
+    };
+    return build(build(new Map()).found).bytes;
+  };
+
+  it("PRD-001.R65 codex recheck: a linearized file passes whichever table its last startxref names", () => {
+    expect(check(linearized())).toBeUndefined();
+    expect(check(linearized({ lastToFirst: true }))).toBeUndefined();
+    expect(check(linearized({ inline: true }))).toBeUndefined();
+  });
+
+  it("PRD-001.R65 codex recheck: refuses a first-page entry the last startxref's chain never reaches that names the wrong object", () => {
+    expect(check(linearized({ firstPage: 9 }))).toBe(NO_XREF);
+    // PDF.js reads the object after the header version, here on the header line itself.
+    expect(check(linearized({ firstPage: 9, inline: true }))).toBe(NO_XREF);
+    expect(check(linearized({ firstPage: 9, lastToFirst: true }))).toBe(NO_XREF);
+  });
+
+  it("PRD-001.R65 codex recheck: refuses a linearized file with no endobj in its first 1024 bytes, where PDF.js reads from the start", () => {
+    expect(check(linearized({ pad: 1100 }))).toBe(NO_XREF);
+  });
+});
