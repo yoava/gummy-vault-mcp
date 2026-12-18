@@ -1,0 +1,78 @@
+---
+status: active
+release: r03-cross-platform
+number: 007
+size: M
+prd: PRD-001.R50, R65
+---
+
+# TASK-007 — Upload check hardening
+
+## Spec
+
+Closes plan backlog item 2: the four Codex Medium findings on the upload
+checks left open at 0.2.0 (owner W26 A: fix rounds until a Codex recheck
+passes). Governing: PRD-001 R50 and R65; ADR-003 (an extension's content
+check applies on every write route); ADR-002 (uploads, `src/upload/` has one
+job: decide whether bytes are safe to store). Where a reading is ambiguous,
+the check refuses rather than models another shape.
+
+- AC-1: A spreadsheet formula holding `[` (a structured reference, whose
+  column names may hold `"`) is checked for refused functions, DDE's `|`
+  and another document's `'<url>'#` as written, string literals kept, so no
+  `"` inside brackets hides a call (`office.ts`).
+- AC-2: An extension and configured media type that select different
+  grammars get both checks: a markup extension configured as `text/css`,
+  or `css` configured as a markup type, passes only if both the markup and
+  the css check pass (`active.ts`).
+- AC-3: A PDF whose first object is a linearization dictionary also has
+  the cross-reference chain from the first-page entry point (after its
+  first `endobj`, as PDF.js starts) read and resolved under the same rules
+  as the chain from the last `startxref` (`pdf.ts`).
+- AC-4: Markup and css that a browser loads from elsewhere on open refuse:
+  an absolute or scheme-relative URL (any scheme, `//`, `\\`) in a
+  resource-loading attribute (`src`, `srcset`, `poster`, `background` and
+  the like), in an `href` outside an unambiguous `a` or `area` start tag,
+  in a css `url()`, `@import` or image function, or an `xml:base`;
+  relative references, fragments and `data:image/` stay allowed
+  (`active.ts`).
+- AC-5: Each fix has a regression test named with its requirement ID that
+  fails before the fix; README and PRD-001 R65 state the new refusals; plan
+  backlog item 2 is removed, or rewritten to what remains.
+
+## Scope
+
+Expected files: `src/upload/office.ts`, `src/upload/active.ts`,
+`src/upload/pdf.ts`, their tests (`office-hostile.test.ts`,
+`active.test.ts`, `pdf-hostile.test.ts`), `README.md`,
+`docs/current/product/PRD-001-*.md` (R65 wording), `docs/current/plan.md`.
+
+Negative scope: no new dependency; no change to the Office package, ZIP,
+SVG-in-Office or PDF name sweeps beyond the findings; the Low and partial
+items in backlog item 9 stay there.
+
+## Plan
+
+Verify each finding against the code first; a false one is recorded with
+evidence and skipped. Per finding: failing test, fix, targeted tests, one
+`fix(upload): ...` commit with `Task: 007`. PDF calibration over the
+system corpus (`r02/pdf-corpus`) must stay at its baseline, as must the
+real-file calibration block in `review.test.ts`.
+
+Verification: targeted Vitest files, `tsc --noEmit`, ESLint on changed
+files, `make docs`, `git diff --check`, and the full suite on Linux.
+
+Rejected: refusing every linearized PDF (183 of the 2292 calibration
+files are linearized); an element allowlist for markup (would refuse most
+real html); a full Excel formula tokenizer (the as-written reading is
+wider and needs no grammar).
+
+## Run log
+
+## Independent review
+
+Pending
+
+## Outcome
+
+Pending
