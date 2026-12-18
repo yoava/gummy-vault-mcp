@@ -31,18 +31,23 @@ caller cannot list (ADR-003 G10, constitution).
 
 ### A. Lease at admission, rate at the message boundary from a library, one request signal, upload checks in a worker (recommended)
 
-- Order: connections capped (`server.maxConnections`); Origin,
+- Order: connections capped (`server.maxConnections`); requests not yet
+  admitted capped, each counted until its handler and refusal record
+  settle (pipelining runs several at once per socket); Origin,
   authentication, grant; path and method; admission; then the body read.
   Admission refuses a request over `bounds.activeCalls` or
   `bounds.activeCallsPerCaller` with HTTP 503 `{"error":"busy"}`,
   `Retry-After: 1`, before `100 Continue` or any body byte is read. The
   lease is released only when the response has closed and all work the
-  request started has settled. One `request` audit record per refusal,
-  including the 404, 405, 413, parse, batch, malformed-message and
-  unknown-tool refusals.
+  request started has settled, git children's `close` and iterator
+  cleanup included; shutdown drains leases before closing the log. One
+  `request` audit record per refusal after authentication starts,
+  including the 404, 405, 413, parse, batch, SDK envelope,
+  malformed-call and unknown-tool refusals.
 - Rate: per identity, `bounds.callsPerWindow` tool calls per
-  `bounds.windowMs`, counted in the handler after the message is parsed
-  and before MCP dispatch, so every `tools/call` counts before any
+  `bounds.windowMs`, counted by wrapping the transport's public
+  `onmessage` after the SDK's envelope checks and before MCP dispatch, so
+  every well-formed `tools/call` counts before any tool lookup,
   permission check, validation, write queue or vault access.
   `rate-limiter-flexible` `RateLimiterMemory`, `duration` =
   `windowMs / 1000`, `windowMs` capped at 2,147,483,647. A rejected call
@@ -119,7 +124,9 @@ A, because:
 - Over C on cancellation: work that is only raced keeps its resources, and
   aborting really stops it on Node 26.15.0. Measured on this host:
   `execFile("sleep", ["5"], {signal})` aborted at 50 ms rejected with
-  `AbortError` at 53 ms; a worker spinning `for(;;){}` resolved
+  `AbortError` at 53 ms, before the child's `close` (Node 26.15.0
+  `lib/child_process.js`, `abortChildProcess`), so the lease also waits
+  for `close`; a worker spinning `for(;;){}` resolved
   `terminate()` 2 ms after the call, and a worker starts in 6 ms. Node
   documents both: `execFile` `signal` "allows aborting the child process
   using an AbortSignal" (child_process); `worker.terminate()` "Stop[s] all
@@ -129,9 +136,13 @@ A, because:
   runs (`check.ts:22-38` is synchronous) (inferred from the event-loop
   model).
 - Over C on rate limiting: R31 counts calls and audits each rejection. At
-  the message boundary the handler knows the identity, whether the message
-  is a call, and the tool's name, before the SDK dispatches; counting
-  inside the tool layer instead would miss unknown and disabled tools
+  `transport.onmessage` the identity, the call and the tool's name are
+  known, the SDK has already answered any bad envelope (406, 415, 400;
+  `server/webStandardStreamableHttp.js:463-520`), and nothing has been
+  dispatched (`onmessage` is a public property `Protocol.connect` chains,
+  `shared/protocol.js:234-236`). Counting in the HTTP handler before the
+  SDK would answer a rate result where the SDK refuses the envelope;
+  counting inside the tool layer would miss unknown and disabled tools
   (`mcp.js:152-157`) and count writes only after they waited in the serial
   queue (`src/view/tools.ts:129-139`). The body cost C avoids is bounded
   by the admission lease and `requestBytes`.
@@ -146,13 +157,16 @@ Components, one job each:
   leases.
 - `src/limits/rate.ts`: admit or refuse a tool call by its caller's
   window.
-- `src/mcp/message.ts`: classify one parsed JSON-RPC message.
+- `src/mcp/intake.ts`: admit or refuse each message one transport
+  delivers (counts calls through `rate`, records unknown tools and
+  malformed calls).
 - `src/upload/isolated.ts`: run an upload check off the main thread and
   end it on abort; the only module that creates a `Worker`.
 - `src/upload/worker.ts`: the worker entry; calls `checkUpload`.
 
 Boundaries: `limits` imports only `contracts.ts` and the rate library;
-only `src/http/handler.ts` imports `gate`, `rate` and `message`; an ESLint
+only `src/http/handler.ts` imports `gate` and `intake`, and only `intake`
+imports `rate`; an ESLint
 rule keeps `node:worker_threads` inside `isolated.ts`.
 
 Dependency screen, `rate-limiter-flexible`, partial (2026-12-18; the task
@@ -181,13 +195,16 @@ worker and the gate.
 - Easier: an operator can bound memory and CPU per deployment; abandoned
   requests stop costing; 0.1's unaudited refusals are audited.
 - Harder: every new file-system or process step must take the signal and
-  register with the lease; the worker module is a second entry point to
+  register with the lease; intake wraps a public SDK transport property,
+  so an SDK upgrade must keep `onmessage` called after its envelope
+  checks (guarded by the AC-3 tests); the worker module is a second entry point to
   package and test.
 - Locked in: the four `bounds` keys, HTTP 503 `busy`, HTTP 408 for a body
   not received in time, the tool error text, audit event `request` and
   reasons `busy`, `rate-limit`, `cancelled`, `upload-check-limit`,
   `unknown-path`, `method`, `too-large`, `parse-error`, `batch`,
-  `invalid-message`, `unknown-tool`; `timeMs` counted from admission.
+  `envelope`, `invalid-message`, `unknown-tool`; `timeMs` counted from
+  admission.
 - Reversible: the rate library sits behind `rate.ts`; replacing it with
   option B changes one file.
 - Open: client cancellation over stateless HTTP (needs sessions, ADR-001);
