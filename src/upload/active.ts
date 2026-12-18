@@ -234,13 +234,14 @@ function attributeRefusal(text: string, hrefs: number[]): string | undefined {
     budget -= value.end - value.start;
     if (budget < 0) return "attribute values too complex to check";
     const raw = text.slice(value.start, value.end);
-    const decoded = decodeHtml(raw).toLowerCase();
-    // svg presentation attributes (mask, cursor) and animation values (to, values) are css, so any value may hold an image function's URL string.
+    // svg presentation attributes (mask, cursor) and animation values (to, values) are css, so any value may hold an image function's URL string;
+    // only a quote, a reference or an escape can make one.
     if (!known) {
-      const string = cssStringRefusal(raw) ?? cssStringRefusal(decoded);
+      const string = /["'&\\]/u.test(raw) ? (cssStringRefusal(raw) ?? (raw.includes("&") ? cssStringRefusal(decodeHtml(raw)) : undefined)) : undefined;
       if (string !== undefined) return string;
       continue;
     }
+    const decoded = decodeHtml(raw).toLowerCase();
     if (value.quote === "") checkedTo = value.plainTo;
     if (local === "http-equiv" && decoded.includes("refresh")) return "a refresh";
     if (local === "http-equiv" && decoded.includes("link")) return "a Link header";
@@ -523,9 +524,9 @@ function quotedUrlRefusal(css: string): string | undefined {
   return undefined;
 }
 
-/** `quotedUrlRefusal` of css text, escapes undone, with comments kept and with them removed, as `cssRefusal` reads it. */
+/** `quotedUrlRefusal` of css text, escapes undone, with comments kept and (when it has one) removed, as `cssRefusal` reads it. */
 function cssStringRefusal(text: string): string | undefined {
-  return quotedUrlRefusal(cssUnescape(text)) ?? quotedUrlRefusal(cssUnescape(withoutComments(text)));
+  return quotedUrlRefusal(cssUnescape(text)) ?? (text.includes("/*") ? quotedUrlRefusal(cssUnescape(withoutComments(text))) : undefined);
 }
 
 function withoutComments(text: string): string {
