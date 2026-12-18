@@ -176,8 +176,10 @@ function named(extension: string, problem: string | undefined): Refusal | undefi
  * VALUE_FACTOR reads of the text to check. Also refused, as a browser
  * fetches it on open: a URL from elsewhere (`loadsElsewhere`) in a
  * LOADING attribute, or in an `href` outside an `a` or `area` start tag
- * (see `hrefRefusal`), or in a css `url()` anywhere in the text; an
- * `xml:base` attribute; `http-equiv` naming Link. Linear in the text.
+ * (see `hrefRefusal`), or in a css `url()` anywhere in the text, or in
+ * a css string a reader may take as a URL in any attribute value (see
+ * `quotedUrlRefusal`); an `xml:base` attribute; `http-equiv` naming Link.
+ * Linear in the text.
  */
 export function markupRefusal(text: string): string | undefined {
   if (CONTROL.test(text)) return CONTROL_CHARACTER;
@@ -224,14 +226,20 @@ function attributeRefusal(text: string, hrefs: number[]): string | undefined {
     if (/^on[a-z]/u.test(local) || /^on[a-z]/u.test(name)) return "an event handler attribute";
     if (local === "action" || local === "formaction") return "a form action";
     if (name === "xml:base") return "an xml:base attribute";
-    if (local !== "http-equiv" && local !== "style" && local !== "attributename" && local !== "href" && !LOADING.has(local)) continue;
+    const known = local === "http-equiv" || local === "style" || local === "attributename" || local === "href" || LOADING.has(local);
     const value = valueAt(text, match.index + match[0].length, checkedTo);
     if (value === undefined) continue;
     budget -= value.end - value.start;
     if (budget < 0) return "attribute values too complex to check";
-    if (value.quote === "") checkedTo = value.plainTo;
     const raw = text.slice(value.start, value.end);
     const decoded = decodeHtml(raw).toLowerCase();
+    // svg presentation attributes (mask, cursor) and animation values (to, values) are css, so any value may hold an image function's URL string.
+    if (!known) {
+      const string = cssStringRefusal(raw) ?? cssStringRefusal(decoded);
+      if (string !== undefined) return string;
+      continue;
+    }
+    if (value.quote === "") checkedTo = value.plainTo;
     if (local === "http-equiv" && decoded.includes("refresh")) return "a refresh";
     if (local === "http-equiv" && decoded.includes("link")) return "a Link header";
     if (LOADING.has(local) && (URL_LISTS.has(local) ? decoded.split(/[\s,]+/u) : [decoded]).some(loadsElsewhere)) return `an external resource (${local})`;
@@ -511,6 +519,11 @@ function quotedUrlRefusal(css: string): string | undefined {
     if (startsElsewhere((STRING_TEXT.exec(css)?.[0] ?? "").replace(/[\t\n\r]/gu, "").toLowerCase(), 0)) return EXTERNAL_CSS;
   }
   return undefined;
+}
+
+/** `quotedUrlRefusal` of css text, escapes undone, with comments kept and with them removed, as `cssRefusal` reads it. */
+function cssStringRefusal(text: string): string | undefined {
+  return quotedUrlRefusal(cssUnescape(text)) ?? quotedUrlRefusal(cssUnescape(withoutComments(text)));
 }
 
 function withoutComments(text: string): string {

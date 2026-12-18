@@ -474,11 +474,30 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     expect(misread.slice(0, 5)).toEqual([]);
   }, 60_000);
 
+  it("PRD-001.R65 Fable review G: a quoted URL from elsewhere refuses in any attribute value, as svg presentation attributes and animations take css (TASK-012 AC-12)", () => {
+    refusesAsCss([
+      ["svg", SVG('<rect width="9" height="9" mask="image-set(\'https://example.com/x.png\' 1x)"/>')],
+      ["svg", SVG('<rect cursor="image-set(\'//example.com/x.png\' 1x), auto"/>')],
+      ["svg", SVG('<rect><set attributeName="mask" to="image-set(\'https://example.com/x.png\' 1x)"/></rect>')],
+      ["svg", SVG('<rect mask="image(rtl &quot;https://example.com/x.png&quot;)"/>')],
+      ["svg", SVG('<rect mask=\'image-set("\\68ttps://example.com/x.png" 1x)\'/>')],
+      ["svg", SVG('<rect><animate attributeName="cursor" values="auto;image-set(&#39;https://example.com/x.png&#39; 1x)"/></rect>')],
+      ["html", '<svg><rect mask="image-set(\'https://example.com/x.png\' 1x)"/></svg>'],
+    ]);
+    const passed = [
+      SVG('<rect mask="image-set(\'m.png\' 1x)" cursor="url(#c), auto" fill="url(#g)"/><text font-family="\'Helvetica Neue\', sans-serif">x</text>'),
+      SVG('<a href="https://example.com/" title="He said \'see https://example.com/\'"><text>x</text></a>'),
+    ];
+    for (const svg of passed) expect(check("svg", svg), svg).toBeUndefined();
+  });
+
   it("PRD-001.R65 review: the markup check scales linearly on hostile shapes", ({ annotate }) => {
     const shapes: readonly [string, (n: number) => string][] = [
       ["tag starts", (n) => "<a ".repeat(n)],
       ["unclosed quoted values", (n) => '<a title="'.repeat(n)],
       ["unquoted style values", (n) => `<a/style=${"x/style=".repeat(n)}`],
+      ["unquoted values of other attributes", (n) => `<a/t=${"x/t=".repeat(n)}`],
+      ["quoted values of other attributes", (n) => `<a t="${"('a' t=".repeat(n)}`],
       ["style values after quotes", (n) => `<a style=${'x"style=/*'.repeat(n)}`],
       ["refresh values after tag starts", (n) => `<a http-equiv=${"x<a/http-equiv=".repeat(n)}`],
       ["equals signs", (n) => "=".repeat(n)],
