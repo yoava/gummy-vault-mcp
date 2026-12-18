@@ -163,7 +163,9 @@ an agent upload into `attachments/` only.
   `bytes`, from `content`, an edit's result, or a move from another
   extension) is refused when it holds something that runs script once
   the file is opened in a browser (see Upload safety); xml gets the
-  markup rule, so an element named `object` or `base` refuses there too. A file moved to
+  markup rule, so an element named `object` or `base` refuses there too,
+  and a file whose extension and configured type select markup and css
+  gets both rules. A file moved to
   another extension must pass that extension's content check (the
   upload check for an uploadable type), refused with a fixed message
   that does not echo the content; such a move also needs `read` on the
