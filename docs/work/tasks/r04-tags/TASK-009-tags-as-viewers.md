@@ -88,7 +88,10 @@ where the sources are silent, each fail closed:
   title, a wikilink, odd `$`) makes the following lines maybe up to an
   empty line (Obsidian continues it, and an HTML block, past a line of
   spaces or tabs); after a comment, math or HTML block closes, an indented
-  line may be code.
+  line may be code. A raw HTML start (`<pre`, `<script`, `<style`,
+  `<textarea`, `<?`, `<!`) inside an open HTML block makes every later
+  tag maybe: a reader that sees no block there (`<c` is an incomplete
+  tag) runs the raw block past empty lines.
 - A link reference definition (a line starting with `[` that holds `]:`
   or leaves its label open, where an escaped `\]` does not close it) has
   maybe tags, and so do the lines that may continue it, empty lines not
@@ -226,6 +229,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T12 | image texts and labels, `fix(policy): keep tags in image texts and reference labels maybe` | done |
 | T8b | fence after a definition, `fix(policy): treat a fence line after a definition as uncertain` | done |
 | T8c | fence in a footnote, `fix(policy): treat a fence after a label colon as uncertain` | done |
+| T7a | raw HTML in an HTML block, `fix(policy): treat a raw HTML start inside an HTML block as uncertain` | done |
 
 ## Run log
 
@@ -349,6 +353,12 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
         read a definition with destination `~~~`, so `#x` was sure. A
         fence after any `]:` now makes every later tag maybe. 3 tests
         failed before, pass after.
+      - T7a: the scanner opened an HTML block at `<c`, an incomplete
+        tag Obsidian reads as text, and ignored a following `<pre`,
+        which Obsidian opens as a raw block running past the empty line:
+        `#x` after it was sure. A raw HTML start inside an open HTML
+        block now makes every later tag maybe. 2 tests failed before,
+        pass after.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without

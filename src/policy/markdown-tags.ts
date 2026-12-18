@@ -377,11 +377,12 @@ function markers(line: string): Set<Construct> {
  */
 function advance(line: string, stripped: string, open: Set<Construct>, htmlBlock: boolean): boolean {
   if (open.has("span")) return !/%%|\$\$|<!--|-->/u.test(line);
-  if (open.has("html")) return true;
+  // Raw-text and processing blocks may hold blank lines; their end is not tracked. One may start inside
+  // an HTML block whose start a reader does not see (an incomplete tag).
+  const raw = RAW_HTML.test(stripped) || /^<[?!]/u.test(stripped);
+  if (open.has("html")) return !raw;
   if (htmlBlock) {
-    const raw = RAW_HTML.exec(stripped);
-    // Raw-text and processing blocks may hold blank lines; their end is not tracked.
-    if (raw !== null || /^<[?!]/u.test(stripped)) return false;
+    if (raw) return false;
     open.add("html");
     return true;
   }

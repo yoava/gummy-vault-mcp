@@ -314,6 +314,14 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expectMaybeX(`${text}\n`);
   });
 
+  it.each([
+    ["an incomplete tag", "<c\n<pre\n\n#x"],
+    ["an HTML block", "<div>\n<script>\n\n#x"],
+    ["a carried link title", '[a](b "\n<style>\n\n#x'],
+  ])("TASK-009 AC-3 (PRD-001.R7): a raw HTML start after %s may run past an empty line", (_, text) => {
+    expectMaybeX(`${text}\n`);
+  });
+
   it("TASK-009 AC-3 (PRD-001.R62): an empty line still ends an HTML block", () => {
     expect(read("<div>\n#x\n\n#y\n")).toEqual({ sure: ["y"], maybe: ["x"] });
   });
