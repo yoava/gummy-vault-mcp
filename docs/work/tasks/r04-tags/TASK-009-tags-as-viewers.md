@@ -238,7 +238,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T7a | raw HTML in an HTML block, `fix(policy): treat a raw HTML start inside an HTML block as uncertain` | done |
 | T8e | definitions under a carry, `fix(policy): start a definition under a carried code span` | done |
 | T8f | carries in definitions, `fix(policy): end a carried code span at an empty definition line` | done |
-| T14 | empty wikilinks, `fix(policy): run an empty wikilink to the line end` | done |
+| T15 | empty wikilinks, `fix(policy): run an empty wikilink to the line end` | done |
 | T13 | backtick info strings, `fix(policy): treat a backtick run with a backtick info as uncertain` | done |
 
 ## Run log
@@ -389,7 +389,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
         ended the carry, so a tag after it turned maybe without cause.
         1 test failed before, passes after.
     - Fable's link fuzzer after T8f found one more:
-      - T14: Obsidian reads no link in `[[]]` and pairs its `[[` with a
+      - T15: Obsidian reads no link in `[[]]` and pairs its `[[` with a
         later `]]`, so `[[]] #x ]]` holds no tag; the scanner closed the
         wikilink at the first `]]` and called `#x` sure. An empty
         wikilink now runs to the line end. 2 tests failed before, pass
