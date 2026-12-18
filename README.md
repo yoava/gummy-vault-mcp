@@ -346,11 +346,15 @@ with that reason, never the content.
   have a cross-reference chain from its last `startxref` (classic tables
   or cross-reference streams, through `/Prev` and `/XRefStm`) whose
   in-use entries all resolve to a header of that number and generation
-  (at most 10 and 5 digits, as the sweep reads headers), or to a member
-  of a decoded object stream; a file with no readable section
+  (at most 10 and 5 digits, as the sweep reads headers), or to the member
+  of a decoded object stream at that index, which must be that object
+  (readers take the member at the index whatever its number); a file
+  with no readable section
   there passes only when every object is defined once and it has no
   object or cross-reference streams. Streams end at a whole `endstream`
-  token, and an indirect `/Length` must agree with that framing. Where PDF readers
+  token, and an indirect `/Length` must agree with that framing; on a
+  stream the check decodes or inflates, an indirect `/Length` defined
+  nowhere, or `/Length` given twice with different values, refuses. Where PDF readers
   may disagree the check refuses: a dictionary followed by `stream` that
   is not claimed by the object enclosing it (whose dictionary must parse),
   a stream with no `endstream` after it or starting inside another
