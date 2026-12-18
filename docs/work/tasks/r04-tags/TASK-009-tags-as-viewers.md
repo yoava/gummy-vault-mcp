@@ -162,7 +162,7 @@ Acceptance:
   title holding `)`, on one line or two, and indented code in a nested
   list item give maybe tags (finding 3), as does an indented list marker,
   heading or break short of the last list item's content column (for an
-  empty item with a tab after its marker, the column past that tab).
+  empty item, the column past its trailing whitespace if that is wider).
 - AC-4: Frontmatter as in Spec: `tags` list and one-tag string sure;
   multi-word strings, leading `#`, digits-only items, `tag` and other
   spellings maybe; non-text values unknown. A `---`-prefixed YAML line,
@@ -265,6 +265,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | FR3-4 | fence closers with list markers, `fix(policy): read a fence after a new list marker as an opener` | done |
 | FR3-5 | tabs in empty items, `fix(policy): widen an empty item's content column past its tab` | done |
 | FR3-6 | escaped dollars, `fix(policy): carry math an escaped dollar may leave open` | done |
+| FR3-7 | trailing spaces in empty items, `fix(policy): widen an empty item's column past its trailing spaces` | done |
 | FR2-6 | nested wikilink openers, `fix(policy): run a wikilink holding another opener to the line end` | done |
 | T13 | backtick info strings, `fix(policy): treat a backtick run with a backtick info as uncertain` | done |
 
@@ -504,6 +505,12 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       next lines in Obsidian; the scanner counted two and carried
       nothing. A line with `\$` now carries. 2 tests failed before,
       pass after; math closed on its line still ends there.
+    - FR3-7 (list2 fuzz, seed 5, beyond Fable's seeds, present since
+      b54638e): FR3-5 in general form. After `*` and four spaces,
+      Obsidian reads `    + #x` as code, counting the spaces into the
+      empty item's column. An empty item now takes the column past its
+      trailing whitespace when that is wider. 2 tests failed before,
+      pass after; list2 seeds 1 to 6 and list seeds 4, 42, 55: 0.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without
