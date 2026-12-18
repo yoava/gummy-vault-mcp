@@ -249,6 +249,15 @@ describe("PRD-001.R65 review: spreadsheet external data", () => {
     expect(check("ods", ods('table:formula="of:=[$&apos;My Sheet&apos;.A1]&amp;&quot;#&apos;x&quot;"'))).toBeUndefined();
     expect(check("xlsx", cell("'My Sheet'!A1&amp;\"'#\""))).toBeUndefined();
   });
+
+  it("PRD-001.R65 codex recheck: a double quote in a structured reference's column name hides no call, DDE link or document reference (TASK-007 AC-1)", () => {
+    // Excel keeps a " in a column name as written, T[a"b], so neither string reading can tell where a literal starts.
+    for (const hidden of ["WEBSERVICE(A1)", "_xlfn.INDIRECT(A1)", "cmd|' /c calc'!A0", "'file:///tmp/b.ods'#$Sheet1.A1"]) {
+      expect(check("xlsx", cell(`T[a&quot;b]&amp;${hidden}&amp;T[c&quot;d]`)), hidden).toBe(`xlsx ${FORMULA}`);
+    }
+    expect(check("xlsx", cell("T[a&quot;b]&amp;\"x\"&amp;T[[#This Row],[c&quot;d]]*2"))).toBeUndefined();
+    expect(check("xlsx", cell("SUM(Table1[Amount])&amp;\" | \""))).toBe(`xlsx ${FORMULA}`);
+  });
 });
 
 describe("PRD-001.R65 review: Word fields are allowed by name", () => {

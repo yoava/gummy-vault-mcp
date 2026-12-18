@@ -307,7 +307,9 @@ with that reason, never the content.
   `textlink`, `value`, `val` and `fmla*` attributes on any element) calling WEBSERVICE, RTD, CALL, REGISTER, REGISTER.ID, DDE,
   IMAGE, HYPERLINK or INDIRECT, any prefix, holding `|` (DDE's `app|topic!item`),
   or a quote followed by `#` (a reference into another document such as
-  `'file:///b.ods'#$Sheet1.A1`), string literals apart; and OpenDocument OLE objects, applets,
+  `'file:///b.ods'#$Sheet1.A1`), string literals apart (a formula holding
+  `[`, where a bracketed name may hold a `"` that starts no string, is
+  read as written, so a `|` in its strings refuses too); and OpenDocument OLE objects, applets,
   plugins, DDE links, an `href` on anything but a hyperlink that is not a
   relative reference inside the package (a `meta:template` in `meta.xml`
   may also climb above it or be a `file:///` URL with no host), Basic or
