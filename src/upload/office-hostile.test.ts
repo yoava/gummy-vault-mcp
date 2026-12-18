@@ -236,6 +236,8 @@ describe("PRD-001.R65 review: spreadsheet external data", () => {
     }
     // A double quote inside a quoted sheet name starts no string that could hide a function.
     expect(check("xlsx", cell("'a&quot;b'!A1&amp;WEBSERVICE(A2)&amp;\"x\""))).toBe(`xlsx ${FORMULA}`);
+    // A ' escape in a structured reference must not move where a " string starts for the function test.
+    expect(check("xlsx", cell("T[a'&quot;]&amp;T[b'&quot;]&amp;WEBSERVICE(A1)&amp;T[c'&quot;]"))).toBe(`xlsx ${FORMULA}`);
     expect(check("ods", ods('table:formula="of:=[$&apos;My Sheet&apos;.A1]&amp;&quot;#&apos;x&quot;"'))).toBeUndefined();
     expect(check("xlsx", cell("'My Sheet'!A1&amp;\"'#\""))).toBeUndefined();
   });
