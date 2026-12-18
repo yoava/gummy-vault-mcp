@@ -321,8 +321,10 @@ export interface FileFacts {
   readonly extension: string | undefined;
   /** Frontmatter keys to parsed YAML values (typed: true is not "true"). */
   readonly properties: ReadonlyMap<string, unknown> | "unknown";
-  /** Frontmatter `tags` and inline #tags, without "#", case-folded. */
+  /** Tags every viewer reads, frontmatter `tags` and inline #tags, without "#", case-folded (TASK-009). */
   readonly tags: ReadonlySet<string> | "unknown";
+  /** Tags a viewer might read, not in `tags`; a tag selector matching only these is unknown. Empty when `tags` is unknown. */
+  readonly maybeTags: ReadonlySet<string>;
   /** A filter=git-crypt or filter=git-crypt-<key> attribute covers the path. */
   readonly gitCryptCovered: Tri;
   /** The content starts with the git-crypt header (ciphertext on disk). */

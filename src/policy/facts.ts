@@ -10,14 +10,15 @@ import { closeQuietly, errorCode, validSegment } from "../resolver/fd.js";
 import { fileFlags } from "../fs/flags.js";
 import { fold } from "../view/fold.js";
 import { parseRel } from "../view/path.js";
-import { INLINE_TAG, normalizeTag } from "./tags.js";
+import { bodyTags } from "./markdown-tags.js";
+import { isSureTagBody, normalizeTag } from "./tags.js";
 import { extensionOf } from "./vault.js";
 
 /** The stat fields that must all match for cached content facts to be reused (ADR-003 cache). */
 export type FileStat = Pick<BigIntStats, "dev" | "ino" | "size" | "mtimeNs" | "ctimeNs">;
 
 /** Facts derived from a file's bytes. */
-export type ContentFacts = Pick<FileFacts, "properties" | "tags" | "encrypted">;
+export type ContentFacts = Pick<FileFacts, "properties" | "tags" | "maybeTags" | "encrypted">;
 
 /** One path to compute facts for; a file's bytes are read through `read` only on a cache miss. */
 export type FactsEntry =
@@ -80,7 +81,10 @@ const EMPTY_PROPERTIES: ReadonlyMap<string, unknown> = new Map();
  */
 export const MAX_FRONTMATTER_BYTES = 64 * 1024;
 const EMPTY_TAGS: ReadonlySet<string> = new Set();
-const UNKNOWN: ContentFacts = { properties: "unknown", tags: "unknown", encrypted: undefined };
+/** A plain scalar YAML 1.1 readers take as a boolean, null, number or date, where YAML 1.2 keeps a string. */
+const YAML_1_1_SCALAR =
+  /^(?:y|n|yes|no|on|off|true|false|null|[-+]?(?:0x[0-9a-f_]+|0b[01_]+|[0-9][0-9_]*(?::[0-5]?[0-9])*(?:\.[0-9_]*)?(?:e[-+]?[0-9]+)?)|[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}.*)$/iu;
+const UNKNOWN: ContentFacts = { properties: "unknown", tags: "unknown", maybeTags: EMPTY_TAGS, encrypted: undefined };
 const run = promisify(execFile);
 
 /** Path facts: NFC path, kind and lowercase extension; throws on a path the vault could never hold. */
@@ -103,7 +107,7 @@ export function pathFacts(rel: string, kind: "file" | "folder"): Pick<FileFacts,
  */
 export function contentFacts(bytes: Uint8Array | undefined, markdown: boolean, maxBytes: number): ContentFacts {
   const encrypted = bytes === undefined ? undefined : startsWith(bytes, GITCRYPT_HEADER);
-  if (!markdown) return { properties: EMPTY_PROPERTIES, tags: EMPTY_TAGS, encrypted };
+  if (!markdown) return { properties: EMPTY_PROPERTIES, tags: EMPTY_TAGS, maybeTags: EMPTY_TAGS, encrypted };
   if (bytes === undefined || encrypted === true || bytes.length > maxBytes) return { ...UNKNOWN, encrypted };
   let text: string;
   try {
@@ -113,13 +117,26 @@ export function contentFacts(bytes: Uint8Array | undefined, markdown: boolean, m
   }
   const split = splitFrontmatter(text);
   if (split === undefined) return { ...UNKNOWN, encrypted };
-  const { yaml, body } = split;
+  const { yaml, body, loose } = split;
   if (yaml !== undefined && Buffer.byteLength(yaml, "utf8") > MAX_FRONTMATTER_BYTES) return { ...UNKNOWN, encrypted };
   const properties = yaml === undefined ? EMPTY_PROPERTIES : parseProperties(yaml);
   if (properties === undefined) return { ...UNKNOWN, encrypted };
   const declared = declaredTags(properties);
-  if (declared === undefined) return { properties, tags: "unknown", encrypted };
-  return { properties, tags: new Set([...declared, ...inlineTags(body)]), encrypted };
+  if (declared === undefined) return { properties, tags: "unknown", maybeTags: EMPTY_TAGS, encrypted };
+  const inline = bodyTags(body);
+  // A reader that does not take a marker with trailing blanks reads the YAML as body text.
+  const asBody = loose && yaml !== undefined ? bodyTags(yaml) : { sure: [], maybe: [] };
+  const tags = new Set<string>();
+  const unsure: string[] = [...declared.maybe, ...inline.maybe, ...asBody.sure, ...asBody.maybe];
+  for (const raw of [...declared.sure, ...inline.sure]) {
+    const [folded] = normalizeTag(raw);
+    if (folded === undefined) continue;
+    // A viewer that only lowercases may read another tag ("ß", "ﬁ", final sigma).
+    if (folded === plainLower(raw)) tags.add(folded);
+    else unsure.push(raw);
+  }
+  const maybeTags = new Set(unsure.flatMap(normalizeTag).filter((tag) => !tags.has(tag)));
+  return { properties, tags, maybeTags, encrypted };
 }
 
 /** True when the bytes start with the git-crypt header: ciphertext on disk. */
@@ -131,14 +148,25 @@ function startsWith(bytes: Uint8Array, prefix: Uint8Array): boolean {
   return bytes.length >= prefix.length && prefix.every((byte, i) => bytes[i] === byte);
 }
 
-/** Frontmatter is a first line "---" up to the next line "---"; undefined when it is never closed. */
-function splitFrontmatter(text: string): { readonly yaml: string | undefined; readonly body: string } | undefined {
+/**
+ * Frontmatter is a first line "---" up to the next line "---"; undefined
+ * when it is never closed. `loose` when either marker has trailing blanks.
+ */
+function splitFrontmatter(
+  text: string,
+): { readonly yaml: string | undefined; readonly body: string; readonly loose: boolean } | undefined {
   const open = /^---[ \t]*\r?\n/u.exec(text);
-  if (open === null) return { yaml: undefined, body: text };
+  if (open === null) return { yaml: undefined, body: text, loose: false };
   const rest = text.slice(open[0].length);
   const close = /(?:^|\r?\n)---[ \t]*(?:\r?\n|$)/u.exec(rest);
   if (close === null) return undefined;
-  return { yaml: rest.slice(0, close.index), body: rest.slice(close.index + close[0].length) };
+  const loose = /---[ \t]/u.test(open[0]) || /---[ \t]/u.test(close[0]);
+  return { yaml: rest.slice(0, close.index), body: rest.slice(close.index + close[0].length), loose };
+}
+
+/** A tag as a viewer that only lowercases reads it, without "#" and the emoji variation selector (R46). */
+function plainLower(raw: string): string {
+  return raw.replace(/^#+/u, "").normalize("NFC").replaceAll("\uFE0F", "").toLowerCase();
 }
 
 /** Top-level frontmatter keys to typed values, or undefined when unparseable or ambiguous. */
@@ -177,37 +205,43 @@ function hasAmbiguousKey(doc: Document): boolean {
 }
 
 /**
- * Tags from every frontmatter key that folds to `tags` or the legacy `tag`,
- * united, so no spelling of the key hides a tag from a restriction.
+ * Raw tags from every frontmatter key that folds to `tags` or the legacy
+ * `tag`, united, so no spelling of the key hides a tag from a restriction.
+ * Only the key `tags` gives sure tags: `tag` is no default property since
+ * Obsidian 1.9, and other spellings are unsettled (TASK-009).
  */
-function declaredTags(properties: ReadonlyMap<string, unknown>): string[] | undefined {
-  const tags: string[] = [];
+function declaredTags(properties: ReadonlyMap<string, unknown>): { sure: string[]; maybe: string[] } | undefined {
+  const sure: string[] = [];
+  const maybe: string[] = [];
   for (const [key, value] of properties) {
     const folded = fold(key);
     if (folded !== "tags" && folded !== "tag") continue;
     const found = frontmatterTags(value);
     if (found === undefined) return undefined;
-    tags.push(...found);
+    sure.push(...(key === "tags" ? found.sure : []));
+    maybe.push(...found.maybe, ...(key === "tags" ? [] : found.sure));
   }
-  return tags;
+  return { sure, maybe };
 }
 
-/** Frontmatter `tags`: a string (split on commas and spaces) or a list of strings; anything else is undefined. */
-function frontmatterTags(value: unknown): string[] | undefined {
-  if (value === undefined || value === null) return [];
+/**
+ * Frontmatter tags: a list of strings or one string. An item or string
+ * that is one tag without "#" is sure; anything else (several words, a
+ * leading "#", numerals only, a word YAML 1.1 reads as a boolean, number
+ * or date) is split on commas and spaces into maybe tags. A value that is
+ * not text is undefined.
+ */
+function frontmatterTags(value: unknown): { sure: string[]; maybe: string[] } | undefined {
+  if (value === undefined || value === null) return { sure: [], maybe: [] };
   const items: unknown[] = Array.isArray(value) ? value : [value];
-  if (!items.every((item) => typeof item === "string")) return undefined;
-  return items.flatMap((item) => item.split(/[\s,]+/u)).flatMap(normalizeTag);
-}
-
-/** Inline #tags anywhere in the body, code included, so no rendering choice hides one; all-digit tags are not tags. */
-function inlineTags(body: string): string[] {
-  const tags: string[] = [];
-  for (const match of body.matchAll(INLINE_TAG)) {
-    const tag = match[1] ?? "";
-    if (!/^\p{N}+$/u.test(tag)) tags.push(...normalizeTag(tag));
+  const sure: string[] = [];
+  const maybe: string[] = [];
+  for (const item of items) {
+    if (typeof item !== "string") return undefined;
+    if (isSureTagBody(item) && !YAML_1_1_SCALAR.test(item)) sure.push(item);
+    else maybe.push(...item.split(/[\s,]+/u));
   }
-  return tags;
+  return { sure, maybe };
 }
 
 /** A Map in least-recently-used order, bounded to `max` entries and to `maxWeight` summed over `weigh`. */
@@ -357,7 +391,7 @@ async function gitCryptMention(root: string, keys: Map<string, string>, now: big
 /** Facts of bytes that are not the whole file: a short read or a size change since fstat. */
 function partialFacts(bytes: Uint8Array, markdown: boolean): ContentFacts {
   const encrypted = bytes.length >= GITCRYPT_HEADER.length ? startsWith(bytes, GITCRYPT_HEADER) : undefined;
-  return markdown ? { ...UNKNOWN, encrypted } : { properties: EMPTY_PROPERTIES, tags: EMPTY_TAGS, encrypted };
+  return markdown ? { ...UNKNOWN, encrypted } : { properties: EMPTY_PROPERTIES, tags: EMPTY_TAGS, maybeTags: EMPTY_TAGS, encrypted };
 }
 
 function noRepoError(repo: NoRepo): string | undefined {
@@ -444,7 +478,7 @@ export class FactStore {
       const path = paths[i]?.path ?? "";
       contents.push(
         entry.kind === "folder"
-          ? { properties: EMPTY_PROPERTIES, tags: EMPTY_TAGS, encrypted: false }
+          ? { properties: EMPTY_PROPERTIES, tags: EMPTY_TAGS, maybeTags: EMPTY_TAGS, encrypted: false }
           : await this.#contentOf(path, entry),
       );
     }

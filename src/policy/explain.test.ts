@@ -233,6 +233,17 @@ rules:
     expect(callerOf(config.accessSource, ["owner-login"])).toEqual(owner);
     expect(callerOf(config.accessSource, ["assistant"])).toEqual(assistant);
   });
+
+  it("TASK-009 AC-5: explain prints the tags a viewer might read apart from the sure ones", async () => {
+    const files = { ...fixtureFiles(), "notes/c.md": new TextEncoder().encode("#topic `#maybe`\n") };
+    const result = await explain(
+      { ...inspection(true), vault: new TypeVault(config, new FakeResolver(files)) },
+      { caller: owner, action: "read", path: "notes/c.md" },
+    );
+    const lines = formatExplanation(result, config.access.propertyKeys);
+    expect(lines).toEqual(expect.arrayContaining(["fact tags: topic", "fact maybe tags: maybe"]));
+    expect(await explained(owner, "read", "notes/a.md")).not.toContainEqual(expect.stringContaining("maybe tags"));
+  });
 });
 
 describe("PRD-001.R64 TASK-003 AC-10: audit counts files per action and per restriction", () => {

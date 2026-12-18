@@ -31,6 +31,7 @@ export function facts(path: string, over: Partial<Omit<FileFacts, "path" | "kind
     extension: folder || dot <= 0 ? undefined : name.slice(dot + 1).toLowerCase(),
     properties: new Map(),
     tags: new Set(),
+    maybeTags: new Set(),
     gitCryptCovered: false,
     encrypted: false,
     ...over,
@@ -76,7 +77,7 @@ export class FakeFacts implements FactsSource {
       const path = pathFacts(entry.rel, entry.kind);
       const gitCryptCovered = this.covered(path.path);
       if (entry.kind === "folder") {
-        out.push({ ...path, properties: new Map(), tags: new Set(), encrypted: false, gitCryptCovered });
+        out.push({ ...path, properties: new Map(), tags: new Set(), maybeTags: new Set(), encrypted: false, gitCryptCovered });
         continue;
       }
       this.reads++;

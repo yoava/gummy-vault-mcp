@@ -59,16 +59,27 @@ where the sources are silent, each fail closed:
   `$` math, wikilinks and link destinations, a `\` before a backtick: the
   line's tags are maybe.
 - A `#` after anything other than a space, tab or line start (`**#a**`,
-  `(#a)`, `x#a`, `\#a`, a URL fragment) gives a maybe tag; a tag ended by
-  a non-ASCII character outside the tag character set, or holding a
-  zero-width joiner, is maybe (the help's "other symbols" is unbounded).
+  `(#a)`, `x#a`, `\#a`, a URL fragment) gives a maybe tag. A tag is sure
+  only when a space, tab, ASCII punctuation or the line end follows it
+  and it holds no general or supplemental punctuation (U+2000-206F,
+  U+2E00-2E7F: the zero-width joiner, `‼`); otherwise it and the part
+  before that character are maybe (the help's "other symbols" is
+  unbounded). A tag whose case fold (R46) differs from lowercasing (`ß`,
+  `ﬁ`, final sigma) is maybe. A body with a lone CR has only maybe tags.
+- A line ending inside an inline construct that may continue (an HTML
+  tag or attribute, a link destination or title, a reference definition
+  title, a wikilink, odd `$`) makes the following lines maybe up to a
+  blank line; after a comment, math or HTML block closes, an indented
+  line may be code.
 - Tags in headings, lists, block quotes and tables, after a space, are
   sure; `# Title` is a heading and `#123` is not a tag.
 - Frontmatter: the exact key `tags`, as a list of one-tag strings or one
   one-tag string, gives sure tags; any other item or string (several
-  words, a leading `#`, digits only), the legacy `tag` key and any other
-  spelling folding to `tags` or `tag` give maybe tags; a value that is not
-  text still makes tags unknown.
+  words, a leading `#`, digits only, a word YAML 1.1 reads as a boolean,
+  number or date), the legacy `tag` key and any other spelling folding
+  to `tags` or `tag` give maybe tags; a value that is not text still
+  makes tags unknown. When a `---` marker line has trailing blanks, a
+  `#tag` in the YAML is maybe (a reader may not take it as frontmatter).
 - When the scanner cannot tell where a construct ends (a fence line
   inside another open construct, a fence line less indented than its
   opener, `%%`, `$$` or `<!--` inside a code span), every later tag is
@@ -95,7 +106,8 @@ Acceptance:
 - AC-5: `explain` prints maybe tags; README and ADR-003 state how tags
   are read; plan backlog item 4 is removed.
 - AC-6: Scanning stays linear: a 1 MiB note of backtick runs, `#`
-  characters or fence lines is classified in under a second.
+  characters, fence lines, indented lines, markers, blank lines or nested
+  list items is classified in under a second.
 
 ## Scope
 
@@ -142,13 +154,35 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | Key | Scope | Status |
 | --- | --- | --- |
 | T1 | this task, `docs(tasks): plan reading tags as viewers do` | done |
-| T2 | scanner, facts, selector, explain, docs, `fix(policy): read tags as viewers do` | planned |
+| T2 | scanner, facts, selector, explain, docs, `fix(policy): read tags as viewers do` | done |
 
 ## Run log
 
+- Against the base tree, 54 of the 55 TASK-009 tests and 6 rewritten
+  facts tests failed (`maybeTags` did not exist; AC-1 to AC-4 also on the
+  readings). The one passing, AC-4's non-text value, guards unchanged
+  behavior. AC-6 failed only for the missing field: the old single
+  regex was linear too.
+- Independent review (Claude sub-agent, adversarial, read-only; Codex,
+  Gemini and Grok excluded by the brief) found four fail-open readings,
+  all fixed with tests: an indented line after a closed comment, math or
+  HTML block read as prose (High); `‼`, `⁉`, `ⸯ` inside a tag (Medium);
+  attributes and link or reference titles spanning lines (Medium); an
+  ASCII control character ending a tag (Low). Its Low notes on lone CR,
+  case folding, YAML 1.1 scalars and trailing-blank frontmatter markers
+  were fixed fail-closed too.
+- Speed at 8 MiB (the default `fileBytes`), local macOS: blank lines
+  took 4.6 s before a blank-line fast path. The first Linux suite run
+  failed AC-6 (1 MiB of `#a`: 2.6 s under suite load, 135 ms locally);
+  per-tag work now runs once per distinct tag. Final, 8 MiB: under
+  0.5 s for blank lines, prose, nested lists, fences and repeated tags;
+  0.6 s for 900k distinct tags (base code: 0.24 s).
+
 ## Independent review
 
-Pending
+Pending: the sub-agent review in the Run log is same-family; the
+other-family review AGENTS.md asks for on a security-sensitive diff is
+the owner's to run.
 
 ## Outcome
 

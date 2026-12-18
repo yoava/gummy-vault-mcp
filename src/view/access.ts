@@ -33,7 +33,13 @@ export interface FileAccessOptions {
 }
 
 const MARKDOWN = "text/markdown";
-const UNKNOWN = { properties: "unknown", tags: "unknown", gitCryptCovered: undefined, encrypted: undefined } as const;
+const UNKNOWN = {
+  properties: "unknown",
+  tags: "unknown",
+  maybeTags: new Set<string>(),
+  gitCryptCovered: undefined,
+  encrypted: undefined,
+} as const;
 
 /** True when the bytes start with the git-crypt header: ciphertext on disk, never served, searched or edited (R6). */
 export function isCiphertext(bytes: Uint8Array): boolean {

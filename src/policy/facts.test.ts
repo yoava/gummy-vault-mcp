@@ -84,20 +84,20 @@ describe("ADR-003 AC-16: content facts", () => {
 
   it("ADR-003 AC-5: invalid UTF-8 or unread bytes give unknown", () => {
     expect(contentFacts(new Uint8Array([0x2d, 0xff, 0xfe]), true, BOUND).properties).toBe("unknown");
-    expect(contentFacts(undefined, true, BOUND)).toEqual({ properties: "unknown", tags: "unknown", encrypted: undefined });
+    expect(contentFacts(undefined, true, BOUND)).toEqual({ properties: "unknown", tags: "unknown", maybeTags: new Set(), encrypted: undefined });
     expect(contentFacts(undefined, false, BOUND).encrypted).toBeUndefined();
   });
 
   it("PRD-001.R6: the git-crypt header marks ciphertext; a ciphertext note's content facts are unknown", () => {
     const header = new Uint8Array([0, 0x47, 0x49, 0x54, 0x43, 0x52, 0x59, 0x50, 0x54, 0, 1, 2, 3]);
-    expect(contentFacts(header, true, BOUND)).toEqual({ properties: "unknown", tags: "unknown", encrypted: true });
+    expect(contentFacts(header, true, BOUND)).toEqual({ properties: "unknown", tags: "unknown", maybeTags: new Set(), encrypted: true });
     expect(contentFacts(header, false, BOUND).encrypted).toBe(true);
     expect(contentFacts(header.subarray(0, 9), true, BOUND).encrypted).toBe(false);
   });
 
-  it("PRD-001.R62: frontmatter tags as a string or a list, without '#', case-folded", () => {
-    expect(tags("---\ntags: Alpha, beta gamma\n---\n")).toEqual(["alpha", "beta", "gamma"]);
-    expect(tags("---\ntags: ['#Work/Project', x]\n---\n")).toEqual(["work/project", "x"]);
+  it("PRD-001.R62: frontmatter tags as a list or one tag, without '#', case-folded", () => {
+    expect(tags("---\ntags: [Alpha, beta]\n---\n")).toEqual(["alpha", "beta"]);
+    expect(tags("---\ntags: Work/Project\n---\n")).toEqual(["work/project"]);
     expect(tags("---\ntags:\n---\n")).toEqual([]);
   });
 
@@ -112,7 +112,6 @@ describe("ADR-003 AC-16: content facts", () => {
       "a",
       "inline",
       "nested/tag",
-      "paren",
       "start",
     ]);
   });
@@ -125,38 +124,14 @@ describe("ADR-003 AC-16: content facts", () => {
     expect(tags("# Heading\n## Sub\n#123 issue x#y\n#real\n")).toEqual(["real"]);
   });
 
-  it("ADR-003 review F5 (PRD-001.R62): tags in code, emphasis and brackets count, so no rendering choice hides one", () => {
-    const text = [
-      "`#inline` and ``#double ` code``",
-      "```",
-      "#fenced",
-      "```",
-      "~~~~ js",
-      "#tilde",
-      "~~~~",
-      "```a`b",
-      "#visible",
-      "\\` #escaped \\`",
-      "<div>",
-      "```",
-      "</div>",
-      "",
-      "#html",
-      "**#bold** and (#paren) *#star*",
-      "```",
-      "#unclosed",
-    ].join("\n");
-    expect(tags(text)).toEqual(
-      ["bold", "double", "escaped", "fenced", "html", "inline", "paren", "star", "tilde", "unclosed", "visible"].sort(),
-    );
-  });
-
-  it("ADR-003 review F5 (PRD-001.R62): a hash after a letter, digit, _, /, # or & starts no tag", () => {
+  it("ADR-003 review F5 (PRD-001.R62): a hash after a letter, digit, _, /, # or & starts no sure tag", () => {
     expect(tags("x#a 1#b _#c /#d ##e &#123; &#x41; # f _#under_\n")).toEqual([]);
   });
 
-  it("PRD-001.R62: tags under any spelling of tags or tag are united", () => {
-    expect(tags("---\nTags: a\ntag: b\nTAGS: [c]\n---\n")).toEqual(["a", "b", "c"]);
+  it("PRD-001.R62: tags under any spelling of tags or tag are united; a non-text value makes them unknown", () => {
+    const united = note("---\nTags: a\ntag: b\nTAGS: [c]\n---\n");
+    expect(united.tags).toEqual(new Set());
+    expect(united.maybeTags).toEqual(new Set(["a", "b", "c"]));
     expect(note("---\ntags: a\nTag: 3\n---\n").tags).toBe("unknown");
   });
 });
@@ -289,6 +264,7 @@ describe("ADR-003 AC-19: fact cache", () => {
       extension: undefined,
       properties: new Map(),
       tags: new Set(),
+      maybeTags: new Set(),
       gitCryptCovered: false,
       encrypted: false,
     });
@@ -444,6 +420,7 @@ describe("PRD-001.R6: git-crypt coverage", () => {
       extension: "md",
       properties: new Map([["sensitive", true]]),
       tags: new Set(["draft"]),
+      maybeTags: new Set(),
       gitCryptCovered: true,
       encrypted: false,
     });

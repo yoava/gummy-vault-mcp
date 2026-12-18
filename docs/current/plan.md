@@ -54,10 +54,7 @@ Highest first. An item leaves in the commit that does it.
    leak through links once access rules hide files.
 3. Writes under git-crypt paths: require `filter.git-crypt.required` or
    refuse (ADR-003 open item; a clear-text commit is possible).
-4. Tags as viewers read them: an inline `#tag` inside fenced code counts
-   today, so a restriction over `not` a tag misses a note whose tag sits
-   only in code (0.2.0 Codex review A6).
-5. Resolver hardening: an `openat2`/`renameat2` helper and directory
+4. Resolver hardening: an `openat2`/`renameat2` helper and directory
    anchors (ADR-001, ADR-002 residual risks); `fsync` of new folders'
    ancestors (TASK-002 W5). Also from the 0.2.0 Codex review: a
    folder move or delete racing a concurrent sync (A1, ADR-002
@@ -67,7 +64,7 @@ Highest first. An item leaves in the commit that does it.
    realpath and stat after it is opened, so a path swapped between them
    can pass; kept, as only the local operator starting the server can
    race it, outside the MCP threat model.
-6. Request limits: concurrency limit and refusal auditing; cache growth
+5. Request limits: concurrency limit and refusal auditing; cache growth
    and enumeration bounds (0.1 reviews); rate limits (R31). From the
    0.2.0 Codex review: cancel the vault walk, git subprocesses and upload
    checks when a request ends or times out (F28, A4; upload checks are
@@ -75,7 +72,7 @@ Highest first. An item leaves in the commit that does it.
    stay quadratic (F21). Glob-cache memory grows with the number of
    `path:`/`name:` selectors, each matcher capped on its own (N2); a
    shared budget would bound the total.
-7. Full-scan search speed (owner: optimize later): fold each path once
+6. Full-scan search speed (owner: optimize later): fold each path once
    per request; check the whole text before line-by-line matching; skip
    the EOF read when the post-read stat matches; a file found only by
    name with every decision final by path is read whole just for the
@@ -91,7 +88,7 @@ Highest first. An item leaves in the commit that does it.
    that these timing and size signals tell denied from missing, against
    the constitution's rule that the two look the same; the next
    access-rules task decides it.
-8. Content type check (R50). Codex final recheck partials, each
+7. Content type check (R50). Codex final recheck partials, each
    harmless or bounded today: PDF inflate work after a failed layer (F32;
    bounded at a few times the budget, and a damaged content stream must
    still pass), tokens before `/First` and duplicate object stream members
@@ -112,9 +109,13 @@ Highest first. An item leaves in the commit that does it.
    cross-reference section. Word field attributes are looked up by local
    name, conservative since duplicate local names are refused;
    namespace-aware lookup is open (Codex final recheck, F7).
-9. Other ways in: stdio (R18), OIDC issuers (R26), static tokens (R28).
-10. Packaging for publish (D-03): `bin`, `files` allowlist, tarball smoke
+8. Other ways in: stdio (R18), OIDC issuers (R26), static tokens (R28).
+9. Packaging for publish (D-03): `bin`, `files` allowlist, tarball smoke
    test, npm and container image.
-11. Community files and README template (D-04).
-12. Further evidence (R54); also a recorded read and write from the
+10. Community files and README template (D-04).
+11. Further evidence (R54); also a recorded read and write from the
    ChatGPT and Claude mobile apps (the 0.1.0 record covers web only).
+12. Tag readings left maybe (TASK-009): inline code, comments, HTML,
+   math, links, a `#` after punctuation, a non-ASCII end, the `tag` key
+   and other spellings. A recorded Obsidian run per construct could make
+   each sure or absent and narrow the over-restriction.

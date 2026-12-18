@@ -483,6 +483,12 @@ documents every option. Access is set by rules
   no matching `deny` removes it. Allows select by `path`, `name` and
   `extension` only; limits and denies may also select by frontmatter
   `property`, `tag` and `gitCrypt`, combined with `all`, `any` and `not`.
+  Tags are read as Obsidian reads them: the frontmatter `tags` list and
+  `#tag` in prose after a space or line start; none inside a closed
+  fenced code block. A tag a viewer might read differently (inline code,
+  comments, HTML, math, links, a `#` after punctuation, the legacy `tag`
+  key) makes a `tag` selector naming it unknown, so a limit or deny using
+  it matches whether or not it sits under `not`.
   A selector nests at most 32 deep and expands to at most 10,000 tests,
   counting named selectors as written out; a `property` value must be a
   finite number, a string, a boolean or null.

@@ -479,7 +479,8 @@ function propertySelector(value: unknown, where: string, problems: string[]): Se
 
 /**
  * Any listed tag, or a tag nested under one ("private" matches
- * "private/finance"); written with or without one "#", compared case-folded.
+ * "private/finance"); written with or without one "#", compared case-folded;
+ * unknown when only a maybe tag matches.
  * An item the facts could never hold (one they would strip or split) is refused.
  */
 function tagSelector(value: unknown, where: string, problems: string[]): Selector | undefined {
@@ -502,7 +503,10 @@ function tagSelector(value: unknown, where: string, problems: string[]): Selecto
     match: (facts) => {
       const tags = facts.tags;
       if (tags === "unknown") return undefined;
-      return [...tags].some((tag) => wanted.has(tag) || parents.some((parent) => tag.startsWith(parent)));
+      const hit = (tag: string): boolean => wanted.has(tag) || parents.some((parent) => tag.startsWith(parent));
+      if ([...tags].some(hit)) return true;
+      // A tag only a viewer might read: fail closed both ways (TASK-009).
+      return [...facts.maybeTags].some(hit) ? undefined : false;
     },
     depth: 1,
     size: 1,

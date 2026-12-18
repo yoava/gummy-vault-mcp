@@ -1,0 +1,190 @@
+/** TASK-009: tags as viewers read them, at the facts and at the rules. */
+import { describe, expect, it } from "vitest";
+
+import type { AccessRules, FileFacts } from "../contracts.js";
+import { contentFacts } from "./facts.js";
+import { loadRules } from "./rules.js";
+import { byEmail, facts, ISSUER } from "./testing.js";
+
+const BOUND = 4 * 1024 * 1024;
+
+/** Sure and maybe tags of a note, each sorted; "unknown" when its tags are unknown. */
+function read(text: string): { sure: string[]; maybe: string[] } | "unknown" {
+  const found = contentFacts(new TextEncoder().encode(text), true, BOUND);
+  if (found.tags === "unknown") return "unknown";
+  return { sure: [...found.tags].sort(), maybe: [...found.maybeTags].sort() };
+}
+
+function noteFacts(text: string): FileFacts {
+  const { properties, tags, maybeTags, encrypted } = contentFacts(new TextEncoder().encode(text), true, BOUND);
+  return facts("notes/a.md", { properties, tags, maybeTags, encrypted });
+}
+
+const alice = byEmail("alice@example.com");
+
+/** A `not tag` limit keeping only notes tagged public, and a `tag` deny over secret. */
+function rules(): AccessRules {
+  const result = loadRules({
+    principals: { alice: { issuer: ISSUER, email: "alice@example.com" } },
+    rules: [
+      { id: "all", files: { path: ["**"] }, allow: { alice: ["*"] } },
+      { id: "public-only", files: { not: { tag: ["public"] } }, limit: {} },
+      { id: "secret", files: { tag: ["secret"] }, deny: { alice: ["read"] } },
+    ],
+  });
+  if (!result.ok) throw new Error(result.problems.join("\n"));
+  return result.rules;
+}
+
+/** The rules that refuse alice reading the note; empty when she may. */
+function refusing(text: string): readonly string[] {
+  const decision = rules().decide(alice, "read", noteFacts(text));
+  return decision.allowed ? [] : decision.rules;
+}
+
+describe("TASK-009 AC-1: a closed top-level fence holds no tag", () => {
+  it("TASK-009 AC-1 (PRD-001.R62): a tag only in a backtick or tilde fence is not a tag", () => {
+    expect(read("Text\n```\n#public #secret\n```\n")).toEqual({ sure: [], maybe: [] });
+    expect(read("~~~~ js\n#public\n~~~\n~~~~\nafter #real\n")).toEqual({ sure: ["real"], maybe: [] });
+    expect(read("- step\n  ```sh\n  echo #public\n  ```\n- next #real\n")).toEqual({ sure: ["real"], maybe: [] });
+  });
+
+  it("TASK-009 AC-1 (PRD-001.R7): a not-tag limit matches the note and a tag deny does not", () => {
+    expect(refusing("```\n#public\n```\n")).toEqual(["public-only"]);
+    expect(refusing("#public\n```\n#secret\n```\n")).toEqual([]);
+    expect(refusing("#public\n")).toEqual([]);
+  });
+});
+
+describe("TASK-009 AC-2: inline constructs a viewer may read differently give maybe tags", () => {
+  it.each([
+    ["inline code", "`#x` and ``a ` #x``"],
+    ["a percent comment", "%% #x %%"],
+    ["an HTML comment", "<!-- #x -->"],
+    ["inline HTML", "<span>#x</span>"],
+    ["math", "$a #x$"],
+    ["a wikilink", "see [[note#x]] and [[a #x]]"],
+    ["a link destination", "[a](https://example.com/#x)"],
+    ["a URL fragment", "https://example.com/page#x"],
+    ["emphasis", "**#x**"],
+    ["brackets", "(#x)"],
+    ["a hash after a letter", "a#x"],
+    ["an escaped hash", "\\#x"],
+    ["a doubled hash", "##x"],
+    ["a non-ASCII terminator", "#x€y"],
+    ["a zero-width joiner", "#x\u200Dy"],
+    ["general punctuation in the tag", "#x‼"],
+    ["supplemental punctuation in the tag", "#xⸯ"],
+    ["a control character after the tag", "#x\u007F"],
+    ["a lone carriage return", "#x\ra"],
+  ])("TASK-009 AC-2 (PRD-001.R62): %s", (_, line) => {
+    const found = read(`${line}\n`);
+    if (found === "unknown") throw new Error("expected known tags");
+    expect(found.sure).toEqual([]);
+    expect(found.maybe).toContain("x");
+  });
+
+  it("TASK-009 AC-2 (PRD-001.R7): a maybe tag makes the selector unknown, so both restrictions match; a sure tag decides", () => {
+    expect(refusing("#public `#secret`\n")).toEqual(["secret"]);
+    expect(refusing("`#public`\n")).toEqual(["public-only"]);
+    expect(refusing("`#public` and #public\n")).toEqual([]);
+    expect(refusing("#public, #secret.\n")).toEqual(["secret"]);
+  });
+
+  it("TASK-009 AC-2 (PRD-001.R46): a tag whose fold differs from lowercasing is maybe", () => {
+    expect(read("#Straße #ok\n")).toEqual({ sure: ["ok"], maybe: ["strasse"] });
+  });
+});
+
+describe("TASK-009 AC-3: block structure", () => {
+  it("TASK-009 AC-3 (PRD-001.R62): tags in headings, lists, nested items, quotes and tables are sure", () => {
+    const text = [
+      "#title",
+      "# Heading #h",
+      "## Sub",
+      "- item #l",
+      "\t- nested #n",
+      "\t\t- deeper #d",
+      "> quoted #q",
+      "> [!note] callout #c",
+      "| cell #t |",
+      "#123 is no tag",
+    ].join("\n");
+    expect(read(text)).toEqual({ sure: ["c", "d", "h", "l", "n", "q", "t", "title"], maybe: [] });
+  });
+
+  it.each([
+    ["a fence in a quote", "> ```\n> #x\n> ```\n#real"],
+    ["a fence in a list item", "- ```\n  #x\n  ```\n#real"],
+    ["an indented code block", "# Title\n    #x\n\n#real"],
+    ["an indented line after a blank line", "Text\n\n    #x\n\n#real"],
+    ["an HTML block", "<div>\n#x\n</div>\n\n#real"],
+    ["a multi-line percent comment", "%%\n#x\n%%\n#real"],
+    ["a multi-line HTML comment", "<!--\n\n#x\n-->\n#real"],
+    ["a math block", "$$\n#x\n$$\n#real"],
+    ["a code span over two lines", "a `b\n#x c`\n\n#real"],
+    ["an indented line after a closed HTML comment", "<!--\nnote\n-->\n    #x\n\n#real"],
+    ["an indented line after a closed percent comment", "%%\nnote\n%%\n    #x\n\n#real"],
+    ["an HTML attribute over two lines", 'text <a title="\n#x\n">y</a>\n\n#real'],
+    ["a link title over two lines", '[a](/url "title\n#x\n")\n\n#real'],
+    ["a reference definition title over two lines", '[ref]: /url "title\n#x\n"\n\n#real'],
+    ["inline math over two lines", "x $a\n#x\nb$\n\n#real"],
+  ])("TASK-009 AC-3 (PRD-001.R62): %s gives maybe tags, prose after it sure", (_, text) => {
+    expect(read(`${text}\n`)).toEqual({ sure: ["real"], maybe: ["x"] });
+  });
+
+  it.each([
+    ["an unclosed fence", "```\n#x\n#y"],
+    ["a fence line inside a comment", "%%\n```\n%%\n#x\n```\n#y"],
+    ["a fence line less indented than its opener", "- a\n  ```\n#x\n  ```\n#y"],
+    ["a comment marker inside a code span", "`%%` \n#x\n%%\n#y"],
+    ["a fence closer under another prefix", "> ```\n#x\n```\n#y"],
+  ])("TASK-009 AC-3 (PRD-001.R62): after %s every later tag is maybe", (_, text) => {
+    expect(read(`#before\n\n${text}\n`)).toEqual({ sure: ["before"], maybe: ["x", "y"] });
+  });
+});
+
+describe("TASK-009 AC-4: frontmatter", () => {
+  it("TASK-009 AC-4 (PRD-001.R62): the key tags as a list of one-tag strings or one tag is sure", () => {
+    expect(read("---\ntags: [Alpha, nested/Tag]\n---\n")).toEqual({ sure: ["alpha", "nested/tag"], maybe: [] });
+    expect(read("---\ntags:\n  - a\n---\n")).toEqual({ sure: ["a"], maybe: [] });
+    expect(read("---\ntags: one\n---\n")).toEqual({ sure: ["one"], maybe: [] });
+    expect(read("---\ntags:\n---\n")).toEqual({ sure: [], maybe: [] });
+  });
+
+  it("TASK-009 AC-4 (PRD-001.R62): several words, a leading #, numerals, tag and other spellings are maybe", () => {
+    expect(read("---\ntags: Alpha, beta gamma\n---\n")).toEqual({ sure: [], maybe: ["alpha", "beta", "gamma"] });
+    expect(read("---\ntags: ['#Work/Project', x, '2024']\n---\n")).toEqual({ sure: ["x"], maybe: ["2024", "work/project"] });
+    expect(read("---\ntag: a\nTags: [b]\nTAGS: c\n---\n")).toEqual({ sure: [], maybe: ["a", "b", "c"] });
+    expect(read("---\ntags: [a]\ntag: a\n---\n")).toEqual({ sure: ["a"], maybe: [] });
+    expect(read("---\ntags: [yes, 2024-01-01, ok]\n---\n")).toEqual({ sure: ["ok"], maybe: ["2024-01-01", "yes"] });
+  });
+
+  it("TASK-009 AC-4 (PRD-001.R62): with a marker line holding trailing blanks, a #tag in the YAML is maybe", () => {
+    expect(read("--- \ntags: [a]\n#x\n---\n")).toEqual({ sure: ["a"], maybe: ["x"] });
+    expect(read("---\ntags: [a]\n#x\n---\n")).toEqual({ sure: ["a"], maybe: [] });
+  });
+
+  it("TASK-009 AC-4 (PRD-001.R7): a value that is not text keeps tags unknown", () => {
+    expect(read("---\ntags: [1, a]\n---\n")).toBe("unknown");
+    expect(read("---\ntag: {a: 1}\n---\n")).toBe("unknown");
+  });
+});
+
+describe("TASK-009 AC-6: linear scanning", () => {
+  it.each([
+    ["backtick runs", () => Array.from({ length: 200_000 }, (_, i) => "`".repeat((i % 50) + 1)).join(" ")],
+    ["hashes", () => "#a ".repeat(350_000)],
+    ["fence lines", () => "```\n~~~\n".repeat(130_000)],
+    ["indented lines", () => "    x %%\n".repeat(100_000)],
+    ["markers", () => "<!-- %% $$ [[ ]( `".repeat(50_000)],
+    ["blank lines", () => "\n".repeat(1024 * 1024)],
+    ["nested list items", () => "- item `a` [[b]] #c\n\t- nested #d\n".repeat(40_000)],
+  ])("TASK-009 AC-6: a 1 MiB note of %s is read in under a second", (_, make) => {
+    // A closing tag, so the scanner reads every line before it.
+    const text = `${make().slice(0, 1024 * 1024 - 3)}\n#a`;
+    const started = performance.now();
+    read(text);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+});

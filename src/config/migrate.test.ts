@@ -84,6 +84,7 @@ function factsOf(rel: string): FileFacts {
     ...pathFacts(folder ? rel.slice(0, -1) : rel, folder ? "folder" : "file"),
     properties: new Map(),
     tags: new Set(),
+    maybeTags: new Set(),
     gitCryptCovered: false,
     encrypted: false,
   };

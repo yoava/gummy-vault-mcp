@@ -257,6 +257,7 @@ function formatFacts(facts: FileFacts, propertyKeys: ReadonlySet<string>): strin
   for (const key of [...propertyKeys].sort()) lines.push(`property ${key}: ${propertyValue(facts, key)}`);
   const { tags } = facts;
   lines.push(`tags: ${tags === "unknown" ? "unknown" : list([...tags].sort())}`);
+  if (facts.maybeTags.size > 0) lines.push(`maybe tags: ${list([...facts.maybeTags].sort())}`);
   lines.push(`gitCrypt coverage: ${tri(facts.gitCryptCovered)}`);
   lines.push(`gitCrypt header: ${tri(facts.encrypted)}`);
   return lines;
