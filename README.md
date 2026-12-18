@@ -149,10 +149,13 @@ an agent upload into `attachments/` only.
   plus about 64 KiB.
 - svg and html are stored and returned as data, never rendered by the
   server: it serves no pages, only JSON MCP responses marked `nosniff`.
-  They are opt-in, and every write of svg, html, htm or css (from
+  They are opt-in, and every write of svg, html, htm or css, of xht,
+  xhtml or xml text, or of any extension `types` maps to `text/css`,
+  `text/html`, `text/xml`, `application/xml` or a `+xml` type (from
   `bytes`, from `content`, an edit's result, or a move from another
   extension) is refused when it holds something that runs script once
-  the file is opened in a browser (see Upload safety). A file moved to
+  the file is opened in a browser (see Upload safety); xml gets the
+  markup rule, so an element named `object` or `base` refuses there too. A file moved to
   another extension must pass that extension's content check (the
   upload check for an uploadable type), refused with a fixed message
   that does not echo the content; such a move also needs `read` on the
@@ -294,8 +297,9 @@ with that reason, never the content.
   `definedName`, `calculatedColumnFormula` or `totalsRowFormula` text;
   `formula`, `condition`, `expression`, `linkedCell`, `listFillRange`,
   `textlink`, `value`, `val` and `fmla*` attributes on any element) calling WEBSERVICE, RTD, CALL, REGISTER, REGISTER.ID, DDE,
-  IMAGE or HYPERLINK, any prefix, or holding `|` (DDE's `app|topic!item`),
-  string literals apart; and OpenDocument OLE objects, applets,
+  IMAGE or HYPERLINK, any prefix, holding `|` (DDE's `app|topic!item`),
+  or a quote followed by `#` (a reference into another document such as
+  `'file:///b.ods'#$Sheet1.A1`), string literals apart; and OpenDocument OLE objects, applets,
   plugins, DDE links, an `href` on anything but a hyperlink that is not a
   relative reference inside the package (a `meta:template` in `meta.xml`
   may also climb above it or be a `file:///` URL with no host), Basic or

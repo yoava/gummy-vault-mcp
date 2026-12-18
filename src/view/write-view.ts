@@ -210,7 +210,7 @@ export class WriteView {
           const next = change(text);
           if (next === "absent" || next === "several") return next;
           // The caller's own edit: the reason reveals nothing it did not send.
-          const active = activeContent(this.#extension(rel), next);
+          const active = activeContent(this.#extension(rel), next, mediaType);
           if (active !== undefined) {
             denial = contentRefused(rel, active, active.code);
             return DENIED;
@@ -346,7 +346,7 @@ export class WriteView {
   #contentRefusal(rel: string, bytes: Uint8Array, upload: boolean): Refusal | undefined {
     const extension = this.#extension(rel);
     if (upload) return checkUpload(extension, bytes, { inflateBytes: INFLATE_FACTOR * this.#largestUpload() });
-    return activeContent(extension, Buffer.from(bytes).toString("utf8"));
+    return activeContent(extension, Buffer.from(bytes).toString("utf8"), this.#mediaType(rel));
   }
 
   /** Lowercase extension of a path's last segment, "" for none. */

@@ -764,6 +764,25 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     expect(await writes.edit(alice, { path: "notes/page.html", revision: sha("<p>hi</p>"), append: "<p>more</p>" })).toMatchObject({ ok: true });
   });
 
+  it("PRD-001.R65 codex final recheck: xml, xht and an extension configured as html get the markup check on create, edit and move (D5)", async () => {
+    const types = { ...DEFAULT_TYPES, xml: "text/xml", xht: "text/plain", page: "text/html" };
+    const script = '<x xmlns:h="http://www.w3.org/1999/xhtml"><h:script>alert(1)</h:script></x>';
+    await writeFile(join(root, "notes", "s.txt"), script);
+    const { writes, audit } = await setup([ALL], { types });
+    for (const extension of ["xml", "xht", "page"]) {
+      expect(await writes.create(alice, { path: `notes/a.${extension}`, content: script })).toEqual({ ok: false, outcome: "invalid", message: `${extension} contains a script element` });
+      expect(audit.records.at(-1)).toMatchObject({ event: "create", outcome: "invalid", reason: "active-content" });
+      expect(await writes.create(alice, { path: `notes/a.${extension}`, content: "<x/>" })).toMatchObject({ ok: true });
+      expect(await writes.edit(alice, { path: `notes/a.${extension}`, revision: sha("<x/>"), append: script })).toEqual({
+        ok: false,
+        outcome: "invalid",
+        message: `${extension} contains a script element`,
+      });
+      expect(await writes.move(alice, { path: "notes/s.txt", to: `notes/s.${extension}` })).toEqual({ ok: false, outcome: "invalid", message: MOVED_CONTENT });
+    }
+    expect(await read("notes/s.txt")).toBe(script);
+  });
+
   it("PRD-001.R65 codex final recheck: a move to another extension passes the new type's content check (C3)", async () => {
     // txt and svg share a media type here, so only the content check stands between them.
     const types = { ...DEFAULT_TYPES, svg: "text/plain", html: "text/plain" };

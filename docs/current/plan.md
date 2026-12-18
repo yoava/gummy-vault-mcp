@@ -70,12 +70,8 @@ Highest first. An item leaves in the commit that does it.
    `search` whether files it cannot read cross that bound (Codex final
    recheck A3); the read stays because `list` hides text that is not
    UTF-8, and response time shows size anyway.
-8. Content type check (R50). Upload check gaps (0.2.0 Codex review): an
-   OpenDocument formula's external sheet reference
-   (`'file:///...'#$Sheet1.A1`) is not refused (F8); xml and xht written
-   as text get no script check, which covers svg, html, htm and css only
-   (F6). Codex final recheck partials, each harmless or bounded today: PDF
-   inflate work after a failed layer (F32;
+8. Content type check (R50). Codex final recheck partials, each
+   harmless or bounded today: PDF inflate work after a failed layer (F32;
    bounded at a few times the budget, and a damaged content stream must
    still pass), tokens before `/First` and duplicate object stream members
    (F33; every decoded byte is scanned, every definition checked); ODF
