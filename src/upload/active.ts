@@ -256,7 +256,8 @@ function urlRefusal(text: string): string | undefined {
  * unprefixed starts, XML per exact name) ends an element at some end tag
  * no later than its last one, so the range holds every style sheet
  * whatever comments, CDATA sections, nesting or other names lie inside.
- * An unprefixed `style` with no XML end is left to HTML's end.
+ * An unprefixed `style` with no XML end is left to HTML's end. The range
+ * is checked raw and as an XML reader yields its text (see `asXmlText`).
  */
 function styleElementRefusal(text: string): string | undefined {
   // Per reader ("" is HTML, any other key an XML name): its last start and last end.
@@ -294,7 +295,32 @@ function styleElementRefusal(text: string): string | undefined {
     last = Math.max(last, end > start ? end : text.length);
   }
   const css = text.slice(first, last);
-  return cssRefusal(css) ?? cssRefusal(decodeHtml(css));
+  const xml = asXmlText(css);
+  return cssRefusal(css) ?? cssRefusal(decodeHtml(css)) ?? cssRefusal(xml) ?? cssRefusal(decodeHtml(xml));
+}
+
+/** The text as an XML reader yields it: comments and processing instructions dropped, CDATA sections unwrapped, read left to right; an unclosed one runs to the end. */
+function asXmlText(text: string): string {
+  const parts: string[] = [];
+  let at = 0;
+  for (;;) {
+    const open = text.indexOf("<", at);
+    if (open === -1) break;
+    const kind = text.startsWith("<![CDATA[", open) ? "]]>" : text.startsWith("<!--", open) ? "-->" : text.startsWith("<?", open) ? "?>" : undefined;
+    if (kind === undefined) {
+      parts.push(text.slice(at, open + 1));
+      at = open + 1;
+      continue;
+    }
+    parts.push(text.slice(at, open));
+    const body = open + (kind === "]]>" ? 9 : kind === "-->" ? 4 : 2);
+    const close = text.indexOf(kind, body);
+    if (kind === "]]>") parts.push(text.slice(body, close === -1 ? text.length : close));
+    if (close === -1) return parts.join("");
+    at = close + kind.length;
+  }
+  parts.push(text.slice(at));
+  return parts.join("");
 }
 
 /**
