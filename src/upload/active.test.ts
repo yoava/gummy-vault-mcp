@@ -80,12 +80,11 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
 
   it("PRD-001.R65 codex final recheck: a style element ends only at its own end tag, as HTML and XML read it (C5)", () => {
     const CSS = "p { behavior: url(x.htc) }";
-    // HTML keeps reading the style sheet past an end tag whose name only starts with style, or has a prefix.
+    // An end tag whose name only starts with style, or has a prefix, ends nothing: it is markup inside the style element.
     for (const early of ["</styles>", "</style-x>", "</x:style>"]) {
-      expect(check("html", `<style>p { color: red }${early}${CSS}</style><p>x</p>`), early).toBe("html contains css that runs script (behavior:)");
+      expect(check("html", `<style>p { color: red }${early}${CSS}</style><p>x</p>`), early).toBe("html contains a style element holding markup");
     }
-    // XML ends a prefixed style element only at its own end tag.
-    expect(check("svg", SVG(`<s:style xmlns:s="http://www.w3.org/2000/svg">p { color: red }</s:styles>${CSS}</s:style>`))).toBe("svg contains css that runs script (behavior:)");
+    expect(check("svg", SVG(`<s:style xmlns:s="http://www.w3.org/2000/svg">p { color: red }</s:styles>${CSS}</s:style>`))).toBe("svg contains a style element holding markup");
     for (const end of ["</style>", "</STYLE>", "</style >", "</style/>"]) {
       expect(check("html", `<style>p { color: red }${end}<p>Notes on behavior: a talk</p>`), end).toBeUndefined();
     }
@@ -94,26 +93,37 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
 
   it("PRD-001.R65 codex final recheck: css hidden by a prefixed range, a commented or CDATA end tag, or a nested style is checked (C5)", () => {
     const OPEN = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:s="http://www.w3.org/2000/svg">';
-    const refused = "svg contains css that runs script (behavior:)";
-    // An XML-only range of a prefixed style holds an unprefixed one that HTML ends later.
-    expect(check("html", "<s:style><style></s:style>x{behavior:url(x.htc)}</style>")).toBe("html contains css that runs script (behavior:)");
+    const refused = "svg contains a style element holding markup";
+    // A prefixed style holding an unprefixed one that HTML ends later.
+    expect(check("html", "<s:style><style></s:style>x{behavior:url(x.htc)}</style>")).toBe("html contains a style element holding markup");
     for (const hidden of ["<!-- </s:style> -->", "<![CDATA[ </s:style> ]]>", "<?pi </s:style> ?>", "<s:style></s:style>"]) {
       expect(check("svg", `${OPEN}<s:style>${hidden}x{behavior:url(x.htc)}</s:style></svg>`), hidden).toBe(refused);
     }
-    expect(check("svg", `${OPEN}<s:style><![CDATA[ a{} ]]></s:style><text>Notes on behavior: a talk</text></svg>`)).toBeUndefined();
+    expect(check("svg", `${OPEN}<s:style> a{} </s:style><text>Notes on behavior: a talk</text></svg>`)).toBeUndefined();
   });
 
-  it("PRD-001.R65 codex final recheck: css split by an XML comment, processing instruction or CDATA boundary is checked as XML reads it (C5)", () => {
-    const split: readonly [string, string][] = [
-      ["x{width:expr<!---->ession(alert(1))}", "expression("],
-      ["x{behav<?x?>ior:url(x.htc)}", "behavior:"],
-      ["<![CDATA[x{beha]]><![CDATA[vior:url(x.htc)}]]>", "behavior:"],
-      ["x{background:url(java<!-- c -->script:alert(1))}", "javascript:"],
+  it("PRD-001.R65 codex final recheck: a style element holds no markup but its own end tag (C5)", () => {
+    const MARKUP = "svg contains a style element holding markup";
+    const markup = [
+      "x{behav<b/>ior:url(x.htc)}",
+      "x{width:expr<x></x>ession(alert(1))}",
+      "x{width:expr<!---->ession(alert(1))}",
+      "x{behav<?x?>ior:url(x.htc)}",
+      "<![CDATA[x{beha]]><![CDATA[vior:url(x.htc)}]]>",
+      "x{background:url(java<!-- c -->script:alert(1))}",
+      "<![CDATA[ rect { fill: red } ]]>",
+      "<!-- rect { fill: red } -->",
+      "<?x?>rect{}",
+      "<style>a{}</style>",
+      "x{}<_x/>",
     ];
-    for (const [css, needle] of split) {
-      expect(check("svg", SVG(`<style>${css}</style>`)), css).toBe(`svg contains css that runs script (${needle})`);
+    for (const css of markup) {
+      expect(check("svg", SVG(`<style>${css}</style><rect/>`)), css).toBe(MARKUP);
     }
-    expect(check("svg", SVG("<style><![CDATA[ rect { fill: red } ]]><!-- a comment --></style><rect/>"))).toBeUndefined();
+    expect(check("html", "<style>p{}</style-x>q{}</style>")).toBe("html contains a style element holding markup");
+    expect(check("svg", SVG("<style>rect { fill: red } a > b { color: blue }</style><rect/>"))).toBeUndefined();
+    expect(check("html", "<style>@media (width < 600px) and (height<=400px) { p { color: red } }</style><p>x</p>")).toBeUndefined();
+    expect(check("svg", SVG("<style>rect { fill: red }</style ><text>Notes on behavior: a talk</text>"))).toBeUndefined();
   });
 
   it("PRD-001.R65 review: refuses svg scripts, handlers, foreignObject, handler elements and animated links", () => {
