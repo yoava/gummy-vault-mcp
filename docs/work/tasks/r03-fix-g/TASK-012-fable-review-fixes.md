@@ -181,6 +181,16 @@ strings (one misread `url(` token shifts every later string).
   extension outside the upload list already decoded the bytes (lossily)
   and checked them by media type; AC-11's reasoning holds for that
   reading, as an invalid byte is never read as ASCII either.
+- Accepted false refusals from round G (also in plan item 8): a css file
+  holding a control character other than tab, line feed, form feed or
+  carriage return; a quoted URL from elsewhere in any markup attribute
+  value after anything but a name, a number, `=` or a comment's start
+  (`title="Source: 'https://example.com/'"`); any bytes of an upload
+  type configured as markup or css that are not UTF-8 (a png mapped to
+  `text/html` always refuses).
+- AC-13's first commit (cb0a964) failed `tsc` on its test (an optional
+  sample passed as bytes); 85a459c fixes it forward, as amending is not
+  allowed here.
 
 ## Independent review
 
