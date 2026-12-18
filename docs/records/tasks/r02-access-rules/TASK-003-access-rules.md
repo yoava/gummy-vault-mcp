@@ -228,6 +228,7 @@ last.
     Skipping its open would show files the vault refuses; plan backlog item 7.
 - Codex final recheck, agent A3 fixes (r02-fix-a3):
   - A1: an alias or non-scalar frontmatter key at any depth makes properties and tags unknown.
+  - A2: the configuration and --prev-config are read through one handle and that file's identity is placement-checked.
 
 ## Independent review
 
