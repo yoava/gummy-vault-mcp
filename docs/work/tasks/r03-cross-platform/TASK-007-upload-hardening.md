@@ -76,6 +76,10 @@ wider and needs no grammar).
 - AC-3: finding confirmed; a first-page table naming the wrong object
   passed while the last `startxref` named the main table. PDF calibration
   unchanged (2292 files, 183 linearized).
+- AC-3 follow-up (automated security review, Medium): detection parsed the
+  first header strictly, so `+10 0.0 obj`, which PDF.js reads as a header,
+  skipped the first-page check; now any `/Linearized` name in the raw bytes
+  triggers it. Calibration unchanged.
 ## Independent review
 
 Pending

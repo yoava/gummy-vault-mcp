@@ -120,7 +120,10 @@ interface Stream {
 function checkText(text: string, inflateBytes: number, work: Work): Refusal | undefined {
   const uris = new Set<string>();
   const headers = objectHeaders(text, work);
-  const found = scanNames(text, true, uris, work);
+  const names = new Set<string>();
+  const found = scanNames(text, true, uris, work, (name) => {
+    if (name === "Linearized") names.add(name);
+  });
   if (found !== undefined) return found;
   const fontFiles = new Set<string>();
   const noteFonts = (dict: PdfDict): void => {
@@ -225,7 +228,7 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
   }
   const unresolved = uris.size === 0 ? undefined : resolveUris(uris, objects(), compressed, work);
   const rebuildable = (): boolean => decoded.size === 0 && headers.length > 0 && new Set(headers.map(({ number, generation }) => `${String(number)} ${String(generation)}`)).size === headers.length;
-  return unresolved ?? checkXref(text, xrefData, memberNumbers, work, rebuildable, headers[0]);
+  return unresolved ?? checkXref(text, xrefData, memberNumbers, work, rebuildable, names.has("Linearized") ? linearizedEntries(text, headers[0], work) : []);
 }
 
 /**
@@ -247,13 +250,13 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
  * that entry passes if the body has objects, defines each once and has
  * no object or cross-reference stream (`rebuildable`).
  */
-function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberNumbers: ReadonlyMap<number, readonly number[]>, work: Work, rebuildable: () => boolean, firstHeader: Header | undefined): Refusal | undefined {
+function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberNumbers: ReadonlyMap<number, readonly number[]>, work: Work, rebuildable: () => boolean, linearized: readonly number[]): Refusal | undefined {
   const last = text.lastIndexOf("startxref");
   if (last === -1) return NO_XREF;
   const first = parseObject(text, last + "startxref".length, work)?.value;
   if (first?.kind !== "number") return NO_XREF;
   const pending: number[] = [];
-  for (const entry of [first.value, ...linearizedEntries(text, firstHeader, work)]) {
+  for (const entry of [first.value, ...linearized]) {
     const at = Number.isInteger(entry) && entry >= 0 && entry < text.length ? skipSpace(text, entry, work) : undefined;
     if (at !== undefined && ((text.startsWith("xref", at) && !isRegular(text.charCodeAt(at + "xref".length))) || headerAt(text, at, work) !== undefined)) pending.push(entry);
     else if (!rebuildable()) return NO_XREF;
@@ -288,27 +291,27 @@ function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberNu
 const LINEARIZED_WINDOW = 1024;
 
 /**
- * Where readers of a linearized file start its cross-reference chain,
- * beside the last `startxref`: PDF.js just past the first `endobj` that
- * ends within the first LINEARIZED_WINDOW bytes (else at offset 0, which
- * then refuses unless rebuildable), others past the linearization
- * object's own `endobj`. A file counts as linearized when the object
- * PDF.js reads first (just past the header's version, up to seven
- * characters, and the byte after it) or the first object header in the
- * file is a dictionary with a `/Linearized` key, whatever its value or
- * `/L`, so this reads wider than any reader. Empty otherwise.
+ * Where readers of a file that names `/Linearized` anywhere in its raw
+ * bytes (escapes decoded) start its cross-reference chain, beside the
+ * last `startxref`: PDF.js just past the first `endobj` that ends within
+ * the first LINEARIZED_WINDOW bytes (else at offset 0, which then refuses
+ * unless rebuildable), others past the `endobj` of the object PDF.js
+ * reads first (just past the header's version, up to seven characters,
+ * and the byte after it) or of the first object header in the file, when
+ * that object is a dictionary with a `/Linearized` key.
+ * Detection by the name alone, not by a header or dictionary the check
+ * parses, so no header form a viewer reads (`+10 0.0 obj`) and this
+ * parser does not hides a linearized file.
  */
 function linearizedEntries(text: string, firstHeader: Header | undefined, work: Work): number[] {
   let version = "%PDF-".length;
   while (version < "%PDF-".length + 7 && version < text.length && text.charCodeAt(version) > 0x20) version += 1;
-  const entries: number[] = [];
+  const firstEnd = text.slice(0, LINEARIZED_WINDOW).indexOf("endobj");
+  const entries = [firstEnd === -1 ? 0 : firstEnd + "endobj".length];
   for (const header of [headerAt(text, skipSpace(text, version + 1, work), work), firstHeader]) {
     const parsed = header === undefined ? undefined : parseObject(text, header.at, work);
-    if (parsed?.value.kind !== "dict" || !parsed.value.entries.has("Linearized")) continue;
-    const firstEnd = text.slice(0, LINEARIZED_WINDOW).indexOf("endobj");
-    entries.push(firstEnd === -1 ? 0 : firstEnd + "endobj".length);
-    const own = skipSpace(text, parsed.end, work);
-    if (text.startsWith("endobj", own)) entries.push(own + "endobj".length);
+    const own = parsed?.value.kind === "dict" && parsed.value.entries.has("Linearized") ? skipSpace(text, parsed.end, work) : undefined;
+    if (own !== undefined && text.startsWith("endobj", own)) entries.push(own + "endobj".length);
   }
   return entries;
 }
@@ -888,11 +891,12 @@ function isZlib(data: Uint8Array): boolean {
  * The first refused name in latin1 `text`, `#xx` escapes decoded, or a
  * `/URI` string starting `javascript:`; `/Encrypt` only when `raw`. Every
  * `/` starts a name, wherever it sits. An indirect `/URI` goes to `uris`
- * to resolve. Stops with COMPLEX once the work is spent; the token after
+ * to resolve; each decoded name read goes to `onName`. Stops with
+ * COMPLEX once the work is spent; the token after
  * each `/URI` is found by one `spaceSkipper`, so comments a later `/URI`
  * sits in are walked once.
  */
-function scanNames(text: string, raw: boolean, uris: Set<string>, work: Work): Refusal | undefined {
+function scanNames(text: string, raw: boolean, uris: Set<string>, work: Work, onName?: (name: string) => void): Refusal | undefined {
   const skip = spaceSkipper(text, work);
   let i = text.indexOf("/");
   while (i !== -1) {
@@ -902,6 +906,7 @@ function scanNames(text: string, raw: boolean, uris: Set<string>, work: Work): R
     // An escaped character takes three bytes, so a longer name cannot decode to a refused one.
     if (j - i - 1 <= MAX_NAME * 3) {
       const name = decodeName(text.slice(i + 1, j));
+      onName?.(name);
       if (raw && name === "Encrypt") return ENCRYPTED;
       const refusal = ACTIVE.get(name) ?? (name === "URI" ? uriValue(text, skip(j), uris, work) : undefined);
       if (refusal !== undefined) return refusal;
