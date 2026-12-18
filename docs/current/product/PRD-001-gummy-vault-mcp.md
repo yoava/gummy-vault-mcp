@@ -411,7 +411,8 @@ the gummy-vault-mcp system.
     css expression, behavior or binding), or loads a resource from
     elsewhere once opened (a URL with a scheme or host in a
     resource-loading attribute, in an `href` outside an `a` or `area` tag,
-    or in a css `url()`, `@import` or image string; an `xml:base`), THEN
+    or in a css `url()`, `@import` or string where the css grammar takes
+    a URL, custom properties included; an `xml:base`), THEN
     the server shall refuse the write.
   - IF an Office upload (docx, xlsx, pptx, odt, ods, odp) is not a
     strictly structured ZIP whose local entries match its central

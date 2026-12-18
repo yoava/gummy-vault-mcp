@@ -49,10 +49,21 @@ const TAG_START = /<([A-Za-z_:\u0080-\uffff][^\s/<>]*)/gu;
 const ELSEWHERE = /[\\/]{2}|[a-z][a-z0-9+.-]*:/uy;
 /** Inline data a browser renders as an image, font or media, never as a document or style sheet. */
 const INLINE_DATA = /data:(?:image|font|audio|video)\/|data:application\/(?:x-)?font/uy;
-/** In css with white space removed: a `url(` or `src(` (not the namespace name of `@namespace`), or an `@import`, then an optional quote. */
-const CSS_LOAD = /(?:(?<!@namespace[-\w]*)(?:url|src)\(|@import)["']?/gu;
-/** Css functions whose images may be strings. */
-const IMAGE_FUNCTION = /(?:image-set|image|cross-fade)\(/u;
+/** In css with white space removed: a `url(`, `src(` or `@import`, then an optional quote. */
+const CSS_LOAD = /(?:(?:url|src)\(|@import)["']?/gu;
+/** Where `lastIndex` points, in css with white space removed: just after `@namespace` and its optional prefix. */
+const AFTER_NAMESPACE = /(?<=@namespace[-\w]*)/uy;
+/**
+ * The end of what may stand before a css string a reader takes as a URL,
+ * lowercased, white space apart: nothing; an image function's `(` or a
+ * list's `,` (`image-set(`, `image(`, `var()` fallbacks); a custom
+ * property's `:`, as `var()` carries its value into them; the `)` of a
+ * `var()` before one; a comment's end; `@import`; or `ltr` and `rtl`,
+ * which `image()` takes first.
+ */
+const BEFORE_URL_STRING = /(?:^|[(),:]|\*\/|@import|ltr|rtl)$/u;
+/** The text of a css string as a URL check reads it: to the next quote, either kind. */
+const STRING_TEXT = /[^"']*/uy;
 
 /**
  * HTML named character references that produce ASCII (or, for nbsp, the
@@ -171,7 +182,7 @@ export function markupRefusal(text: string): string | undefined {
   const href = hrefs.length === 0 ? undefined : hrefRefusal(text, hrefs);
   if (href !== undefined) return href;
   // Presentation attributes (fill, filter, mask, clip-path) take css url()s too, so the whole text is read as css would read it.
-  return styleElementRefusal(text) ?? cssUrlRefusal(fold(text)) ?? cssUrlRefusal(fold(decodeHtml(text)));
+  return styleElementRefusal(text) ?? cssUrlRefusal(fold(text), true) ?? cssUrlRefusal(fold(decodeHtml(text)), true);
 }
 
 /** Most characters of attribute values read, per character of the text, before the check gives up and refuses. */
@@ -211,7 +222,7 @@ function attributeRefusal(text: string, hrefs: number[]): string | undefined {
     if (local === "href" && loadsElsewhere(decoded)) hrefs.push(match.index);
     if (local === "attributename" && (decoded.includes("href") || /(?:^|[^a-z0-9-])on[a-z]/u.test(decoded))) return "an animated link or event handler";
     if (local === "style") {
-      const css = cssRefusal(raw) ?? cssRefusal(decoded);
+      const css = cssRefusal(raw, true) ?? cssRefusal(decoded, true);
       if (css !== undefined) return css;
     }
   }
@@ -409,43 +420,79 @@ function closesStyle(text: string, at: number, name: string): boolean {
 /**
  * What in css could run script or load from elsewhere, or undefined:
  * after CSS escapes are undone, with comments kept and with them removed,
- * lowercased and with white space removed, an `expression(`,
- * `behavior:`, `-moz-binding`, `javascript:` or `vbscript:`; or a URL
- * from elsewhere (see `startsElsewhere`) in a `url(` or `src(`, after an
- * `@import`, or after any quote once an image function (`image-set(`,
- * `image(`, `cross-fade(`) appears, as those take image strings.
+ * lowercased and with white space and controls removed, an
+ * `expression(`, `behavior:`, `-moz-binding`, `javascript:` or
+ * `vbscript:`; or a URL from elsewhere (see `startsElsewhere`) in a
+ * `url(` or `src(` or after an `@import` (see `cssUrlRefusal`), or in a
+ * string a reader may take as a URL (see `quotedUrlRefusal`).
+ * `declarations` marks a style attribute's declaration list, which holds
+ * no `@namespace`; else the text is a style sheet.
  */
-export function cssRefusal(text: string): string | undefined {
+export function cssRefusal(text: string, declarations = false): string | undefined {
   for (const variant of [text, withoutComments(text)]) {
-    const folded = fold(variant);
+    const unescaped = cssUnescape(variant);
+    const folded = squeeze(unescaped);
     const needle = CSS_NEEDLES.find((n) => folded.includes(n));
     if (needle !== undefined) return `css that runs script (${needle})`;
-    const load = cssUrlRefusal(folded) ?? imageStringRefusal(folded);
+    const load = cssUrlRefusal(folded, !declarations) ?? quotedUrlRefusal(unescaped);
     if (load !== undefined) return load;
   }
   return undefined;
 }
 
-/** Css text as the checks compare it: escapes undone, white space removed, lowercased. */
+/** Css text as the checks compare it: escapes undone, white space and controls removed (a URL parser drops leading controls), lowercased. */
 function fold(text: string): string {
-  return cssUnescape(text).replace(/\s+/gu, "").toLowerCase();
+  return squeeze(cssUnescape(text));
+}
+
+function squeeze(unescaped: string): string {
+  // eslint-disable-next-line no-control-regex -- control characters are what this drops
+  return unescaped.replace(/[\s\0-\x1f]+/gu, "").toLowerCase();
 }
 
 const EXTERNAL_CSS = "an external resource (css)";
 
-/** Whether `fold`ed css loads from elsewhere through a `url(`, `src(` or `@import` (CSS_LOAD). */
-function cssUrlRefusal(folded: string): string | undefined {
-  for (const match of folded.matchAll(CSS_LOAD)) if (startsElsewhere(folded, match.index + match[0].length)) return EXTERNAL_CSS;
+/**
+ * Whether `fold`ed css loads from elsewhere through a `url(`, `src(` or
+ * `@import` (CSS_LOAD). In a style sheet (`sheet`), a `url(` right after
+ * `@namespace` and its prefix, before the first `{`, passes: a namespace
+ * name, never fetched. Past a `{` (an escape or a string holding one
+ * included), or in a declaration list, `@namespace` there is an ordinary
+ * identifier, as a counter style name in `list-style`.
+ */
+function cssUrlRefusal(folded: string, sheet: boolean): string | undefined {
+  const block = sheet ? folded.indexOf("{") : 0;
+  for (const match of folded.matchAll(CSS_LOAD)) {
+    if (!startsElsewhere(folded, match.index + match[0].length)) continue;
+    AFTER_NAMESPACE.lastIndex = match.index;
+    const namespace = (block === -1 || match.index < block) && folded.startsWith("url(", match.index) && AFTER_NAMESPACE.test(folded);
+    if (!namespace) return EXTERNAL_CSS;
+  }
   return undefined;
 }
 
-/** Whether, from the first image function in `fold`ed css on, any quote starts a URL from elsewhere. */
-function imageStringRefusal(folded: string): string | undefined {
-  const from = folded.search(IMAGE_FUNCTION);
-  if (from === -1) return undefined;
-  for (let at = from; at < folded.length; at += 1) {
-    const c = folded[at];
-    if ((c === '"' || c === "'") && startsElsewhere(folded, at + 1)) return EXTERNAL_CSS;
+/**
+ * Whether a css string, escapes undone, that a reader may take as a URL
+ * starts a URL from elsewhere: a quote after BEFORE_URL_STRING (white
+ * space apart), its text read as a URL parser reads a string (to the
+ * next quote, controls and spaces dropped before it, tab and line breaks
+ * anywhere). Every such quote counts, in a comment or closing a string
+ * too, so no comment, earlier string or `var()` hides one; a quote inside
+ * a string or comment after other text (a quoted attribute in an inline
+ * svg) does not. A `url(` or `src(` string is left to `cssUrlRefusal`.
+ * Each quote reads back over white space and on to the next quote, so
+ * the scan is linear.
+ */
+function quotedUrlRefusal(css: string): string | undefined {
+  for (const quote of css.matchAll(/["']/gu)) {
+    let before = quote.index;
+    while (before > 0 && css.charCodeAt(before - 1) <= 0x20) before -= 1;
+    const lead = css.slice(Math.max(0, before - 7), before).toLowerCase();
+    if (!BEFORE_URL_STRING.test(lead) || /(?:url|src)\($/u.test(lead)) continue;
+    let start = quote.index + 1;
+    while (start < css.length && css.charCodeAt(start) <= 0x20) start += 1;
+    STRING_TEXT.lastIndex = start;
+    if (startsElsewhere((STRING_TEXT.exec(css)?.[0] ?? "").replace(/[\t\n\r]/gu, "").toLowerCase(), 0)) return EXTERNAL_CSS;
   }
   return undefined;
 }

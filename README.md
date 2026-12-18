@@ -270,12 +270,16 @@ with that reason, never the content.
   and the like on any element; in an `href` anywhere but an `a` or `area`
   start tag (so a style sheet `link`, an svg `image` or `use` refuse);
   in a css `url()` or `src()` (anywhere in markup text, as presentation
-  attributes such as `fill` take one; `@namespace` apart), after
-  `@import`, or in any string after an image function (`image-set(`,
-  `image(`, `cross-fade(`); an `xml:base` attribute; `http-equiv` naming
-  Link. Relative references, fragments and inline `data:` images pass. An
-  external link passes only where every tag up to it ends one way: no `<`
-  in a tag and no `>` in a quoted value, else it refuses.
+  attributes such as `fill` take one; the name a style sheet's
+  `@namespace` declares before its first `{` apart), after `@import`, or
+  in a css string a reader may take as a URL: one after `(`, `,`, `:`,
+  `)`, a comment, `@import`, `ltr` or `rtl`, wherever it stands, so a
+  custom property cannot carry one into `image-set()` through `var()`;
+  an `xml:base` attribute; `http-equiv` naming Link. css URLs are read as
+  a URL parser reads them (escapes undone, leading controls and spaces
+  dropped). Relative references, fragments and inline `data:` images
+  pass. An external link passes only where every tag up to it ends one
+  way: no `<` in a tag and no `>` in a quoted value, else it refuses.
 - docx, xlsx, pptx, odt, ods and odp must be strictly structured ZIP files:
   one end record, one disk, no ZIP64, no encryption, stored or deflated
   entries, safe names unique after NFC and full case folding, at most 10,000
