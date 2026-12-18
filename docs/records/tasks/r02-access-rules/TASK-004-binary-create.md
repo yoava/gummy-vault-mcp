@@ -115,6 +115,9 @@ their prefix (README says so).
   the coordinator: the safe-type allowlist with deep checks, then svg,
   html and css allowed as never-rendered data with a nosniff guard and the
   `.obsidian/` check.
+- Codex final recheck (c141a89..1530cc8), fixed in round C:
+  - C1: cross-reference rows are judged as read, nothing kept per row,
+    each charged 8 work before it is read; 2292 system PDFs unchanged.
 
 ## Independent review
 
