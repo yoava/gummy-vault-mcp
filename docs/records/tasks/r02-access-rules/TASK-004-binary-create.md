@@ -129,6 +129,9 @@ their prefix (README says so).
   - C5 follow-up (coordinator): style css is one range from the first
     start to the last end any reader accepts, so a prefixed range,
     commented or CDATA end tags and nesting no longer hide css.
+  - C2 follow-up (coordinator): every `value` and `val` attribute gets
+    the formula check, so a duplicate `type` or an unlisted entry element
+    no longer hides a threshold formula.
 
 ## Independent review
 
