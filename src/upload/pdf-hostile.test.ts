@@ -840,3 +840,64 @@ describe("PRD-001.R65 codex final recheck: the URI sweep stops when the work is 
     expect(check(body("<< /Type /Action /S /URI %c\n>>"))).toBeUndefined();
   });
 });
+
+describe("PRD-001.R65 codex final recheck: a compressed entry is bound to its member, and a length that frames decoded data resolves (D4)", () => {
+  const JS_LINK = "pdf contains a javascript: link";
+  const NO_XREF = "pdf has no cross-reference section the check can read";
+  const MALFORMED_STREAM = "pdf has a malformed stream";
+  const row = (type: number, field: number, last: number): Buffer => Buffer.from([type, field >> 8, field & 0xff, last]);
+
+  /**
+   * A page whose link's `/URI` is object 5, held in object stream 2 with
+   * object 9 (`javascript:`) at index 0 and object 5 (https) at index 1;
+   * the cross-reference stream names object 5 at `index`.
+   */
+  const linked = (index: number): Buffer => {
+    const writer = new PdfWriter("1.5");
+    writer.object(1, "<< /Type /Catalog /Pages 3 0 R >>");
+    const members = "(javascript:app.alert(1))\n(https://example.com/)\n";
+    const pairs = `9 0 5 ${String(members.indexOf("\n") + 1)}\n`;
+    writer.object(2, `<< /Type /ObjStm /N 2 /First ${String(pairs.length)} /Filter /FlateDecode >>`, deflateSync(Buffer.from(pairs + members, "latin1")));
+    writer.object(3, "<< /Type /Pages /Kids [4 0 R] /Count 1 >>");
+    writer.object(4, "<< /Type /Page /Parent 3 0 R /MediaBox [0 0 100 100] /Annots [<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /A << /S /URI /URI 5 0 R >> >>] >>");
+    const at = writer.size;
+    const offset = (n: number): number => writer.offsets.get(n) ?? 0;
+    const rows = [row(0, 0, 255), row(1, offset(1), 0), row(1, offset(2), 0), row(1, offset(3), 0), row(1, offset(4), 0), row(2, 2, index), row(1, at, 0)];
+    writer.object(6, "<< /Type /XRef /Size 7 /W [1 2 1] /Root 1 0 R /Filter /FlateDecode >>", deflateSync(Buffer.concat(rows)));
+    writer.push(`startxref\n${String(at)}\n%%EOF\n`);
+    return writer.bytes();
+  };
+
+  it("PRD-001.R65 codex final recheck: an entry naming the index of another object's member refuses; the right index passes", () => {
+    expect(check(linked(1))).toBeUndefined();
+    expect(check(linked(0))).toBe(NO_XREF);
+  });
+
+  it("PRD-001.R65 codex final recheck: a link naming the javascript: member by its own number refuses", () => {
+    const bytes = linked(1).toString("latin1").replace("/URI 5 0 R", "/URI 9 0 R");
+    expect(check(Buffer.from(bytes, "latin1"))).toBe(JS_LINK);
+  });
+
+  it("PRD-001.R65 codex final recheck: a decoded stream whose /Length is unresolved or given twice refuses; a stream nothing decodes keeps the search", () => {
+    const packed = deflateSync(Buffer.from(`10 0\n<< /A 1 >>\n${" ".repeat(64)}`, "latin1"));
+    const file = (dict: string, data: Buffer, ...more: string[]): Buffer =>
+      withXref(
+        Buffer.concat([
+          Buffer.from(`%PDF-1.7\n1 0 obj\n<< ${dict} >>\nstream\n`, "latin1"),
+          data,
+          Buffer.from("\nendstream\nendobj\n", "latin1"),
+          ...more.map((value, i) => Buffer.from(`${String(i + 2)} 0 obj\n${value}\nendobj\n`, "latin1")),
+        ]),
+      );
+    const objStm = "/Type /ObjStm /N 1 /First 5 /Filter /FlateDecode";
+    expect(check(file(`${objStm} /Length ${String(packed.length)}`, packed))).toBeUndefined();
+    expect(check(file(`${objStm} /Length 2 0 R`, packed, String(packed.length)))).toBeUndefined();
+    expect(check(file(`${objStm} /Length 9 0 R`, packed))).toBe(MALFORMED_STREAM);
+    expect(check(file(`${objStm} /Length 1 /Length ${String(packed.length)}`, packed))).toBe(MALFORMED_STREAM);
+    // A zlib-led stream the loose scan inflates is framed the same way.
+    expect(check(file("/Length 9 0 R", packed))).toBe(MALFORMED_STREAM);
+    const plain = Buffer.from("BT ET", "latin1");
+    expect(check(file("/Length 9 0 R", plain))).toBeUndefined();
+    expect(check(file("/Length 1 /Length 5", plain))).toBeUndefined();
+  });
+});
