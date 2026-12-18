@@ -25,6 +25,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mountId, procPath } from "../resolver/fd.js";
 import { LinuxResolver } from "../resolver/resolver.js";
 import { LinuxWriter, type Approve, type Touched, type WriterOptions } from "./writer.js";
+import { EXT4, heldPaths, V9FS, wsl2RootType } from "../fs/testing.js";
 
 const linux = process.platform === "linux";
 const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
@@ -55,6 +56,19 @@ describe.skipIf(!linux)("writer on Linux", () => {
     writer = await LinuxWriter.create(root, options);
     return writer;
   }
+
+  it("TASK-005 AC-3 (PRD-001.R9): under WSL 2 the root type is judged on the held descriptor, closed when refused", async () => {
+    const refused = wsl2RootType([V9FS]);
+    await expect(make({ rootType: refused.rootType })).rejects.toThrow(
+      `root: filesystem type 0x1021997 is not supported under WSL; keep the vault in the distro's own ext4, btrfs or xfs filesystem (README "Platforms")`,
+    );
+    expect(refused.calls).toEqual([{ path: expect.stringMatching(/^\/proc\/self\/fd\/\d+$/u) as unknown, held: root }]);
+    expect(await heldPaths()).not.toContain(root);
+    const allowed = wsl2RootType([EXT4]);
+    await make({ rootType: allowed.rootType });
+    expect(allowed.calls).toHaveLength(1);
+    expect(await heldPaths()).toContain(root);
+  });
 
   const read = (rel: string): Promise<string> => readFile(join(root, rel), "utf8");
   const temps = async (rel: string): Promise<string[]> =>

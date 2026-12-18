@@ -2,7 +2,8 @@ import { access, mkdir, mkdtemp, realpath, rm, rmdir, stat, symlink, writeFile }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ConfigError, DEFAULT_BOUNDS, DEFAULT_TYPES, loadConfig, openConfig, parseConfig, placementProblem } from "./config.js";
+import { ConfigError, DEFAULT_BOUNDS, DEFAULT_TYPES, loadConfig, openConfig, parseConfig, placementProblem, statIdentity } from "./config.js";
+import { EXT4, V9FS, wsl2RootType } from "../fs/testing.js";
 import { facts } from "../policy/testing.js";
 import { openFileAudit } from "../audit/file-audit.js";
 import { ACCEPTED_FILE, acceptedOf, writeAccepted } from "./accepted.js";
@@ -166,6 +167,31 @@ describe("configuration file", () => {
     expect(problems).toEqual(["audit.file: must be outside root", "audit.keyFile: must be outside root"]);
     await writeFile(path, minimal.replace("/srv/vault", vault).replace("/etc/gummy/audit.key", "/var/log/gummy/audit.jsonl"));
     await expect(loadConfig(path)).rejects.toThrow("audit.keyFile: must differ from audit.file");
+  });
+
+  it("TASK-005 AC-3 (PRD-001.R9): under WSL 2 a root off the allowlist is a root: error naming its type, checked on the resolved root", async () => {
+    const path = join(base, "config.yaml");
+    const vault = join(base, "vault");
+    await symlink(vault, join(base, "alias"));
+    await writeFile(
+      path,
+      minimal
+        .replace("/srv/vault", join(base, "alias"))
+        .replace(/^ {2}file: \S+$/mu, `  file: ${join(base, "audit.jsonl")}`)
+        .replace(/^ {2}keyFile: \S+$/mu, `  keyFile: ${join(base, "audit.key")}`),
+    );
+    const refused = wsl2RootType([V9FS]);
+    const problems = await loadConfig(path, statIdentity, refused.rootType).then(
+      () => [],
+      (error: unknown) => (error instanceof ConfigError ? error.problems : []),
+    );
+    expect(problems).toEqual([
+      `root: filesystem type 0x1021997 is not supported under WSL; keep the vault in the distro's own ext4, btrfs or xfs filesystem (README "Platforms")`,
+    ]);
+    expect(refused.calls).toEqual([{ path: vault }]);
+    await expect(access(join(base, "audit.jsonl"))).rejects.toThrow();
+    await expect(access(join(base, "audit.key"))).rejects.toThrow();
+    expect((await loadConfig(path, statIdentity, wsl2RootType([EXT4]).rootType)).root).toBe(vault);
   });
 
   it("PRD-001.R9: refuses a missing root, a missing file and invalid UTF-8", async () => {

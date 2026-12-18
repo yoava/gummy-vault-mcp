@@ -38,7 +38,11 @@ async function capture(args: string[]) {
   const { wiring, calls } = fake();
   const out: string[] = [];
   const err: string[] = [];
-  const code = await run(args, { out: (l) => out.push(l), err: (l) => err.push(l) }, { wiring, untilStopped: () => Promise.resolve() });
+  const code = await run(args, { out: (l) => out.push(l), err: (l) => err.push(l) }, {
+    wiring,
+    untilStopped: () => Promise.resolve(),
+    host: { platform: "linux", wsl: "none" },
+  });
   return { code, out, err, calls };
 }
 

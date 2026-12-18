@@ -75,7 +75,8 @@ function configText(rules: string, extra = ""): string {
 async function capture(args: string[], deps?: Parameters<typeof run>[2]) {
   const out: string[] = [];
   const err: string[] = [];
-  const code = await run(args, { out: (l) => out.push(l), err: (l) => err.push(l) }, deps);
+  // The vault commands judge a Linux host, so these run on any development machine.
+  const code = await run(args, { out: (l) => out.push(l), err: (l) => err.push(l) }, deps && { host: { platform: "linux", wsl: "none" }, ...deps });
   return { code, out, err };
 }
 

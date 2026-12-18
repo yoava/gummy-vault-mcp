@@ -1,8 +1,9 @@
 import type { Audit, Config, Tools, Vault } from "./contracts.js";
 import { openFileAudit } from "./audit/file-audit.js";
 import { createAccessAuthenticator, type Authenticate } from "./auth/access.js";
-import { loadConfig } from "./config/config.js";
+import { loadConfig, statIdentity } from "./config/config.js";
 import { dryRun, type DryRunReport } from "./dryrun/dryrun.js";
+import { hostRootType, type RootType } from "./fs/root-type.js";
 import { FactStore } from "./policy/facts.js";
 import { isTextPath, mediaTypeOf, TypeVault } from "./policy/vault.js";
 import { LinuxResolver } from "./resolver/resolver.js";
@@ -38,53 +39,65 @@ async function factStore(config: Config): Promise<FactStore> {
   return facts;
 }
 
-/** The release components. */
-export const wiring: Wiring = {
-  loadConfig,
-  audit: (config) =>
-    openFileAudit({ file: config.audit.file, keyFile: config.audit.keyFile, root: config.root }),
-  tools: async (config, audit) => {
-    const resolver = await LinuxResolver.create(config.root);
-    let writer: LinuxWriter | undefined;
-    const close = async (): Promise<void> => {
-      await writer?.close();
-      await resolver.close();
-    };
-    try {
-      const textPath = (rel: string): boolean => isTextPath(config.types, rel);
-      const mediaType = (rel: string): string | undefined => mediaTypeOf(config.types, rel);
-      const facts = await factStore(config);
-      if (config.writes) writer = await LinuxWriter.create(config.root);
-      const tools = createTools({
-        vault: new TypeVault(config, resolver),
-        audit,
-        access: config.access,
-        facts,
-        bounds: config.bounds,
-        searchable: textPath,
-        ...(writer === undefined
-          ? {}
-          : { writes: { writer, textPath, mediaType, uploads: uploadExtensions(config.types, config.uploadTypes) } }),
-      });
-      return { tools, close };
-    } catch (error) {
-      await close();
-      throw error;
-    }
-  },
-  authenticate: (config) =>
-    createAccessAuthenticator({
-      teamDomain: config.cloudflare.teamDomain,
-      audience: config.cloudflare.audience,
-    }),
-  dryRun: (config) => dryRun(config),
-  inspect: async (config) => {
-    const resolver = await LinuxResolver.create(config.root);
-    try {
-      return { vault: new TypeVault(config, resolver), facts: await factStore(config), close: () => resolver.close() };
-    } catch (error) {
-      await resolver.close();
-      throw error;
-    }
-  },
-};
+/** The release components, with `rootType` checking the root at load and on each held root descriptor. */
+export function wiringWith(rootType: RootType): Wiring {
+  return {
+    loadConfig: (file) => loadConfig(file, statIdentity, rootType),
+    audit: (config) =>
+      openFileAudit({ file: config.audit.file, keyFile: config.audit.keyFile, root: config.root }),
+    tools: async (config, audit) => {
+      const resolver = await LinuxResolver.create(config.root, {}, rootType);
+      let writer: LinuxWriter | undefined;
+      const close = async (): Promise<void> => {
+        await writer?.close();
+        await resolver.close();
+      };
+      try {
+        const textPath = (rel: string): boolean => isTextPath(config.types, rel);
+        const mediaType = (rel: string): string | undefined => mediaTypeOf(config.types, rel);
+        const facts = await factStore(config);
+        if (config.writes) writer = await LinuxWriter.create(config.root, { rootType });
+        const tools = createTools({
+          vault: new TypeVault(config, resolver),
+          audit,
+          access: config.access,
+          facts,
+          bounds: config.bounds,
+          searchable: textPath,
+          ...(writer === undefined
+            ? {}
+            : { writes: { writer, textPath, mediaType, uploads: uploadExtensions(config.types, config.uploadTypes) } }),
+        });
+        return { tools, close };
+      } catch (error) {
+        await close();
+        throw error;
+      }
+    },
+    authenticate: (config) =>
+      createAccessAuthenticator({
+        teamDomain: config.cloudflare.teamDomain,
+        audience: config.cloudflare.audience,
+      }),
+    dryRun: async (config) => {
+      const resolver = await LinuxResolver.create(config.root, {}, rootType);
+      try {
+        return await dryRun(config, resolver);
+      } finally {
+        await resolver.close();
+      }
+    },
+    inspect: async (config) => {
+      const resolver = await LinuxResolver.create(config.root, {}, rootType);
+      try {
+        return { vault: new TypeVault(config, resolver), facts: await factStore(config), close: () => resolver.close() };
+      } catch (error) {
+        await resolver.close();
+        throw error;
+      }
+    },
+  };
+}
+
+/** The release components on the running host. */
+export const wiring: Wiring = wiringWith(hostRootType);

@@ -1,5 +1,6 @@
 import { lstat, open, opendir, readFile, readlink, realpath, type FileHandle } from "node:fs/promises";
 import { dirFlags } from "../fs/flags.js";
+import type { RootType } from "../fs/root-type.js";
 import { parseRel } from "../view/path.js";
 
 // Control characters never name a vault path (parseRel refuses them), so such names walk as special.
@@ -66,12 +67,18 @@ export async function closeQuietly(handle: FileHandle | undefined): Promise<void
   }
 }
 
-/** Opens `root` (realpath'd) as a folder and checks the kernel agrees on its path. */
-export async function openRoot(root: string): Promise<{ readonly real: string; readonly handle: FileHandle }> {
+/**
+ * Opens `root` (realpath'd) as a folder, checks the kernel agrees on its
+ * path, and checks the filesystem type on the held descriptor, so the type
+ * judged is the root served; closes the folder on any refusal.
+ */
+export async function openRoot(root: string, rootType: RootType): Promise<{ readonly real: string; readonly handle: FileHandle }> {
   const real = await realpath(root);
   const handle = await open(real, dirFlags());
   try {
     if ((await readlink(procPath(handle))) !== real) throw new Error("root moved while opening");
+    const problem = await rootType(procPath(handle));
+    if (problem !== undefined) throw new Error(`root: ${problem}`);
   } catch (error) {
     await closeQuietly(handle);
     throw error;

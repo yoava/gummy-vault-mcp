@@ -15,6 +15,12 @@ The server has no public listener. Cloudflare Access authenticates the user
 at the edge; the server then validates the signed assertion Access adds to
 every request and refuses anything else.
 
+On Windows, run every step inside the WSL 2 distro that holds the vault
+(README "Platforms"), with systemd on: the server as the systemd user unit
+of section 3, and `cloudflared` installed in the distro as its system
+service (`sudo cloudflared service install`), not on Windows. Both run only
+while the distro runs.
+
 ## 1. Server configuration
 
 Only the HTTP, Cloudflare and access parts are shown; see

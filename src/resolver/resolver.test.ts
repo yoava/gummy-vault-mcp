@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { REFUSED_SEGMENT_RULES } from "./fd.js";
 import { LinuxResolver, readChecked, segmentsOf, validSegment, type WalkEntry } from "./resolver.js";
 import { fsCallsDuring } from "./testing.js";
+import { EXT4, heldPaths, V9FS, wsl2RootType } from "../fs/testing.js";
 
 vi.mock("node:fs/promises", async (actual) => (await import("./testing.js")).recordingFsPromises(await actual()));
 
@@ -78,6 +79,19 @@ describe.skipIf(!linux)("resolver on Linux", () => {
     resolver = await LinuxResolver.create(root, hooks);
     return resolver;
   }
+
+  it("TASK-005 AC-3 (PRD-001.R9): under WSL 2 the root type is judged on the held descriptor, closed when refused", async () => {
+    const refused = wsl2RootType([V9FS]);
+    await expect(LinuxResolver.create(root, {}, refused.rootType)).rejects.toThrow(
+      `root: filesystem type 0x1021997 is not supported under WSL; keep the vault in the distro's own ext4, btrfs or xfs filesystem (README "Platforms")`,
+    );
+    expect(refused.calls).toEqual([{ path: expect.stringMatching(/^\/proc\/self\/fd\/\d+$/u) as unknown, held: root }]);
+    expect(await heldPaths()).not.toContain(root);
+    const allowed = wsl2RootType([EXT4]);
+    resolver = await LinuxResolver.create(root, {}, allowed.rootType);
+    expect(allowed.calls).toHaveLength(1);
+    expect(await heldPaths()).toContain(root);
+  });
 
   it("PRD-001.R1: opens a regular file beneath the root and returns its bytes", async () => {
     const r = await make();
