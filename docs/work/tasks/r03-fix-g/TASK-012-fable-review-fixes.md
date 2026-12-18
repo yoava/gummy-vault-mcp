@@ -62,6 +62,11 @@ is ambiguous, the check refuses.
   the white space before any value, end only at ASCII white space or
   `>`, as HTML reads them, so U+00A0 or another non-ASCII space hides no
   string after it (`active.ts`).
+- AC-15 (Fable review H, N2): a tag name or namespace prefix ends only
+  at ASCII white space in the markup check, the svg root and svg mention
+  scans and the Office XML reader, so a prefix holding U+1680 (an XML
+  name character libxml2 accepts) hides no element or `href`
+  (`active.ts`, `svg.ts`, `xml.ts`).
 - AC-8: each fix has a test named with its acceptance ID that fails
   before the fix; README, PRD-001 R65 and plan backlog item 8 state the
   new refusals and the accepted false refusals.
@@ -199,6 +204,14 @@ strings (one misread `url(` token shifts every later string).
   none refused more. Checked and left wide, since a wider set there only
   refuses more: the attribute-name pattern (a name ending at U+00A0 is
   read as a second name), `srcset` splitting, and css white space removal.
+- AC-15: confirmed; with `xmlns:aU+1680` bound to svg, `<aU+1680:script/>`
+  passed, `<aU+1680:image href="https://…">` passed as an anchor `a`,
+  a `<aU+1680:style>` element went unchecked, an ODF part naming
+  `<aU+1680:svg` was not taken as svg, and the Office reader ended the
+  name at U+1680. Name and prefix classes now exclude only ASCII white
+  space; the lookaheads after a name stay wide (they only refuse more),
+  and `hasSvgRoot` now wants XML white space, `/` or `>` after `<svg`.
+  Sweep: none refused more.
 
 ## Independent review
 

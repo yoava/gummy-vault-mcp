@@ -12,8 +12,12 @@ const isMarkupType = (mediaType: string): boolean => mediaType === "text/html" |
 /** Whether `activeContent` checks text of this configured media type whatever its extension: markup or css. */
 export const isActiveType = (mediaType: string): boolean => isMarkupType(mediaType) || mediaType === "text/css";
 
-/** Elements (local name, any prefix, any case) that run script, load a frame or plugin, or rebase links. */
-const ELEMENT = /<(?:[^\s/>:<]*:)?(script|iframe|frame|frameset|object|embed|applet|base|foreignobject|handler|portal)(?=[\s/>]|$)/iu;
+/**
+ * Elements (local name, any prefix, any case) that run script, load a
+ * frame or plugin, or rebase links. A prefix, as every tag name here, ends
+ * only at ASCII white space: an XML reader may take U+1680 into a name.
+ */
+const ELEMENT = /<(?:[^\t-\r />:<]*:)?(script|iframe|frame|frameset|object|embed|applet|base|foreignobject|handler|portal)(?=[\s/>]|$)/iu;
 /** A style sheet processing instruction, which can load XSLT that runs script. */
 const STYLESHEET_PI = /<\?xml-stylesheet/iu;
 /** A DOCTYPE with an internal subset (read to the next `<`, so linear), and declarations that define entities or default attributes. */
@@ -34,7 +38,7 @@ const ATTRIBUTE = /(?<=[\s/"'])([^\s/>="'<]+)\s*=/gu;
 const SCHEMES = ["javascript:", "vbscript:", "data:text/html", "data:application/xhtml"];
 /** CSS that runs script in some reader, compared lowercased with white space removed and escapes undone. */
 const CSS_NEEDLES = ["expression(", "behavior:", "-moz-binding", "javascript:", "vbscript:"];
-const STYLE_START = /<(?:[^\s/>:<]*:)?style(?=[\s/>]|$)/giu;
+const STYLE_START = /<(?:[^\t-\r />:<]*:)?style(?=[\s/>]|$)/giu;
 /** Attributes (local name) whose URL a browser fetches when the file opens, on whatever element. */
 const LOADING = new Set(["src", "srcset", "imagesrcset", "poster", "background", "lowsrc", "dynsrc", "data", "codebase", "archive", "classid", "manifest", "icon"]);
 /** Attributes whose value is a list of URLs and descriptors. */
@@ -42,7 +46,7 @@ const URL_LISTS = new Set(["srcset", "imagesrcset"]);
 /** Elements (local name) whose `href` only navigates when followed. */
 const ANCHORS = new Set(["a", "area"]);
 /** Every place a reader could start a tag: `<` and an XML name start character, wider than HTML's ASCII letter. */
-const TAG_START = /<([A-Za-z_:\u0080-\uffff][^\s/<>]*)/gu;
+const TAG_START = /<([A-Za-z_:\u0080-\uffff][^\t-\r /<>]*)/gu;
 /**
  * The start of a URL that loads from elsewhere, read lowercased with white
  * space and controls removed: two slashes either way (`//`, `\\`, which a
