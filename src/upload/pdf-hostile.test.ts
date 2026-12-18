@@ -2,7 +2,7 @@ import { deflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_BOUNDS } from "../config/config.js";
 import { checkUpload } from "./check.js";
-import { CEILING_MS, LINEAR_RATIO, pdf, scaling, withXref } from "./testing.js";
+import { CEILING_MS, cpuTime, LINEAR_RATIO, pdf, scaling, withXref } from "./testing.js";
 
 /** The production limits at the default bounds: inflate budget four times the largest upload. */
 const LIMITS = { inflateBytes: 4 * DEFAULT_BOUNDS.uploadBytes };
@@ -899,5 +899,57 @@ describe("PRD-001.R65 codex final recheck: a compressed entry is bound to its me
     const plain = Buffer.from("BT ET", "latin1");
     expect(check(file("/Length 9 0 R", plain))).toBeUndefined();
     expect(check(file("/Length 1 /Length 5", plain))).toBeUndefined();
+  });
+});
+
+describe("PRD-001.R65 codex final recheck: a compressed entry resolves in constant time however many object streams share its number (E1)", () => {
+  const NO_XREF = "pdf has no cross-reference section the check can read";
+
+  /**
+   * `copies` unfiltered object streams, numbered `number(k)` (2 by
+   * default), each holding object 3 at `index(k)` of two members, and a
+   * cross-reference stream of `rows` rows each naming object 3 at index 0
+   * of object stream 2.
+   */
+  const shared = (copies: number, rows: number, { index = () => 0, number = () => 2 }: { index?: (k: number) => number; number?: (k: number) => number } = {}): Buffer => {
+    const writer = new PdfWriter("1.5");
+    writer.object(1, "<< /Type /Catalog >>");
+    for (let k = 0; k < copies; k += 1) {
+      const pairs = index(k) === 0 ? "3 0 7 4 " : "7 0 3 4 ";
+      writer.object(number(k), `<< /Type /ObjStm /N 2 /First ${String(pairs.length)} >>`, Buffer.from(`${pairs}1 0 2 0 `, "latin1"));
+    }
+    const at = writer.size;
+    const row = Buffer.from([2, 2, 0]);
+    writer.object(4, `<< /Type /XRef /Size 8 /W [1 1 1] /Index [${"3 1 ".repeat(rows)}] /Root 1 0 R /Filter /FlateDecode >>`, deflateSync(Buffer.concat(Array.from({ length: rows }, () => row))));
+    writer.push(`startxref\n${String(at)}\n%%EOF\n`);
+    return writer.bytes();
+  };
+  const COPIES = 3072;
+  const ROWS = 49_152;
+
+  it("PRD-001.R65 codex final recheck: rows times same-number object streams scale linearly, up to the upload limit", async ({ annotate }) => {
+    const notes: string[] = [];
+    const make = (scale: number): Buffer => shared(COPIES * scale, ROWS * scale);
+    expect(make(4).length).toBeLessThan(DEFAULT_BOUNDS.uploadBytes);
+    expect(check(make(1))).toBeUndefined();
+    expectLinear("rows naming shared object streams", make, notes);
+    await annotate(notes.join("; "));
+  }, 120_000);
+
+  it("PRD-001.R65 codex final recheck: at the upload limit, object streams sharing the number cost no more than 3 times streams of distinct numbers", async ({ annotate }) => {
+    const same = shared(4 * COPIES, 4 * ROWS);
+    // Distinct numbers above 10 keep each header's digits, so both files are the same size.
+    const distinct = shared(4 * COPIES, 4 * ROWS, { number: (k) => (k === 0 ? 2 : 10 + (k % 90)) });
+    expect(check(same)).toBeUndefined();
+    expect(check(distinct)).toBeUndefined();
+    const sameMs = cpuTime(() => check(same));
+    const distinctMs = cpuTime(() => check(distinct));
+    await annotate(`shared ${sameMs.toFixed(0)} ms, distinct ${distinctMs.toFixed(0)} ms`);
+    expect(Math.max(sameMs, 5) / Math.max(distinctMs, 5)).toBeLessThan(3);
+  }, 120_000);
+
+  it("PRD-001.R65 codex final recheck: an entry still refuses when one object stream of its number holds another object at its index", () => {
+    expect(check(shared(3, 2))).toBeUndefined();
+    expect(check(shared(3, 2, { index: (k) => (k === 1 ? 1 : 0) }))).toBe(NO_XREF);
   });
 });
