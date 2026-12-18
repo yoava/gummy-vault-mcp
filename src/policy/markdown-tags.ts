@@ -272,7 +272,8 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
       poison(i);
       continue;
     }
-    const definition = wasOpen || open.size > 0 ? undefined : referenceStart(stripped);
+    // A carried inline construct may have ended before this line (a heading underline ends a paragraph).
+    const definition = [...open].every((kind) => kind === "span") ? referenceStart(stripped) : undefined;
     if (definition !== undefined) {
       // A reader that sees no definition reads the line as paragraph text, where a code span or link may go on.
       if (spans.open || carries(line) || fenceAfterLabel(stripped)) {
