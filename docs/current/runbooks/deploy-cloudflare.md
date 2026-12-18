@@ -40,8 +40,8 @@ stateDir: /home/notes/.local/state/gummy-vault-mcp
 - `teamDomain` is the issuer and the only host the server calls: it fetches
   `https://example.cloudflareaccess.com/cdn-cgi/access/certs`, refusing
   redirects.
-- The MCP endpoint is the path `/mcp`. Every other path answers 404, and
-  `GET` and `DELETE` answer 405.
+- The MCP endpoint is each path in `http.paths`, `/mcp` by default, matched
+  exactly. Every other path answers 404, and `GET` and `DELETE` answer 405.
 - Add an origin to `origins` only for a browser-based client that sends an
   `Origin` header.
 - The server refuses a TCP `host` that is not a loopback literal unless
@@ -130,6 +130,25 @@ ingress:
 
 Route DNS with `cloudflared tunnel route dns <tunnel> mcp.example.com` and
 add the cloudflared service user to the `cloudflared` group named above.
+
+To serve several vaults under one hostname, run one server per vault, give
+each its own socket and `http.paths` (such as `[/notes/mcp]`), and route by
+path; cloudflared passes the path through unchanged and takes the first
+matching rule:
+
+```yaml
+ingress:
+  - hostname: mcp.example.com
+    path: ^/notes/mcp$
+    service: unix:/run/gummy-vault-mcp-notes/mcp.sock
+  - hostname: mcp.example.com
+    service: unix:/run/gummy-vault-mcp/mcp.sock
+  - service: http_status:404
+```
+
+One Access application covers every path on the hostname, so each server
+uses its audience, and its policy admits the same people to every vault;
+each vault's own `rules` decide what they may do there.
 
 ## 5. Access application
 

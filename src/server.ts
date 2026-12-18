@@ -30,8 +30,13 @@ export async function startServer(config: Config, options: ServeOptions): Promis
   if (!Array.isArray(origins) || !origins.every((o) => typeof o === "string")) {
     throw new Error("http.origins must be a list of strings");
   }
+  const { paths } = config.http;
+  if (!Array.isArray(paths) || paths.length === 0 || !paths.every((p) => typeof p === "string" && p.startsWith("/"))) {
+    throw new Error("http.paths must be a non-empty list of paths");
+  }
   const handler = createHandler({
     origins,
+    paths,
     requestBytes,
     authenticate: options.authenticate,
     granted: (caller) => config.access.known(caller),

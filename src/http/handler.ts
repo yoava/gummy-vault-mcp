@@ -5,11 +5,10 @@ import type { Authenticate } from "../auth/access.js";
 import { createMcpServer } from "../mcp/tools.js";
 import { identityLabel } from "../view/tools.js";
 
-/** The one MCP endpoint path. */
-export const MCP_PATH = "/mcp";
-
 export interface HandlerOptions {
   readonly origins: readonly string[];
+  /** Exact URL paths that serve MCP (`http.paths`); any other path gets 404. */
+  readonly paths: readonly string[];
   readonly requestBytes: number;
   readonly authenticate: Authenticate;
   /** False for a caller no allow rule names, who is refused with 403 (R30); `access.known`. */
@@ -63,7 +62,7 @@ async function handle(
   }
 
   const path = new URL(req.url ?? "/", "http://origin.invalid").pathname;
-  if (path !== MCP_PATH) {
+  if (!options.paths.includes(path)) {
     sendJson(res, 404, { error: "not found" }, true);
     return;
   }

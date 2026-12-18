@@ -177,6 +177,8 @@ export interface Config {
     readonly port?: number;
     readonly allowNonLoopback: boolean;
     readonly origins: readonly string[];
+    /** URL paths that serve MCP, each exact; default `/mcp`. */
+    readonly paths: readonly string[];
   };
   readonly cloudflare: {
     /** e.g. https://example.cloudflareaccess.com */

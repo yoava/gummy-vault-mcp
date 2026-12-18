@@ -89,6 +89,7 @@ function config(dir: string, overrides: Partial<Config["http"]> = {}): Config {
       socketMode: 0o660,
       allowNonLoopback: false,
       origins: ["https://claude.example.com"],
+      paths: ["/mcp", "/vault-a/mcp"],
       ...overrides,
     },
     cloudflare: { teamDomain: TEAM, audience: AUD },
@@ -103,7 +104,7 @@ function config(dir: string, overrides: Partial<Config["http"]> = {}): Config {
 describe("PRD-001.R22 start", () => {
   it("refuses a non-loopback host unless explicitly allowed", async () => {
     const cfg = config("/nonexistent");
-    const http = { socketMode: 0o660, allowNonLoopback: false, origins: [], host: "0.0.0.0", port: 0 };
+    const http = { socketMode: 0o660, allowNonLoopback: false, origins: [], paths: ["/mcp"], host: "0.0.0.0", port: 0 };
     await expect(
       startServer(
         { ...cfg, http },
@@ -155,9 +156,10 @@ describe("PRD-001.R22 walking skeleton over a Unix socket", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  async function rpc(body: object, extra: [string, string][] = []) {
+  async function rpc(body: object, extra: [string, string][] = [], path = "/mcp") {
     const token = await mint(key);
     return send(socket, {
+      path,
       headers: [...MCP_HEADERS, ["cf-access-jwt-assertion", token], ...extra],
       body: JSON.stringify(body),
     });
@@ -342,6 +344,13 @@ describe("PRD-001.R22 walking skeleton over a Unix socket", () => {
       expect(reply.headers["content-type"]).toMatch(/^application\/json/u);
       expect(reply.headers["content-disposition"]).toBeUndefined();
     }
+  });
+
+  it("serves MCP at every configured path and only there", async () => {
+    expect((await rpc({ jsonrpc: "2.0", id: 21, method: "ping" }, [], "/vault-a/mcp")).status).toBe(200);
+    expect((await rpc({ jsonrpc: "2.0", id: 22, method: "ping" }, [], "/vault-a")).status).toBe(404);
+    expect((await rpc({ jsonrpc: "2.0", id: 23, method: "ping" }, [], "/vault-a/mcp/")).status).toBe(404);
+    expect((await rpc({ jsonrpc: "2.0", id: 24, method: "ping" }, [], "/vault-a/mcp?x=1")).status).toBe(200);
   });
 
   it("answers 404 off the MCP path, after authentication", async () => {

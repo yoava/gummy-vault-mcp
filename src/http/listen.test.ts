@@ -12,6 +12,7 @@ const http = (o: Partial<Config["http"]>): Config["http"] => ({
   socketMode: 0o660,
   allowNonLoopback: false,
   origins: [],
+  paths: ["/mcp"],
   ...o,
 });
 

@@ -62,6 +62,7 @@ http:
   # port: 8787                            # TCP port, 1-65535; needs host
   allowNonLoopback: false                 # must be true to listen on a host other than 127.x or ::1
   origins: []                             # Origin values a browser request may carry (https only); a request without Origin is allowed
+  paths: [/mcp]                           # exact URL paths that serve MCP; another path answers 404
 
 # Cloudflare Access in front of the server (required).
 cloudflare:

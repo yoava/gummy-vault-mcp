@@ -52,7 +52,7 @@ describe("cli", () => {
     const closed: string[] = [];
     const config = {
       bounds: { requestBytes: 1024, timeMs: 1000 },
-      http: { socket, socketMode: 0o600, allowNonLoopback: false, origins: [] },
+      http: { socket, socketMode: 0o600, allowNonLoopback: false, origins: [], paths: ["/mcp"] },
       cloudflare: { teamDomain: "https://example.cloudflareaccess.com", audience: "aud" },
       grants: [],
       warnings: [],

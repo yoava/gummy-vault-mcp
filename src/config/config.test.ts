@@ -60,9 +60,28 @@ describe("configuration", () => {
     const config = parseConfig(minimal);
     expect(config.bounds).toEqual(DEFAULT_BOUNDS);
     expect(config.types).toEqual(DEFAULT_TYPES);
-    expect(config.http).toEqual({ socket: "/run/gummy/mcp.sock", socketMode: 0o600, allowNonLoopback: false, origins: [] });
+    expect(config.http).toEqual({ socket: "/run/gummy/mcp.sock", socketMode: 0o600, allowNonLoopback: false, origins: [], paths: ["/mcp"] });
     expect(config.accessSource.rules).toHaveLength(1);
     expect(config.include).toEqual([]);
+  });
+
+  it("PRD-001.R22: serves MCP at each configured http path", () => {
+    const config = parseConfig(minimal.replace("  socket: /run/gummy/mcp.sock\n", "  socket: /run/gummy/mcp.sock\n  paths: [/mcp, /vault-a/mcp]\n"));
+    expect(config.http.paths).toEqual(["/mcp", "/vault-a/mcp"]);
+  });
+
+  it.each([
+    ["no leading slash", "[mcp]"],
+    ["a dot segment", "[/a/../mcp]"],
+    ["an empty segment", "[/a//mcp]"],
+    ["a trailing slash", "[/mcp/]"],
+    ["a query", "[/mcp?x]"],
+    ["an encoded byte", "[/m%63p]"],
+    ["no path", "[]"],
+    ["a duplicate", "[/mcp, /mcp]"],
+  ])("PRD-001.R22: refuses an http path with %s", (_name, paths) => {
+    const problems = problemsOf(minimal.replace("  socket: /run/gummy/mcp.sock\n", `  socket: /run/gummy/mcp.sock\n  paths: ${paths}\n`));
+    expect(problems.join("\n")).toMatch(/http\.paths/u);
   });
 
   it("PRD-001.R52: every bound is configurable", () => {

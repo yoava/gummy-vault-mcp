@@ -116,6 +116,13 @@ class Reader {
 
 const absolute = (s: string): string | undefined => (isAbsolute(s) ? undefined : "must be an absolute path");
 
+/** An exact URL path: `/` then segments of unreserved characters, none `.` or `..`, no trailing slash. */
+export function mcpPath(s: string): string | undefined {
+  return /^(?:\/[A-Za-z0-9._~-]+)+$/u.test(s) && !s.split("/").some((segment) => segment === "." || segment === "..")
+    ? undefined
+    : "must be a path such as /mcp: segments of letters, digits, '.', '_', '~' or '-'";
+}
+
 function httpsOrigin(s: string): string | undefined {
   try {
     const url = new URL(s);
@@ -254,7 +261,7 @@ function readAccess(r: Reader, top: Fields, grants: readonly Grant[] | undefined
 }
 
 function readHttp(r: Reader, value: unknown): Config["http"] | undefined {
-  const fields = r.object(value, "http", ["socket", "socketMode", "host", "port", "allowNonLoopback", "origins"]);
+  const fields = r.object(value, "http", ["socket", "socketMode", "host", "port", "allowNonLoopback", "origins", "paths"]);
   if (fields === undefined) return undefined;
   const socket = fields.socket === undefined ? undefined : r.string(fields.socket, "http.socket", absolute);
   const socketMode = fields.socketMode === undefined ? 0o600 : r.integer(fields.socketMode, "http.socketMode", 0, 0o777);
@@ -263,7 +270,10 @@ function readHttp(r: Reader, value: unknown): Config["http"] | undefined {
   const allowNonLoopback =
     fields.allowNonLoopback === undefined ? false : r.boolean(fields.allowNonLoopback, "http.allowNonLoopback");
   const origins = fields.origins === undefined ? [] : r.strings(fields.origins, "http.origins", httpsOrigin);
-  if (socketMode === undefined || allowNonLoopback === undefined || origins === undefined) return undefined;
+  const paths = fields.paths === undefined ? ["/mcp"] : r.strings(fields.paths, "http.paths", mcpPath);
+  if (paths !== undefined && paths.length === 0) r.problems.push("http.paths: must name at least one path");
+  if (paths !== undefined && new Set(paths).size !== paths.length) r.problems.push("http.paths: must not repeat a path");
+  if (socketMode === undefined || allowNonLoopback === undefined || origins === undefined || paths === undefined) return undefined;
   return {
     ...(socket === undefined ? {} : { socket }),
     socketMode,
@@ -271,6 +281,7 @@ function readHttp(r: Reader, value: unknown): Config["http"] | undefined {
     ...(port === undefined ? {} : { port }),
     allowNonLoopback,
     origins,
+    paths,
   };
 }
 
