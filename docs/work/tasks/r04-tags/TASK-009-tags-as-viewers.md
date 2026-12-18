@@ -1,0 +1,155 @@
+---
+status: active
+release: r04-tags
+number: 009
+size: M
+prd: PRD-001.R7, R62
+---
+
+# TASK-009 — Read tags as viewers read them
+
+## Spec
+
+Plan backlog item 4 (0.2.0 Codex review A6): `inlineTags`
+(`src/policy/facts.ts`) counts every `#tag` in the body, code included.
+A limit or deny over `not` a tag (keep only notes tagged `public`) then
+misses a note whose `#public` sits only in a code block: the server sees
+the tag, a viewer does not. Governing: PRD-001 R7 and R62 (tag selector;
+a fact that cannot be evaluated makes every limit and deny using it
+match); ADR-003 (facts are three-valued, unknown matches a limit or deny,
+never an allow; `not unknown` is unknown; content selectors are refused
+in allows).
+
+Primary sources, read 2026-12-18:
+
+- Obsidian Help, Tags (`https://obsidian.md/help/tags`): letters,
+  numbers, `_`, `-`, `/` for nesting, "commonly accepted Unicode
+  characters, including emojis and other symbols"; at least one
+  non-numerical character (`#1984` is not a tag); case-insensitive; no
+  spaces; "Tags in YAML should always be formatted as a list".
+- Obsidian Help, Properties (`https://obsidian.md/help/properties`):
+  `tags` is a default property of type List; `tag` is a deprecated alias,
+  dropped as a default property in Obsidian 1.9.
+- Obsidian Help, Search (`https://obsidian.md/help/plugins/search`):
+  "`tag:` ignores matches in code blocks and in non-Markdown content".
+- Obsidian Help, Basic formatting syntax (`https://obsidian.md/help/syntax`)
+  and Obsidian Flavored Markdown
+  (`https://obsidian.md/help/obsidian-flavored-markdown`): code blocks are
+  fenced with three or more backticks or tildes, or indented; `%%`
+  comments; HTML comments; Markdown is not processed inside HTML
+  elements; `\` escapes `#`. Neither page says how tags read inside
+  inline code, comments, HTML, math or links.
+- CommonMark 0.31.2 (`https://spec.commonmark.org/0.31.2/`): fenced code
+  (opener indent, closer, unclosed fence), indented code (cannot
+  interrupt a paragraph), code spans, HTML blocks and their end
+  conditions, list and block quote containers.
+
+A tag is now sure (a viewer reads it), maybe (a viewer might) or absent.
+A `tag` selector is true when a sure tag matches, unknown when only a
+maybe tag matches, false otherwise; so a construct no source settles makes
+a `tag` deny and a `not tag` limit both match (fail closed). Choices made
+where the sources are silent, each fail closed:
+
+- Code blocks: only a closed top-level fence (opener at most 3 spaces
+  indented, no container prefix, every line at least as indented as the
+  opener) holds no tag (Search page). An unclosed fence, a fence inside a
+  block quote or list prefix, and a possibly indented code block give
+  maybe tags.
+- Inline code, `%%` comments, HTML comments, blocks and inline elements,
+  `$` math, wikilinks and link destinations, a `\` before a backtick: the
+  line's tags are maybe.
+- A `#` after anything other than a space, tab or line start (`**#a**`,
+  `(#a)`, `x#a`, `\#a`, a URL fragment) gives a maybe tag; a tag ended by
+  a non-ASCII character outside the tag character set, or holding a
+  zero-width joiner, is maybe (the help's "other symbols" is unbounded).
+- Tags in headings, lists, block quotes and tables, after a space, are
+  sure; `# Title` is a heading and `#123` is not a tag.
+- Frontmatter: the exact key `tags`, as a list of one-tag strings or one
+  one-tag string, gives sure tags; any other item or string (several
+  words, a leading `#`, digits only), the legacy `tag` key and any other
+  spelling folding to `tags` or `tag` give maybe tags; a value that is not
+  text still makes tags unknown.
+- When the scanner cannot tell where a construct ends (a fence line
+  inside another open construct, a fence line less indented than its
+  opener, `%%`, `$$` or `<!--` inside a code span), every later tag is
+  maybe.
+
+Acceptance:
+
+- AC-1: A `#tag` only inside a closed top-level fenced code block (backtick
+  or tilde) is not a tag: a `not tag` limit matches the note and a `tag`
+  deny does not (`facts.ts`, `selectors.ts`).
+- AC-2: A tag only in an uncertain inline construct (inline code, `%%`
+  or HTML comment, inline HTML, math, wikilink, a `#` after a non-space,
+  an uncertain terminator) is maybe; the `tag` selector over it is
+  unknown, so a `tag` deny and a `not tag` limit both match, and a sure
+  tag of the same name makes it true.
+- AC-3: Block structure: tags in headings, list items, nested list
+  continuations, block quotes and tables are sure; tags in a fence inside
+  a quote or list, an unclosed fence, a possibly indented code block, an
+  HTML block, a multi-line comment or math block, and after an ambiguous
+  construct are maybe.
+- AC-4: Frontmatter as in Spec: `tags` list and one-tag string sure;
+  multi-word strings, leading `#`, digits-only items, `tag` and other
+  spellings maybe; non-text values unknown.
+- AC-5: `explain` prints maybe tags; README and ADR-003 state how tags
+  are read; plan backlog item 4 is removed.
+- AC-6: Scanning stays linear: a 1 MiB note of backtick runs, `#`
+  characters or fence lines is classified in under a second.
+
+## Scope
+
+Expected files: `src/policy/markdown-tags.ts` (new: the body scanner) and
+its test, `src/policy/tags.ts`, `src/policy/facts.ts`,
+`src/policy/facts.test.ts`, `src/policy/selectors.ts`,
+`src/policy/selectors.test.ts`, `src/policy/acceptance.test.ts`,
+`src/policy/explain.ts`, `src/policy/explain.test.ts`,
+`src/policy/testing.ts`, `src/contracts.ts` (`FileFacts.maybeTags`),
+`src/view/access.ts`, `src/config/migrate.test.ts`, `README.md`,
+`docs/current/adr/ADR-003-access-rules.md`, `docs/current/plan.md`.
+
+Negative scope: no new dependency; no change to property facts, path
+selectors or the rule algorithm; no change to which notes have unknown
+tags; no tag rendering, link scrubbing (backlog item 2) or tag editing.
+
+## Plan
+
+No Markdown parser is in the dependency tree (`package.json`: MCP SDK,
+`ignore`, `jose`, `yaml`, `zod`), and none would answer the question: tags
+are an Obsidian extension, so a CommonMark parser gives code and HTML
+regions but not tag boundaries or the viewer's choices above. Adding one
+needs the constitution's dependency screen for a security-relevant path;
+a line scanner of about 300 lines that marks each line sure, code or
+maybe, plus code spans within a line, is smaller to review and fails
+closed wherever it is unsure. Rejected: a CommonMark parser (micromark or
+markdown-it: a new dependency that still needs the Obsidian layer);
+counting every `#` as maybe outside prose without fences (loses the one
+case the Search page settles).
+
+Sequence: failing tests per AC, scanner, facts and selector changes,
+explain, docs. Verification: targeted Vitest files, `tsc --noEmit`,
+ESLint, `make docs`, `git diff --check`, the Linux suite.
+
+Risks: over-restriction (a `tag` deny now also matches a note whose tag
+sits only in inline code, a comment or after punctuation; a `not tag`
+limit hides a note whose only tag is maybe); a `tag` deny no longer
+matches a note whose tag sits only in a closed fence (viewers agree).
+
+## Slices
+
+No tracker; labels are plan labels, each commit trailed `Task: 009`.
+
+| Key | Scope | Status |
+| --- | --- | --- |
+| T1 | this task, `docs(tasks): plan reading tags as viewers do` | done |
+| T2 | scanner, facts, selector, explain, docs, `fix(policy): read tags as viewers do` | planned |
+
+## Run log
+
+## Independent review
+
+Pending
+
+## Outcome
+
+Pending
