@@ -11,7 +11,7 @@ prd: PRD-001.R2, R6, R50, R65
 ## Spec
 
 Closes the seven "New bypass" items of the r03 Fable review of TASK-006
-H1 and TASK-007. Governing: PRD-001 R65 and R50, ADR-003 (an extension's
+H1 and TASK-007, and those of its review of this task's round G. Governing: PRD-001 R65 and R50, ADR-003 (an extension's
 content check applies on every write route; coverage probes only vault
 paths), ADR-004 Breaks 5 (names refused on every platform), ADR-002
 (`src/upload/` decides whether bytes are safe to store). Where a reading
@@ -42,6 +42,14 @@ is ambiguous, the check refuses.
 - AC-9 (Codex recheck of H1): `explain` validates both operands before
   it reads the configuration, opens the root or probes git (`cli.ts`,
   `policy/explain.ts`).
+- AC-10 (Fable review G, 1): a css file holding a C0 control other than
+  tab, line feed, form feed or carriage return refuses, as markup does,
+  so an ISO-2022-JP escape (named by `@charset` or the linking page)
+  hides no text from the UTF-8 reading (`active.ts`).
+- AC-11: text the check passes reads, in no other encoding of the
+  WHATWG Encoding standard, with ASCII the UTF-8 reading lacks; a
+  multi-byte decoder may only take one byte 0x40 to 0x7E after a
+  non-ASCII character as a trail (`active.test.ts`).
 - AC-8: each fix has a test named with its acceptance ID that fails
   before the fix; README, PRD-001 R65 and plan backlog item 8 state the
   new refusals and the accepted false refusals.
@@ -127,6 +135,28 @@ strings (one misread `url(` token shifts every later string).
 - Not covered: `attr()` in an image function or `src()` reads a markup
   attribute this check does not read as css; CSS Values 5 forbids an
   `attr()` value as a URL, so the check relies on the browser there.
+
+- AC-10: confirmed; `@charset "iso-2022-jp";@import ESC(B"https://…";`
+  passed (the check read `@import(b"`, a quote after a name), and
+  ISO-2022-JP reads `@import "https://…"`. Real-file sweep (6415 UTF-8
+  css, svg, html and htm paths, base 27b6fd2 against the fix): none
+  refused more.
+- AC-11: the test failed before AC-10 (ISO-2022-JP read every shift
+  sample differently and the check passed each). Why no other encoding
+  differs, by the WHATWG Encoding standard: the single-byte encodings
+  (section 9) and x-user-defined (14.5) read 0x00 to 0x7F as ASCII and
+  every other byte as non-ASCII; EUC-JP (12.1) takes trail bytes 0xA1
+  and up only; ISO-2022-JP (12.2) leaves its ASCII state only on ESC,
+  now refused; GBK and gb18030 (10), Big5 (11), Shift_JIS (12.3) and
+  EUC-KR (13) may take the byte after a lead byte (0x81 and up, so after
+  a non-ASCII character) as a trail when it is 0x40 to 0x7E, making one
+  non-ASCII character that joins no tokens and is never a quote, `<`,
+  `=`, `(`, `,`, `:` or white space (gb18030's four-byte form needs a
+  digit after a byte 0x81 and up, after which valid UTF-8 holds a
+  continuation byte); UTF-16 (14.2) applies only through a BOM, invalid
+  UTF-8, or detection, since HTML and CSS Syntax 3 (section 3.2) read a
+  UTF-16 label as UTF-8, and reads ASCII only from a zero byte, a
+  refused control; replacement (14.1) reads the input as one U+FFFD.
 
 ## Independent review
 
