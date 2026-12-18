@@ -323,13 +323,18 @@ S1 review, Codex (session 01a28787-0897-7a02-9ed6-e0b9c0ff5335), at
 
 - Medium: a procfs magic link (`/proc/<pid>/root`) reads as one path and
   opens another, and the audit files were opened by the original
-  spelling. Each existing part now must open the file its realpath
-  names, and the audit files are used at the checked location.
+  spelling. The location, or its nearest existing prefix, must now open
+  the file its realpath names, and the audit files are used at the
+  checked location.
 - Medium: a string `realpath` turns bytes that are not UTF-8 into U+FFFD,
   naming another place. `realpath` now returns bytes, refused unless they
   round-trip through UTF-8.
 - Low: tests that already passed on 11c8e61; added an outward `link/..`
   case checking where the audit files and accepted state land.
+
+S1 recheck, Codex (same session), at 9ca4a05: no blocking issue; both
+Mediums fixed, the Low partly (the Linux case-folding run stays in S3).
+Linux suite on 9ca4a05: 913 passed, 2 skipped.
 
 Plan review, Codex (session 01a28766-ba92-7133-a29a-4c3007cba031):
 revise before implementation. Every point is addressed above. Its code
