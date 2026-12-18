@@ -16,19 +16,22 @@ R36, R45, R51, R52, R54, R56; ADR-001 (no index), ADR-002 (edit modes,
 uploads), ADR-003 (rules, fact cache, `diff` and `ack`, G10); ADR-005
 (proposed, must be accepted first); design
 [DES-001](../../design/DES-001-link-scrubbing.md). Owner answers to the
-planning questions 1 to 5, W80 and W81 apply; the defaults are written
+planning questions W34 to W38 and W80 to W82 apply; the defaults are written
 here.
 
-- AC-1: Extraction finds, with its span, linkpath interpretations,
+- AC-1: Extraction finds, with its span, linkpath,
   subpath and rendered flag, every row of DES-001's link table: wikilinks
   and embeds with heading, block, alias, PDF page and table-escaped `\|`;
   Markdown links and images with angle-bracket, balanced-parenthesis,
   spaced, percent-, entity- and backslash-encoded destinations, an encoded
-  `#` giving two interpretations, link text over several lines and nested
-  brackets; reference definitions at line start, after block-quote markers
-  and indented, with the destination on the next line; full, collapsed and
-  shortcut reference uses, text included, labels matched after case fold
-  and whitespace collapse; HTML `href`, `src`, `srcset`, `data`, `poster`,
+  `#` read once (`&#35;` and `\#` split, `%23` stays in the path), link
+  text over several lines and nested brackets; reference definitions at
+  line start, after block-quote and list markers (`-`, `+`, `*`, `1.`,
+  `1)`) and indented, with the destination on the next line; full,
+  collapsed and shortcut reference uses, text included, labels matched
+  after case fold and whitespace collapse; witnessing only by a rendered
+  use bound to the label's first, rendered, certainly valid definition,
+  never by an unused, shadowed, paragraph-interrupting or code-only one; HTML `href`, `src`, `srcset`, `data`, `poster`,
   `background`, `xlink:href`, quoted and unquoted; `obsidian://` `file`
   and `path`, and `file:` URLs; quoted frontmatter wikilinks; each also
   inside a code fence, code span, `%%` comment and HTML comment, flagged
@@ -37,7 +40,10 @@ here.
   property test that every `[[`...`]]` in random text lies inside a span.
 - AC-2: `resolve` returns the single best match per DES-001's steps:
   relative before vault path before suffix; `./` and `../` relative only;
-  a leading `/` and canvas paths vault path only; exact before lowercase;
+  a leading `/` vault path only; canvas `file` and `background`,
+  `obsidian://` `path` and `file:` URLs the exact path only, so a visible
+  `diagram.png.md` keeps no reference to a hidden `diagram.png`; exact
+  before lowercase;
   `L` before `L.md`, and never `L.md` for an `L` ending in `.md`; suffix
   ties by fewest segments, then code unit order; nothing above the root;
   the `getFirstLinkpathDest` example from DES-001; a bare alias resolves
@@ -89,7 +95,8 @@ here.
   request leaves the disk bytes correct and the next edit with the old
   revision answers `conflict`; the audit `bytes` is the served size; an
   edit whose disk result exceeds `fileBytes` answers too-large (DES-001
-  N5). Test: `src/view/write-view.test.ts`, `PRD-001.R36` and `R57`.
+  N5); an edit or create whose link resolution hits a bound or the
+  deadline answers the limit and leaves the file unchanged. Test: `src/view/write-view.test.ts`, `PRD-001.R36` and `R57`.
 - AC-9: Configuration accepts `attachments` (gitignore globs, validated
   like `path` selectors), absent meaning off; `diff` reports every change
   other than an added glob as a widening, and startup and reload refuse it
@@ -103,13 +110,19 @@ here.
   to it among the caller's listable files. Cases per caller: a witness
   readable by one caller and not another; a link only in code; two
   same-named attachments (only the winner opens); a witness the caller
-  created; a chain through a Markdown note in an attachment folder (stays
-  closed); a canvas (never a witness); create, upload and move destinations
+  created, and one it edited or appended to (both open, per W34 option
+  a); a create or edit that adds or removes an attachment's only witness
+  returns the revision a reread returns; a witness edited, deleted or made
+  unreadable after the scan and before the reply or the writer call (a
+  test hook) leaves the attachment missing for that request; a chain
+  through a Markdown note in an attachment folder (stays closed); a canvas (never a witness); create, upload and move destinations
   checked by the rules alone, so an upload then an embed works; a create
   onto a hidden attachment answers "exists". Paired vaults differing only
   in unlinked attachments give identical `list`, `search` and `read`
-  answers. Test: `src/view/tools.test.ts`, `src/view/write-view.test.ts`,
-  `PRD-001.R49`.
+  answers, also with `searchFiles`, `searchBytes` or the deadline (a test
+  hook aborting at the scan's Nth open) hit during the scan: a missing and
+  an existing unlinked attachment then give the same limit answer. Test:
+  `src/view/tools.test.ts`, `src/view/write-view.test.ts`, `PRD-001.R49`.
 - AC-11: Link facts are cached per path in the `FactStore`, reused while
   the stat is unchanged, re-extracted after an external rewrite, dropped
   after a rename or delete (the fresh walk), not cached for a racy file or
@@ -122,14 +135,20 @@ here.
   request, bucket visits at most the sum of path depths, one parse per
   changed note, and bytes read equal to the witnesses' sizes cold and zero
   warm with `Vault.stat`; the R49 scan charges `searchFiles` and
-  `searchBytes` and ends with the limit answer past either; at the
+  `searchBytes` each witness's size with every link scrubbed (equal across
+  paired vaults differing in hidden link length) and ends with the limit
+  answer past either; the walk ends with the limit answer past 1,000,000
+  candidates (a test lowers the ceiling); with 10,000 attachments and 10
+  witnesses, decisions and bytes stay proportional to the witnesses; at the
   deadline it ends with the time-limit answer and starts no further open
   (a test counts opens after abort); a facts failure makes that target
   unavailable. Bench at 10,000 notes, evidence in
   `docs/records/verification/TASK-008-bench.md`: warm `read` of a 50-link
-  note p95 under 1 s; warm `list` of an attachment folder p95 under 2 s;
+  note p95 under 1 s; warm `list` of an attachment folder p95 under 2 s,
+  also with 10,000 attachments and 10 witnesses;
   cold values of both recorded; median `read` time of a note linking a
-  denied target versus a missing one recorded (R54). Test:
+  denied target versus a missing one recorded (R54), and the time-limit
+  rate of each at a deadline set to the median. Test:
   `src/view/tools.test.ts`, `PRD-001.R52`, `R54` and `R9`.
 - AC-13: No caller response, error message or request log line names a
   hidden target or a witness; a direct request for a file R49 hides is
@@ -144,8 +163,8 @@ here.
   `fs`, `node:fs` or `node:fs/promises`. Test: an import-boundary test in
   `src/links/`.
 - AC-15: README states what is scrubbed, the fixed text, the revision
-  rule, the edit refusals, the residuals N1 to N11 of DES-001 and the
-  answer to owner question 1; the read and edit tool descriptions name the
+  rule, the edit refusals, the residuals N1 to N12 of DES-001 and the
+  answer to owner question W34; the read and edit tool descriptions name the
   fixed text; the example configuration documents `attachments`; PRD-001
   R64 and ADR-003's `diff` list name the new widening; plan backlog item 2
   is removed and item 7 loses the stat-only probe if W81 lands it here.
