@@ -289,9 +289,7 @@ with that reason, never the content.
   sources; a formula (xlsx `f`, `formula`, `formula1`, `formula2`,
   `definedName`, `calculatedColumnFormula` or `totalsRowFormula` text;
   `formula`, `condition`, `expression`, `linkedCell`, `listFillRange`,
-  `textlink` and `fmla*` attributes on any element; the `value` of an
-  OpenDocument condition, formatting entry or color-scale entry, a `cfvo`
-  `val`, and the `value` or `val` of any element typed `formula`) calling WEBSERVICE, RTD, CALL, REGISTER, REGISTER.ID, DDE,
+  `textlink`, `value`, `val` and `fmla*` attributes on any element) calling WEBSERVICE, RTD, CALL, REGISTER, REGISTER.ID, DDE,
   IMAGE or HYPERLINK, any prefix, or holding `|` (DDE's `app|topic!item`),
   string literals apart; and OpenDocument OLE objects, applets,
   plugins, DDE links, an `href` on anything but a hyperlink that is not a
