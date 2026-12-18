@@ -245,7 +245,7 @@ Each refusal at steps 3 to 9 writes exactly one audit record. Steps 1 and
   it, the one record the call gets today (tool, `forbidden`,
   `invalid-arguments`) or `unknown-tool`.
 - Protocol messages (`initialize`, `tools/list`, `ping`, notifications) are
-  outside R31, which counts calls; the admission gate and connection bound
+  outside R31, which counts calls; the admission gate and ingress bound
   limit them (W61).
 - Implementation: `rate-limiter-flexible` 11.7.1 `RateLimiterMemory` with
   `points` = `callsPerWindow`, `duration` = `windowMs / 1000` (the pinned
@@ -523,7 +523,7 @@ design's mitigations, residual with them.
 | 1 | Concurrent calls exhaust memory and the process is killed | 4 x 3 = 12 | gate, leases held until work settles, chunk cap, S7 measurement | 4 x 1 = 4 |
 | 2 | `diff` misses a pair widening and `serve` starts without an ack | 5 x 3 = 15 (draft pruning) | unknown-half singles, limit pairs, differential test against the exhaustive oracle | 5 x 1 = 5 |
 | 3 | An over-cap comparison is acked and hides a widening (the same exposure as risk 2, so the same impact) | 5 x 1 = 5 | widening text says incomplete; hash binds both documents; equal rules skip the comparison; W60 | 5 x 1 = 5 |
-| 4 | Refusal records of one authenticated caller fill the disk | 3 x 2 = 6 | connection bound, edge rate rule, operator rotation, revocable identity | 3 x 1 = 3 |
+| 4 | Refusal records of one authenticated caller fill the disk | 3 x 2 = 6 | ingress and admission bounds, edge rate rule, operator rotation, revocable identity | 3 x 1 = 3 |
 | 5 | Unauthenticated clients exhaust `MAX_CONNECTIONS` or `MAX_PENDING` where the origin is reachable outside the tunnel; dropped connections and step-2 refusals are unaudited | 3 x 2 = 6 | `headersTimeout` 10 s, `requestTimeout` 30 s, Access-only ingress documented, log counter; W62 | 3 x 1 = 3 |
 | 6 | Wide or deeply nested wide folders make walk or list hold memory in proportion to them | 2 x 2 = 4 | narrowed claim, three shapes measured and recorded (S5) | 2 x 2 = 4 |
 | 7 | Upload check memory outside the worker heap cap is only estimated | 2 x 2 = 4 | copy and inflate bounds, one worker at a time, exit awaited, peak recorded (S2) | 2 x 1 = 2 |
