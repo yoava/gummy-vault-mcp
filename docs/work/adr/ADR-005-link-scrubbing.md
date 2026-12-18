@@ -35,9 +35,11 @@ DES-001 (`docs/work/design/DES-001-link-scrubbing.md`).
   to the caller, by a fixed order per syntax (DES-001). Kept or scrubbed is
   a function of the text and the caller's view, so no answer depends on
   hidden files.
-- R49: only rendered links in readable Markdown notes outside attachment
-  folders open the gate, each for the one file it resolves to among the
-  caller's listable files.
+- R49: only rendered wikilinks, Markdown links, embeds and reference uses
+  bound to their label's first definition, in readable Markdown notes
+  outside attachment folders, open the gate, each for the one file it
+  resolves to among the caller's listable files; each witness is rechecked
+  at access time.
 - Linkpaths cached as a content fact in the `FactStore`; revision hashes
   the served bytes; `edit` works on the served text; search charges served
   bytes.
@@ -120,9 +122,18 @@ Rules:
   Markdown note outside every attachment folder that the caller may `read`
   resolves to it among the caller's listable files. Any change other than
   adding a glob is a widening for `diff` and needs the `ack` (R64).
-- The R49 scan charges `searchFiles` and `searchBytes`, opens 16 files at a
-  time, starts none after the deadline, and ends the request with a limit
-  answer when a bound is reached; no partial result.
+- The R49 scan is triggered by the request's path against the globs,
+  never by what exists, so a missing and an unlinked attachment meet the
+  same bounds. It charges `searchFiles` and `searchBytes` only what the
+  caller's view fixes (each witness's size with every link scrubbed),
+  opens 16 files at a time, starts none after the deadline, and ends the
+  request with a limit answer when a bound is reached; no partial result.
+  Hidden work is bounded by the deadline and a 1,000,000-candidate walk
+  ceiling.
+- Before a reply or a writer call, each witness the reply relies on is
+  rechecked by stat and, if changed, re-read; one that no longer witnesses
+  makes its attachment unavailable. Every bound is met before a write
+  commits.
 - `revision` is the SHA-256 of the served bytes: today's value for an
   unscrubbed file. Every write returns the served revision of what it
   committed. `edit` counts `old` in the served text and refuses an
@@ -158,13 +169,17 @@ Impact × probability, inherent → residual (after this ADR's mitigations).
 | `edit` occurrence answers probe hidden text | 4×3=12 | count in served text | 4×1=4 |
 | Search bounds tell hidden link lengths | 3×3=9 | charge served bytes | 2×1=2 (N5, `fileBytes`) |
 | Whole replace deletes links the caller cannot see | 3×3=9 | refused on scrubbed files | 3×1=3 |
-| A caller with create embeds guessed attachment names to open the gate | 4×3=12 | documented; limits on attachment folders for writers (owner question 1) | 4×2=8 |
-| R49 needs every note's links: slow or unbounded on large vaults | 3×4=12 | lazy scan, shared search bounds, stat-validated cache, stat-only open (W81) | 2×2=4 |
+| A caller with `create` or with `edit` on a witness adds links to guessed attachment names to open the gate | 4×3=12 | none in option a; operator rules withholding those rights remove it (owner question W34) | 4×3=12 where both rights are granted |
+| R49 needs every note's links: slow or unbounded on large vaults | 3×4=12 | lazy path-triggered scan, view-fixed charges, walk ceiling, stat-validated cache, stat-only open (W81) | 2×2=4 |
+| A missing and an unlinked attachment answer differently at a bound | 3×3=9 | scan triggered by path, view-fixed charges | 2×2=4 (timing, N3) |
+| A witness revoked during a request still opens the gate | 3×2=6 | access-time recheck | 2×1=2 (N6) |
 | Timing or the deadline tells a hidden target from a missing one | 2×3=6 | memoized decisions; recorded R54 evidence | 2×2=4 (N3) |
 | Over-scrubbing changes code examples | 2×3=6 | the fixed text is visible; edits around it still work | 2×3=6 |
 
-Overall A: highest score 12 inherent, 8 residual. Chance of any impact-4+
-event in a year: about 50% inherent, about 15% residual (inferred).
+Overall A: highest score 12 inherent, 12 residual (writer authority, where
+the configuration grants it; 4 otherwise). Chance of any impact-4+ event in
+a year: about 50% inherent; about 40% residual with writer callers that
+hold both rights, about 15% without (inferred).
 Value lost by avoiding it (K0): R8 and R49 stay unmet, so any access rule
 hiding a file still leaks its name through every note linking it.
 
@@ -181,4 +196,4 @@ hiding a file still leaks its name through every note linking it.
 - Changes to current documents on acceptance: PRD-001 R64 adds "a changed
   or removed attachment glob" to its widenings; ADR-003's `diff` list the
   same; README revision wording.
-- Open: owner questions 1 to 5, W80 and W81 (DES-001).
+- Open: owner questions W34 to W38 and W80 to W82 (DES-001).
