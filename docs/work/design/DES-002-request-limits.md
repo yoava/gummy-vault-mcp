@@ -192,7 +192,7 @@ Each refusal at steps 3 to 9 writes exactly one audit record. Steps 1 and
 - Shutdown: the server stops accepting, aborts every lease's signal, and
   waits until every lease is released before it closes the tools and the
   audit log. Past `timeMs` + 30 s it logs the leases still held and closes
-  anyway (risk 8).
+  anyway, so a hung operation's record can be lost (risk 8, W65).
 - Caller sees: HTTP 503, `Retry-After: 1`, `Connection: close`, body
   `{"error":"busy"}`. No `100 Continue` is sent and the body reader never
   starts. Before admission, the ingress bound (step 2) gives the same
@@ -527,7 +527,7 @@ design's mitigations, residual with them.
 | 5 | Unauthenticated clients exhaust `MAX_CONNECTIONS` or `MAX_PENDING` where the origin is reachable outside the tunnel; dropped connections and step-2 refusals are unaudited | 3 x 2 = 6 | `headersTimeout` 10 s, `requestTimeout` 30 s, Access-only ingress documented, log counter; W62 | 3 x 1 = 3 |
 | 6 | Wide or deeply nested wide folders make walk or list hold memory in proportion to them | 2 x 2 = 4 | narrowed claim, three shapes measured and recorded (S5) | 2 x 2 = 4 |
 | 7 | Upload check memory outside the worker heap cap is only estimated | 2 x 2 = 4 | copy and inflate bounds, one worker at a time, exit awaited, peak recorded (S2) | 2 x 1 = 2 |
-| 8 | An operation the signal cannot stop (a hung kernel open) holds a lease until restart, or past the shutdown bound | 3 x 1 = 3 | lease accounting shows it as `busy`; shutdown logs held leases | 3 x 1 = 3 |
+| 8 | An operation the signal cannot stop (a hung kernel open) holds a lease until restart, or past the shutdown bound | 3 x 1 = 3 | lease accounting shows it as `busy`; shutdown logs held leases; W65 | 3 x 1 = 3 |
 | 9 | A write commits after its client left | 1 x 2 = 2 | by design past the commit point; audited `ok` | 1 x 2 = 2 |
 | 10 | Fixed window admits up to twice the quota across a boundary; restart resets windows | 1 x 3 = 3 | the gate bounds what runs at once | 1 x 3 = 3 |
 
@@ -650,7 +650,8 @@ concurrency limit versus queuing (W45); the PRD-001 R52 delta adding
 requests in progress (W46); whether an over-cap `diff` can be acknowledged
 (W60); protocol messages outside R31 (W61); dropped connections and step-2
 refusals unaudited (W62); the residual risks above (W63); waiting paths
-versus resume points in list (W64). Proposed R52 text:
+versus resume points in list (W64); bounded versus unbounded shutdown
+drain (W65). Proposed R52 text:
 
 - The server shall bound request size, file size, response size, search
   work, request time and the requests in progress, in all and per
