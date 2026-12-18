@@ -445,6 +445,29 @@ describe("PRD-001.R65 review: real Office content passes", () => {
     expect(check("svg", Buffer.from(`${standard}${root}`))).toBeUndefined();
   });
 
+  it("PRD-001.R65 codex final recheck: an svg under another name reaches the svg check or refuses, in OOXML and OpenDocument (C4)", () => {
+    const active = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>';
+    const plain = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>';
+    const media = (type: string): Buffer => docx("<w:document/>", [{ name: "word/media/image1.xml", data: active }], [`<Override PartName="/word/media/image1.xml" ContentType="${type}"/>`]);
+    // A part declared svg under another suffix is a conflict; generic XML may not be an image relationship's target.
+    expect(check("docx", media("image/svg+xml"))).toBe("docx holds a part whose name and declared content type disagree");
+    const imageLink = rels("word/_rels/document.xml.rels", `<Relationship Id="rId1" Type="${R}/image" Target="media/image1.xml"/>`);
+    expect(check("docx", docx("<w:document/>", [{ name: "word/media/image1.xml", data: active }, imageLink]))).toBe("docx links a part its relationship type does not fit");
+    const manifest = (path: string, type: string): TestEntry => ({
+      name: "META-INF/manifest.xml",
+      data: `<manifest:manifest><manifest:file-entry manifest:full-path="/" manifest:media-type="${ODT}"/><manifest:file-entry manifest:full-path="${path}" manifest:media-type="${type}"/></manifest:manifest>`,
+    });
+    expect(check("odt", odf(ODT, [manifest("Pictures/image1.png", "image/svg+xml"), { name: "Pictures/image1.png", data: plain }]))).toBe("odt holds a part whose name and declared content type disagree");
+    // A reader sniffs an OpenDocument picture's content, so a member with an svg root is checked as svg whatever its suffix.
+    for (const name of ["Pictures/image1", "Pictures/image1.xml", "Pictures/image1.dat"]) {
+      expect(check("odt", odf(ODT, [{ name, data: active }])), name).toBe("odt has an svg part that contains an event handler attribute");
+    }
+    expect(check("odt", odf(ODT, [{ name: "Pictures/image1", data: '<s:svg xmlns:s="http://www.w3.org/2000/svg"/>' }]))).toBe("odt holds an image part its content does not match");
+    expect(check("odt", odf(ODT, [{ name: "Pictures/image1.svgz", data: Buffer.from([0x1f, 0x8b, 8, 0, 0, 0, 0, 0]) }]))).toBe("odt holds a gzip-compressed part the check cannot read");
+    expect(check("odt", odf(ODT, [manifest("Pictures/image1.svg", "image/svg+xml"), { name: "Pictures/image1.svg", data: plain }, { name: "Pictures/image1", data: plain }]))).toBeUndefined();
+    expect(check("odt", odf(ODT, [{ name: "manifest.rdf", data: '<?xml version="1.0" encoding="utf-8"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"/>' }, { name: "Pictures/image1.svm", data: "VCLMTF\x01\x00" }]))).toBeUndefined();
+  });
+
   it("PRD-001.R65 review: a signed document: an empty signature origin and a scanned signature part", () => {
     const signed = (origin: string, signature: string): Buffer =>
       docx(
