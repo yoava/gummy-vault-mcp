@@ -18,6 +18,14 @@ export function hasSvgRoot(text: string): boolean {
   return prolog(text) !== undefined;
 }
 
+/** An svg start tag, any prefix or case: what a reader sniffing content may take for an svg image. */
+const SVG_START = /<(?:[^\s/>:<!?]+:)?svg[\s/>]/iu;
+
+/** True when the text holds an svg start tag anywhere, so a reader that sniffs content may render it as svg. */
+export function mentionsSvg(text: string): boolean {
+  return SVG_START.test(text);
+}
+
 /** The text with its permitted DOCTYPE blanked (offsets kept), for the XML scan of an svg part; undefined unless `hasSvgRoot`. */
 export function blankDoctype(text: string): string | undefined {
   const found = prolog(text);
