@@ -1,4 +1,5 @@
 import { markupRefusal } from "./active.js";
+import { decodeBase64 } from "./base64.js";
 import { ADD_IN, EXTERNAL_DATA, isSafeLink, OBJECT_TYPES, readRelationships, resolveInside, sourceOf, unsafeReference } from "./relationships.js";
 import { blankDoctype, hasSvgRoot, mentionsSvg } from "./svg.js";
 import type { Refusal } from "./refusal.js";
@@ -306,8 +307,8 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
     const part = partOf(entry);
     if (part.folder) continue;
     const name = entry.name.toLowerCase();
-    // An ODF svg member is checked as svg, an rdf one (manifest.rdf) as XML; any other must be a known picture (see below).
-    let kind: PartKind | undefined = part.ext === "xml" || part.ext === "rels" || (odf && part.ext === "rdf") ? "xml" : RASTER.has(part.ext) ? "image" : odf && part.ext === "svg" ? "svg" : undefined;
+    // An ODF svg member is checked as svg, an rdf one (manifest.rdf) as XML; any other must be a known picture (see below). Only OOXML has relationship parts.
+    let kind: PartKind | undefined = part.ext === "xml" || (!odf && part.ext === "rels") || (odf && part.ext === "rdf") ? "xml" : RASTER.has(part.ext) ? "image" : odf && part.ext === "svg" ? "svg" : undefined;
     let type: string | undefined;
     if (declared !== undefined && name !== "[content_types].xml") {
       type = declared.overrides.get(`/${name}`) ?? declared.defaults.get(part.ext);
@@ -316,6 +317,8 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
       if (SVG_TYPE.test(type) && part.ext !== "svg") return named(TYPE_CONFLICT);
       kind = ooxmlKind(name, part.ext, type, part.embedded);
       if (kind === undefined) return named(part.embedded ? NOT_RASTER : PART_TYPE);
+      // A relationship part is read as relationships whatever its type, so it must declare that type.
+      if (isRelationshipPart(name, odf) && type !== RELATIONSHIPS_TYPE) return named(PART_TYPE);
     }
     // Likewise an ODF member the manifest declares svg.
     if (SVG_TYPE.test(manifest.get(name) ?? "") && part.ext !== "svg") return named(TYPE_CONFLICT);
@@ -326,13 +329,13 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
   const hyperlinks = new Map<string, ReadonlySet<string>>();
   const targetedBy = new Map<string, Set<string>>();
   for (const [name, { entry }] of parts) {
-    if (partOf(entry).ext !== "rels") continue;
+    if (!isRelationshipPart(name, odf)) continue;
     const content = read(entry);
     if (!(content instanceof Uint8Array)) return content;
     const text = xmlText(content);
     const relationships = text === undefined ? undefined : readRelationships(text);
     if (relationships === undefined) return named(UNREADABLE);
-    const source = sourceOf(name) ?? name;
+    const source = sourceOf(name) ?? "";
     const base = source.slice(0, source.lastIndexOf("/") + 1);
     const ids = new Set(hyperlinks.get(source));
     const seenIds = new Set<string>();
@@ -384,14 +387,14 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
       if (signature?.(content) !== true) return named(part.embedded ? NOT_RASTER : BAD_IMAGE);
       continue;
     }
-    if (part.ext === "rels") continue;
+    if (isRelationshipPart(name, odf)) continue;
     if (kind === "svg") {
       const refusal = svgPartRefusal(content);
       if (refusal !== undefined) return named(refusal);
     }
     const text = xmlText(content, kind === "svg" ? blankDoctype : undefined);
     const mode: LinkMode = kind === "vml" || kind === "svg" ? kind : isCustomData(name, kind, type, targetedBy.get(name)) ? "data" : "xml";
-    const refusal = text === undefined ? UNREADABLE : odf && kind !== "svg" ? odfPart(text, name) : ooxmlPart(text, name, mode, hyperlinks.get(name));
+    const refusal = text === undefined ? UNREADABLE : odf && kind !== "svg" ? odfPart(text, name, budget) : ooxmlPart(text, name, mode, hyperlinks.get(name));
     if (refusal !== undefined) return named(refusal);
     hyperlinks.delete(name);
   }
@@ -403,6 +406,12 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
 }
 
 const UNREADABLE: Refusal = { code: "malformed-package", message: "has an unreadable XML part" };
+const RELATIONSHIPS_TYPE = "application/vnd.openxmlformats-package.relationships+xml";
+
+/** Whether a part is an OPC relationship part: OOXML only, a `.rels` part in a `_rels` folder (see `sourceOf`). Any other `.rels` part is checked by its kind. */
+function isRelationshipPart(name: string, odf: boolean): boolean {
+  return !odf && sourceOf(name) !== undefined;
+}
 const DUPLICATE: Refusal = { code: "malformed-package", message: "declares a content type or relationship id twice" };
 const NO_MAIN: Refusal = { code: "wrong-kind", message: "has no main part its package relationship names with its type" };
 /** An element naming an attribute the check reads twice, under two prefixes. */
@@ -746,16 +755,27 @@ function linkRefusal(tag: Tag, base: string, mode: LinkMode): Refusal | undefine
  * An OpenDocument event listener, script, DDE link, OLE object, applet or
  * plugin element (any prefix), a hyperlink (`a`) whose `href` is not a
  * safe link (see `isSafeLink`), an `href` outside the package on anything
- * else, an OLE media type or a script link.
+ * else, an OLE media type or a script link, or inline image data
+ * (`binary-data`) that is not a known picture (see `inlineRefusal`).
  */
-function odfPart(text: string, name: string): Refusal | undefined {
+function odfPart(text: string, name: string, budget: { remaining: number }): Refusal | undefined {
+  /** Offset just past an open `binary-data` start tag; its next tag must be its end tag. */
+  let inline: number | undefined;
   for (const tag of tags(text)) {
     if (tag === undefined) return UNREADABLE;
+    if (inline !== undefined) {
+      if (!tag.end || tag.local !== "binary-data") return INLINE_IMAGE;
+      const refusal = inlineRefusal(text.slice(inline, text.indexOf("<", inline)), budget);
+      if (refusal !== undefined) return refusal;
+      inline = undefined;
+      continue;
+    }
     if (tag.end) continue;
     const refusal = ODF_ELEMENTS.get(tag.local);
     if (refusal !== undefined) return refusal;
     const formula = formulaRefusal(text, tag);
     if (formula !== undefined) return formula;
+    if (tag.local === "binary-data" && !tag.empty) inline = tag.after;
     if (repeatsLocal(tag.attributes, ODF_ATTRIBUTES)) return TWO_NAMES;
     const href = attribute(tag.attributes, "href");
     if (href === undefined) continue;
@@ -765,9 +785,29 @@ function odfPart(text: string, name: string): Refusal | undefined {
     }
     if (name === "meta.xml" && tag.local === "template" ? !isTemplateHref(href) : resolveInside("", href) === undefined) return OUTSIDE;
   }
+  if (inline !== undefined) return INLINE_IMAGE;
   const decoded = decodeXml(text).toLowerCase();
   if (decoded.includes("vnd.sun.star.oleobject")) return NOT_RASTER;
   return decoded.includes("vnd.sun.star.script:") ? EVENTS : undefined;
+}
+
+const INLINE_IMAGE: Refusal = { code: "part-type", message: "holds inline image data that is not a known image or metafile" };
+const INLINE_LIMIT: Refusal = { code: "inflate-limit", message: "expands past the check limit" };
+
+/**
+ * Inline image data a reader decodes and sniffs, held to the packaged
+ * member rule: the text of a `binary-data` element, XML white space
+ * dropped, must be canonical base64 (see `decodeBase64`) of an empty, known
+ * raster or metafile picture (see `isKnownPicture`); its decoded bytes are
+ * charged to `budget`.
+ */
+function inlineRefusal(raw: string, budget: { remaining: number }): Refusal | undefined {
+  const encoded = decodeXml(raw).replace(/[\t\n\r ]/gu, "");
+  if (Math.floor((encoded.length * 3) / 4) > budget.remaining) return INLINE_LIMIT;
+  const bytes = decodeBase64(encoded);
+  if (bytes === undefined) return INLINE_IMAGE;
+  budget.remaining -= bytes.length;
+  return isKnownPicture(bytes) ? undefined : INLINE_IMAGE;
 }
 
 /**
