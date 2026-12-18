@@ -167,6 +167,10 @@ their prefix (README says so).
   - Security review: INDIRECT builds a reference to another document
     from any text, a cell's included, so it refuses as an external
     function.
+- Codex final recheck 3 (e915a66..80afe0a), fixed in round E:
+  - E1: object streams sharing a number merge their member numbers as
+    they decode, so each compressed row is one lookup; 2292 system PDFs
+    unchanged.
 
 ## Independent review
 
