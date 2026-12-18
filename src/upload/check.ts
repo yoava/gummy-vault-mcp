@@ -17,9 +17,10 @@ export interface UploadLimits {
  * undefined when it may be written (PRD-001.R65, R50 at upload): text
  * types must be valid UTF-8, every other type must carry its signature,
  * PDF, OOXML, OpenDocument and svg files pass their deeper check, and
- * svg, html and css hold nothing that runs script (see `activeContent`).
+ * svg, html and css hold nothing that runs script (see `activeContent`),
+ * by their extension and by `mediaType`, the type configured for it.
  */
-export function checkUpload(extension: string, bytes: Uint8Array, limits: UploadLimits): Refusal | undefined {
+export function checkUpload(extension: string, bytes: Uint8Array, limits: UploadLimits, mediaType = ""): Refusal | undefined {
   const type = Object.hasOwn(UPLOAD_TYPES, extension) ? UPLOAD_TYPES[extension] : undefined;
   if (type === undefined) return { code: "type", message: `${extension} is not an uploadable type` };
   if (type.signature !== undefined && !type.signature(bytes)) {
@@ -34,7 +35,7 @@ export function checkUpload(extension: string, bytes: Uint8Array, limits: Upload
     }
   }
   const deep = deepCheck(extension, bytes, type, text, limits);
-  return deep ?? (text === undefined ? undefined : activeContent(extension, text));
+  return deep ?? (text === undefined ? undefined : activeContent(extension, text, mediaType));
 }
 
 function deepCheck(extension: string, bytes: Uint8Array, type: UploadType, text: string | undefined, limits: UploadLimits): Refusal | undefined {
