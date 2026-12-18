@@ -84,10 +84,16 @@ where the sources are silent, each fail closed:
   words, a leading `#`, digits only, a word YAML 1.1 reads as a boolean,
   number or date), the legacy `tag` key and any other spelling folding
   to `tags` or `tag` give maybe tags; a value that is not text still
-  makes tags unknown. When a `---` marker line has trailing blanks, a
-  `#tag` anywhere in the note, read as one body, is maybe (a reader may
-  not take it as frontmatter, and a fence opened in the YAML moves which
-  body lines are code).
+  makes tags unknown. When another key folds to `tags` too, every
+  declared tag is maybe (Obsidian takes the first key in any case).
+- Frontmatter readers may split differently: when a note opens with
+  `---` and either marker is not exactly `---` or a YAML line starts
+  with `---`, the note is also read as one body (a reader refusing the
+  markers) and as frontmatter from the first line to the next line
+  starting with `---`, the body after those three characters (Obsidian's
+  metadata parser). A tag is sure only when every reading makes it sure;
+  a reading whose YAML is unparseable, over 64 KiB or holds a non-text
+  tag value makes the note's tags unknown.
 - When the scanner cannot tell where a construct ends (a fence line
   inside another open construct, a fence line less indented than its
   opener, `%%`, `$$` or `<!--` inside a code span), every later tag is
@@ -112,7 +118,10 @@ Acceptance:
   later tag maybe (Codex review of 3d846fd, findings 1 and 3).
 - AC-4: Frontmatter as in Spec: `tags` list and one-tag string sure;
   multi-word strings, leading `#`, digits-only items, `tag` and other
-  spellings maybe; non-text values unknown.
+  spellings maybe; non-text values unknown. A `---`-prefixed YAML line,
+  a marker with trailing blanks or more after it, and two keys folding to
+  `tags` leave no declared tag sure, and a tag after a `---` prefix line
+  is maybe (Codex review of 3d846fd, finding 2).
 - AC-5: `explain` prints maybe tags; README and ADR-003 state how tags
   are read; plan backlog item 4 is removed.
 - AC-6: Scanning stays linear: a 1 MiB note of backtick runs, `#`
@@ -166,7 +175,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T1 | this task, `docs(tasks): plan reading tags as viewers do` | done |
 | T2 | scanner, facts, selector, explain, docs, `fix(policy): read tags as viewers do` | done |
 | T3 | reference definitions, `fix(policy): keep tags in reference definitions maybe` | done |
-| T4 | frontmatter readings, `fix(policy): keep frontmatter tags maybe where readers split differently` | planned |
+| T4 | frontmatter readings, `fix(policy): keep frontmatter tags maybe where readers split differently` | done |
 | T5 | link titles and nested list code, `fix(policy): keep tags in link titles and nested code maybe` | planned |
 | T6 | linear time, `fix(policy): scan tags in linear time for every input` | planned |
 
@@ -201,6 +210,10 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
     readers take as prose after the destination; `[a]: b " #x"`, a title
     on the next line and a label over two lines gave sure tags readers
     keep in the definition. 5 tests failed before, pass after.
+  - T4: `---\n---x: #x\n---` hid `#x`, which Obsidian reads after its
+    prefix closer; `--- ` and `Tags:` beside `tags:` gave sure declared
+    tags. 6 tests failed before, pass after. Two earlier AC-4 tests that
+    expected a sure `a` under a loose marker now expect it maybe.
 
 ## Independent review
 

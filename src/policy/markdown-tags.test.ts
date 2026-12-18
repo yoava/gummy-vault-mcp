@@ -170,13 +170,13 @@ describe("TASK-009 AC-4: frontmatter", () => {
   });
 
   it("TASK-009 AC-4 (PRD-001.R62): with a marker line holding trailing blanks, a #tag in the YAML is maybe", () => {
-    expect(read("--- \ntags: [a]\n#x\n---\n")).toEqual({ sure: ["a"], maybe: ["x"] });
+    expect(read("--- \ntags: [a]\n#x\n---\n")).toEqual({ sure: [], maybe: ["a", "x"] });
     expect(read("---\ntags: [a]\n#x\n---\n")).toEqual({ sure: ["a"], maybe: [] });
   });
 
   it("TASK-009 AC-4 (PRD-001.R7): with a loose marker, a #tag in a fence that only the frontmatter split closes is maybe", () => {
     // Read as one body, the fence opened in the YAML closes at the body's first fence line, leaving #x as prose.
-    expect(read("--- \ntags: [a]\nnote: |\n  ```\n---\n```\n#x\n```\n")).toEqual({ sure: ["a"], maybe: ["x"] });
+    expect(read("--- \ntags: [a]\nnote: |\n  ```\n---\n```\n#x\n```\n")).toEqual({ sure: [], maybe: ["a", "x"] });
     expect(read("---\ntags: [a]\nnote: |\n  ```\n---\n```\n#x\n```\n")).toEqual({ sure: ["a"], maybe: [] });
   });
 
@@ -188,6 +188,23 @@ describe("TASK-009 AC-4: frontmatter", () => {
   it("TASK-009 AC-1 (PRD-001.R7): with a lone CR, a #tag on a fenced line is maybe", () => {
     expect(read("x\r```\n#secret\n```\n")).toEqual({ sure: [], maybe: ["secret"] });
     expect(read("```\n#secret\n```\n")).toEqual({ sure: [], maybe: [] });
+  });
+
+  it.each([
+    ["a line opening with the marker inside the YAML", "---\n---x: #x\n---\n", { sure: [], maybe: ["x"] }],
+    ["an opening marker with trailing blanks", "--- \ntags: [x]\n---\n", { sure: [], maybe: ["x"] }],
+    ["a closing marker with trailing blanks", "---\ntags: [x]\n--- \n", { sure: [], maybe: ["x"] }],
+    ["keys that differ only in case", "---\nTags: [y]\ntags: [x]\n---\n", { sure: [], maybe: ["x", "y"] }],
+    ["an opening line with more after the marker", "---x\ntags: [x]\n---\n#b\n", { sure: ["b"], maybe: ["x"] }],
+  ])("TASK-009 AC-4 (PRD-001.R62): with %s, declared tags are maybe", (_, text, expected) => {
+    expect(read(text)).toEqual(expected);
+  });
+
+  it("TASK-009 AC-4 (PRD-001.R7): frontmatter a reader splits differently neither hides a tag from a deny nor makes one sure for a limit", () => {
+    expect([...refusing("---\n---x: #secret\n---\n")].sort()).toEqual(["public-only", "secret"]);
+    expect(refusing("--- \ntags: [public]\n---\n")).toEqual(["public-only"]);
+    expect(refusing("---\nTAGS: [other]\ntags: [public]\n---\n")).toEqual(["public-only"]);
+    expect(refusing("---\ntags: [public]\n---\n")).toEqual([]);
   });
 
   it("TASK-009 AC-4 (PRD-001.R7): a value that is not text keeps tags unknown", () => {

@@ -103,7 +103,9 @@ export function pathFacts(rel: string, kind: "file" | "folder"): Pick<FileFacts,
  * ciphertext, invalid UTF-8, unparseable frontmatter, a duplicate or
  * non-string top-level key, a YAML merge key (`<<`) anywhere, frontmatter
  * over MAX_FRONTMATTER_BYTES, and notes over `maxBytes` make properties and
- * tags unknown (ADR-003).
+ * tags unknown (ADR-003). Where readers may split frontmatter differently
+ * (`otherSplits`), a tag is sure only when every split makes it sure, and
+ * a split whose tags are unknown makes the note's tags unknown.
  */
 export function contentFacts(bytes: Uint8Array | undefined, markdown: boolean, maxBytes: number): ContentFacts {
   const encrypted = bytes === undefined ? undefined : startsWith(bytes, GITCRYPT_HEADER);
@@ -119,19 +121,23 @@ export function contentFacts(bytes: Uint8Array | undefined, markdown: boolean, m
   if (text.startsWith("---") && /\r(?!\n)/u.test(text)) return { ...UNKNOWN, encrypted };
   const split = splitFrontmatter(text);
   if (split === undefined) return { ...UNKNOWN, encrypted };
-  const { yaml, body, loose } = split;
-  if (yaml !== undefined && Buffer.byteLength(yaml, "utf8") > MAX_FRONTMATTER_BYTES) return { ...UNKNOWN, encrypted };
-  const properties = yaml === undefined ? EMPTY_PROPERTIES : parseProperties(yaml);
+  const properties = splitProperties(split);
   if (properties === undefined) return { ...UNKNOWN, encrypted };
-  const declared = declaredTags(properties);
-  if (declared === undefined) return { properties, tags: "unknown", maybeTags: EMPTY_TAGS, encrypted };
-  const inline = bodyTags(body);
-  // A reader that does not take a marker with trailing blanks reads the whole note as body text,
-  // where a fence opened in the YAML can change which body lines are code.
-  const asBody = loose ? bodyTags(text) : { sure: [], maybe: [] };
+  const strict = rawTags(properties, split.body);
+  if (strict === undefined) return { properties, tags: "unknown", maybeTags: EMPTY_TAGS, encrypted };
+  const readings = [strict];
+  for (const other of otherSplits(text)) {
+    const otherProperties = splitProperties(other);
+    const found = otherProperties === undefined ? undefined : rawTags(otherProperties, other.body);
+    if (found === undefined) return { properties, tags: "unknown", maybeTags: EMPTY_TAGS, encrypted };
+    readings.push(found);
+  }
+  // A tag is sure only when every reading of the note makes it sure.
+  const sureSets = readings.map((reading) => new Set(reading.sure));
+  const sureRaw = new Set(strict.sure.filter((raw) => sureSets.every((set) => set.has(raw))));
   const tags = new Set<string>();
-  const unsure: string[] = [...declared.maybe, ...inline.maybe, ...asBody.sure, ...asBody.maybe];
-  for (const raw of [...declared.sure, ...inline.sure]) {
+  const unsure = readings.flatMap((reading) => [...reading.maybe, ...reading.sure.filter((raw) => !sureRaw.has(raw))]);
+  for (const raw of sureRaw) {
     const [folded] = normalizeTag(raw);
     if (folded === undefined) continue;
     // A viewer that only lowercases may read another tag ("ß", "ﬁ", final sigma).
@@ -151,20 +157,60 @@ function startsWith(bytes: Uint8Array, prefix: Uint8Array): boolean {
   return bytes.length >= prefix.length && prefix.every((byte, i) => bytes[i] === byte);
 }
 
+/** A note split into its frontmatter YAML, if any, and its body. */
+interface Split {
+  readonly yaml: string | undefined;
+  readonly body: string;
+}
+
 /**
- * Frontmatter is a first line "---" up to the next line "---"; undefined
- * when it is never closed. `loose` when either marker has trailing blanks.
+ * Frontmatter is a first line "---" up to the next line "---", either
+ * with trailing blanks; undefined when it is never closed.
  */
-function splitFrontmatter(
-  text: string,
-): { readonly yaml: string | undefined; readonly body: string; readonly loose: boolean } | undefined {
+function splitFrontmatter(text: string): Split | undefined {
   const open = /^---[ \t]*\r?\n/u.exec(text);
-  if (open === null) return { yaml: undefined, body: text, loose: false };
+  if (open === null) return { yaml: undefined, body: text };
   const rest = text.slice(open[0].length);
   const close = /(?:^|\r?\n)---[ \t]*(?:\r?\n|$)/u.exec(rest);
   if (close === null) return undefined;
-  const loose = /---[ \t]/u.test(open[0]) || /---[ \t]/u.test(close[0]);
-  return { yaml: rest.slice(0, close.index), body: rest.slice(close.index + close[0].length), loose };
+  return { yaml: rest.slice(0, close.index), body: rest.slice(close.index + close[0].length) };
+}
+
+/**
+ * The other splits readers may make of a note opening with "---", unless
+ * its markers are exact and no YAML line starts with "---": the whole note
+ * as body (a reader refusing the markers), and frontmatter from the first
+ * line to the next line starting with "---", the body after those three
+ * characters (Obsidian's metadata parser, Codex review of 3d846fd).
+ */
+function otherSplits(text: string): Split[] {
+  if (!text.startsWith("---")) return [];
+  const lineEnd = text.indexOf("\n");
+  if (lineEnd < 0) return [];
+  const rest = text.slice(lineEnd + 1);
+  const close = /(?:^|\r?\n)---/u.exec(rest);
+  const after = close === null ? "" : rest.slice(close.index + close[0].length);
+  if (/^---\r?\n/u.test(text) && close !== null && /^(?:\r?\n|$)/u.test(after)) return [];
+  const whole: Split = { yaml: undefined, body: text };
+  return close === null ? [whole] : [whole, { yaml: rest.slice(0, close.index), body: after }];
+}
+
+/** Properties of a split: empty without frontmatter, undefined when unknown. */
+function splitProperties(split: Split): ReadonlyMap<string, unknown> | undefined {
+  if (split.yaml === undefined) return EMPTY_PROPERTIES;
+  if (Buffer.byteLength(split.yaml, "utf8") > MAX_FRONTMATTER_BYTES) return undefined;
+  return parseProperties(split.yaml);
+}
+
+/** Raw declared and inline tags of one reading, not yet folded; undefined when unknown. */
+function rawTags(
+  properties: ReadonlyMap<string, unknown>,
+  body: string,
+): { readonly sure: string[]; readonly maybe: string[] } | undefined {
+  const declared = declaredTags(properties);
+  if (declared === undefined) return undefined;
+  const inline = bodyTags(body);
+  return { sure: [...declared.sure, ...inline.sure], maybe: [...declared.maybe, ...inline.maybe] };
 }
 
 /** A tag as a viewer that only lowercases reads it, without "#" and the emoji variation selector (R46). */
@@ -210,19 +256,22 @@ function hasAmbiguousKey(doc: Document): boolean {
 /**
  * Raw tags from every frontmatter key that folds to `tags` or the legacy
  * `tag`, united, so no spelling of the key hides a tag from a restriction.
- * Only the key `tags` gives sure tags: `tag` is no default property since
- * Obsidian 1.9, and other spellings are unsettled (TASK-009).
+ * Only the key `tags` gives sure tags, and only when no other key folds to
+ * `tags` (Obsidian takes the first key in any case): `tag` is no default
+ * property since Obsidian 1.9, and other spellings are unsettled (TASK-009).
  */
 function declaredTags(properties: ReadonlyMap<string, unknown>): { sure: string[]; maybe: string[] } | undefined {
+  const keys = [...properties].map(([key, value]) => ({ key, value, folded: fold(key) }));
+  const single = keys.filter(({ folded }) => folded === "tags").length === 1;
   const sure: string[] = [];
   const maybe: string[] = [];
-  for (const [key, value] of properties) {
-    const folded = fold(key);
+  for (const { key, value, folded } of keys) {
     if (folded !== "tags" && folded !== "tag") continue;
     const found = frontmatterTags(value);
     if (found === undefined) return undefined;
-    sure.push(...(key === "tags" ? found.sure : []));
-    maybe.push(...found.maybe, ...(key === "tags" ? [] : found.sure));
+    const exact = single && key === "tags";
+    sure.push(...(exact ? found.sure : []));
+    maybe.push(...found.maybe, ...(exact ? [] : found.sure));
   }
   return { sure, maybe };
 }
