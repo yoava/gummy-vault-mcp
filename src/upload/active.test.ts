@@ -78,6 +78,20 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     expect(check("html", '<p style="width: expr&#101;ssion(alert(1))">x</p>')).toMatch(/^html contains css that runs script/u);
   });
 
+  it("PRD-001.R65 codex final recheck: a style element ends only at its own end tag, as HTML and XML read it (C5)", () => {
+    const CSS = "p { behavior: url(x.htc) }";
+    // HTML keeps reading the style sheet past an end tag whose name only starts with style, or has a prefix.
+    for (const early of ["</styles>", "</style-x>", "</x:style>"]) {
+      expect(check("html", `<style>p { color: red }${early}${CSS}</style><p>x</p>`), early).toBe("html contains css that runs script (behavior:)");
+    }
+    // XML ends a prefixed style element only at its own end tag.
+    expect(check("svg", SVG(`<s:style xmlns:s="http://www.w3.org/2000/svg">p { color: red }</s:styles>${CSS}</s:style>`))).toBe("svg contains css that runs script (behavior:)");
+    for (const end of ["</style>", "</STYLE>", "</style >", "</style/>"]) {
+      expect(check("html", `<style>p { color: red }${end}<p>Notes on behavior: a talk</p>`), end).toBeUndefined();
+    }
+    expect(check("svg", SVG(`<s:style xmlns:s="http://www.w3.org/2000/svg">p { color: red }</s:style ><text>behavior: a talk</text>`))).toBeUndefined();
+  });
+
   it("PRD-001.R65 review: refuses svg scripts, handlers, foreignObject, handler elements and animated links", () => {
     const refused: readonly [string, string][] = [
       [SVG("<script>alert(1)</script>"), "svg contains a script element"],
@@ -171,6 +185,8 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       ["equals signs", (n) => "=".repeat(n)],
       ["equals before references", (n) => '="&Tab;'.repeat(n)],
       ["style elements", (n) => "<style>".repeat(n)],
+      ["style elements closed only for HTML", (n) => "<style></STYLE>".repeat(n)],
+      ["prefixed style elements never closed", (n) => "<s:style></s:style ".repeat(n)],
       ["css comments", (n) => `<style>${"/*".repeat(n)}`],
       ["long names", (n) => ` ${"x".repeat(n)}`],
       ["doctype starts", (n) => "<!doctype x".repeat(n)],
