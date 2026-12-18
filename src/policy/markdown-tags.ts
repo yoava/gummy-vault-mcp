@@ -304,10 +304,10 @@ function referenceStart(stripped: string): { next: Reference | undefined } | und
   return colon < 0 ? undefined : { next: afterColon(stripped.slice(colon + 2)) };
 }
 
-/** Whether a fence follows a label's `]:`: a footnote's content, where Obsidian opens a code block. */
+/** Whether a fence, in or out of containers, follows a label's `]:`: a footnote's content, where Obsidian opens a code block. */
 function fenceAfterLabel(line: string): boolean {
   const colon = line.indexOf("]:");
-  return colon >= 0 && fenceRun(line.slice(colon + 2).trimStart()) !== undefined;
+  return colon >= 0 && fenceRun(stripContainers(line.slice(colon + 2).trimStart())) !== undefined;
 }
 
 /** One line read while a definition may go on: whether it is part of it, and what may follow. */

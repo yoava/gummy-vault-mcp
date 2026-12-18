@@ -310,6 +310,8 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     ["a footnote", "[^1]:~~~\n#x"],
     ["a footnote after a space", "[^1]: ~~~\n#x"],
     ["a label closed on a later line", "[a\n]:~~~\n#x"],
+    ["a footnote, in a block quote", "[^1]:>~~~\n#x"],
+    ["a footnote, in a list item", "[^1]: - ~~~\n#x"],
   ])("TASK-009 AC-3 (PRD-001.R7): a fence after the colon of %s may open a code block", (_, text) => {
     expectMaybeX(`${text}\n`);
   });

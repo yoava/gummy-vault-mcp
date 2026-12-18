@@ -99,8 +99,9 @@ where the sources are silent, each fail closed:
   line, and a title opening on the next non-empty line until its closing
   quote or parenthesis or an empty line. A fence or block marker on those
   lines, or a code span or construct left open there, or a fence line
-  right after the definition or right after its `]:` (a footnote's
-  content), makes every later tag maybe.
+  right after the definition or right after its `]:`, in or out of
+  quote and list markers (a footnote's content), makes every later tag
+  maybe.
 - Tags in headings, lists, block quotes and tables, after a space, are
   sure; `# Title` is a heading and `#123` is not a tag.
 - Frontmatter: the exact key `tags`, as a list of one-tag strings or one
@@ -229,6 +230,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T12 | image texts and labels, `fix(policy): keep tags in image texts and reference labels maybe` | done |
 | T8b | fence after a definition, `fix(policy): treat a fence line after a definition as uncertain` | done |
 | T8c | fence in a footnote, `fix(policy): treat a fence after a label colon as uncertain` | done |
+| T8d | fence in a footnote's container, `fix(policy): find a fence in a footnote's quote or list` | done |
 | T7a | raw HTML in an HTML block, `fix(policy): treat a raw HTML start inside an HTML block as uncertain` | done |
 
 ## Run log
@@ -359,6 +361,11 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
         `#x` after it was sure. A raw HTML start inside an open HTML
         block now makes every later tag maybe. 2 tests failed before,
         pass after.
+    - Fuzzers rerun after T7a (fence mode, seeds 1 and 7) found two more:
+      - T8d: a footnote's content may open a quote or list holding a
+        fence (`[^1]:>~~~`), which T8c's check missed. Container
+        markers after `]:` are now stripped first. 2 tests failed
+        before, pass after.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without
