@@ -70,7 +70,22 @@ Highest first. An item leaves in the commit that does it.
    OpenDocument formula's external sheet reference
    (`'file:///...'#$Sheet1.A1`) is not refused (F8); xml and xht written
    as text get no script check, which covers svg, html, htm and css only
-   (F6).
+   (F6). Codex final recheck partials, each harmless or bounded today: PDF
+   stream lengths that do not resolve or conflict (F30; the every-byte
+   sweep reads all raw bytes), inflate work after a failed layer (F32;
+   bounded at a few times the budget, and a damaged content stream must
+   still pass), tokens before `/First` and duplicate object stream members
+   (F33; every decoded byte is scanned, every definition checked), xref
+   member identity and `/URI` binding (F29, F31; every loadable object is
+   raw or strictly decoded and every `/URI` definition is checked); ODF
+   `mimetype` read outside the inflate budget (F11; capped at 256 bytes)
+   and template paths above the package (F11; LibreOffice writes them);
+   the OPC relationship namespace and full officeDocument URI (F16; they
+   only pick the main part). False refusals accepted in that round: a
+   CDATA- or comment-wrapped style sheet and a `<` in css (media ranges);
+   a `|` in any Office `value` or `val`; gzip (emz, svgz) and other
+   unsigned ODF members; a manifest with a DOCTYPE (macOS textutil's ODT,
+   refused before too).
 9. Other ways in: stdio (R18), OIDC issuers (R26), static tokens (R28).
 10. Packaging for publish (D-03): `bin`, `files` allowlist, tarball smoke
    test, npm and container image.
