@@ -261,20 +261,22 @@ export class WriteView {
       if (from === undefined || to === undefined || hasBidiControl(to)) return unavailable({ reason: "invalid-path" });
       if (within(from, to)) return invalid({ hidden: from, toHidden: to, reason: "into-itself" });
       let denied: Denied | undefined;
-      // A file moved to another extension must pass that extension's content check, as a create there would.
-      let moved: Refusal | undefined;
-      const recheck = this.#extension(from) === this.#extension(to) ? undefined : (bytes: Uint8Array): void => void (moved = this.#contentRefusal(to, bytes, UPLOAD_TYPES[this.#extension(to)] !== undefined));
+      // A file moved to another extension must pass that extension's content check, as a create there would; the caller then needs read on it, as the answer tells of its content.
+      const checked = this.#extension(from) !== this.#extension(to);
+      let held: Uint8Array | undefined;
       const written = await this.#writer.move(
         from,
         to,
         async (touched) => {
-          const outcome = await this.#approve(caller, "move", touched, from, to, signal);
+          const content = checked && touched.kind === "file";
+          const outcome = await this.#approve(caller, "move", touched, from, to, signal, content);
           if (typeof outcome === "object") denied = outcome;
           if (typeof outcome === "object") return DENIED;
-          // Checked after every other decision, so only a caller who may move the file learns of it.
-          return outcome ?? (moved === undefined || touched.kind !== "file" ? undefined : MOVED);
+          if (outcome !== undefined || !content) return outcome;
+          // Checked after every other decision, so only a caller who may move and read the file learns of it, and no one else costs the check.
+          return held === undefined || this.#contentRefusal(to, held, UPLOAD_TYPES[this.#extension(to)] !== undefined) !== undefined ? MOVED : undefined;
         },
-        this.#inspection(caller, "move", from, signal, (decision) => (denied = { decision }), recheck),
+        this.#inspection(caller, "move", from, signal, (decision) => (denied = { decision }), checked ? (bytes) => (held = bytes) : undefined),
       );
       if (!written.ok) return denied === undefined ? refused(written, from, to) : deniedAnswer(denied, from, to);
       return {
@@ -370,8 +372,8 @@ export class WriteView {
    * denial (given to `deny`) for the kind it is, before anything beneath it
    * is read; otherwise every source file is judged as it is read, keeping
    * its servability and content facts but not its bytes (a file source's
-   * bytes go to `held` first), the walk bounded in entries and stopped at
-   * the deadline.
+   * bytes go to `held` first, and a file source then also needs `read`),
+   * the walk bounded in entries and stopped at the deadline.
    */
   #inspection(
     caller: Identity,
@@ -396,7 +398,7 @@ export class WriteView {
       },
       source: (kind) => {
         if ((kind === "file" ? this.#vault.pathRule(from) : this.#vault.folderRule(from)) !== undefined) return DENIED;
-        const settled = settledDenial(this.#needed(caller, action, from, kind));
+        const settled = settledDenial(this.#needed(caller, action, from, kind, held !== undefined && kind === "file"));
         if (settled === undefined) return undefined;
         deny(settled);
         return DENIED;
@@ -404,9 +406,9 @@ export class WriteView {
     };
   }
 
-  /** Path decisions of every action `action` needs on one path. */
-  #needed(caller: Identity, action: WriteAction, rel: string, kind: "file" | "folder" = "file"): readonly Needed[] {
-    return NEEDS[action].map((need) => ({ action: need, judged: this.#access.byPath(caller, need, rel, kind) }));
+  /** Path decisions of every action `action` needs on one path, and `read` when `reads`. */
+  #needed(caller: Identity, action: WriteAction, rel: string, kind: "file" | "folder" = "file", reads = false): readonly Needed[] {
+    return [...NEEDS[action], ...(reads ? (["read"] as const) : [])].map((need) => ({ action: need, judged: this.#access.byPath(caller, need, rel, kind) }));
   }
 
   /** The first denial among the needed actions a path decision left open, decided on full facts. */
@@ -445,7 +447,8 @@ export class WriteView {
    * the caller has every needed action on each path, a moved file judged
    * at `to` with its own content; no moved file sheds a restriction (R63)
    * or gives the caller an action it lacked at the source (G7); and a
-   * moved file keeps its media type.
+   * moved file keeps its media type. With `reads`, the caller also needs
+   * `read` on the source file, whose content the move checks.
    */
   async #approve(
     caller: Identity,
@@ -454,6 +457,7 @@ export class WriteView {
     from: string,
     to: string | undefined,
     signal: AbortSignal,
+    reads = false,
   ): Promise<string | Denied | undefined> {
     const files: { readonly rel: string; readonly at?: string }[] = [];
     const folders: string[] = [...touched.made];
@@ -471,7 +475,7 @@ export class WriteView {
     }
     for (const folder of touched.made) if (this.#vault.folderRule(folder) !== undefined) return DENIED;
     // Path facts settle most decisions before any held file is judged.
-    const sourceNeeds = files.map(({ rel }) => this.#needed(caller, action, rel));
+    const sourceNeeds = files.map(({ rel }) => this.#needed(caller, action, rel, "file", reads && rel === from));
     const targetNeeds = files.map(({ at }) => (at === undefined ? [] : this.#needed(caller, action, at)));
     const folderNeeds = folders.map((folder) => this.#needed(caller, action, folder, "folder"));
     const settled = settledDenial([...sourceNeeds, ...targetNeeds, ...folderNeeds].flat());

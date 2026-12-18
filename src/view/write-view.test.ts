@@ -781,4 +781,19 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     // The same extension keeps its content unchecked, as any other move does.
     expect(await writes.move(alice, { path: "notes/x.txt", to: "notes/y.txt" })).toMatchObject({ ok: true });
   });
+
+  it("PRD-001.R65 codex final recheck: a move to another extension needs read on the file, so its content check tells nothing to a caller without it (D3)", async () => {
+    const types = { ...DEFAULT_TYPES, svg: "text/plain" };
+    await writeFile(join(root, "notes", "x.txt"), '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>');
+    await writeFile(join(root, "notes", "clean.txt"), '<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>');
+    const mover: Grant = { issuer: ISSUER, subject: "alice", tools: ["move", "list"], paths: ["**"] };
+    const { writes, audit } = await setup([mover], { types });
+    // Refusing and passing content answer alike, as a denial.
+    expect(await writes.move(alice, { path: "notes/x.txt", to: "notes/x.svg" })).toEqual(NOT_FOUND);
+    expect(audit.records.at(-1)).toMatchObject({ event: "move", outcome: "unavailable" });
+    expect(await writes.move(alice, { path: "notes/clean.txt", to: "notes/clean.svg" })).toEqual(NOT_FOUND);
+    await expect(readdir(join(root, "notes"))).resolves.toEqual(expect.arrayContaining(["x.txt", "clean.txt"]));
+    // A move within one extension checks no content, so it needs no read.
+    expect(await writes.move(alice, { path: "notes/x.txt", to: "notes/y.txt" })).toMatchObject({ ok: true });
+  });
 });

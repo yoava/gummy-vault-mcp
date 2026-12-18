@@ -204,7 +204,9 @@ rules:
 Actions (G10): `list` shows a name; `search` is the right to call search,
 where a name hit also needs `list` and a content hit or snippet also needs
 `read`; `create`, `edit`, `move` and `delete` also need `list` on every
-touched path, and `edit` also needs `read`. A child without `list` is
+touched path, and `edit` also needs `read`, as does a move that changes a
+file's extension on that file, since its content is checked against the
+new type and the answer tells of it. A child without `list` is
 absent from listings, counts and cursors; a folder shows only with a
 visible descendant (R13).
 
