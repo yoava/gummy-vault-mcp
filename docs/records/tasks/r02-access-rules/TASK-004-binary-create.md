@@ -122,6 +122,10 @@ their prefix (README says so).
     and form control `fmla*` links get the external-formula check.
   - C5: a style element's css runs to the later of its HTML and XML end
     tags; `</styles>` or `</x:style>` no longer ends it early.
+  - C2 follow-up (coordinator): formula locations are one schema-derived
+    table; OpenDocument formatting and color-scale entry values, any
+    `value` typed `formula`, form control `linkedCell` and
+    `listFillRange`, and shape `textlink` are checked.
 
 ## Independent review
 
