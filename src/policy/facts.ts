@@ -10,8 +10,8 @@ import { closeQuietly, errorCode, validSegment } from "../resolver/fd.js";
 import { fileFlags } from "../fs/flags.js";
 import { fold } from "../view/fold.js";
 import { parseRel } from "../view/path.js";
-import { bodyTags } from "./markdown-tags.js";
-import { isSureTagBody, normalizeTag } from "./tags.js";
+import { type BodyTags, bodyTags } from "./markdown-tags.js";
+import { costlyToFold, isSureTagBody, normalizeTag } from "./tags.js";
 import { extensionOf } from "./vault.js";
 
 /** The stat fields that must all match for cached content facts to be reused (ADR-003 cache). */
@@ -105,7 +105,9 @@ export function pathFacts(rel: string, kind: "file" | "folder"): Pick<FileFacts,
  * over MAX_FRONTMATTER_BYTES, and notes over `maxBytes` make properties and
  * tags unknown (ADR-003). Where readers may split frontmatter differently
  * (`otherSplits`), a tag is sure only when every split makes it sure, and
- * a split whose tags are unknown makes the note's tags unknown.
+ * a split whose tags are unknown makes the note's tags unknown. A tag or
+ * frontmatter key with more than MAX_MARK_RUN combining marks in a row
+ * makes tags unknown.
  */
 export function contentFacts(bytes: Uint8Array | undefined, markdown: boolean, maxBytes: number): ContentFacts {
   const encrypted = bytes === undefined ? undefined : startsWith(bytes, GITCRYPT_HEADER);
@@ -123,14 +125,21 @@ export function contentFacts(bytes: Uint8Array | undefined, markdown: boolean, m
   if (split === undefined) return { ...UNKNOWN, encrypted };
   const properties = splitProperties(split);
   if (properties === undefined) return { ...UNKNOWN, encrypted };
-  const strict = rawTags(properties, split.body);
+  const strictBody = bodyTags(split.body);
+  const strict = rawTags(properties, strictBody);
   if (strict === undefined) return { properties, tags: "unknown", maybeTags: EMPTY_TAGS, encrypted };
   const readings = [strict];
   for (const other of otherSplits(text)) {
     const otherProperties = splitProperties(other);
-    const found = otherProperties === undefined ? undefined : rawTags(otherProperties, other.body);
+    // A split that moves only the frontmatter's end keeps the strict body: scan it once.
+    const inline = other.body === split.body ? strictBody : bodyTags(other.body);
+    const found = otherProperties === undefined ? undefined : rawTags(otherProperties, inline);
     if (found === undefined) return { properties, tags: "unknown", maybeTags: EMPTY_TAGS, encrypted };
     readings.push(found);
+  }
+  // Folding a long run of combining marks takes quadratic time (AC-6): such a tag makes tags unknown.
+  if (readings.some((reading) => reading.sure.some(costlyToFold) || reading.maybe.some(costlyToFold))) {
+    return { properties, tags: "unknown", maybeTags: EMPTY_TAGS, encrypted };
   }
   // A tag is sure only when every reading of the note makes it sure.
   const sureSets = readings.map((reading) => new Set(reading.sure));
@@ -192,7 +201,10 @@ function otherSplits(text: string): Split[] {
   const after = close === null ? "" : rest.slice(close.index + close[0].length);
   if (/^---\r?\n/u.test(text) && close !== null && /^(?:\r?\n|$)/u.test(after)) return [];
   const whole: Split = { yaml: undefined, body: text };
-  return close === null ? [whole] : [whole, { yaml: rest.slice(0, close.index), body: after }];
+  if (close === null) return [whole];
+  // A blank rest of the closing line holds no tag and changes no later line: drop it, so the body can match the strict one.
+  const blankRest = /^[ \t]*\r?\n/u.exec(after);
+  return [whole, { yaml: rest.slice(0, close.index), body: blankRest === null ? after : after.slice(blankRest[0].length) }];
 }
 
 /** Properties of a split: empty without frontmatter, undefined when unknown. */
@@ -205,11 +217,10 @@ function splitProperties(split: Split): ReadonlyMap<string, unknown> | undefined
 /** Raw declared and inline tags of one reading, not yet folded; undefined when unknown. */
 function rawTags(
   properties: ReadonlyMap<string, unknown>,
-  body: string,
+  inline: BodyTags,
 ): { readonly sure: string[]; readonly maybe: string[] } | undefined {
   const declared = declaredTags(properties);
   if (declared === undefined) return undefined;
-  const inline = bodyTags(body);
   return { sure: [...declared.sure, ...inline.sure], maybe: [...declared.maybe, ...inline.maybe] };
 }
 
@@ -261,6 +272,8 @@ function hasAmbiguousKey(doc: Document): boolean {
  * property since Obsidian 1.9, and other spellings are unsettled (TASK-009).
  */
 function declaredTags(properties: ReadonlyMap<string, unknown>): { sure: string[]; maybe: string[] } | undefined {
+  // A key too costly to fold might be a spelling of `tags` (AC-6).
+  if ([...properties.keys()].some(costlyToFold)) return undefined;
   const keys = [...properties].map(([key, value]) => ({ key, value, folded: fold(key) }));
   const single = keys.filter(({ folded }) => folded === "tags").length === 1;
   const sure: string[] = [];

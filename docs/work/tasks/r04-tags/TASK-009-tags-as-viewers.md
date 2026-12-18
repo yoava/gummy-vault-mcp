@@ -134,8 +134,14 @@ Acceptance:
 - AC-5: `explain` prints maybe tags; README and ADR-003 state how tags
   are read; plan backlog item 4 is removed.
 - AC-6: Scanning stays linear: a 1 MiB note of backtick runs, `#`
-  characters, fence lines, indented lines, markers, blank lines or nested
-  list items is classified in under a second.
+  characters, fence lines, indented lines, markers, blank lines, nested
+  list items or escaped reference labels is classified in under a
+  second; so are a fence run before U+2028, a frontmatter tag of repeated
+  U+FE0F, and a tag of 96,000 combining marks. No pattern can match a
+  character two ways. A tag or frontmatter key with more than 30
+  (`MAX_MARK_RUN`, the UAX #15 stream-safe bound) combining marks in a
+  row makes tags unknown without being folded (Codex review of 3d846fd,
+  finding 4).
 
 ## Scope
 
@@ -187,7 +193,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T4 | frontmatter readings, `fix(policy): keep frontmatter tags maybe where readers split differently` | done |
 | T3a | escaped label brackets, `fix(policy): keep a label open past an escaped bracket` | done |
 | T5 | link titles and nested list code, `fix(policy): keep tags in link titles and nested code maybe` | done |
-| T6 | linear time, `fix(policy): scan tags in linear time for every input` | planned |
+| T6 | linear time, `fix(policy): scan tags in linear time for every input` | done |
 
 ## Run log
 
@@ -232,6 +238,19 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
     `- -     #x` checked only the first list marker's gap; both gave a
     sure `#x` that readers keep in a title or code. 5 tests failed
     before, pass after; an angle-bracket destination guard passes both.
+  - T6: a fence regex backtracked quadratically on a tilde run before
+    U+2028 (40,000 tildes: 3.2 s) and missed that opener; U+FE0F matched
+    two tag-character branches (28 repeats: over 3 s a run); NFC folding
+    reordered 48,000 marks quadratically (2.0 s). After: each under 5 ms.
+    3 tests failed before, pass after. Codex's other checks: `#🇫🇷` gives
+    no tag, but no selector can name it (refused at load) and a tag
+    nested above it stays maybe, so no restriction misses; pinned by a
+    test passing before and after. YAML 1.1 scalars and lone CR already
+    failed closed.
+  - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
+    900k distinct tags or link titles, 1.9 s for a loose frontmatter
+    marker over a body of tags (two readings scanned; 0.7 s without
+    frontmatter).
 
 ## Independent review
 

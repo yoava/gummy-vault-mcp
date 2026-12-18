@@ -119,3 +119,9 @@ Highest first. An item leaves in the commit that does it.
    math, links, a `#` after punctuation, a non-ASCII end, the `tag` key
    and other spellings. A recorded Obsidian run per construct could make
    each sure or absent and narrow the over-restriction.
+13. Bounded folding outside tags (found in TASK-009): `search` folds
+   each note line and `property` selectors and `explain` fold each
+   frontmatter key with NFC, quadratic in a run of combining marks
+   (32,000 marks: 0.4 s; a 1 MiB line far longer). Apply `MAX_MARK_RUN`
+   or a linear fold. Property facts still come from the strict
+   frontmatter split only, where tags consider every reader's split.

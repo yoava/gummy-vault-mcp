@@ -1,13 +1,27 @@
 /** The shape of a tag, shared by the facts that read tags and the selectors that name them (ADR-003). */
 import { fold } from "../view/fold.js";
 
-// The zero-width joiner and variation selector 16 only join emoji.
-const TAG_CHAR = String.raw`(?:[\p{L}\p{N}\p{M}\p{Extended_Pictographic}_\-/]|‍|️)`;
+// One character class, so no tag character matches two ways (U+FE0F is a mark); the zero-width joiner only joins emoji.
+const TAG_CHAR = String.raw`[\p{L}\p{N}\p{M}\p{Extended_Pictographic}_\-/\u200D]`;
 
 /** A "#" and the tag characters after it; whether it starts a tag is the body scanner's call (`markdown-tags.ts`). */
 export const HASH_TAG = new RegExp(String.raw`#(${TAG_CHAR}+)`, "gu");
 
 const TAG_BODY = new RegExp(String.raw`^${TAG_CHAR}+$`, "u");
+
+/**
+ * Combining marks in a row beyond which a tag is not folded: NFC reorders
+ * a run of marks in time quadratic in its length. 30 is the stream-safe
+ * bound of UAX #15; every character with a nonzero combining class is a
+ * mark (checked over all code points, Node 26.15.0).
+ */
+export const MAX_MARK_RUN = 30;
+const LONG_MARK_RUN = new RegExp(String.raw`\p{M}{${String(MAX_MARK_RUN + 1)}}`, "u");
+
+/** True when `text` holds more than MAX_MARK_RUN combining marks in a row, too costly to fold (TASK-009 AC-6). */
+export function costlyToFold(text: string): boolean {
+  return LONG_MARK_RUN.test(text);
+}
 
 /** Folds a tag and strips its leading "#"s; empty when nothing remains. */
 export function normalizeTag(raw: string): string[] {

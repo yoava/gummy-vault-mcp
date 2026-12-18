@@ -34,8 +34,6 @@ interface Fence {
 type Construct = "percent" | "math" | "comment" | "html" | "span";
 
 const BLANK = /^[ \t]*$/u;
-const STRICT_FENCE = /^( {0,3})(`{3,}|~{3,})(.*)$/u;
-const FENCE_RUN = /^(`{3,}|~{3,})(.*)$/u;
 const HTML_START = /^<[A-Za-z/!?]/u;
 const INLINE_HTML = /<[A-Za-z/!?]/u;
 const RAW_HTML = /^<(pre|script|style|textarea)(?:[\s>]|$)/iu;
@@ -149,10 +147,10 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
       continue;
     }
     const stripped = stripContainers(line);
-    const fenceLike = FENCE_RUN.exec(stripped);
+    const fenceLike = fenceRun(stripped);
     if (loose !== undefined) {
       paragraph = false;
-      if (fenceLike !== null && closes(stripped, loose)) {
+      if (fenceLike !== undefined && closes(stripped, loose)) {
         if (fencePrefix(line, stripped) === loose.prefix) loose = undefined;
         else poison(i);
       } else if ([...markers(line)].some((kind) => kind !== "span")) {
@@ -161,18 +159,20 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
       }
       continue;
     }
-    if (fenceLike !== null) {
+    if (fenceLike !== undefined) {
       paragraph = false;
       if (open.size > 0) {
         poison(i);
         continue;
       }
-      const run = fenceLike[1] ?? "";
-      const info = fenceLike[2] ?? "";
-      const fence = STRICT_FENCE.exec(line);
+      const { run, info } = fenceLike;
+      let indent = 0;
+      while (indent < 4 && line.charAt(indent) === " ") indent++;
+      // Strict: at most three spaces, no container prefix, before the run.
+      const topLevel = indent <= 3 && fenceRun(line.slice(indent)) !== undefined;
       // A backtick in a backtick fence's info string makes no fence in CommonMark; a viewer may still read one.
-      if (fence !== null && !(run.startsWith("`") && info.includes("`"))) {
-        strict = { char: run.charAt(0), length: run.length, indent: fence[1]?.length ?? 0, prefix: "", start: i };
+      if (topLevel && !(run.startsWith("`") && info.includes("`"))) {
+        strict = { char: run.charAt(0), length: run.length, indent, prefix: "", start: i };
       } else {
         loose = { char: run.charAt(0), length: run.length, indent: 0, prefix: fencePrefix(line, stripped), start: i };
       }
@@ -361,9 +361,21 @@ function codeSpans(line: string): { spans: [number, number][]; open: boolean; ta
 
 /** True when `text` (prefix removed) closes `fence`: its character, at least as long, nothing after. */
 function closes(text: string, fence: Fence): boolean {
-  const match = FENCE_RUN.exec(text);
-  const run = match?.[1] ?? "";
-  return run.charAt(0) === fence.char && run.length >= fence.length && BLANK.test(match?.[2] ?? "");
+  const match = fenceRun(text);
+  return match !== undefined && match.run.charAt(0) === fence.char && match.run.length >= fence.length && BLANK.test(match.info);
+}
+
+/**
+ * A run of three or more backticks or tildes at the start of `text`, and
+ * the rest of the line; a scan, since a regex over the rest of the line
+ * backtracks on a character `.` does not match (U+2028).
+ */
+function fenceRun(text: string): { run: string; info: string } | undefined {
+  const char = text.charAt(0);
+  if (char !== "`" && char !== "~") return undefined;
+  let end = 1;
+  while (text.charAt(end) === char) end++;
+  return end < 3 ? undefined : { run: text.slice(0, end), info: text.slice(end) };
 }
 
 /** Block quote markers, list markers and whitespace before a line's content. */

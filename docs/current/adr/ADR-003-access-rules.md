@@ -192,7 +192,9 @@ rules:
 - Facts are three-valued. Unparseable frontmatter, duplicate keys, a
   YAML merge key (`<<`), an alias or non-scalar mapping key at any depth,
   frontmatter over 64 KiB of UTF-8 or a note over
-  the size bound make property and tag facts unknown; notes without
+  the size bound make property and tag facts unknown; a tag or
+  frontmatter key with more than 30 combining marks in a row makes tag
+  facts unknown (folding it takes quadratic time); notes without
   frontmatter and non-Markdown files have known-empty properties.
   Values compare typed (`true` is not `"true"`); a mismatch is unknown.
   Unknown matches a limit, never an allow; `not unknown` is unknown.

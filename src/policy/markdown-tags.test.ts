@@ -246,4 +246,49 @@ describe("TASK-009 AC-6: linear scanning", () => {
     });
     expect(Math.min(...runs)).toBeLessThan(1000);
   });
+
+  /** The fastest of three runs, in milliseconds. */
+  function fastest(text: string): number {
+    return Math.min(
+      ...[0, 1, 2].map(() => {
+        const started = performance.now();
+        read(text);
+        return performance.now() - started;
+      }),
+    );
+  }
+
+  it("TASK-009 AC-6: a fence opener whose info string holds U+2028 is one line, read in linear time", () => {
+    expect(read("~~~\u2028\n~~~\n#x\n~~~\n")).toEqual({ sure: ["x"], maybe: [] });
+    expect(fastest(`${"~".repeat(40_000)}\u2028\n~~~\n#x\n~~~\n`)).toBeLessThan(1000);
+  });
+
+  it("TASK-009 AC-6: a frontmatter tag of repeated variation selectors is read in linear time", () => {
+    expect(fastest(`---\ntags: "a${"\uFE0F".repeat(28)}!"\n---\n`)).toBeLessThan(1000);
+  });
+
+  it("TASK-009 AC-6 (PRD-001.R46): a tag or tag key with more than 30 combining marks in a row makes tags unknown, without folding it", () => {
+    const marks = (count: number): string => "\u0315".repeat(count / 2) + "\u0300".repeat(count / 2);
+    expect(read(`#a${marks(30)} #b\n`)).not.toBe("unknown");
+    expect(read(`#a${marks(32)} #b\n`)).toBe("unknown");
+    expect(read(`---\ntags: ["a${marks(32)}"]\n---\n`)).toBe("unknown");
+    expect(read(`---\nta${marks(32)}gs: [x]\n---\n`)).toBe("unknown");
+    expect(fastest(`#a${marks(48_000)}\n`)).toBeLessThan(1000);
+  });
+
+  it("TASK-009 AC-6: a 1 MiB note of escaped reference labels is read in under a second", () => {
+    expect(fastest(`[${"\\a".repeat(500_000)}\n#a`)).toBeLessThan(1000);
+  });
+});
+
+describe("TASK-009 tag alphabet (Codex review of 3d846fd, other checks)", () => {
+  it("TASK-009 AC-2 (PRD-001.R62): a flag no selector can name gives no tag, and a tag nested above one stays maybe", () => {
+    expect(read("#🇫🇷\n")).toEqual({ sure: [], maybe: [] });
+    const flag = loadRules({
+      principals: { alice: { issuer: ISSUER, email: "alice@example.com" } },
+      rules: [{ id: "flag", files: { tag: ["🇫🇷"] }, deny: { alice: ["read"] } }],
+    });
+    expect(flag.ok).toBe(false);
+    expect(refusing("#secret/🇫🇷\n")).toContain("secret");
+  });
 });
