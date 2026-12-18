@@ -116,10 +116,10 @@ where the sources are silent, each fail closed:
   inside another open construct, a fence line less indented than its
   opener, `%%`, `$$` or `<!--` inside a code span, a `%%` or `$$` line
   Obsidian may read otherwise), every later tag is maybe. A `%%` or `$$`
-  block closes cleanly only at a line holding one marker with nothing
-  after it; a `$$` block opens cleanly only at a line starting with its
-  one marker (up to three spaces, no container); a `$$$` or an odd `$$`
-  elsewhere is not clean.
+  block closes cleanly only at a line holding just its marker after at
+  most three spaces; a `$$` block opens cleanly only at a line starting
+  with its one marker (up to three spaces, no container); a run of three
+  `%` or `$`, or an odd `$$` elsewhere, is not clean.
 
 Acceptance:
 
@@ -218,6 +218,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T9 | indented code in containers, `fix(policy): find indented code in containers after a paragraph` | done |
 | T9a | gap before a task box, `fix(policy): count a task box only after a short gap` | done |
 | T10 | math and comment markers, `fix(policy): track math and comment blocks as Obsidian opens them` | done |
+| T10a | marker runs and closers, `fix(policy): close math and comment blocks only at a bare marker` | done |
 | T11 | underscore emphasis ends, `fix(policy): keep tags maybe where an underscore may close emphasis` | done |
 
 ## Run log
@@ -320,6 +321,13 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       Such a tag and its part before the run are now maybe; past 30
       such runs in one tag the tags are unknown (AC-6). 7 tests failed
       before, pass after; underscores between letters stay sure.
+    - T10a (security review of T10): `%%%` was paired by guess while
+      `$$$` poisoned, and a block closed at any line ending in its
+      marker, after a quote marker, a backslash or text. Now a run of
+      three of either poisons, and only a line holding just the marker
+      closes a block. 7 tests failed before, pass after. Obsidian reads
+      the old way on each probed input (it closes at `a$$` and `> $$`),
+      so the cost is more maybe tags after such lines.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without

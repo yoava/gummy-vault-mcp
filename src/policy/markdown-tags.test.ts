@@ -251,8 +251,20 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expectMaybeX(`${text}\n`);
   });
 
+  it.each([
+    ["a run of three percent signs opening", "%%%\n#y\n%%\n#x"],
+    ["a run of three percent signs closing", "%%\n#y\n%%%\n#x"],
+    ["a math close in a block quote", "$$\n#y\n> $$\n#x"],
+    ["an escaped math close", "$$\n#y\n\\$$\n#x"],
+    ["a comment close in a block quote", "%%\n#y\n> %%\n#x"],
+    ["an escaped comment close", "%%\n#y\n\\%%\n#x"],
+    ["a math close after text", "$$\n#y\na$$\n#x"],
+  ])("TASK-009 AC-3 (PRD-001.R7): a tag after %s is maybe", (_, text) => {
+    expectMaybeX(`${text}\n`);
+  });
+
   it("TASK-009 AC-3 (PRD-001.R62): clean math and comment blocks keep later tags sure", () => {
-    expect(read("$$\n#a\n$$\n$$b$$ c\nd $$e$$\n#y\n %%\n#f\ng%%\n$$ h\n#i\nj$$\n#z\n")).toEqual({
+    expect(read("$$\n#a\n$$\n$$b$$ c\nd $$e$$\n#y\n %%\n#f\n   %%\n$$ h\n#i\n$$ \n#z\n")).toEqual({
       sure: ["y", "z"],
       maybe: ["a", "f", "i"],
     });
