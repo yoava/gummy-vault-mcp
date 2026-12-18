@@ -29,8 +29,13 @@ const SCHEMES = ["javascript:", "vbscript:", "data:text/html", "data:application
 /** CSS that runs script in some reader, compared lowercased with white space removed and escapes undone. */
 const CSS_NEEDLES = ["expression(", "behavior:", "-moz-binding", "javascript:", "vbscript:"];
 const STYLE_START = /<(?:[^\s/>:<]*:)?style(?=[\s/>]|$)/giu;
-/** An HTML end tag of a style element: the name `style`, any case, then white space, `/`, `>` or the end (HTML's RAWTEXT end-tag boundary). */
-const HTML_STYLE_END = /<\/style(?=[\t\n\f\r />]|$)/giu;
+/**
+ * An end tag that may close a style element: group 1 the name as written.
+ * HTML ends an unprefixed one at `</style`, any case, then white space,
+ * `/`, `>` or the end (its RAWTEXT end-tag boundary); XML ends one at
+ * `</` and exactly its name, white space allowed, then `>`.
+ */
+const STYLE_END = /<\/((?:[^\s/>:<]*:)?style)(?=([\t\n\f\r />]|$))/giu;
 
 /**
  * HTML named character references that produce ASCII (or, for nbsp, the
@@ -245,48 +250,51 @@ function urlRefusal(text: string): string | undefined {
 
 /**
  * The css of every style element, refused by `cssRefusal` raw or with
- * references decoded. A style element's css runs to the later of its
- * ends as HTML and as XML read them: HTML ends an unprefixed one at the
- * first `HTML_STYLE_END` (no prefixed or longer name counts), XML ends
- * any at the first end tag of exactly its own name, so no reader's css
- * runs past what is checked. One with no end runs to the end of the text.
+ * references decoded, read as one range: from the first style start to
+ * the last end tag any reader accepts, or to the end of the text when a
+ * reader's last start has no end after it. Each reader (HTML for
+ * unprefixed starts, XML per exact name) ends an element at some end tag
+ * no later than its last one, so the range holds every style sheet
+ * whatever comments, CDATA sections, nesting or other names lie inside.
+ * An unprefixed `style` with no XML end is left to HTML's end.
  */
 function styleElementRefusal(text: string): string | undefined {
-  let checkedTo = -1;
-  // The last XML end search per name, reused while it still answers, so a name with no end is searched for once.
-  const searched = new Map<string, { readonly from: number; readonly at: number | undefined }>();
+  // Per reader ("" is HTML, any other key an XML name): its last start and last end.
+  const readers = new Map<string, { start: number; end: number }>();
+  const reader = (key: string): { start: number; end: number } => {
+    let found = readers.get(key);
+    if (found === undefined) readers.set(key, (found = { start: -1, end: -1 }));
+    return found;
+  };
+  let first = -1;
   for (const match of text.matchAll(STYLE_START)) {
     const from = match.index + match[0].length;
-    // A style start before the last close found holds content already checked.
-    if (from <= checkedTo) continue;
+    if (first === -1) first = from;
     const name = match[0].slice(1);
-    const last = searched.get(name);
-    const xmlEnd = last !== undefined && last.from <= from && (last.at === undefined || last.at >= from) ? last.at : xmlEndTag(text, from, name);
-    searched.set(name, { from, at: xmlEnd });
-    let htmlEnd = -1;
+    reader(`x${name}`).start = from;
+    if (!name.includes(":")) reader("").start = from;
+  }
+  if (first === -1) return undefined;
+  for (const match of text.matchAll(STYLE_END)) {
+    const name = match[1] ?? "";
     if (!name.includes(":")) {
-      HTML_STYLE_END.lastIndex = from;
-      htmlEnd = HTML_STYLE_END.exec(text)?.index ?? text.length;
+      const html = readers.get("");
+      if (html !== undefined) html.end = match.index;
     }
-    // A missing XML end leaves the XML unreadable, so only HTML's end counts then.
-    const end = Math.max(htmlEnd, xmlEnd ?? (htmlEnd === -1 ? text.length : htmlEnd));
-    checkedTo = end;
-    const css = text.slice(from, end);
-    const refusal = cssRefusal(css) ?? cssRefusal(decodeHtml(css));
-    if (refusal !== undefined) return refusal;
-  }
-  return undefined;
-}
-
-/** Where the first XML end tag `</name>` (white space allowed before `>`) at or after `from` starts, or undefined. */
-function xmlEndTag(text: string, from: number, name: string): number | undefined {
-  const open = `</${name}`;
-  for (let at = text.indexOf(open, from); at !== -1; at = text.indexOf(open, at + 1)) {
-    let after = at + open.length;
+    let after = match.index + match[0].length;
     while (" \t\r\n".includes(text.charAt(after) || "x")) after += 1;
-    if (text[after] === ">") return at;
+    const xml = readers.get(`x${name}`);
+    if (xml !== undefined && text[after] === ">") xml.end = match.index;
   }
-  return undefined;
+  let last = first;
+  for (const [key, { start, end }] of readers) {
+    if (start === -1) continue;
+    // An unprefixed style with no XML end leaves the XML unreadable, so HTML's end governs it.
+    if (end <= start && key === "xstyle") continue;
+    last = Math.max(last, end > start ? end : text.length);
+  }
+  const css = text.slice(first, last);
+  return cssRefusal(css) ?? cssRefusal(decodeHtml(css));
 }
 
 /**
