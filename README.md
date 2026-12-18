@@ -183,10 +183,11 @@ with that reason, never the content.
   attribute value starting with a `javascript:`, `vbscript:`,
   `data:text/html` or `data:application/xhtml` URL (character references
   decoded, controls and white space dropped); or a style attribute or
-  element refused as css (a style element holds no markup: the first `<`
-  after its start must begin its own end tag, so a comment, CDATA
-  section, processing instruction or element inside refuses; a `<` before
-  white space, a digit or `=` is css). css is refused for `expression(`, `behavior:`,
+  element refused as css (a style element holds no markup: its start tag
+  may hold no `<`, and no `>` inside a value, and the first `<` after it
+  must begin its own end tag, so a comment, CDATA section, processing
+  instruction or element inside refuses). css is refused for
+  `expression(`, `behavior:`,
   `-moz-binding`, `javascript:` or `vbscript:`, any case, after escapes
   are undone, with comments kept and removed, white space dropped. The
   check reads every `<` and `=` wherever it stands, comments and quoted
