@@ -479,8 +479,12 @@ function fencePrefix(line: string, stripped: string): string {
 }
 
 const QUOTE_MARKER = / {0,3}> ?/uy;
-/** A list marker, a task box after it, and the gap before the item's content. */
-const LIST_MARKER = / {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]+\[[^\]]\])?([ \t]+)(?=\S)/uy;
+/**
+ * A list marker, a task box after it, and the gap before the item's content.
+ * A box counts only after one to four spaces: after a tab or five spaces the
+ * gap is the item's, and the box may be indented code.
+ */
+const LIST_MARKER = / {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}\[[^\]]\])?([ \t]+)(?=\S)/uy;
 
 /**
  * Whether a viewer may read a line as indented code (four columns after

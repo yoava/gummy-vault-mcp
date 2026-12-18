@@ -62,8 +62,9 @@ where the sources are silent, each fail closed:
   runs to the line end, and the lines after it up to a blank line are
   maybe (quote counts cannot tell where a title ends).
 - A possible indented code block: four columns after block quote
-  markers, or five (or a tab) after a list marker or task box, at any
-  nesting of quotes and list items. After a paragraph line only plain
+  markers, or five (or a tab) after a list marker or a task box (one
+  counting only after one to four spaces), at any nesting of quotes and
+  list items. After a paragraph line only plain
   indentation continues the paragraph; a list or quote marker on the
   line, or a quote marker on the line before (Obsidian), still makes it
   possible code.
@@ -206,6 +207,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T8 | reference definitions, `fix(policy): follow reference definitions past empty lines` | done |
 | T8a | open spans in definitions, `fix(policy): carry open spans from reference definition lines` | done |
 | T9 | indented code in containers, `fix(policy): find indented code in containers after a paragraph` | done |
+| T9a | gap before a task box, `fix(policy): count a task box only after a short gap` | done |
 
 ## Run log
 
@@ -289,6 +291,10 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       after a quote line as code, and a task box (`- [ ]     #x`) was
       not part of the marker. 6 tests failed before, pass after; list
       and paragraph continuations stay sure.
+    - T9a (security review of T9): a task box after any gap counted as
+      part of the marker, but after a tab or five spaces the box is
+      indented code (`-     [ ] #x`). 2 tests failed before, pass
+      after.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without
