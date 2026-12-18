@@ -86,7 +86,20 @@ call held bytes, accepted until a concurrency limit exists).
 - Shutdown closes the HTTP server and its connections
   (`src/server.ts:54-61`), then the tools and the audit log
   (`src/cli.ts:340-349`), without waiting for request work: a write still
-  running can append after the log closed.
+  running can append after the log closed. `audit.close()` awaits the
+  append chain's tail (`src/audit/file-audit.ts:85-88`), and a file
+  handle's `close()` waits for any pending operation on it (Node fs
+  docs), so a stalled append stalls shutdown.
+- On a disconnect after dispatch, `transport.close()` (run on response
+  close, `handler.ts:116-119`) clears the JSON response resolver
+  (`webStandardStreamableHttp.js:590-597`, `783-797`) without resolving
+  it, so `handleRequest()` never settles; checked locally: the tool
+  finished and the promise stayed pending.
+- A `tools/call` whose params carry `task` is refused by the SDK before
+  the handler runs, since this server declares no tasks capability
+  (`shared/protocol.js:340`, `389-393`; `server/index.js:251-257`;
+  `src/mcp/tools.ts:34-37`): neither the tool nor the audit wrapper sees
+  it.
 - Upload checks are synchronous (`src/upload/check.ts:22-38`), called
   inside the write (`src/view/write-view.ts:115`, `277`, `346-350`). While
   one runs, the event loop is blocked; CPU tests keep each check under 5 s
@@ -167,9 +180,11 @@ Each step runs only if the one before passed:
    JSON-RPC shape, protocol version (unchanged).
 9. Intake (section 3), on each message the transport delivers: a
    `tools/call` whose params the SDK's `CallToolRequestSchema` refuses is
-   recorded `invalid-message` and left to the SDK to answer; any other
-   `tools/call` is counted against the rate window, and an unknown tool
-   name is recorded `unknown-tool`.
+   recorded `invalid-message`, and one whose params carry `task`
+   (`isTaskAugmentedRequestParams`) is recorded `unsupported-task`, both
+   uncounted and left to the SDK to answer; any other `tools/call` is
+   counted against the rate window, and an unknown tool name is recorded
+   `unknown-tool`.
 10. MCP dispatch.
 
 Each refusal at steps 3 to 9 writes exactly one audit record. Steps 1 and
@@ -189,10 +204,18 @@ Each refusal at steps 3 to 9 writes exactly one audit record. Steps 1 and
   tool layer and `FactStore` register these promises with the lease; none
   is left floating. A disconnect therefore frees no slot while its work
   still holds memory, a process or a handle.
+- The lease never waits on `transport.handleRequest()`: the handler races
+  it against the response's `close`, and the lease waits for that close
+  and the registered work only, since the SDK leaves the promise pending
+  after a disconnect.
 - Shutdown: the server stops accepting, aborts every lease's signal, and
-  waits until every lease is released before it closes the tools and the
-  audit log. Past `timeMs` + 30 s it logs the leases still held and closes
-  anyway, so a hung operation's record can be lost (risk 8, W65).
+  waits until every lease and every ingress slot (pending
+  authentications and refusal appends) is released, then closes the tools
+  and the audit log. One deadline, `timeMs` + 30 s, covers the whole
+  sequence, `audit.close()` included: past it, the operator log names the
+  leases, slots and appends still held and the process exits with code 1
+  without awaiting them, since a stalled append also stalls the log's
+  close. A hung operation's record is then lost (risk 8, W65).
 - Caller sees: HTTP 503, `Retry-After: 1`, `Connection: close`, body
   `{"error":"busy"}`. No `100 Continue` is sent and the body reader never
   starts. Before admission, the ingress bound (step 2) gives the same
@@ -204,9 +227,15 @@ Each refusal at steps 3 to 9 writes exactly one audit record. Steps 1 and
   declared length or by bytes read), `parse-error` and `batch` (400),
   `envelope` (the SDK transport's 406, 415 or 400 at step 8: recorded once
   when the request reached no message handler and was answered 4xx),
-  `invalid-message` (a `tools/call` whose params the SDK refuses), and
-  `unknown-tool` (a `tools/call` naming no registered tool, including a
-  write tool while writes are off; the SDK still answers it).
+  `invalid-message` (a `tools/call` whose params the SDK refuses),
+  `unsupported-task` (a task-augmented `tools/call`), and `unknown-tool`
+  (a `tools/call` naming no registered tool, including a write tool while
+  writes are off); the SDK still answers each.
+- Backstop: intake also wraps `transport.send`; a `tools/call` answered
+  with a JSON-RPC error while no record was written for it (the request
+  context carries a recorded flag that the tool audit wrapper and intake
+  set) gets one record, reason `sdk-error`, so an SDK refusal added in a
+  later version is still audited once.
 - Pending authentications and refusal appends before admission hold an
   ingress slot until settled, so `MAX_PENDING` bounds them; after
   admission they hold the lease. When the audit log falls behind, slots
@@ -240,7 +269,8 @@ Each refusal at steps 3 to 9 writes exactly one audit record. Steps 1 and
 - Precedence, first match wins, one record in all: our HTTP refusals
   (404, 405, 413, parse, batch) and the SDK's envelope refusals (406, 415,
   400), none counted; a `tools/call` with malformed params,
-  `invalid-message`, not counted; over the quota, the rate-limit answer
+  `invalid-message`, then one carrying `task`, `unsupported-task`, neither
+  counted; over the quota, the rate-limit answer
   and one `rate-limit` record, whatever else is wrong with the call; under
   it, the one record the call gets today (tool, `forbidden`,
   `invalid-arguments`) or `unknown-tool`.
@@ -427,18 +457,31 @@ Each refusal at steps 3 to 9 writes exactly one audit record. Steps 1 and
   principal of each half.
 - Bound: (1) a single no allow names is still evaluated when its issuer
   has a principal of the other kind that an allow names, and its gain is
-  reported once as `for <ids> combined with any subject` (or `email`) `of
-  its issuer`; (2) pairs are formed only from limits naming, before or
-  after, a principal of each half, through roles and case-folded emails
-  as `own` resolves them (`diff.ts:351-357`). Together these report every
-  rule and action the exhaustive comparison reports; labels may differ.
+  reported once as a possible widening, `may grant ... for <ids> combined
+  with a subject` (or `email`) `of its issuer`; (2) pairs are formed only
+  from limits naming, before or after, a principal of each half, through
+  roles and case-folded emails as `own` resolves them
+  (`diff.ts:351-357`). Together these report every caller's gain the
+  exhaustive comparison finds (sound). They are exact except the possible
+  widenings in (1), which over-report: when the other half's every
+  allowed principal is still denied the action by a rule, no real pair
+  gains it, yet the single is reported. Making (1) exact means pairing
+  the half with each allowed principal of the other kind, the pair
+  enumeration the cap exists to avoid; an over-report costs one ack,
+  fail-closed (W66).
 - Work cap: `MAX_PAIRS` = 100,000 candidate pairs, counted as generated,
   before deduplication, and `MAX_TESTS` = 10,000,000 work units per
-  comparison: each candidate pair generated, each role member or
+  comparison: each candidate pair generated, each rule visited for a
+  caller whether or not an entry names it (`changes`, `known`, `cause`,
+  `diff.ts:259-310`, `340-343`), each entry examined, each role member or
   principal scanned while resolving whom an entry names (`naming`,
-  `diff.ts:314-320`), and each rule entry test (internal; S6 measures the
+  `diff.ts:314-320`), and each action compared (internal; S6 measures the
   capped worst case and lowers them if it exceeds 10 s). The counters are
-  charged before the work they count. Over either, `diff` stops and
+  charged before the work they count. Work outside the counters is linear
+  in the configuration: `indexOf` appends in place instead of copying the
+  list on each push (`diff.ts:359-377`, today quadratic when many
+  principals share one subject or email), and `model` reads each rule and
+  role once. Over either, `diff` stops and
   reports the widening `principals: too many subject and email pairs to
   compare; the comparison is incomplete`.
 - Over the cap, fail closed: `serve` refuses to start without the ack. The
@@ -480,9 +523,10 @@ the bounds that do). Internal constants: `MAX_CONNECTIONS` 128,
 - `src/limits/` holds `gate.ts` (admit or refuse a request; hands out and
   releases leases) and `rate.ts` (admit or refuse a tool call by its
   caller's window). It imports only `contracts.ts` and the rate library.
-- `src/mcp/intake.ts` wraps one transport's `onmessage`: it classifies
-  each delivered message, counts tool calls through `rate`, records
-  `unknown-tool` and `invalid-message`, and answers a rate refusal; it
+- `src/mcp/intake.ts` wraps one transport's `onmessage` and `send`: it
+  classifies each delivered message, counts tool calls through `rate`,
+  records `unknown-tool`, `invalid-message`, `unsupported-task` and
+  `sdk-error`, and answers a rate refusal; it
   imports `rate`, `contracts.ts` and the SDK's types and schemas.
 - `src/http/handler.ts` runs the order in section 1; it alone imports
   `gate` and `intake`, and only `intake` imports `rate`.
@@ -530,6 +574,7 @@ design's mitigations, residual with them.
 | 8 | An operation the signal cannot stop (a hung kernel open) holds a lease until restart, or past the shutdown bound | 3 x 1 = 3 | lease accounting shows it as `busy`; shutdown logs held leases; W65 | 3 x 1 = 3 |
 | 9 | A write commits after its client left | 1 x 2 = 2 | by design past the commit point; audited `ok` | 1 x 2 = 2 |
 | 10 | Fixed window admits up to twice the quota across a boundary; restart resets windows | 1 x 3 = 3 | the gate bounds what runs at once | 1 x 3 = 3 |
+| 11 | Possible widenings over-report, so operators learn to ack without reading | 2 x 2 = 4 | labeled `may grant`; only for halves no allow names; W66 | 2 x 1 = 2 |
 
 Highest residual score: 5 (risks 2 and 3). Impact-4+ risks: 1, 2 and 3, each
 probability 1 after mitigation, so any impact-4+ event is rare (inferred).
@@ -616,6 +661,9 @@ probability 1 after mitigation, so any impact-4+ event is rare (inferred).
   exhaustive oracle on small fixtures.
 - **Limit pairs only.** Misses the deny and limit gains of a half no allow
   names (checked above).
+- **Unknown halves paired exactly.** No possible widenings, but each
+  unknown half pairs with every allowed principal of the other kind,
+  spending the pair cap on configurations with many unknown emails.
 - **Exhaustive pairs with a cap.** Exact under the cap, but a 400 by 400
   configuration already takes 22.3 s, so the cap would bind real
   configurations.
@@ -651,7 +699,8 @@ requests in progress (W46); whether an over-cap `diff` can be acknowledged
 (W60); protocol messages outside R31 (W61); dropped connections and step-2
 refusals unaudited (W62); the residual risks above (W63); waiting paths
 versus resume points in list (W64); bounded versus unbounded shutdown
-drain (W65). Proposed R52 text:
+drain (W65); possible widenings versus exact pairing for unknown halves
+(W66). Proposed R52 text:
 
 - The server shall bound request size, file size, response size, search
   work, request time and the requests in progress, in all and per
