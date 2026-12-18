@@ -41,8 +41,11 @@ const INLINE_HTML = /<[A-Za-z/!?]/u;
 const RAW_HTML = /^<(pre|script|style|textarea)(?:[\s>]|$)/iu;
 const ATX_HEADING = /^#{1,6}(?:[ \t]|$)/u;
 const BREAK_OR_UNDERLINE = /^(?:[-*_=][ \t]*)+$/u;
-/** A line that may be part of a link reference definition: its label's end, or a label left open. */
-const REFERENCE_PART = /\]:|^\[[^\]]*$/u;
+/**
+ * A line that may be part of a link reference definition: its label's end,
+ * or a label left open, where an escaped bracket does not close it.
+ */
+const REFERENCE_PART = /\]:|^\[(?:\\[^]|\\$|[^\]\\])*$/u;
 
 /** Sure and maybe inline tag bodies of a note body (the text after frontmatter), each distinct. */
 export function bodyTags(body: string): BodyTags {

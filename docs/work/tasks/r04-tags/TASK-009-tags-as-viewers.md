@@ -74,9 +74,10 @@ where the sources are silent, each fail closed:
   blank line; after a comment, math or HTML block closes, an indented
   line may be code.
 - A line that may belong to a link reference definition (one holding
-  `]:`, or opening a `[` label it does not close) has maybe tags, and so
-  do the lines after it up to a blank line, where its label, destination
-  or title may continue; a fence line there makes every later tag maybe.
+  `]:`, or opening a `[` label it does not close, where an escaped `\]`
+  does not close it) has maybe tags, and so do the lines after it up to
+  a blank line, where its label, destination or title may continue; a
+  fence line there makes every later tag maybe.
 - Tags in headings, lists, block quotes and tables, after a space, are
   sure; `# Title` is a heading and `#123` is not a tag.
 - Frontmatter: the exact key `tags`, as a list of one-tag strings or one
@@ -176,6 +177,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T2 | scanner, facts, selector, explain, docs, `fix(policy): read tags as viewers do` | done |
 | T3 | reference definitions, `fix(policy): keep tags in reference definitions maybe` | done |
 | T4 | frontmatter readings, `fix(policy): keep frontmatter tags maybe where readers split differently` | done |
+| T3a | escaped label brackets, `fix(policy): keep a label open past an escaped bracket` | done |
 | T5 | link titles and nested list code, `fix(policy): keep tags in link titles and nested code maybe` | planned |
 | T6 | linear time, `fix(policy): scan tags in linear time for every input` | planned |
 
@@ -214,6 +216,10 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
     prefix closer; `--- ` and `Tags:` beside `tags:` gave sure declared
     tags. 6 tests failed before, pass after. Two earlier AC-4 tests that
     expected a sure `a` under a loose marker now expect it maybe.
+  - T3a (automated security review of a6cd410, 2 Medium): `[a\] #x`
+    then `b]: /url` closed the label at the escaped bracket and left
+    `#x` sure. 1 test failed before, passes after; a guard for a label
+    line ending in a backslash passes both.
 
 ## Independent review
 

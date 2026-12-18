@@ -132,6 +132,8 @@ describe("TASK-009 AC-3: block structure", () => {
     ["a reference definition title", '[a]: b " #x"\n\n#real'],
     ["a reference definition title on the next line", '[a]: /url\n"title\n#x\n"\n\n#real'],
     ["a reference definition label over two lines", "[a #x\nb]: /url\n\n#real"],
+    ["a reference definition label with an escaped bracket", "[a\\] #x\nb]: /url\n\n#real"],
+    ["a reference definition label ending in a backslash", "[a #x \\\nb]: /url\n\n#real"],
   ])("TASK-009 AC-3 (PRD-001.R62): %s gives maybe tags, prose after it sure", (_, text) => {
     expect(read(`${text}\n`)).toEqual({ sure: ["real"], maybe: ["x"] });
   });
