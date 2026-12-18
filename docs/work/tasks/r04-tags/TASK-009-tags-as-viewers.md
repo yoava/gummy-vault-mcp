@@ -61,7 +61,9 @@ where the sources are silent, each fail closed:
   `$` math, wikilinks and link destinations, a `\` before a backtick: the
   line's tags are maybe. A tag in an image's text or a reference link's
   label (`![` or `][` to its matching `]`; Obsidian reads none there) is
-  maybe, and one left open carries to the next line. An empty wikilink
+  maybe, and one left open carries to the next line. A tag in a
+  callout's type (`[!` to its `]` after the line's containers) is maybe.
+  An empty wikilink
   `[[]]`, or one holding another `[[`, runs to the line end (Obsidian may
   pair a `[[` with a later `]]`). A link destination holding a quote, `(`, `<` or
   `\` before its first `)` may hold a title that `)` does not close: it
@@ -253,6 +255,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | FR2-1b | markers short of an item's content, `fix(policy): read a marker short of an item's content as maybe code` | done |
 | FR2-1c | linear content columns, `fix(policy): keep a line of list markers linear` | done |
 | FR3-1 | straddled code spans, `fix(policy): carry a code span a delimiter may straddle` | done |
+| FR3-2 | callout types, `fix(policy): read a tag in a callout's type as maybe` | done |
 | FR2-6 | nested wikilink openers, `fix(policy): run a wikilink holding another opener to the line end` | done |
 | T13 | backtick info strings, `fix(policy): treat a backtick run with a backtick info as uncertain` | done |
 
@@ -465,6 +468,10 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       paragraph now carries maybe to the next empty line. 13 tests
       failed before, pass after; a span with no delimiter before it,
       or after an empty line, still closes.
+    - FR3-2 (tick fuzz, seed 2, present since b54638e): Obsidian reads
+      no tag in a callout's type, `>[! #x]`. That range is now maybe.
+      4 tests failed before, pass after; a callout's title and body
+      stay sure.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without

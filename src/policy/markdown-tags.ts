@@ -315,7 +315,7 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
     paragraph = !wasOpen && found.length === 0 && !htmlBlock && !indented && paragraphLike(stripped);
     if (wasOpen || open.size > 0 || indented || htmlBlock || inlineUnsure(line)) continue;
     classes[i] = "prose";
-    const inLine = [...spans.spans, ...linkTargets(line)];
+    const inLine = [...spans.spans, ...linkTargets(line), ...calloutType(line, stripped)];
     if (inLine.length > 0) ranges.set(i, inLine);
   }
   if (strict !== undefined && !state.poisoned) poison(strict.start);
@@ -501,6 +501,14 @@ function destinations(line: string): { ranges: [number, number][]; open: boolean
     from = line.indexOf("](", end + 1);
   }
   return { ranges, open: false };
+}
+
+/** A callout's type, `[!` to its `]` (or the line end) after the line's containers: Obsidian reads no tag there. */
+function calloutType(line: string, stripped: string): [number, number][] {
+  if (!stripped.startsWith("[!")) return [];
+  const from = line.length - stripped.length;
+  const end = line.indexOf("]", from + 2);
+  return [[from, end < 0 ? line.length : end + 1]];
 }
 
 /** Wikilinks, link destinations, image texts and reference labels, unclosed, empty or uncertain ones to the line end. */
