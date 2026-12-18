@@ -494,6 +494,8 @@ describe("TASK-009 AC-6: linear scanning", () => {
     ["blank lines", () => "\n".repeat(1024 * 1024)],
     ["nested list items", () => "- item `a` [[b]] #c\n\t- nested #d\n".repeat(40_000)],
     ["image texts and labels", () => "![a] [b][c] ][ \\[ ".repeat(60_000)],
+    ["list markers on one line", () => "- ".repeat(600_000)],
+    ["task boxes on one line", () => "- [ ] ".repeat(200_000)],
   ])("TASK-009 AC-6: a 1 MiB note of %s is read in under a second", (_, make) => {
     // A closing tag, so the scanner reads every line before it.
     const text = `${make().slice(0, 1024 * 1024 - 3)}\n#a`;

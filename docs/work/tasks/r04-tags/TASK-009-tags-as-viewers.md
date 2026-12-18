@@ -165,7 +165,8 @@ Acceptance:
   are read; plan backlog item 4 is removed.
 - AC-6: Scanning stays linear: a 1 MiB note of backtick runs, `#`
   characters, fence lines, indented lines, markers, blank lines, nested
-  list items, image texts and labels, or escaped reference labels is
+  list items, image texts and labels, escaped reference labels, or list
+  markers or task boxes on one line is
   classified in under a second; so are a fence run before U+2028, a
   frontmatter tag of repeated U+FE0F, and a tag of 96,000 combining marks. No pattern can match a
   character two ways. A tag or frontmatter key with more than 30
@@ -249,6 +250,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | FR2-4 | open angle destinations, `fix(policy): run an angle-bracket destination to its closing bracket` | done |
 | FR2-5 | escaped backticks, `fix(policy): carry a code span an escaped backtick may leave open` | done |
 | FR2-1b | markers short of an item's content, `fix(policy): read a marker short of an item's content as maybe code` | done |
+| FR2-1c | linear content columns, `fix(policy): keep a line of list markers linear` | done |
 | FR2-6 | nested wikilink openers, `fix(policy): run a wikilink holding another opener to the line end` | done |
 | T13 | backtick info strings, `fix(policy): treat a backtick run with a backtick info as uncertain` | done |
 
@@ -444,6 +446,11 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       the last list item's content column and makes such a line
       possible code. 8 tests failed before, pass after; lines at or
       past the column, and plain text short of it, stay sure.
+    - FR2-1c: FR2-1b measured each marker's column from the line
+      start, so one line of nested markers was quadratic (Fable's
+      perf.mjs: 55 s for 160,000 `- `). The walk now keeps its column
+      as it moves: 17 ms. Two AC-6 rows (1 MiB of `- ` or `- [ ] ` on
+      one line) ran over 180 s before and were stopped; pass after.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without

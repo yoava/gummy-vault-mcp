@@ -672,10 +672,13 @@ function markerWalk(line: string, start: number): Pick<IndentedCode, "code" | "m
   let quoted = false;
   let listed = false;
   let content = -1;
+  // The column `at` stands at, kept as the walk moves so a long run of markers stays linear.
+  let column = width(line.slice(0, start), 0);
   for (;;) {
     QUOTE_MARKER.lastIndex = at;
     const quote = QUOTE_MARKER.exec(line);
     if (quote !== null) {
+      column = width(quote[0], column);
       at += quote[0].length;
       quoted = true;
       continue;
@@ -688,22 +691,23 @@ function markerWalk(line: string, start: number): Pick<IndentedCode, "code" | "m
       EMPTY_ITEM.lastIndex = at;
       if (EMPTY_ITEM.test(line)) {
         listed = true;
-        content = width(line.trimEnd()) + 1;
+        content = width(line.slice(at).trimEnd(), column) + 1;
       }
       return { code: false, marker, quoted, listed, content };
     }
     listed = true;
     const gap = item[1] ?? "";
     // A tab or five spaces make code: the content column is then one past the marker; any wider is fail-closed.
-    content = width(line.slice(0, at + item[0].length));
+    column = width(item[0], column);
+    content = column;
     if (gap.includes("\t") || gap.length >= 5) return { code: true, marker: true, quoted, listed, content };
     at += item[0].length;
   }
 }
 
-/** The columns `text` spans, a tab reaching the next multiple of four. */
-function width(text: string): number {
-  let total = 0;
+/** The column after `text` when it starts at column `from`, a tab reaching the next multiple of four. */
+function width(text: string, from: number): number {
+  let total = from;
   for (const char of text) total = char === "\t" ? total + 4 - (total % 4) : total + 1;
   return total;
 }
