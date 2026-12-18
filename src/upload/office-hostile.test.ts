@@ -567,6 +567,23 @@ describe("PRD-001.R65 codex final recheck: OpenDocument relationship-named membe
     expect(check("docx", docx("<w:document/>", [{ name: "word/other.rels", data: '<w:document><w:fldSimple w:instr="DDE x"/></w:document>' }]))).toBe("docx contains a DDE field");
   });
 
+  it("PRD-001.R65 codex final recheck: a relationship part's root must be Relationships in the OPC relationships namespace (E2)", () => {
+    const OPC = "http://schemas.openxmlformats.org/package/2006/relationships";
+    const root = (open: string, close: string): Buffer => docx("<w:document/>", [{ name: "word/_rels/document.xml.rels", data: `${open}<Relationship Id="r1" Type="${R}/styles" Target="styles.xml"/>${close}` }]);
+    expect(check("docx", root(`<Relationships xmlns="${OPC}">`, "</Relationships>"))).toBeUndefined();
+    expect(check("docx", root(`<pr:Relationships xmlns:pr="${OPC}">`, "</pr:Relationships>"))).toBeUndefined();
+    for (const [open, close] of [
+      ["<Relationships>", "</Relationships>"],
+      ['<Relationships xmlns="http://example.com/relationships">', "</Relationships>"],
+      [`<relationships xmlns="${OPC}">`, "</relationships>"],
+      [`<x:Relationships xmlns:x="http://example.com/relationships" xmlns="${OPC}">`, "</x:Relationships>"],
+      [`<x:Relationships xmlns:pr="${OPC}">`, "</x:Relationships>"],
+      [`<Relationships xmlns:pr="${OPC}">`, "</Relationships>"],
+    ] as const) {
+      expect(check("docx", root(open, close)), open).toBe("docx has an unreadable XML part");
+    }
+  });
+
   it("PRD-001.R65 codex final recheck: inline image data passes only as a known picture, decoded under the budget", () => {
     expect(check("odt", odf(ODT, [inline(PNG)]))).toBeUndefined();
     expect(check("odt", odf(ODT, [inline(PNG, (b64) => `\n  ${b64.slice(0, 4)}\n  ${b64.slice(4)}\n`)]))).toBeUndefined();

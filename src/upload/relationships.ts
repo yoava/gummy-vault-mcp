@@ -1,5 +1,5 @@
 import type { Refusal } from "./refusal.js";
-import { attribute, repeatsLocal, startTags, tags } from "./xml.js";
+import { attribute, localName, repeatsLocal, startTags, tags, type Tag } from "./xml.js";
 
 const NOT_RASTER: Refusal = { code: "embedded-object", message: "embeds an object that is not a raster image" };
 const ACTIVEX: Refusal = { code: "activex", message: "contains ActiveX controls" };
@@ -77,11 +77,20 @@ export interface Relationship {
 }
 
 const RELATIONSHIP_ATTRIBUTES: ReadonlySet<string> = new Set(["id", "type", "target", "targetmode"]);
+/** The namespace of an OPC relationship part's elements. */
+const OPC_RELATIONSHIPS = "http://schemas.openxmlformats.org/package/2006/relationships";
 
-/** The relationships of a `.rels` part (see `xmlText`); undefined when its root element is not `Relationships`, or a `Relationship` tag does not parse or repeats an attribute it is read by under two prefixes. */
+/** Whether a root tag is `Relationships` in the OPC relationships namespace, declared on itself as the root has no parent. */
+function isOpcRoot(root: Tag): boolean {
+  const colon = root.name.indexOf(":");
+  const declaration = colon === -1 ? "xmlns" : `xmlns:${root.name.slice(0, colon).toLowerCase()}`;
+  return localName(root.name) === "Relationships" && root.attributes.get(declaration) === OPC_RELATIONSHIPS;
+}
+
+/** The relationships of a `.rels` part (see `xmlText`); undefined when its root element is not `Relationships` in the OPC relationships namespace, or a `Relationship` tag does not parse or repeats an attribute it is read by under two prefixes. */
 export function readRelationships(text: string): Relationship[] | undefined {
   const root = tags(text).next().value;
-  if (root?.end !== false || root.local !== "relationships") return undefined;
+  if (root?.end !== false || !isOpcRoot(root)) return undefined;
   const found = startTags(text, "relationship");
   if (found === undefined || found.some((attributes) => repeatsLocal(attributes, RELATIONSHIP_ATTRIBUTES))) return undefined;
   return found.map((attributes) => {
