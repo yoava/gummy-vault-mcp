@@ -19,6 +19,9 @@ with or endorsed by Anthropic or OpenAI).
 ## Running
 
 Requires Node 26.15.0 on Linux (the path resolver refuses other platforms).
+Where an open flag is missing (Windows has no `O_NOFOLLOW`), the first open
+that needs it fails naming the flag; `--version`, `diff` and
+`migrate-config` need none and still run.
 
 ```sh
 npm ci && npm run build
@@ -41,7 +44,12 @@ The server has one mode, HTTP, and no optional modules.
 - **Reads:** its YAML configuration file; the audit HMAC key file; files
   under the configured root, only through its path resolver, and only those
   of a configured type outside dot folders; the last accepted configuration
-  in `stateDir`. It never follows a symlink.
+  in `stateDir`. It never follows a symlink. On every platform it refuses a
+  path segment that starts with `..` (a macOS resource fork), holds `:`,
+  ends in a dot or space, is a Windows device name with or without an
+  extension (`CON`, `NUL.md`, `COM1`, `LPT²`) or is spelled like an 8.3
+  short name (`PROGRA~1`); such a file is never served, written, listed or
+  searched, and a folder holding one is neither moved nor deleted.
 - **Runs:** with writes on, `mv` to move files; when a rule selects by
   `gitCrypt`, `git rev-parse` and `git check-attr` in the vault's
   repository, to learn which files git-crypt covers. Nothing else.

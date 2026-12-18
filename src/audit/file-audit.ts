@@ -1,8 +1,9 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { constants, type Stats } from "node:fs";
+import type { Stats } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 
 import type { Audit, AuditRecord } from "../contracts.js";
+import { appendFlags, createFlags, privateReadFlags } from "../fs/flags.js";
 import { requireOwner } from "../fs/owner.js";
 
 const KEY_BYTES = 32;
@@ -27,15 +28,7 @@ export interface FileAuditOptions {
 export async function openFileAudit(options: FileAuditOptions): Promise<FileAudit> {
   const { key, stat: keyStat } = await loadOrCreateKey(options.keyFile);
   const rootId = createHash("sha256").update(options.root).digest("hex");
-  const log = await open(
-    options.file,
-    constants.O_RDWR |
-      constants.O_APPEND |
-      constants.O_CREAT |
-      constants.O_NOFOLLOW |
-      constants.O_NONBLOCK,
-    FILE_MODE,
-  );
+  const log = await open(options.file, appendFlags(), FILE_MODE);
   try {
     const logStat = await log.stat();
     requirePrivateFile(logStat, "audit log");
@@ -126,11 +119,7 @@ async function loadOrCreateKey(keyFile: string): Promise<Key> {
     if (!isCode(error, "ENOENT")) throw error;
   }
   try {
-    const handle = await open(
-      keyFile,
-      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-      FILE_MODE,
-    );
+    const handle = await open(keyFile, createFlags(), FILE_MODE);
     try {
       await handle.writeFile(randomBytes(KEY_BYTES));
       await handle.sync();
@@ -145,10 +134,7 @@ async function loadOrCreateKey(keyFile: string): Promise<Key> {
 }
 
 async function readKey(keyFile: string): Promise<Key> {
-  const handle = await open(
-    keyFile,
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-  );
+  const handle = await open(keyFile, privateReadFlags());
   try {
     const stat = await handle.stat();
     requirePrivateFile(stat, "audit key");
