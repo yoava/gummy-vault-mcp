@@ -186,8 +186,9 @@ with that reason, never the content.
   element refused as css (all style elements are read as one range, from
   the first start to the last end tag HTML or XML accepts, or to the end
   of the text when one has no end; HTML ends at `</style` then white
-  space, `/` or `>`, XML at the end tag of exactly the element's name).
-  css is refused for `expression(`, `behavior:`,
+  space, `/` or `>`, XML at the end tag of exactly the element's name;
+  checked raw and with XML comments and processing instructions dropped
+  and CDATA unwrapped). css is refused for `expression(`, `behavior:`,
   `-moz-binding`, `javascript:` or `vbscript:`, any case, after escapes
   are undone, with comments kept and removed, white space dropped. The
   check reads every `<` and `=` wherever it stands, comments and quoted

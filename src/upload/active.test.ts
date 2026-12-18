@@ -103,6 +103,19 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     expect(check("svg", `${OPEN}<s:style><![CDATA[ a{} ]]></s:style><text>Notes on behavior: a talk</text></svg>`)).toBeUndefined();
   });
 
+  it("PRD-001.R65 codex final recheck: css split by an XML comment, processing instruction or CDATA boundary is checked as XML reads it (C5)", () => {
+    const split: readonly [string, string][] = [
+      ["x{width:expr<!---->ession(alert(1))}", "expression("],
+      ["x{behav<?x?>ior:url(x.htc)}", "behavior:"],
+      ["<![CDATA[x{beha]]><![CDATA[vior:url(x.htc)}]]>", "behavior:"],
+      ["x{background:url(java<!-- c -->script:alert(1))}", "javascript:"],
+    ];
+    for (const [css, needle] of split) {
+      expect(check("svg", SVG(`<style>${css}</style>`)), css).toBe(`svg contains css that runs script (${needle})`);
+    }
+    expect(check("svg", SVG("<style><![CDATA[ rect { fill: red } ]]><!-- a comment --></style><rect/>"))).toBeUndefined();
+  });
+
   it("PRD-001.R65 review: refuses svg scripts, handlers, foreignObject, handler elements and animated links", () => {
     const refused: readonly [string, string][] = [
       [SVG("<script>alert(1)</script>"), "svg contains a script element"],

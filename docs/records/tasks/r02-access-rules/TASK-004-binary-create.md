@@ -132,6 +132,9 @@ their prefix (README says so).
   - C2 follow-up (coordinator): every `value` and `val` attribute gets
     the formula check, so a duplicate `type` or an unlisted entry element
     no longer hides a threshold formula.
+  - C5 follow-up (coordinator): style css is also checked as XML reads
+    it (comments and processing instructions dropped, CDATA unwrapped),
+    so markup splitting a keyword no longer hides it.
 
 ## Independent review
 
