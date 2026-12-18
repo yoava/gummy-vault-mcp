@@ -104,6 +104,9 @@ strings (one misread `url(` token shifts every later string).
   `s.css` (both `text/html`) succeeded. The create route had the same
   gap for `bytes` uploads; one change closes both. README already states
   the behavior.
+- AC-6: confirmed; `NUL .md`, `CONIN$` and `CONOUT$` were valid
+  segments. Leading spaces (` NUL.md`) are left as they were: not shown
+  to reach a device.
 - Not covered: `attr()` in an image function or `src()` reads a markup
   attribute this check does not read as css; CSS Values 5 forbids an
   `attr()` value as a URL, so the check relies on the browser there.
