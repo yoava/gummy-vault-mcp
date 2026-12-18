@@ -337,8 +337,7 @@ function advance(line: string, stripped: string, open: Set<Construct>, htmlBlock
     open.add("html");
     return true;
   }
-  if (odd(line, "%%")) toggle(open, "percent");
-  if (odd(line, "$$")) toggle(open, "math");
+  if (!block(line, open, "%%", "percent") || !block(line, open, "$$", "math")) return false;
   for (const match of line.matchAll(/<!--|-->/gu)) {
     if (match[0] === "<!--") open.add("comment");
     else open.delete("comment");
@@ -346,13 +345,24 @@ function advance(line: string, stripped: string, open: Set<Construct>, htmlBlock
   return true;
 }
 
-function odd(line: string, marker: string): boolean {
-  return line.split(marker).length % 2 === 0;
-}
-
-function toggle(open: Set<Construct>, kind: Construct): void {
-  if (open.has(kind)) open.delete(kind);
-  else open.add(kind);
+/**
+ * Updates an open `%%` comment or `$$` math block for one line; false when
+ * Obsidian may read the line's markers otherwise. A block closes only at a
+ * line with one marker and nothing after it; a math block opens only at a
+ * line starting with its one marker, outside containers (Obsidian opens
+ * none at `x$$`, and one at `$$$$`). Pairs outside a block are inline.
+ */
+function block(line: string, open: Set<Construct>, marker: "%%" | "$$", kind: Construct): boolean {
+  const count = line.split(marker).length - 1;
+  if (count === 0) return true;
+  if (marker === "$$" && line.includes("$$$")) return false;
+  if (open.has(kind)) {
+    open.delete(kind);
+    return count === 1 && line.trimEnd().endsWith(marker);
+  }
+  if (count % 2 === 0) return true;
+  open.add(kind);
+  return marker === "%%" || (count === 1 && /^ {0,3}\$\$/u.test(line));
 }
 
 /** A line whose tags a viewer may not read: math, inline HTML, comments, an escaped backtick. */

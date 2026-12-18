@@ -240,6 +240,24 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expectMaybeX(`${text}\n`);
   });
 
+  it.each([
+    ["a math block opened after text", "x$$\n$$\n~~~\n$$\n#x\n~~~"],
+    ["an empty pair opening a math block", "$$$$\n#x"],
+    ["a math block opened on the next line", "x$$\n$$\n#x"],
+    ["a math block in a block quote", "> $$\n#y\n$$\n#x"],
+    ["a math block a marker with text after does not close", "$$\n#x\n$$ b\n#x"],
+    ["a comment closed before a fence", "%%\n%%~~~\n#x"],
+  ])("TASK-009 AC-3 (PRD-001.R7): a tag after %s is maybe", (_, text) => {
+    expectMaybeX(`${text}\n`);
+  });
+
+  it("TASK-009 AC-3 (PRD-001.R62): clean math and comment blocks keep later tags sure", () => {
+    expect(read("$$\n#a\n$$\n$$b$$ c\nd $$e$$\n#y\n %%\n#f\ng%%\n$$ h\n#i\nj$$\n#z\n")).toEqual({
+      sure: ["y", "z"],
+      maybe: ["a", "f", "i"],
+    });
+  });
+
   it("TASK-009 AC-3 (PRD-001.R62): an empty line still ends an HTML block", () => {
     expect(read("<div>\n#x\n\n#y\n")).toEqual({ sure: ["y"], maybe: ["x"] });
   });

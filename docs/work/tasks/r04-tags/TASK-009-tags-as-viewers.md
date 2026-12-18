@@ -59,7 +59,7 @@ where the sources are silent, each fail closed:
   `$` math, wikilinks and link destinations, a `\` before a backtick: the
   line's tags are maybe. A link destination holding a quote, `(`, `<` or
   `\` before its first `)` may hold a title that `)` does not close: it
-  runs to the line end, and the lines after it up to a blank line are
+  runs to the line end, and the lines after it up to an empty line are
   maybe (quote counts cannot tell where a title ends).
 - A possible indented code block: four columns after block quote
   markers, or five (or a tab) after a list marker or a task box (one
@@ -111,8 +111,12 @@ where the sources are silent, each fail closed:
   tag value makes the note's tags unknown.
 - When the scanner cannot tell where a construct ends (a fence line
   inside another open construct, a fence line less indented than its
-  opener, `%%`, `$$` or `<!--` inside a code span), every later tag is
-  maybe.
+  opener, `%%`, `$$` or `<!--` inside a code span, a `%%` or `$$` line
+  Obsidian may read otherwise), every later tag is maybe. A `%%` or `$$`
+  block closes cleanly only at a line holding one marker with nothing
+  after it; a `$$` block opens cleanly only at a line starting with its
+  one marker (up to three spaces, no container); a `$$$` or an odd `$$`
+  elsewhere is not clean.
 
 Acceptance:
 
@@ -208,6 +212,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T8a | open spans in definitions, `fix(policy): carry open spans from reference definition lines` | done |
 | T9 | indented code in containers, `fix(policy): find indented code in containers after a paragraph` | done |
 | T9a | gap before a task box, `fix(policy): count a task box only after a short gap` | done |
+| T10 | math and comment markers, `fix(policy): track math and comment blocks as Obsidian opens them` | done |
 
 ## Run log
 
@@ -295,6 +300,14 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       part of the marker, but after a tab or five spaces the box is
       indented code (`-     [ ] #x`). 2 tests failed before, pass
       after.
+    - T10: the scanner toggled a `$$` or `%%` block on any odd count,
+      while Obsidian opens math only at a line starting with `$$`
+      (`x$$` opens none, `$$$$` opens one), closes it only at a line
+      ending with `$$`, and starts a fence after a closing `%%~~~`.
+      The readings fell out of step: a fence hid `#x`, or a tag in math
+      or code was sure. 6 tests failed before, pass after; inline pairs
+      and clean blocks keep later tags sure. Cost: a comment closed as
+      `%% text` now makes every later tag maybe.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without
