@@ -176,6 +176,18 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     expect(activeContent("md", "<script>alert(1)</script>")).toBeUndefined();
   });
 
+  it("PRD-001.R65 codex final recheck: xht, xhtml, xml and any extension configured as markup or css get the same check (D5)", () => {
+    const script = '<x xmlns:h="http://www.w3.org/1999/xhtml"><h:script>alert(1)</h:script></x>';
+    for (const extension of ["xht", "xhtml", "xml"]) expect(activeContent(extension, script)?.message, extension).toBe(`${extension} contains a script element`);
+    for (const mediaType of ["text/html", "text/xml", "application/xml", "application/xhtml+xml", "image/svg+xml", "application/rss+xml"]) {
+      expect(activeContent("page", script, mediaType)?.message, mediaType).toBe("page contains a script element");
+    }
+    expect(activeContent("look", "p { behavior: url(x.htc) }", "text/css")?.message).toBe("look contains css that runs script (behavior:)");
+    expect(activeContent("txt", script, "text/plain")).toBeUndefined();
+    expect(activeContent("md", script, "text/markdown")).toBeUndefined();
+    expect(activeContent("xml", '<?xml version="1.0"?><notes><note id="1">a &amp; b</note></notes>', "text/xml")).toBeUndefined();
+  });
+
   it("PRD-001.R65 review: an svg part of a docx is held to the same rule", () => {
     const docx = (svg: string): Buffer =>
       zip([
