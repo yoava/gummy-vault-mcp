@@ -164,6 +164,9 @@ their prefix (README says so).
   - D5 review: a `'` escape in a structured reference could move where
     the quote-aware reader starts a string; the function and `|` tests
     now also run on the `"`-only stripped form, either match refusing.
+  - Security review: INDIRECT builds a reference to another document
+    from any text, a cell's included, so it refuses as an external
+    function.
 
 ## Independent review
 
