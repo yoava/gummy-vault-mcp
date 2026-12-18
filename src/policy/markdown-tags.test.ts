@@ -302,6 +302,10 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expect(read("![a](b) #y [c][d] #z\n")).toEqual({ sure: ["y", "z"], maybe: [] });
   });
 
+  it("TASK-009 AC-3 (PRD-001.R7): a fence line right after a reference definition may be paragraph text", () => {
+    expectMaybeX("[a]:<\n```>\n#x\n```\n");
+  });
+
   it("TASK-009 AC-3 (PRD-001.R62): an empty line still ends an HTML block", () => {
     expect(read("<div>\n#x\n\n#y\n")).toEqual({ sure: ["y"], maybe: ["x"] });
   });

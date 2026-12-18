@@ -95,8 +95,8 @@ where the sources are silent, each fail closed:
   ending it (Obsidian): the rest of its label, a destination on a later
   line, and a title opening on the next non-empty line until its closing
   quote or parenthesis or an empty line. A fence or block marker on those
-  lines, or a code span or construct left open there, makes every later
-  tag maybe.
+  lines, or a code span or construct left open there, or a fence line
+  right after the definition, makes every later tag maybe.
 - Tags in headings, lists, block quotes and tables, after a space, are
   sure; `# Title` is a heading and `#123` is not a tag.
 - Frontmatter: the exact key `tags`, as a list of one-tag strings or one
@@ -223,6 +223,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T10a | marker runs and closers, `fix(policy): close math and comment blocks only at a bare marker` | done |
 | T11 | underscore emphasis ends, `fix(policy): keep tags maybe where an underscore may close emphasis` | done |
 | T12 | image texts and labels, `fix(policy): keep tags in image texts and reference labels maybe` | done |
+| T8b | fence after a definition, `fix(policy): treat a fence line after a definition as uncertain` | done |
 
 ## Run log
 
@@ -337,6 +338,11 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       open one carries. 6 tests failed before, pass after; tags after a
       closed image or label stay sure; a 1 MiB note of them is read in
       under a second.
+    - Fable's fuzzers rerun after T12 (fence mode) found three more:
+      - T8b: after `[a]:<`, Obsidian reads "```>" as paragraph text,
+        not a fence, so `#x` after it was dropped. A fence line ending a
+        definition now makes every later tag maybe. 1 test failed
+        before, passes after.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without

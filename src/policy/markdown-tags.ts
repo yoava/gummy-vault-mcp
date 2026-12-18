@@ -187,6 +187,11 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
         paragraph = false;
         continue;
       }
+      // A definition a reader finds invalid is a paragraph, which a reader may continue over a fence line.
+      if (fenceRun(stripContainers(line)) !== undefined) {
+        poison(i);
+        continue;
+      }
     }
     if (strict === undefined && loose === undefined && BLANK.test(line)) {
       // A blank line holds no tag and ends a paragraph. Only an empty line ends an HTML block or a
