@@ -378,7 +378,19 @@ with that reason, never the content.
 One YAML file outside the root, read once at start; any problem refuses
 the start and lists every problem found. The file judged outside the root
 is the file read: a path that names another file by the time of the check
-refuses the start, as does a `--prev-config` file inside the root. [examples/config.example.yaml](examples/config.example.yaml)
+refuses the start, as does a `--prev-config` file inside the root.
+The configuration, `--prev-config`, `audit.file`, `audit.keyFile` and
+`stateDir` count as inside the root when the place the system would open
+them, or any folder above it, is the root's own folder (same device and
+inode), so another spelling of the root (other letter case on a
+case-insensitive mount, a symlink, a bind mount of the whole root) is
+refused too. Paths resolve as the system opens them (`link/..` is the
+parent of the link's target); a dangling or looping symlink on the way
+refuses the start. The audit log and key are never followed through a
+symlink at their last name, and refuse a file with more than one link.
+This check runs once at start: it misses a folder or file inside the root
+reached through an outside bind mount, a configuration or accepted state
+file hard-linked to an outside name, and a change after the start. [examples/config.example.yaml](examples/config.example.yaml)
 documents every option. Access is set by rules
 ([ADR-003](docs/current/adr/ADR-003-access-rules.md)):
 

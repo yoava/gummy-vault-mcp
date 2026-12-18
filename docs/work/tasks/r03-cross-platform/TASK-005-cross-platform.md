@@ -234,6 +234,12 @@ proceeds on A plus B (Q1).
      probe passes and `listening on` prints; stopped with SIGTERM.
   3. `dry-run` and `serve` with the root under `/mnt/c`: exit 1 with the
      AC-3 message; no audit file created.
+  4. AC-5 on a real case-insensitive folder: with `sudo`, a tmpfs mounted
+     `-o casefold` (or an ext4 image made with `-O casefold`, loop-mounted)
+     holding an empty folder set `chattr +F`; root `Vault` inside it, and
+     `dry-run` with the configuration, `--prev-config`, audit file, audit
+     key and stateDir each under `VAULT`: exit 1, each refused as outside
+     the root (the S1 record could not run this on Linux).
 - Record fields: subject commit, date, Windows build (`cmd.exe /c ver`),
   Windows-side `wsl.exe --list --verbose` (the tested distro at version
   2) and `wsl.exe --version`, `/etc/os-release` version, `uname -r`, which
@@ -280,13 +286,34 @@ between S1 and S2 (S1 is independent and can also land after it):
 
 | Key | Scope | Status |
 | --- | --- | --- |
-| S1 identity | `fix(config)`: AC-5; `config.ts`, `cli.ts` `--prev-config`, tests, case-insensitive record | planned |
+| S1 identity | `fix(config)`: AC-5; `config.ts`, `cli.ts` `--prev-config`, tests, case-insensitive record | done |
 | S2 platforms | `feat`: AC-1 to AC-4, AC-7; `host.ts`, `root-type.ts`, `cli.ts`, resolver, writer, wiring test, README, runbook, CI patch | planned |
 | S3 evidence | `test`: AC-6 and AC-8, on the final release code; plan backlog; close this task | planned |
 
 ## Run log
 
 - 2026-12-18: plan gate passed under the standing yes (AGENTS.md section 6): the decision process ran, the planner (Claude) and the other-family reviewer (Codex, session 01a28766-ba92-7133-a29a-4c3007cba031) agree, and a plan is cheap to undo within a week. Codex cleared this plan at a41e040/16cede0 (third review).
+
+- 2026-12-18: S1 landed (AC-5). Gates on the final tree: tsc, eslint,
+  `make docs`, `git diff --check`, the Linux suite (exit 0). The real
+  case-insensitive record ran on macOS only; Linux needs root (S3 step 4).
+  Other-family review of S1 pending: the implementer's brief bars calling
+  Codex.
+
+## Deviations
+
+- S1: `insideRoot` only walks; resolving is `kernelPath`, one job each.
+- S1: `loadConfig` returns `stateDir` as the location it checked.
+  `accepted.ts` joins `stateDir` lexically, so `link/../state`, judged
+  where the kernel resolves it, would otherwise be used elsewhere.
+- S1: `placementProblem` stats the root, so `--prev-config` needs an
+  existing root, as `loadConfig` guarantees; the AC-20 test's fake
+  configuration now names a real folder, assertions unchanged.
+- S1: the `--prev-config` stat is injected through an optional
+  `CliDeps.identityOf`.
+- S1: macOS `realpath` returns the on-disk case (APFS and FAT), so the
+  case-insensitive record shows refusal before and after; the Linux
+  case moved to S3 step 4.
 
 ## Independent review
 
