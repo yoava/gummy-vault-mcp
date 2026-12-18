@@ -2,10 +2,13 @@ import type { Refusal } from "./refusal.js";
 
 /**
  * Extensions whose text a browser runs when the file is opened from the
- * vault: markup (svg, html, htm) and style sheets (css). Every write route
- * checks them with `activeContent`.
+ * vault: markup (svg, html, htm, xht, xhtml, xml), checked by
+ * `markupRefusal`, and style sheets (css), by `cssRefusal`. Every write
+ * route checks them with `activeContent`.
  */
-export const ACTIVE_TYPES: readonly string[] = ["svg", "html", "htm", "css"];
+const MARKUP_EXTENSIONS: ReadonlySet<string> = new Set(["svg", "html", "htm", "xht", "xhtml", "xml"]);
+/** Media types a browser renders as markup: html, xml and any `+xml` type (xhtml, svg, feeds). */
+const isMarkupType = (mediaType: string): boolean => mediaType === "text/html" || mediaType === "text/xml" || mediaType === "application/xml" || mediaType.endsWith("+xml");
 
 /** Elements (local name, any prefix, any case) that run script, load a frame or plugin, or rebase links. */
 const ELEMENT = /<(?:[^\s/>:<]*:)?(script|iframe|frame|frameset|object|embed|applet|base|foreignobject|handler|portal)(?=[\s/>]|$)/iu;
@@ -92,13 +95,14 @@ const REFERENCE = /&(#[xX][0-9a-fA-F]+|#[0-9]+|[A-Za-z][A-Za-z0-9]*)(;?)/gu;
 const REFERENCE_AT = /&(#[xX][0-9a-fA-F]+|#[0-9]+|[A-Za-z][A-Za-z0-9]*)(;?)/uy;
 
 /**
- * Why a file of `extension` would run script when opened from the vault,
- * or undefined: for svg, html and htm, see `markupRefusal`; for css, see
- * `cssRefusal`. Other extensions pass.
+ * Why a file of `extension`, configured as `mediaType`, would run script
+ * when opened from the vault or served, or undefined: markup by extension
+ * (MARKUP_EXTENSIONS) or media type (`isMarkupType`), see `markupRefusal`;
+ * css by extension or `text/css`, see `cssRefusal`. Others pass.
  */
-export function activeContent(extension: string, text: string): Refusal | undefined {
-  if (extension === "css") return named(extension, cssRefusal(text));
-  if (extension === "svg" || extension === "html" || extension === "htm") return named(extension, markupRefusal(text));
+export function activeContent(extension: string, text: string, mediaType = ""): Refusal | undefined {
+  if (extension === "css" || mediaType === "text/css") return named(extension, cssRefusal(text));
+  if (MARKUP_EXTENSIONS.has(extension) || isMarkupType(mediaType)) return named(extension, markupRefusal(text));
   return undefined;
 }
 

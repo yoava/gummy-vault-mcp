@@ -223,10 +223,38 @@ const FORMULA_LOCATIONS = {
  */
 const EXTERNAL_FUNCTION = /(?<![A-Z0-9_])(?:WEBSERVICE|RTD|CALL|REGISTER(?:\.ID)?|DDE|IMAGE|HYPERLINK)\s*\(/u;
 
-/** Whether a formula, string literals removed, calls an EXTERNAL_FUNCTION or uses DDE's `app|topic!item` form. */
+/** A quote then `#`: OpenFormula's reference into another document, `'file:///b.ods'#$Sheet1.A1` or any `'<url>'#`. */
+const EXTERNAL_DOCUMENT = /'\s*#/u;
+
+/**
+ * Whether a formula, string literals removed, calls an EXTERNAL_FUNCTION,
+ * uses DDE's `app|topic!item` form, or names another document
+ * (EXTERNAL_DOCUMENT, any quote, so no pairing hides one). One
+ * left-to-right read: a `'` quoted name is kept (a `"` inside it starts no
+ * string, so it hides nothing), a `"` string literal goes, each to its
+ * closing quote (doubled quotes escape) or the end.
+ */
 function isExternalFormula(formula: string): boolean {
-  const code = formula.replace(/"(?:[^"]|"")*"?/gu, '""').toUpperCase();
-  return code.includes("|") || EXTERNAL_FUNCTION.test(code);
+  const parts: string[] = [];
+  let copied = 0;
+  let at = 0;
+  while (at < formula.length) {
+    const quote = formula[at];
+    if (quote !== '"' && quote !== "'") {
+      at += 1;
+      continue;
+    }
+    let end = at + 1;
+    while (end < formula.length && (formula[end] !== quote || formula[end + 1] === quote)) end += formula[end] === quote ? 2 : 1;
+    if (quote === '"') {
+      parts.push(formula.slice(copied, at), '""');
+      copied = end + 1;
+    }
+    at = end + 1;
+  }
+  parts.push(formula.slice(copied));
+  const code = parts.join("").toUpperCase();
+  return code.includes("|") || EXTERNAL_DOCUMENT.test(code) || EXTERNAL_FUNCTION.test(code);
 }
 
 /** The refusal for a tag holding an external formula: OOXML by its text up to the next tag, OpenDocument by its formula attributes. */
