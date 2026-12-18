@@ -11,7 +11,7 @@ prd: PRD-001.R2, R6, R50, R65
 ## Spec
 
 Closes the seven "New bypass" items of the r03 Fable review of TASK-006
-H1 and TASK-007, and those of its review of this task's round G. Governing: PRD-001 R65 and R50, ADR-003 (an extension's
+H1 and TASK-007, and those of its reviews of this task's rounds G and H. Governing: PRD-001 R65 and R50, ADR-003 (an extension's
 content check applies on every write route; coverage probes only vault
 paths), ADR-004 Breaks 5 (names refused on every platform), ADR-002
 (`src/upload/` decides whether bytes are safe to store). Where a reading
@@ -58,6 +58,10 @@ is ambiguous, the check refuses.
 - AC-13 (Fable review G, 3): an upload type configured as a markup or
   css media type is checked as that type whatever its extension's class:
   it must be valid UTF-8 and pass `activeContent` (`check.ts`).
+- AC-14 (Fable review H, N1): an unquoted markup attribute value, and
+  the white space before any value, end only at ASCII white space or
+  `>`, as HTML reads them, so U+00A0 or another non-ASCII space hides no
+  string after it (`active.ts`).
 - AC-8: each fix has a test named with its acceptance ID that fails
   before the fix; README, PRD-001 R65 and plan backlog item 8 state the
   new refusals and the accepted false refusals.
@@ -188,6 +192,13 @@ strings (one misread `url(` token shifts every later string).
   (`title="Source: 'https://example.com/'"`); any bytes of an upload
   type configured as markup or css that are not UTF-8 (a png mapped to
   `text/html` always refuses).
+- AC-14: confirmed; `<p style=/*U+00A0*/background:image-set('https://…'1x)>`
+  and the same in an svg `mask` passed: `isSpace` took every Unicode
+  white space, so the value ended at U+00A0. It and the style start tag
+  reader now take HTML's ASCII set only. Sweep (6415 paths, base ed708c9):
+  none refused more. Checked and left wide, since a wider set there only
+  refuses more: the attribute-name pattern (a name ending at U+00A0 is
+  read as a second name), `srcset` splitting, and css white space removal.
 
 ## Independent review
 

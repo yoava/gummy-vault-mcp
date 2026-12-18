@@ -491,6 +491,18 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     for (const svg of passed) expect(check("svg", svg), svg).toBeUndefined();
   });
 
+  it("PRD-001.R65 Fable review H: an unquoted attribute value ends only at ASCII white space or >, as HTML ends it (TASK-012 AC-14)", () => {
+    // Non-ASCII white space (U+00A0, U+1680, U+3000) is part of an unquoted value to an HTML reader.
+    for (const space of ["\u00a0", "\u1680", "\u3000"]) {
+      refusesAsCss([
+        ["html", `<p style=/*${space}*/background:image-set('https://example.com/x.png'1x)>x</p>`],
+        ["html", `<svg><rect mask=/*${space}*/image-set('https://example.com/x.png'1x)></svg>`],
+        ["html", `<svg><rect mask=${space}'x'image-set('https://example.com/x.png'1x)></svg>`],
+      ]);
+    }
+    expect(check("html", '<p title=a\u00a0b class=c>x</p><img src="images/p.png" alt="">')).toBeUndefined();
+  });
+
   it("PRD-001.R65 review: the markup check scales linearly on hostile shapes", ({ annotate }) => {
     const shapes: readonly [string, (n: number) => string][] = [
       ["tag starts", (n) => "<a ".repeat(n)],

@@ -415,7 +415,7 @@ function startTagEnd(text: string, at: number): number | undefined {
       continue;
     }
     i += 1;
-    while (/\s/u.test(text.charAt(i))) i += 1;
+    while (isSpace(text.charCodeAt(i))) i += 1;
     const quote = text.charAt(i);
     if (quote === '"' || quote === "'") {
       const close = text.indexOf(quote, i + 1);
@@ -425,7 +425,7 @@ function startTagEnd(text: string, at: number): number | undefined {
       i = close + 1;
       continue;
     }
-    while (i < text.length && !/[\s>]/u.test(text.charAt(i))) {
+    while (i < text.length && text[i] !== ">" && !isSpace(text.charCodeAt(i))) {
       if ("<\"'`".includes(text.charAt(i))) return undefined;
       i += 1;
     }
@@ -573,7 +573,13 @@ function decodeReference(whole: string, ref: string, semicolon: boolean): string
   return value !== undefined && (semicolon || LEGACY.has(ref)) ? value : whole;
 }
 
-/** White space as HTML and XML read it, and wider: ASCII space, tab, line feed, form feed, carriage return, and any other `\s`. */
+/**
+ * White space that ends or precedes an attribute value: HTML's ASCII
+ * space, tab, line feed, form feed and carriage return (XML's are a
+ * subset), and vertical tab, which markup refuses. Never non-ASCII
+ * (U+00A0, U+1680): a reader keeps it inside an unquoted value, so ending
+ * one there would hide the rest of the value.
+ */
 function isSpace(code: number): boolean {
-  return code < 0x80 ? code === 0x20 || (code >= 0x09 && code <= 0x0d) : /\s/u.test(String.fromCharCode(code));
+  return code === 0x20 || (code >= 0x09 && code <= 0x0d);
 }
