@@ -20,8 +20,8 @@ checks), ADR-003 (fact cache, selectors, `diff`). Design:
 
 Gates before code: ADR-006 and DES-002 accepted (`make approve`); the
 PRD-001 R52 delta in DES-002, Open questions, approved as a change delta
-before S3 lands; the owner answers W60 before S6 lands and W64 before S5
-lands.
+before S3 lands; the owner answers W60 and W66 before S6 lands and W64 before
+S5 lands.
 
 Each acceptance item names its test; test names start with the requirement
 ID. Tests synchronize on barriers and explicit readiness, never on sleeps;
@@ -51,7 +51,10 @@ evidence, never asserted.
   bytes), `parse-error`, `batch`, `envelope` (bad `Accept`, bad
   `Content-Type`, a non-JSON-RPC object, unsupported protocol version),
   `invalid-message` (a `tools/call` with malformed params),
+  `unsupported-task` (a `tools/call` whose params carry `task`),
   `unknown-tool` (unknown name, and a write tool while writes are off),
+  `sdk-error` (a call the SDK answers with an error and no other record,
+  produced by an injected SDK handler that throws before the tool),
   `busy`, `time-limit` and `cancelled` during the body read,
   `rate-limit`. With a stalled audit fake, refusals wait for their
   records, and pipelined or reconnecting clients add no append past
@@ -65,8 +68,12 @@ evidence, never asserted.
   exactly one record: bad `Accept`, bad `Content-Type`, unsupported
   protocol version and a non-JSON-RPC body get the SDK's answer and
   `envelope`, uncounted; a `tools/call` with malformed params gets the
-  SDK's answer and `invalid-message`, uncounted; an unknown tool gets the
-  rate answer above the quota and `unknown-tool` below it.
+  SDK's answer and `invalid-message`, uncounted; a task-augmented call
+  to a known tool gets the SDK's error and `unsupported-task`, uncounted
+  (the window's remaining count is unchanged), and the tool and its audit
+  wrapper never run; an unknown tool gets the rate answer above the quota
+  and `unknown-tool` below it. A guard test fails if the server declares a
+  tasks capability.
   Under `vi.useFakeTimers()`: call `callsPerWindow + 1` is refused just
   before the reset and admitted at it; the text is `rate limit reached;
   retry in N s` with N = ceil(msBeforeNext / 1000), at least 1 (cases 1,
@@ -92,10 +99,17 @@ evidence, never asserted.
   record each, every opened handle eventually closed (injected open and
   close counter), and the lease held until that cleanup ends. A search
   that completes early at its limit holds its lease until the walk
-  iterator's `return()` settles (barrier on `return()`). Shutdown with a
-  write held at a barrier: the audit log and tools close only after the
-  write settles and its record is appended. Test: `server.test.ts`,
-  `tools.test.ts`, `cli.test.ts`.
+  iterator's `return()` settles (barrier on `return()`). Disconnect after
+  dispatch, with the tool held at a barrier: the lease stays taken while
+  the tool runs and is released once the tool and its record settle,
+  although `handleRequest()` is still pending (lease counter, a flag on
+  the promise). Shutdown, each with an injected deadline and exit: a
+  write held at a barrier, an authentication held at a barrier on the
+  ingress path, and an audit append held at a barrier; released before
+  the deadline, the tools and audit log close only after the work and
+  its records settle; held past it, the operator log names what is held
+  and the exit is called with code 1 while `audit.close()` is still
+  pending. Test: `server.test.ts`, `tools.test.ts`, `cli.test.ts`.
 - AC-6: After abort, the vault walk pulls at most one more entry, starts
   no new open, and closes its folder handles, counted with an injected
   handle counter; a Linux-only check of `/proc/self/fd` is labeled as
@@ -155,12 +169,18 @@ evidence, never asserted.
   `callers`, kept in the test as the oracle) yields each caller's gained
   actions, and each gain is covered by a reported widening for the same
   rule and action whose caller is that pair, its subject or email half,
-  or an unknown-half single containing it; nothing reported lacks such a
-  gain. Caps: a configuration over `MAX_PAIRS` and one over `MAX_TESTS`
+  or an unknown-half single containing it (sound). Every report other
+  than a possible widening has such a gain (exact); a possible widening
+  has one for its half evaluated as if an allow named it, and the
+  fixture where the only allowed subject stays denied the action is
+  asserted to report it labeled `may grant` (the over-report DES-002
+  section 7 states). Caps: a configuration over `MAX_PAIRS` and one over `MAX_TESTS`
   each stop and report `principals: too many subject and email pairs to
   compare; the comparison is incomplete`, including one whose candidates
-  are mostly duplicates and one with a large role and a rule that names it
-  per entry (counters show no work past the cap); an ack of it starts
+  are mostly duplicates, one with a large role and a rule that names it
+  per entry, and one with many rules naming no principal of the callers
+  (counters show no work past the cap); building the principal index for
+  50,000 principals sharing one email appends each once (counter); an ack of it starts
   `serve`, and changing either configuration needs a new ack; restarting
   the acked configuration unchanged, and with only a setting changed,
   needs no new ack. 3,000 subjects and 3,000 emails with one limit naming
@@ -246,10 +266,10 @@ No tracker, so the keys are plan labels; every commit carries `Task: 010`.
 | --- | --- | --- |
 | S1 signal | `feat`: AC-5, AC-6, AC-7, AC-9; request signal and lease in the handler, body read and 408, abortable write queue, walk and its cleanup, opens, git child close, commit checkpoint, shutdown drain (about 500 lines; split S1a handler and shutdown, S1b vault and git if it grows past it) | planned |
 | S2 worker | `feat`: AC-8; `isolated.ts`, `worker.ts`, ESLint rule, routing (about 300 lines) | planned |
-| S3 admission | `feat`: AC-1, AC-2, AC-4 (`activeCalls*`); gate, connection and ingress caps, `intake.ts` classification, refusal audit, keys, R52 text (about 450 lines) | planned |
+| S3 admission | `feat`: AC-1, AC-2, AC-4 (`activeCalls*`); gate, connection and ingress caps, ingress slots in the shutdown drain (AC-5's stalled-authentication case), `intake.ts` classification and send backstop, refusal audit, keys, R52 text (about 480 lines) | planned |
 | S4 rate | `feat`: AC-3, AC-4 (window keys); limiter in `intake.ts`, dependency screen, lockfile (about 250 lines) | planned |
 | S5 memory | `fix`: AC-10, AC-11; matcher budget, streaming search, list paging, memory records (about 300 lines) | planned |
-| S6 diff | `fix`: AC-12; unknown-half singles, limit pairs, charged caps, equal-rules skip, oracle test (about 300 lines) | planned |
+| S6 diff | `fix`: AC-12; unknown-half singles, limit pairs, charged caps, linear index, equal-rules skip, oracle test (about 320 lines) | planned |
 | S7 evidence | `test` and `docs`: AC-13, AC-14; e2e, workload run, README, example, plan; close this task | planned |
 
 ## Dependency screen
@@ -265,7 +285,9 @@ lands.
 
 Planning documents reviewed by another model family (Codex, 2026-12-18)
 and rechecked; recheck findings closed or narrowed in DES-002, the rest
-are owner questions W60-W65.
+are owner questions W60-W66. Codex's final check left three gaps (lease
+and shutdown, `diff` cap and oracle, task-augmented calls), closed in
+DES-002 for code review to confirm; no further Codex plan rounds.
 
 ## Outcome
 
