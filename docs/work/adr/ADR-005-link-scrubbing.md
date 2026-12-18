@@ -122,18 +122,26 @@ Rules:
   Markdown note outside every attachment folder that the caller may `read`
   resolves to it among the caller's listable files. Any change other than
   adding a glob is a widening for `diff` and needs the `ack` (R64).
-- The R49 scan is triggered by the request's path against the globs,
-  never by what exists, so a missing and an unlinked attachment meet the
-  same bounds. It charges `searchFiles` and `searchBytes` only what the
+- The R49 scan is triggered by the request's path against the globs, and
+  by the form of each link not covered by a witness the caller reads (a
+  path under a glob, or a linkpath that can reach the suffix step), never
+  by what exists, so a missing and an unlinked attachment meet the same
+  bounds. It charges `searchFiles` and `searchBytes` only what the
   caller's view fixes (each witness's size with every link scrubbed),
   opens 16 files at a time, starts none after the deadline, and ends the
   request with a limit answer when a bound is reached; no partial result.
-  Hidden work is bounded by the deadline and a 1,000,000-candidate walk
-  ceiling.
-- Before a reply or a writer call, each witness the reply relies on is
-  rechecked by stat and, if changed, re-read; one that no longer witnesses
+  Hidden work is bounded by the deadline and a per-request budget of
+  directory entries and entry-name bytes, charged as each entry is read,
+  before a folder is buffered and sorted.
+- Resolution runs over the files `list` would show: a candidate must pass
+  the same servability verdict as `list`, `search` and `read` (size,
+  encoding, canvas parse), so an unservable file never wins a lookup.
+- Before a reply or a writer call, each witness the reply relies on has
+  its `read` decision redone with the current rules and a fresh coverage
+  probe, and is re-read if its stat changed; one that no longer witnesses
   makes its attachment unavailable. Every bound is met before a write
-  commits.
+  commits, and its served revision is computed over the prospective path
+  set.
 - `revision` is the SHA-256 of the served bytes: today's value for an
   unscrubbed file. Every write returns the served revision of what it
   committed. `edit` counts `old` in the served text and refuses an
@@ -172,7 +180,10 @@ Impact × probability, inherent → residual (after this ADR's mitigations).
 | A caller with `create` or with `edit` on a witness adds links to guessed attachment names to open the gate | 4×3=12 | none in option a; operator rules withholding those rights remove it (owner question W34) | 4×3=12 where both rights are granted |
 | R49 needs every note's links: slow or unbounded on large vaults | 3×4=12 | lazy path-triggered scan, view-fixed charges, walk ceiling, stat-validated cache, stat-only open (W81) | 2×2=4 |
 | A missing and an unlinked attachment answer differently at a bound | 3×3=9 | scan triggered by path, view-fixed charges | 2×2=4 (timing, N3) |
-| A witness revoked during a request still opens the gate | 3×2=6 | access-time recheck | 2×1=2 (N6) |
+| A witness revoked during a request still opens the gate | 3×2=6 | access-time recheck of the `read` decision and the note | 2×1=2 (N6) |
+| A malformed or oversized file wins a lookup and shadows the servable match | 3×2=6 | resolution over servable files only | 1×1=1 |
+| One huge folder is buffered and sorted without bound | 3×2=6 | per-request entry and name-byte budget | 2×1=2 (N12, W83) |
+| A basename-only link in a canvas or code costs a scan with no attachment involved | 2×3=6 | link facts cache, `Vault.stat` | 2×2=4 (N13) |
 | Timing or the deadline tells a hidden target from a missing one | 2×3=6 | memoized decisions; recorded R54 evidence | 2×2=4 (N3) |
 | Over-scrubbing changes code examples | 2×3=6 | the fixed text is visible; edits around it still work | 2×3=6 |
 
@@ -196,4 +207,4 @@ hiding a file still leaks its name through every note linking it.
 - Changes to current documents on acceptance: PRD-001 R64 adds "a changed
   or removed attachment glob" to its widenings; ADR-003's `diff` list the
   same; README revision wording.
-- Open: owner questions W34 to W38 and W80 to W82 (DES-001).
+- Open: owner questions W34 to W38 and W80 to W83 (DES-001).
