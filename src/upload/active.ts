@@ -20,6 +20,7 @@ const DECLARATION = /<!(?:entity|attlist)/iu;
 /** Characters markup may hold: no C0 control but tab, line feed, form feed and carriage return; an escape could switch a reader's decoder. */
 // eslint-disable-next-line no-control-regex -- control characters are what this refuses
 const CONTROL = /[\0-\x08\x0b\x0e-\x1f\x7f]/u;
+const CONTROL_CHARACTER = "a control character";
 /**
  * An attribute name followed by `=`, after a character that can end the
  * token before it in HTML or XML (white space, `/` or a quote). Quotes
@@ -135,13 +136,23 @@ const REFERENCE_AT = /&(#[xX][0-9a-fA-F]+|#[0-9]+|[A-Za-z][A-Za-z0-9]*)(;?)/uy;
  * Why a file of `extension`, configured as `mediaType`, would run script
  * when opened from the vault or served, or undefined: markup by extension
  * (MARKUP_EXTENSIONS) or media type (`isMarkupType`), see `markupRefusal`;
- * css by extension or `text/css`, see `cssRefusal`. A reader may go by
+ * css by extension or `text/css`, see `styleSheetRefusal`. A reader may go by
  * either, so a file that either selects gets both checks. Others pass.
  */
 export function activeContent(extension: string, text: string, mediaType = ""): Refusal | undefined {
   const markup = MARKUP_EXTENSIONS.has(extension) || isMarkupType(mediaType);
   const css = extension === "css" || mediaType === "text/css";
-  return named(extension, (markup ? markupRefusal(text) : undefined) ?? (css ? cssRefusal(text) : undefined));
+  return named(extension, (markup ? markupRefusal(text) : undefined) ?? (css ? styleSheetRefusal(text) : undefined));
+}
+
+/**
+ * What in a style sheet file could run script or load from elsewhere: a
+ * control character (CONTROL), as in markup, since `@charset` or the
+ * linking document may name an encoding whose escapes hide text from this
+ * UTF-8 reading (ISO-2022-JP); then `cssRefusal`.
+ */
+function styleSheetRefusal(text: string): string | undefined {
+  return CONTROL.test(text) ? CONTROL_CHARACTER : cssRefusal(text);
 }
 
 function named(extension: string, problem: string | undefined): Refusal | undefined {
@@ -169,7 +180,7 @@ function named(extension: string, problem: string | undefined): Refusal | undefi
  * `xml:base` attribute; `http-equiv` naming Link. Linear in the text.
  */
 export function markupRefusal(text: string): string | undefined {
-  if (CONTROL.test(text)) return "a control character";
+  if (CONTROL.test(text)) return CONTROL_CHARACTER;
   // An entity or default attribute expands after this check reads the text.
   if (INTERNAL_SUBSET.test(text)) return "a DTD internal subset";
   if (DECLARATION.test(text)) return "an entity or attribute-list declaration";

@@ -9,6 +9,45 @@ const check = (extension: string, text: string): string | undefined => checkUplo
 const SVG = (inner: string, attributes = ""): string => `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"${attributes}>${inner}</svg>`;
 const DOCX_MAIN = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
 
+/**
+ * The encodings of the WHATWG Encoding standard but UTF-8, by name: a
+ * browser may read css or html in any of them (a BOM, a charset
+ * parameter, `@charset`, `<meta charset>`, the linking document's
+ * encoding or detection). replacement, which TextDecoder refuses, reads
+ * the whole input as one U+FFFD.
+ */
+const LEGACY_ENCODINGS = [
+  ...["ibm866", "iso-8859-2", "iso-8859-3", "iso-8859-4", "iso-8859-5", "iso-8859-6", "iso-8859-7", "iso-8859-8", "iso-8859-8-i", "iso-8859-10", "iso-8859-13"],
+  ...["iso-8859-14", "iso-8859-15", "iso-8859-16", "koi8-r", "koi8-u", "macintosh", "windows-874", "windows-1250", "windows-1251", "windows-1252"],
+  ...["windows-1253", "windows-1254", "windows-1255", "windows-1256", "windows-1257", "windows-1258", "x-mac-cyrillic", "gbk", "gb18030", "big5"],
+  ...["euc-jp", "iso-2022-jp", "shift_jis", "euc-kr", "utf-16be", "utf-16le", "x-user-defined"],
+];
+const asciiOf = (text: string): string => text.replace(/[^\0-\x7f]/gu, "");
+
+/**
+ * Lines of one non-ASCII character (every two-byte one, every 61st
+ * three-byte and every 8191st four-byte code point) or two or three
+ * (seeded at random), then one ASCII character but line feed, so every
+ * continuation byte meets every ASCII byte in each decoder state.
+ */
+function trailCorpus(): string[] {
+  const ascii = ["\t", "\f", "\r", ...Array.from({ length: 95 }, (_, i) => String.fromCharCode(0x20 + i))];
+  const points: number[] = [];
+  for (let c = 0x80; c < 0x800; c += 1) points.push(c);
+  for (let c = 0x800; c < 0x10000; c += 61) if (c < 0xd800 || c > 0xdfff) points.push(c);
+  for (let c = 0x10000; c < 0x110000; c += 8191) points.push(c);
+  const lines: string[] = [];
+  for (const point of points) for (const a of ascii) lines.push(String.fromCodePoint(point) + a);
+  let seed = 7;
+  const next = (): number => (seed = (seed * 48271) % 2147483647);
+  for (let i = 0; i < 20_000; i += 1) {
+    let line = "";
+    for (let k = 2 + (next() % 2); k > 0; k -= 1) line += String.fromCodePoint(points[next() % points.length] ?? 0x80);
+    lines.push(line + (ascii[next() % ascii.length] ?? "x"));
+  }
+  return lines;
+}
+
 describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", () => {
   it("PRD-001.R65 review: refuses script elements, event handlers, frames, plugins, base, refresh and form actions in html", () => {
     const refused: readonly [string, string][] = [
@@ -374,6 +413,66 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     expect(check("css", 'p { position: fixed; /* "top: 0; right: 0;" would be better */ }')).toBeUndefined();
     refusesAsCss([["css", 'p { --u: /**/*"https://example.com/x.png" }']]);
   });
+
+  it("PRD-001.R65 Fable review G: css holding a C0 control but tab, line feed, form feed or carriage return refuses, as markup does (TASK-012 AC-10)", () => {
+    const refused = [
+      // ISO-2022-JP, named by @charset or by the html that links the sheet, drops ESC ( B, so the reader sees what the UTF-8 reading hides.
+      '@charset "iso-2022-jp";@import \u001b(B"https://example.com/x.css";',
+      '@charset "iso-2022-jp";body{background:url(\u001b(Bhttps://example.com/x.png)}',
+      "p{color:red}\u001b$Bp{color:blue}",
+      "p{color:red}\u000e",
+      "p{color:red}\u0000",
+      "p{color:red}\u000b",
+      "p{color:red}\u007f",
+    ];
+    for (const css of refused) expect(check("css", css), JSON.stringify(css)).toBe("css contains a control character");
+    expect(activeContent("txt", refused[0] ?? "", "text/css")?.message).toBe("txt contains a control character");
+    expect(check("css", "p {\n\tcolor: red;\f}\r\n")).toBeUndefined();
+  });
+
+  it("PRD-001.R65 Fable review G: text the check passes reads in no legacy encoding with ASCII the UTF-8 reading lacks (TASK-012 AC-11)", () => {
+    // ASCII text with the shift sequences of ISO-2022-JP and ISO-2022-KR: passed, each decoder must read its ASCII as UTF-8 does.
+    const shifts = ["\u001b(B", "\u001b(J", "\u001b(I", "\u001b$@", "\u001b$B", "\u001b$)C", "\u000e", "\u000f"];
+    const misread: string[] = [];
+    for (const shift of shifts) {
+      const texts: readonly [string, string][] = [
+        ["css", `@import ${shift}"https://example.com/x.css";`],
+        ["css", `p{background:url(${shift}https://example.com/x.png)}`],
+        ["html", `<p>${shift}x</p>`],
+        ["svg", SVG(`<text>${shift}x</text>`)],
+      ];
+      for (const [extension, text] of texts) {
+        if (activeContent(extension, text) !== undefined) continue;
+        const bytes = Buffer.from(text, "utf8");
+        for (const encoding of LEGACY_ENCODINGS) {
+          // UTF-16 reads no ASCII from text without a zero byte (below).
+          const want = encoding.startsWith("utf-16") ? "" : asciiOf(text);
+          if (asciiOf(new TextDecoder(encoding).decode(bytes)) !== want) misread.push(`${encoding}: ${JSON.stringify(text)}`);
+        }
+      }
+    }
+    expect(misread).toEqual([]);
+    // Every valid UTF-8 ending of non-ASCII text, then each ASCII character but line feed: a decoder may only take
+    // that character as a trail byte (0x40 to 0x7E: GBK, gb18030, Big5, Shift_JIS, EUC-KR), never read other ASCII.
+    const lines = trailCorpus();
+    const bytes = Buffer.from(lines.join("\n"), "utf8");
+    for (const encoding of LEGACY_ENCODINGS) {
+      const read = new TextDecoder(encoding).decode(bytes);
+      // UTF-16 reads a code unit below 0x80 only from a zero byte, a control the check refuses.
+      if (encoding.startsWith("utf-16")) {
+        if (asciiOf(read) !== "") misread.push(`${encoding}: ASCII from text without a zero byte`);
+        continue;
+      }
+      const out = read.split("\n");
+      if (out.length !== lines.length) misread.push(`${encoding}: ${String(out.length)} lines for ${String(lines.length)}`);
+      for (const [i, line] of lines.entries()) {
+        const want = asciiOf(line);
+        const got = asciiOf(out[i] ?? "");
+        if (got !== want && !(got === "" && /^[@-~]$/u.test(want))) misread.push(`${encoding}: ${JSON.stringify(line)} read as ${JSON.stringify(out[i])}`);
+      }
+    }
+    expect(misread.slice(0, 5)).toEqual([]);
+  }, 60_000);
 
   it("PRD-001.R65 review: the markup check scales linearly on hostile shapes", ({ annotate }) => {
     const shapes: readonly [string, (n: number) => string][] = [
