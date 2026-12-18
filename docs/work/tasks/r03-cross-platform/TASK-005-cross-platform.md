@@ -12,11 +12,15 @@ prd: PRD-001.R1, R2, R9, R19, R45, R47
 
 Implement what ADR-004 accepts now (Decision; Order of work 2): M0, macOS
 stays unsupported until the native addon, and W0, Windows through WSL 2,
-released once a recorded WSL 2 run passes. Also close plan backlog item 1's
-case-insensitive mount gap: the outside-root checks compare realpath
-strings, and on a case-insensitive mount realpath keeps the given case, so a
-differently cased configuration, `--prev-config`, audit file, audit key or
-stateDir inside the root passes (R19, R47).
+released once a recorded WSL 2 run passes. ADR-004 Order of work step 1
+(platform-neutral fail-closed fixes) is TASK-006 and lands before S2.
+
+Also close plan backlog item 1's case-insensitive mount gap, which is
+backlog work beyond M0 and W0 and changes placement validation on native
+Linux too: the outside-root checks compare realpath strings, and on a
+case-insensitive mount realpath keeps the given case, so a differently
+cased configuration, `--prev-config`, audit file, audit key or stateDir
+inside the root passes (R19, R47).
 
 What a user sees today, from code reading (`src/cli.ts` `start`):
 
@@ -36,55 +40,85 @@ Acceptance:
   `migrate-config` and `--version` behave as on Linux (M0).
 - AC-2: On native Windows, the same four commands exit 1 before reading
   any file, with one line saying to run inside WSL 2 with the vault in the
-  distro's own filesystem and pointing to README "Platforms" (W0).
-- AC-3: Under WSL, a root whose `statfs` type is not ext4 (0xef53), btrfs
-  (0x9123683e) or xfs (0x58465342) is refused: at `loadConfig` by path, as a
-  `root:` configuration error naming the type found (R9), and at
+  distro's own filesystem and pointing to README "Platforms"; `diff`,
+  `migrate-config` and `--version` behave as on Linux (W0).
+- AC-3: Under the supported WSL 2 profile (AC-4), a root whose `statfs`
+  type is not the ext-family magic 0xef53 (ext2, ext3, ext4), btrfs
+  (0x9123683e) or xfs (0x58465342) is refused: at `loadConfig` by path, as
+  a `root:` configuration error naming the type found (R9), and at
   `LinuxResolver.create` and `LinuxWriter.create` on the held root
-  descriptor, so the check binds to the root served. Native Linux is
+  descriptor, which is closed on refusal, so the check binds to the root
+  served. A refusal at `loadConfig` leaves no audit file; a descriptor
+  refusal comes after `serve` opened the audit log. Native Linux is
   unchanged (ADR-004 W0, F14).
-- AC-4: The host is WSL when `os.release()` contains `microsoft`
-  (case-insensitive) or `/proc/sys/fs/binfmt_misc/WSLInterop` exists;
-  either signal applies the allowlist.
+- AC-4: Host facts come from `process.platform`, and only on `linux` from
+  `os.release()` and two file probes. The host is WSL when `os.release()`
+  contains `microsoft` (case-insensitive) or
+  `/proc/sys/fs/binfmt_misc/WSLInterop` or `WSLInterop-late` exists. It
+  is the supported WSL 2 profile when `os.release()` ends in
+  `-microsoft-standard-WSL2` (the stock kernel); any other detected WSL
+  (WSL 1, a custom kernel) makes the four vault commands exit 1 before
+  reading any file, with one line saying the WSL version is unsupported
+  or unknown and naming WSL 2 with its stock kernel.
 - AC-5: The configuration file, `--prev-config`, `audit.file`,
   `audit.keyFile` and stateDir are refused when any existing ancestor of
-  their realpath'd location has the root's device and inode, so a
-  differently cased spelling or a bind mount of the root is refused like
-  the root's own spelling (R19, R47).
+  their kernel-resolved location has the root's device and inode (bigint
+  stats), so a differently cased spelling, a symlinked root or a bind
+  mount of the whole root is refused like the root's own spelling (R19,
+  R47). Boundary: a startup placement check only. It misses an outside
+  bind mount of a descendant folder or file, a hard-linked file reached
+  through an outside name, and a change between check and use; the audit
+  log and key refuse multiply linked files (`file-audit.ts:179`), the
+  configuration and accepted-state reads do not.
 - AC-6: A recorded WSL 2 run passes and is filed as
   `docs/records/verification/TASK-005-wsl2.md` (Plan, WSL 2 run); it gates
   the release (ADR-004 W0, F19; R45).
 - AC-7: README "Platforms" states Linux supported, Windows through WSL 2
-  with setup steps and the `\\wsl.localhost` caveats, macOS unsupported
-  until the native addon, and that a vault shared into a Linux VM or
-  container from a macOS or Windows host is unsupported; the platform
+  with setup steps and the `\\wsl.localhost` caveats, the supported WSL 2
+  profile (stock kernel) and the detection limit (a custom kernel with
+  neither marker is treated as native Linux, without the allowlist),
+  macOS unsupported until the native addon, and that a vault shared into
+  a Linux VM or container from a macOS or Windows host is unsupported.
+  It states that the filesystem check covers the root's own mount only:
+  a filesystem mounted below the root is read by the reader and refused
+  by the writer (`writer.ts:408-411`), and is unsupported. The platform
   badge and the "Requires" line match. The Cloudflare runbook covers
   running the server and `cloudflared` inside the distro with systemd.
+- AC-8: The owner-applied `macos-26` and `windows-2025` CI jobs pass on
+  the release branch; each runs the four vault commands (exit 1, the
+  platform line, no audit file) and `diff`, `migrate-config` and
+  `--version` (as on Linux). Passing both gates the release (ADR-004
+  Order of work 2).
 
 ## Scope
 
 Expected files:
 
-- `src/fs/host.ts`, `src/fs/host.test.ts`: host facts, `{ platform, wsl }`,
-  from injectable `process.platform`, `os.release()` and a file-exists
-  probe (AC-4).
+- `src/fs/host.ts`, `src/fs/host.test.ts`: host facts,
+  `{ platform, wsl: "none" | "wsl2" | "unknown" }`, from injectable
+  `process.platform`, `os.release()` and a file-exists probe (AC-4).
 - `src/fs/root-type.ts`, `src/fs/root-type.test.ts`: the WSL root
   allowlist, ADR-004's accepted component (AC-3).
-- `src/cli.ts`, `src/cli.test.ts`: the platform refusal before any file is
-  read (AC-1, AC-2); `--prev-config` through the identity check (AC-5).
+- `src/cli.ts`, `src/cli.test.ts`: the platform and WSL refusals before
+  dispatch (AC-1, AC-2, AC-4); `--prev-config` through the identity check
+  (AC-5).
 - `src/config/config.ts`, `src/config/config.test.ts`: identity-based
-  outside-root check replacing `beneath` for every caller; root type at
-  load (AC-3, AC-5).
+  outside-root check replacing `beneath` for every caller;
+  `resolveExisting` revised; root type at load (AC-3, AC-5).
 - `src/resolver/resolver.ts`, `src/resolver/resolver.test.ts`,
   `src/write/writer.ts`, `src/write/writer.test.ts`: root type on the held
   descriptor through `root-type.ts` (AC-3).
+- `src/wiring.test.ts`: path and descriptor checks through the real
+  wiring (AC-3).
 - `README.md`, `docs/current/runbooks/deploy-cloudflare.md` (AC-7).
-- `docs/records/verification/TASK-005-wsl2.md` (AC-6).
-- `tmp/patches/TASK-005-ci-refusal.patch`: `macos-26` and `windows-2025`
-  jobs that build and assert the refusal; the owner applies it
+- `docs/records/verification/TASK-005-case-insensitive.md` (S1),
+  `docs/records/verification/TASK-005-wsl2.md` (AC-6).
+- `tmp/patches/TASK-005-ci-refusal.patch`: the `macos-26` and
+  `windows-2025` jobs of AC-8; the owner applies it
   (`.github/workflows/` is protected).
 - `docs/current/plan.md`: backlog item 1 rewritten to what remains (M2,
-  W2, Order of work step 1 if not taken here); this file, closed.
+  W2, the one-link check on configuration and accepted-state reads); this
+  file, closed.
 
 Negative scope:
 
@@ -92,11 +126,12 @@ Negative scope:
   `src/write/darwin.ts` or `src/fs/platform.ts` picker: they wait for
   ADR-004's revision.
 - ADR-004 Order of work step 1 (Breaks 2 flag assertion, Breaks 5
-  segment refusals, fork-path attack test): not here unless the owner
-  answers Q2 otherwise. W0 does not depend on it: native Windows is refused
-  before the resolver runs, and the Windows-name items are parity issues
-  under W2 only (ADR-004 Breaks 5).
+  segment refusals, fork-path attack test): TASK-006, landed before S2.
 - The allowlist on native Linux (ADR-004 W0 leaves it to the owner; Q3).
+- A mount check in the reader for filesystems mounted below the root
+  (Q5).
+- A one-link check on the configuration and accepted-state reads: stated
+  as AC-5's boundary, left in plan backlog item 1.
 - Case folding in policy or `git check-attr` (Breaks 6), ext4 casefold
   folders beyond AC-5, Obsidian speed over `\\wsl.localhost`.
 - No edit to `Makefile`, `scripts/`, `.github/workflows/`, `.agentic/`,
@@ -120,33 +155,55 @@ CIFS, ntfs3, ext4 casefold, a VM share): score 8.
 | C. Document only | 2 | 8 | README lines |
 
 Impact-4+ chance per deployment-year: inherent 1-10%; residual under B
-under 1%, under A alone 1-10% on native case-insensitive mounts, under C
-1-10%. B also refuses a bind mount of the root, which strings miss. Value
-lost by B: none found. Plan proceeds on A plus B (Q1).
+under 1%, under A alone 1-10% on native case-insensitive mounts and ext4
+casefold folders, under C 1-10%. B also refuses a bind mount of the
+whole root, which strings miss. Value lost by B: none found. Plan
+proceeds on A plus B (Q1).
 
 ### Approach
 
-- S1: one function, `insideRoot(rootStat, path)`, realpaths the nearest
-  existing ancestor (existing `resolveExisting`) and walks up with `stat`,
-  matching `dev` and `ino` against the root; every caller in
-  `config.ts:427-432` and `cli.ts:239` uses it and `beneath` goes. Tests:
-  an injected `stat` that maps a second spelling to the root's identity
-  (runs everywhere); a real-file case runs where the temp folder is
-  case-insensitive (macOS development machine), its output pasted in the
-  Run log.
-- S2: `run()` asks `host.ts` before dispatch; on `darwin` or `win32` the
-  four vault commands print their line and return 1. `CliDeps` takes the
-  host so `cli.test.ts` covers both messages on Linux CI, with a
-  configuration path that does not exist (proves no file is read).
-  `root-type.ts` takes the host and a `statfs` result; called by
-  `loadConfig` on the root path and by resolver and writer create on
-  `/proc/self/fd/<root fd>` with Node's `fs.promises.statfs` (no
-  dependency). The existing `unsupported platform` throws stay as defense
-  in depth.
+- S1 (independent fix): one function, `insideRoot(rootStat, path)`,
+  resolves `path` with kernel semantics and walks up with
+  `stat({ bigint: true })`, matching `dev` and `ino` against the root's
+  bigint stat; every caller in `config.ts:427-432` and `cli.ts:239` uses
+  it and `beneath` goes. `resolveExisting` is revised first:
+  - The path is made absolute without lexical normalization (today's
+    `resolve()` collapses `link/..` before the kernel follows `link`, so
+    the check can inspect another path than the open).
+  - `realpath` on the whole path; on `ENOENT` only, the nearest existing
+    prefix is realpath'd and the rest kept as a missing suffix, accepted
+    only when `lstat` of its first component reports `ENOENT` and no
+    suffix component is `.`, `..` or empty.
+  - A dangling or looping link, `EACCES`, `ENOTDIR` or an invalid
+    component refuses as a configuration error naming the field.
+  - The audit file and key keep a no-follow leaf: their parent is
+    resolved and checked, the leaf never followed (`file-audit.ts:30`).
+- S1 tests, on Linux CI: an injected `stat` mapping a second spelling to
+  the root's identity, for all five callers; real fixtures for a
+  symlinked root, a missing suffix inside and outside the root, a symlink
+  followed by `..` that lands inside the root, and an outside sibling
+  whose name extends the root's (`vault2`). A real case-insensitive run
+  (macOS APFS temp folder or an ext4 casefold folder) is recorded
+  separately in `docs/records/verification/TASK-005-case-insensitive.md`.
+- S2 (platform change, after TASK-006): `run()` asks `host.ts` before
+  dispatch; on `darwin`, `win32` or WSL `unknown` the four vault commands
+  print their line and return 1. `CliDeps` takes the host, so
+  `cli.test.ts` covers the three lines on Linux CI with a spy on
+  `wiring.loadConfig` that is never called, and runs the three retained
+  commands under each refusing host. `root-type.ts` takes the host and a
+  `statfs` result; `loadConfig` calls it on the root path, resolver and
+  writer create on `/proc/self/fd/<root fd>` with Node's
+  `fs.promises.statfs` (no dependency). `wiring.test.ts` drives both
+  checks through the real wiring with an injected `statfs`: a refused
+  path (no audit file), and an allowed path followed by a refused
+  descriptor (root descriptor closed, audit log closed). The existing
+  `unsupported platform` throws stay as defense in depth.
 - CI patch: on `macos-26` and `windows-2025`, `npm ci --ignore-scripts`,
-  `npm run build`, then `node dist/cli.js serve --config missing.yaml`
-  must exit 1 with the platform line and leave no audit file. The owner
-  gets one `git apply` command for it in the S2 report.
+  `npm run build`, then the four vault commands with a configuration
+  under the job's temp folder (each exits 1 with the platform line, no
+  audit file), and `--version`, `diff` and `migrate-config` on sample
+  configurations (each exits as on Linux). The owner gets one
+  `git apply` command for it in the S2 report.
 - Verification per slice: `make verify` once on the final tree of the
   slice (Ubuntu CI is authoritative; on macOS `scripts/test_agentic_gates.py`
   fails, AGENTS.md section 11). Independent review by another model
@@ -158,23 +215,28 @@ lost by B: none found. Plan proceeds on A plus B (Q1).
   inside WSL 2 (Ubuntu 24.04 LTS distro); the owner only if WSL or the
   distro needs installing with administrator rights. The record never
   names the machine.
-- Tree: the release branch head with S1 and S2, cloned into the distro's
-  ext4 home; Node 26.15.0; `strace` installed so the
-  `renameat2(RENAME_NOREPLACE)` test does not skip.
+- Tree: the final release code (S1, TASK-006 and S2 landed), cloned into
+  the distro's ext4 home; Node 26.15.0; `strace` installed so the
+  `renameat2(RENAME_NOREPLACE)` test (`writer.attack.test.ts:254`) runs.
+- Before the steps: `findmnt -T /tmp`; when it is not ext4, btrfs or xfs,
+  `TMPDIR` is set to an ext4 scratch folder in the distro's home, so test
+  fixtures pass the allowlist.
 - Steps, each with exit code and output tail in the record (AC-5 rests
-  on S1's tests: an allowlisted root is case-sensitive):
+  on S1's tests and the case-insensitive record, not on the filesystem:
+  ext4 supports per-folder case folding):
   1. `make verify`: zero failures; the only skipped tests are the
-     off-Linux ones (list skipped names).
+     off-Linux ones (list skipped names); the `strace` test is listed as
+     run.
   2. `serve` with `writes: true` on an ext4 sample vault: the GNU `mv`
      probe passes and `listening on` prints; stopped with SIGTERM.
   3. `dry-run` and `serve` with the root under `/mnt/c`: exit 1 with the
      AC-3 message; no audit file created.
 - Record fields: subject commit, date, Windows build (`cmd.exe /c ver`),
-  `wsl.exe --version`, `/etc/os-release` version, `uname -r`,
-  `node --version`, `findmnt -T` for the clone, `/tmp` and both vaults.
-- Risk: if the distro's `/tmp` is tmpfs, the allowlist refuses test
-  fixtures under WSL; record `findmnt -T /tmp` first and use an ext4
-  `/tmp` distro (Ubuntu 24.04 default) rather than widen the allowlist.
+  Windows-side `wsl.exe --list --verbose` (the tested distro at version
+  2) and `wsl.exe --version`, `/etc/os-release` version, `uname -r`, which
+  of `WSLInterop` and `WSLInterop-late` exists, `node --version`,
+  `TMPDIR`, and `findmnt -T` for the clone, `/tmp`, `TMPDIR` and both
+  vaults.
 
 ### Rejected
 
@@ -184,36 +246,66 @@ lost by B: none found. Plan proceeds on A plus B (Q1).
   the held descriptor binds it.
 - Refusing in the resolver only: the audit log is opened first, so a
   refused start would leave files behind.
+- Order of work step 1 after W0: the accepted ADR orders it first; a
+  reorder needs an ADR change (Q2).
 
 ### Open questions for the owner (plan proceeds on each default)
 
 - Q1 Case gap: A plus B (recommended), A only, or C.
-- Q2 ADR-004 Order of work step 1: a separate task after this one in the
-  same release (recommended), or a fourth slice here.
+- Q2 ADR-004 Order of work step 1: separate task, before S2 (TASK-006,
+  recommended); or a fourth slice here before S2; or after W0 with an
+  accepted ADR-004 change.
 - Q3 Allowlist on native Linux too: no, keep ADR-004's WSL-only scope and
   document VM and container shares as unsupported (recommended); yes
-  refuses those shares outright but may refuse tmpfs and ZFS hosts.
+  refuses those shares outright but also refuses tmpfs and ZFS hosts.
 - Q4 A PRD requirement for supported platforms: none now, ADR-004
   governs until its native revision (recommended); or a CHG draft for
   owner approval in this release.
+- Q5 A filesystem mounted below the root: documented as unsupported
+  (recommended; the writer already refuses it); or the reader refuses
+  entries on another mount, one `fdinfo` read per opened folder. Risk:
+  a drvfs or network mount below an allowed root read with untested
+  semantics, impact 4, probability 1 (operator mounts one inside the
+  vault): score 4 inherent; residual 4 documented, 4 with the refusal at
+  probability under 1%; impact-4+ chance under 1% either way.
 
 ## Slices
 
-Feat and fix are separate commits, and the WSL 2 evidence needs a run on
-another machine, so three slices, landed in order, each trailed
-`Task: 005` and `Refs: S<n>`:
+No tracker, so `S1` to `S3` are local labels. Landed in order, each
+trailed `Task: 005` and `Refs: S<n>`; TASK-006 lands between S1 and S2
+(S1 is independent and can also land after it):
 
 | Key | Scope | Status |
 | --- | --- | --- |
-| S1 identity | `fix(config)`: AC-5; `config.ts`, `cli.ts` `--prev-config`, tests | planned |
-| S2 platforms | `feat`: AC-1 to AC-4, AC-7; `host.ts`, `root-type.ts`, `cli.ts`, resolver, writer, README, runbook, CI patch | planned |
-| S3 evidence | `test`: AC-6, the WSL 2 record; plan backlog; close this task | planned |
+| S1 identity | `fix(config)`: AC-5; `config.ts`, `cli.ts` `--prev-config`, tests, case-insensitive record | planned |
+| S2 platforms | `feat`: AC-1 to AC-4, AC-7; `host.ts`, `root-type.ts`, `cli.ts`, resolver, writer, wiring test, README, runbook, CI patch | planned |
+| S3 evidence | `test`: AC-6 and AC-8, on the final release code; plan backlog; close this task | planned |
 
 ## Run log
 
 ## Independent review
 
-Pending.
+Plan review, Codex (session 01a28766-ba92-7133-a29a-4c3007cba031):
+revise before implementation. Every point is addressed above. Its code
+claims were checked at c93d106 and hold:
+
+- `cli.ts:14` imports `wiring.ts`, which imports the Linux resolver and
+  writer before dispatch.
+- `config.ts:457-458`: `resolveExisting` starts from `resolve(path)`,
+  which collapses `..` lexically, and its catch treats every error as a
+  missing path; `resolveParent` (`config.ts:448-454`) falls back the
+  same way.
+- `file-audit.ts:179` and `resolver.ts:141` refuse multiply linked files;
+  `readConfigText` (`config.ts:383`) and `readAccepted`
+  (`accepted.ts:42-52`) do not; `readAccepted` checks the folder by path
+  and opens the file separately.
+- `cli.ts:281` opens the audit log before `wiring.tools` pins the root.
+- The reader has no mount check; the writer refuses another mount
+  (`writer.ts:408-411`).
+- AC-4's old markers match both WSL 1 (`Microsoft`) and WSL 2.
+
+Not checkable here: the `WSLInterop-late` name (cited Microsoft WSL
+issue 13449); S3 records which name the tested host shows.
 
 ## Outcome
 
