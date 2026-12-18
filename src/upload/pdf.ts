@@ -840,18 +840,22 @@ function isZlib(data: Uint8Array): boolean {
  * The first refused name in latin1 `text`, `#xx` escapes decoded, or a
  * `/URI` string starting `javascript:`; `/Encrypt` only when `raw`. Every
  * `/` starts a name, wherever it sits. An indirect `/URI` goes to `uris`
- * to resolve.
+ * to resolve. Stops with COMPLEX once the work is spent; the token after
+ * each `/URI` is found by one `spaceSkipper`, so comments a later `/URI`
+ * sits in are walked once.
  */
 function scanNames(text: string, raw: boolean, uris: Set<string>, work: Work): Refusal | undefined {
+  const skip = spaceSkipper(text, work);
   let i = text.indexOf("/");
   while (i !== -1) {
+    if (work.remaining < 0) return COMPLEX;
     let j = i + 1;
     while (j < text.length && isRegular(text.charCodeAt(j))) j += 1;
     // An escaped character takes three bytes, so a longer name cannot decode to a refused one.
     if (j - i - 1 <= MAX_NAME * 3) {
       const name = decodeName(text.slice(i + 1, j));
       if (raw && name === "Encrypt") return ENCRYPTED;
-      const refusal = ACTIVE.get(name) ?? (name === "URI" ? uriValue(text, j, uris, work) : undefined);
+      const refusal = ACTIVE.get(name) ?? (name === "URI" ? uriValue(text, skip(j), uris, work) : undefined);
       if (refusal !== undefined) return refusal;
     }
     i = text.indexOf("/", j);
@@ -867,11 +871,13 @@ const NO_VALUE = new Set([">", "]", ")", "}", "{", ""]);
  * cannot read (an unclosed string, a hex string with a non-hex digit, a
  * malformed number), which a lenient reader may still read as a link;
  * records an indirect one in `uris`. A `/URI` followed by no value (the
- * end of a dictionary or array) passes.
+ * end of a dictionary or array) passes. `at` is the value's first token;
+ * a parse the work ran out in refuses as COMPLEX, never parsed again.
  */
 function uriValue(text: string, at: number, uris: Set<string>, work: Work): Refusal | undefined {
   const parsed = parseObject(text, at, work);
-  if (parsed === undefined) return NO_VALUE.has(text.charAt(skipSpace(text, at, work))) ? undefined : UNREADABLE_URI;
+  if (work.remaining < 0) return COMPLEX;
+  if (parsed === undefined) return NO_VALUE.has(text.charAt(at)) ? undefined : UNREADABLE_URI;
   const { value } = parsed;
   if (value.kind === "ref") uris.add(value.key);
   return value.kind === "string" && isJavascript(value.value) ? JAVASCRIPT_URI : undefined;
