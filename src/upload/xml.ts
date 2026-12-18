@@ -10,6 +10,8 @@ export const MAX_TAGS = 1_000_000;
 
 /** A start or end tag of an XML part, in document order. */
 export interface Tag {
+  /** Qualified name as written. */
+  readonly name: string;
   /** Lowercased local name, prefix removed. */
   readonly local: string;
   readonly end: boolean;
@@ -110,7 +112,7 @@ export function* tags(text: string): Generator<Tag | undefined, void, undefined>
       yield undefined;
       return;
     }
-    yield { local: localName(name).toLowerCase(), end, attributes: read.attributes, empty: read.empty, after: read.after };
+    yield { name, local: localName(name).toLowerCase(), end, attributes: read.attributes, empty: read.empty, after: read.after };
     lt = text.indexOf("<", read.after);
   }
 }

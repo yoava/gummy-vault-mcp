@@ -16,6 +16,7 @@ const JS = "<< /S /JavaScript /JS (app.alert(1)) >>";
 const ODT = "application/vnd.oasis.opendocument.text";
 const DOCX_MAIN = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
 const UNDECODABLE = "pdf has an object stream the check cannot decode";
+const RELS_ROOT = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">';
 
 /** A PDF of one stream object, with a cross-reference table: its dictionary, the text between `stream` and the data, and the data. */
 function streamPdf(dictionary: string, data: Buffer, keyword = "stream\n"): Buffer {
@@ -138,7 +139,7 @@ describe("PRD-001.R65 review: the Office main part", () => {
       { name: "[Content_Types].xml", data: types },
       { name: "word/document.xml", data: "<w:document/>" },
       { name: "word/other.xml", data: "<w:document/>" },
-      ...(rels === undefined ? [] : [{ name: "_rels/.rels", data: `<Relationships>${rels}</Relationships>` }]),
+      ...(rels === undefined ? [] : [{ name: "_rels/.rels", data: `${RELS_ROOT}${rels}</Relationships>` }]),
     ]);
 
   it("PRD-001.R65 review: the officeDocument relationship must name one existing part of the main type", () => {
@@ -186,7 +187,7 @@ describe("PRD-001.R65 review: Office XML parts", () => {
       packageRels("word/document.xml"),
     ]);
     expect(check("docx", types)).toBe("docx has an unreadable [Content_Types].xml");
-    expect(check("docx", docx([{ name: "word/_rels/document.xml.rels", data: `${doctype}<Relationships/>` }]))).toBe("docx has an unreadable XML part");
+    expect(check("docx", docx([{ name: "word/_rels/document.xml.rels", data: `${doctype}${RELS_ROOT}</Relationships>` }]))).toBe("docx has an unreadable XML part");
     expect(check("odt", odf(ODT, [{ name: "META-INF/manifest.xml", data: `${doctype}<manifest:manifest/>` }]))).toBe("odt has an unreadable XML part");
   });
 
@@ -230,7 +231,7 @@ describe("PRD-001.R65 review: Office XML parts", () => {
 
   it("PRD-001.R65 review: refuses an external relationship other than a hyperlink, in any .rels part", () => {
     const rels = (attributes: string): Buffer =>
-      docx([{ name: "word/_rels/settings.xml.rels", data: `<Relationships><Relationship Id="r1" ${attributes}/></Relationships>` }]);
+      docx([{ name: "word/_rels/settings.xml.rels", data: `${RELS_ROOT}<Relationship Id="r1" ${attributes}/></Relationships>` }]);
     const type = (name: string): string => `Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${name}" Target="https://example.com/t"`;
     const external = "docx links an external template or object";
     for (const name of ["attachedTemplate", "oleObject", "frame", "subDocument", "image"]) {
@@ -240,7 +241,7 @@ describe("PRD-001.R65 review: Office XML parts", () => {
     expect(check("docx", rels(`Target="a>b" Type="x/frame" TargetMode = "External"`))).toBe(external);
     const linked = (attributes: string, document: string): Buffer =>
       docx([
-        { name: "word/_rels/settings.xml.rels", data: `<Relationships><Relationship Id="r1" ${attributes}/></Relationships>` },
+        { name: "word/_rels/settings.xml.rels", data: `${RELS_ROOT}<Relationship Id="r1" ${attributes}/></Relationships>` },
         { name: "word/settings.xml", data: document },
       ]);
     expect(check("docx", linked(`${type("hyperlink")} TargetMode="External"`, '<w:hyperlink r:id="r1"/>'))).toBeUndefined();
@@ -256,7 +257,7 @@ describe("PRD-001.R65 review: second opinion", () => {
       { name: "[Content_Types].xml", data: contentTypes(DOCX_MAIN) },
       { name: "word/document.xml", data: document },
       packageRels("word/document.xml"),
-      { name: rels, data: `<Relationships><Relationship Id="r1" ${hyperlink}/></Relationships>` },
+      { name: rels, data: `${RELS_ROOT}<Relationship Id="r1" ${hyperlink}/></Relationships>` },
     ]);
   const external = "docx links an external template or object";
 
@@ -269,8 +270,8 @@ describe("PRD-001.R65 review: second opinion", () => {
       { name: "[Content_Types].xml", data: contentTypes(DOCX_MAIN) },
       { name: "word/document.xml", data: '<w:document><a:blip r:link="r1"/></w:document>' },
       packageRels("word/document.xml"),
-      { name: "word/_rels/document.xml.rels", data: `<Relationships><Relationship Id="r1" ${hyperlink}/></Relationships>` },
-      { name: "word/x_rels/document.xml.rels", data: `<Relationships><Relationship Id="r9" ${hyperlink}/></Relationships>` },
+      { name: "word/_rels/document.xml.rels", data: `${RELS_ROOT}<Relationship Id="r1" ${hyperlink}/></Relationships>` },
+      { name: "word/x_rels/document.xml.rels", data: `${RELS_ROOT}<Relationship Id="r9" ${hyperlink}/></Relationships>` },
     ]);
     expect(check("docx", shadowed)).toBe(external);
   });
@@ -278,7 +279,7 @@ describe("PRD-001.R65 review: second opinion", () => {
   it("PRD-001.R65 review: refuses an OLE object, package, control or VBA relationship wherever its part sits", () => {
     const related = (kind: string): Buffer =>
       docx([
-        { name: "word/_rels/document.xml.rels", data: `<Relationships><Relationship Id="r1" Type="http://example.com/relationships/${kind}" Target="media/x.png"/></Relationships>` },
+        { name: "word/_rels/document.xml.rels", data: `${RELS_ROOT}<Relationship Id="r1" Type="http://example.com/relationships/${kind}" Target="media/x.png"/></Relationships>` },
         { name: "word/media/x.png", data: SAMPLES.png ?? "" },
       ]);
     expect(check("docx", related("oleObject"))).toBe("docx embeds an object that is not a raster image");
@@ -683,7 +684,7 @@ describe("PRD-001.R65 review: round three", () => {
   it("PRD-001.R65 review: a relationship target must stay inside the package, as a relative or package-rooted reference", () => {
     const related = (target: string, kind = "styles"): Buffer =>
       docxWith([
-        { name: "word/_rels/document.xml.rels", data: `<Relationships><Relationship Id="r1" Type="http://example.com/relationships/${kind}" Target="${target}"/></Relationships>` },
+        { name: "word/_rels/document.xml.rels", data: `${RELS_ROOT}<Relationship Id="r1" Type="http://example.com/relationships/${kind}" Target="${target}"/></Relationships>` },
         { name: "word/styles.xml", data: "<w:styles/>" },
         { name: "word/media/i.png", data: SAMPLES.png ?? "" },
       ]);
@@ -819,7 +820,7 @@ describe("PRD-001.R65 review: calibration on real files", () => {
       {
         name: "xl/worksheets/_rels/sheet1.xml.rels",
         data:
-          '<Relationships><Relationship Id="rId1" Type="http://example.com/printerSettings" Target="../printerSettings/printerSettings1.bin"/>' +
+          `${RELS_ROOT}<Relationship Id="rId1" Type="http://example.com/printerSettings" Target="../printerSettings/printerSettings1.bin"/>` +
           '<Relationship Id="rId2" Type="http://example.com/vmlDrawing" Target="/xl/drawings/vmlDrawing1.vml"/>' +
           '<Relationship Id="rId3" Type="http://example.com/comments" Target="../comments1.xml"/></Relationships>',
       },
@@ -904,7 +905,7 @@ describe("PRD-001.R65 review: calibration on real files", () => {
         { name: "[Content_Types].xml", data: contentTypes(DOCX_MAIN) },
         { name: "word/document.xml", data: "<w:document/>" },
         packageRels("word/document.xml"),
-        { name: "word/_rels/document.xml.rels", data: `<Relationships><Relationship Id="r1" Type="http://example.com/styles" Target="${target}"/></Relationships>` },
+        { name: "word/_rels/document.xml.rels", data: `${RELS_ROOT}<Relationship Id="r1" Type="http://example.com/styles" Target="${target}"/></Relationships>` },
       ]);
     for (const target of ["&#9;javascript:alert(1)", "&#10;\\\\host\\x", " //host/x", "styles.xml ", "a&#127;.xml", "%09javascript:x", "%0a//host/x", "c:x.xml", "a:b/c.xml"]) {
       expect(check("docx", related(target)), target).toBe("docx links a target outside the package");
@@ -936,7 +937,7 @@ describe("PRD-001.R65 review: relationship kinds and VML", () => {
       ...extra,
     ]);
   const linking = (kind: string, target: string): Buffer =>
-    xlsx([{ name: "xl/_rels/workbook.xml.rels", data: `<Relationships><Relationship Id="r1" Type="http://example.com/relationships/${kind}" Target="${target}"/></Relationships>` }]);
+    xlsx([{ name: "xl/_rels/workbook.xml.rels", data: `${RELS_ROOT}<Relationship Id="r1" Type="http://example.com/relationships/${kind}" Target="${target}"/></Relationships>` }]);
 
   it("PRD-001.R65 review: a relationship's target part must fit its type: printer settings, fonts and images only under their own types", () => {
     const misfit = "xlsx links a part its relationship type does not fit";
@@ -961,7 +962,7 @@ describe("PRD-001.R65 review: relationship kinds and VML", () => {
         { name: "ppt/presentation.xml", data: "<p:presentation/>" },
         packageRels("ppt/presentation.xml"),
         { name: "ppt/fonts/f.fntdata", data: "x" },
-        { name: "ppt/_rels/presentation.xml.rels", data: `<Relationships><Relationship Id="r1" Type="http://example.com/relationships/${kind}" Target="fonts/f.fntdata"/></Relationships>` },
+        { name: "ppt/_rels/presentation.xml.rels", data: `${RELS_ROOT}<Relationship Id="r1" Type="http://example.com/relationships/${kind}" Target="fonts/f.fntdata"/></Relationships>` },
       ]);
     expect(check("pptx", fonts("font"))).toBeUndefined();
     expect(check("pptx", fonts("slide"))).toBe("pptx links a part its relationship type does not fit");
@@ -1004,7 +1005,7 @@ describe("PRD-001.R65 review: custom XML, link attributes and svg fragments", ()
       { name, data: options.body ?? '<data><link href="https://example.com/x"/></data>' },
       {
         name: "word/_rels/document.xml.rels",
-        data: `<Relationships><Relationship Id="r1" Type="http://example.com/relationships/${options.link ?? "customXml"}" Target="../${name}"/></Relationships>`,
+        data: `${RELS_ROOT}<Relationship Id="r1" Type="http://example.com/relationships/${options.link ?? "customXml"}" Target="../${name}"/></Relationships>`,
       },
     ]);
   };
@@ -1069,7 +1070,7 @@ describe("PRD-001.R65 review: custom XML, link attributes and svg fragments", ()
         { name: "ppt/presentation.xml", data: "<p:presentation/>" },
         packageRels("ppt/presentation.xml"),
         { name: "ppt/media/image1.svg", data: svg(body) },
-        { name: "ppt/slides/_rels/slide1.xml.rels", data: '<Relationships><Relationship Id="r1" Type="http://example.com/relationships/image" Target="../media/image1.svg"/></Relationships>' },
+        { name: "ppt/slides/_rels/slide1.xml.rels", data: `${RELS_ROOT}<Relationship Id="r1" Type="http://example.com/relationships/image" Target="../media/image1.svg"/></Relationships>` },
       ]);
     expect(check("docx", docxSvg(inside))).toBeUndefined();
     expect(check("pptx", pptxSvg(inside))).toBeUndefined();
