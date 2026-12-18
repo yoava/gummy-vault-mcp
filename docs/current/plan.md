@@ -48,7 +48,8 @@ Highest first. An item leaves in the commit that does it.
    mode check) and H3 (socket mode bound) wait for W29 to W31.
    After them: a one-link check on the configuration and accepted-state
    reads (TASK-005 AC-5's boundary), then an ADR-004 revision for the
-   native addon (M2, W2) and CI on all three. Development on macOS also fails `make verify` in the
+   native addon (M2, W2) and CI on all three; Windows parity of a leading
+   space before a device name (` NUL.md`, which Windows strips). Development on macOS also fails `make verify` in the
    scaffold's gate scripts (upstream).
 2. Link scrubbing (R8) and attachment visibility (R49): denied targets
    leak through links once access rules hide files.

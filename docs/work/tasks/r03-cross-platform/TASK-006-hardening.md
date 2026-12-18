@@ -302,6 +302,16 @@ Approach.
 H1 review, Codex (session 01a2878e-5900-7283-84f1-821c0b2119a0), at
 a95b79b: no High, two Medium, two Low, all checked and fixed (Run log).
 
+H1 recheck, same session, at 7282226 (the fix): the flag-name and AC-3
+findings fixed; two Medium left: the CLI `explain` path opened the
+vault and walked it for git attributes before validating its operands,
+and the device stems `NUL .md`, `CONIN$` and `CONOUT$` passed. Both
+fixed in TASK-012 (6f5fe8c, 4f27b13). Recheck at 6f5fe8c: no blocking
+issue, no new route from a refused spelling to an open, walk or git
+probe. A leading space before a device name (` NUL.md`) stays accepted
+on Linux; its Windows parity goes with the native-Windows revision
+(plan backlog item 1).
+
 ## Outcome
 
 Pending.
