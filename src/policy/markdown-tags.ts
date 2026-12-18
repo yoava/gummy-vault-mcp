@@ -412,8 +412,8 @@ function inlineUnsure(line: string): boolean {
 
 /**
  * True when a line ends inside an inline construct that may continue on
- * the next line: an HTML tag, a link destination or title, a wikilink, or
- * `$` math.
+ * the next line: an HTML tag, a link destination or title, a wikilink, an
+ * image's text or reference label, or `$` math.
  */
 function carries(line: string): boolean {
   const count = (char: string): number => line.split(char).length - 1;
@@ -423,7 +423,8 @@ function carries(line: string): boolean {
     line.lastIndexOf(">") < tag ||
     line.lastIndexOf("]]") < line.lastIndexOf("[[") ||
     count("$") % 2 === 1 ||
-    destinations(line).open
+    destinations(line).open ||
+    labels(line).open
   );
 }
 
@@ -449,7 +450,7 @@ function destinations(line: string): { ranges: [number, number][]; open: boolean
   return { ranges, open: false };
 }
 
-/** Wikilinks and link destinations, unclosed or uncertain ones to the line end. */
+/** Wikilinks, link destinations, image texts and reference labels, unclosed or uncertain ones to the line end. */
 function linkTargets(line: string): [number, number][] {
   const found: [number, number][] = [];
   let from = line.indexOf("[[");
@@ -459,7 +460,39 @@ function linkTargets(line: string): [number, number][] {
     found.push([from, to]);
     from = line.indexOf("[[", to);
   }
-  return [...found, ...destinations(line).ranges];
+  return [...found, ...destinations(line).ranges, ...labels(line).ranges];
+}
+
+/**
+ * Image texts and reference link labels: `![` or `][` to its matching
+ * `]`, nested brackets balanced and escaped ones skipped. Obsidian reads
+ * no tag in them; one left open runs to the line end and `open` is true.
+ */
+function labels(line: string): { ranges: [number, number][]; open: boolean } {
+  const ranges: [number, number][] = [];
+  let start = line.indexOf("[", 1);
+  while (start >= 0) {
+    const before = line.charAt(start - 1);
+    if (before !== "!" && before !== "]") {
+      start = line.indexOf("[", start + 1);
+      continue;
+    }
+    let depth = 0;
+    let end = start;
+    for (; end < line.length; end++) {
+      const char = line.charAt(end);
+      if (char === "\\") end++;
+      else if (char === "[") depth++;
+      else if (char === "]" && --depth === 0) break;
+    }
+    if (end >= line.length) {
+      ranges.push([start, line.length]);
+      return { ranges, open: true };
+    }
+    ranges.push([start, end + 1]);
+    start = line.indexOf("[", end + 1);
+  }
+  return { ranges, open: false };
 }
 
 /** CommonMark code spans on one line: a backtick run closed by the next run of the same length. */

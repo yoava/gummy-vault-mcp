@@ -57,7 +57,9 @@ where the sources are silent, each fail closed:
   maybe tags.
 - Inline code, `%%` comments, HTML comments, blocks and inline elements,
   `$` math, wikilinks and link destinations, a `\` before a backtick: the
-  line's tags are maybe. A link destination holding a quote, `(`, `<` or
+  line's tags are maybe. A tag in an image's text or a reference link's
+  label (`![` or `][` to its matching `]`; Obsidian reads none there) is
+  maybe, and one left open carries to the next line. A link destination holding a quote, `(`, `<` or
   `\` before its first `)` may hold a title that `)` does not close: it
   runs to the line end, and the lines after it up to an empty line are
   maybe (quote counts cannot tell where a title ends).
@@ -150,9 +152,9 @@ Acceptance:
   are read; plan backlog item 4 is removed.
 - AC-6: Scanning stays linear: a 1 MiB note of backtick runs, `#`
   characters, fence lines, indented lines, markers, blank lines, nested
-  list items or escaped reference labels is classified in under a
-  second; so are a fence run before U+2028, a frontmatter tag of repeated
-  U+FE0F, and a tag of 96,000 combining marks. No pattern can match a
+  list items, image texts and labels, or escaped reference labels is
+  classified in under a second; so are a fence run before U+2028, a
+  frontmatter tag of repeated U+FE0F, and a tag of 96,000 combining marks. No pattern can match a
   character two ways. A tag or frontmatter key with more than 30
   (`MAX_MARK_RUN`, the UAX #15 stream-safe bound) combining marks in a
   row makes tags unknown without being folded (Codex review of 3d846fd,
@@ -220,6 +222,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T10 | math and comment markers, `fix(policy): track math and comment blocks as Obsidian opens them` | done |
 | T10a | marker runs and closers, `fix(policy): close math and comment blocks only at a bare marker` | done |
 | T11 | underscore emphasis ends, `fix(policy): keep tags maybe where an underscore may close emphasis` | done |
+| T12 | image texts and labels, `fix(policy): keep tags in image texts and reference labels maybe` | done |
 
 ## Run log
 
@@ -328,6 +331,12 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       closes a block. 7 tests failed before, pass after. Obsidian reads
       the old way on each probed input (it closes at `a$$` and `> $$`),
       so the cost is more maybe tags after such lines.
+    - T12: Obsidian reads no tag in an image's text or a reference
+      link's label (`![ #x]`, `[a][ #x]`, also across a line break), but
+      the scanner called them sure. Those ranges are now maybe and an
+      open one carries. 6 tests failed before, pass after; tags after a
+      closed image or label stay sure; a 1 MiB note of them is read in
+      under a second.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without

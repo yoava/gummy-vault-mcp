@@ -287,6 +287,21 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expect(read("#to_do #a_1 #a__b\n")).toEqual({ sure: ["a_1", "a__b", "to_do"], maybe: [] });
   });
 
+  it.each([
+    ["a reference link's label", "[a][ #x]"],
+    ["an image's text", "![ #x]"],
+    ["an image's text before its destination", "![a #x](b)"],
+    ["an image's text after a nested bracket", "![a [b] #x](c)"],
+    ["a reference link's label on the next line", "[a][\n#x]"],
+    ["an image's text on the next line", "![\n#x]"],
+  ])("TASK-009 AC-3 (PRD-001.R7): a tag in %s is maybe", (_, text) => {
+    expectMaybeX(`${text}\n`);
+  });
+
+  it("TASK-009 AC-3 (PRD-001.R62): a tag after a closed image or label stays sure", () => {
+    expect(read("![a](b) #y [c][d] #z\n")).toEqual({ sure: ["y", "z"], maybe: [] });
+  });
+
   it("TASK-009 AC-3 (PRD-001.R62): an empty line still ends an HTML block", () => {
     expect(read("<div>\n#x\n\n#y\n")).toEqual({ sure: ["y"], maybe: ["x"] });
   });
@@ -361,6 +376,7 @@ describe("TASK-009 AC-6: linear scanning", () => {
     ["markers", () => "<!-- %% $$ [[ ]( `".repeat(50_000)],
     ["blank lines", () => "\n".repeat(1024 * 1024)],
     ["nested list items", () => "- item `a` [[b]] #c\n\t- nested #d\n".repeat(40_000)],
+    ["image texts and labels", () => "![a] [b][c] ][ \\[ ".repeat(60_000)],
   ])("TASK-009 AC-6: a 1 MiB note of %s is read in under a second", (_, make) => {
     // A closing tag, so the scanner reads every line before it.
     const text = `${make().slice(0, 1024 * 1024 - 3)}\n#a`;
