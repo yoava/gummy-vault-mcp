@@ -99,9 +99,7 @@ export async function explain(
 ): Promise<Explanation> {
   const { vault, access, types } = inspection;
   const { caller, action } = args;
-  // Both operands before anything is probed: a refused spelling never reaches the resolver or git.
-  const rel = vaultPath(args.path, "--path");
-  const target = args.to === undefined ? undefined : vaultPath(args.to, "--to");
+  const { rel, target } = explainOperands(args);
   const notes: string[] = [];
   let builtin = vault.pathRule(rel) ?? builtinOf(types, inspection.uploads, action, rel, false);
   let facts: FileFacts;
@@ -166,6 +164,15 @@ function builtinOf(
 }
 
 /** A path the server could serve: parseRel's form and every segment one the resolver opens (TASK-006 AC-2). */
+/**
+ * An explanation's operands as vault paths, throwing for a spelling none
+ * has; run before anything is read, so a refused spelling never reaches
+ * the configuration, the resolver or git.
+ */
+export function explainOperands(args: { readonly path: string; readonly to?: string }): { rel: string; target: string | undefined } {
+  return { rel: vaultPath(args.path, "--path"), target: args.to === undefined ? undefined : vaultPath(args.to, "--to") };
+}
+
 function vaultPath(input: string, flag: string): string {
   const rel = parseRel(input);
   if (rel === undefined || segmentsOf(rel) === undefined) throw new Error(`${flag}: ${JSON.stringify(input)} is not a vault path`);

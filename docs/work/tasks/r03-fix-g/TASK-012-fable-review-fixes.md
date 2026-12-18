@@ -39,6 +39,9 @@ is ambiguous, the check refuses.
   (`fd.ts`).
 - AC-7: `FactStore.coverage` throws for a path any segment rule refuses,
   not only for one `parseRel` refuses (`facts.ts`).
+- AC-9 (Codex recheck of H1): `explain` validates both operands before
+  it reads the configuration, opens the root or probes git (`cli.ts`,
+  `policy/explain.ts`).
 - AC-8: each fix has a test named with its acceptance ID that fails
   before the fix; README, PRD-001 R65 and plan backlog item 8 state the
   new refusals and the accepted false refusals.
@@ -47,8 +50,9 @@ is ambiguous, the check refuses.
 
 Expected files: `src/upload/active.ts`, `src/upload/check.ts`,
 `src/view/write-view.ts`, `src/resolver/fd.ts`, `src/policy/facts.ts`,
-their tests (`active.test.ts`, `upload.test.ts` or
-`write-view.test.ts`, `resolver.test.ts`, `facts.test.ts`),
+`src/cli.ts`, `src/policy/explain.ts`, their tests (`active.test.ts`,
+`upload.test.ts` or `write-view.test.ts`, `resolver.test.ts`,
+`facts.test.ts`, `cli.test.ts`),
 `README.md`, `docs/current/product/PRD-001-*.md` (R65 wording),
 `docs/current/plan.md` (item 8).
 
@@ -109,6 +113,10 @@ strings (one misread `url(` token shifts every later string).
   segments. Leading spaces (` NUL.md`) are left as they were: not shown
   to reach a device.
 - AC-7: confirmed; `coverage(["NUL.md"])` resolved and ran git.
+- AC-9: confirmed; the test failed with `explain --path NUL.md`
+  loading the configuration, and `inspect` then opens the root and
+  builds the fact store (git probe with git-crypt) before `explain`
+  checked the operands.
 - Security review (Medium): the first AC-4 rule listed the characters a
   URL string follows, so one after `{`, `;` or `[` (a custom property
   value, an `if()` branch) passed; the test failed on it. The rule now

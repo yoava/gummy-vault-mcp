@@ -309,6 +309,17 @@ describe("TASK-005 AC-1, AC-2, AC-4 (PRD-001.R45): hosts the vault commands refu
     expect((await under(host, ["migrate-config", "--config", grants])).code).toBe(0);
   });
 
+  it("TASK-012 AC-9 (PRD-001.R64): explain refuses a spelling no vault path has before it reads the configuration or opens the root", async () => {
+    const explainArgs = (...operands: string[]): string[] => ["explain", "--config", rules, "--as", "owner", "--action", "move", ...operands];
+    for (const [operands, line] of [
+      [["--path", "NUL.md", "--to", "b.md"], '--path: "NUL.md" is not a vault path'],
+      [["--path", "a.md", "--to", "a:b.md"], '--to: "a:b.md" is not a vault path'],
+      [["--path", "../a.md"], '--path: "../a.md" is not a vault path'],
+    ] as const) {
+      expect(await under(LINUX, explainArgs(...operands)), operands.join(" ")).toEqual({ code: 1, out: [], err: [`explain: ${line}`], loads: [], calls: [] });
+    }
+  });
+
   it("TASK-005 AC-4: the stock WSL 2 kernel and native Linux run the vault commands", async () => {
     for (const host of [LINUX, { platform: "linux", wsl: "wsl2" } as const]) {
       const result = await under(host, ["dry-run", "--config", rules]);
