@@ -503,6 +503,13 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     expect(check("html", '<p title=a\u00a0b class=c>x</p><img src="images/p.png" alt="">')).toBeUndefined();
   });
 
+  it("PRD-001.R65 Fable review H: a tag or prefix name ends only at ASCII white space, as XML readers accept U+1680 in a name (TASK-012 AC-15)", () => {
+    const ns = ' xmlns:a\u1680="http://www.w3.org/2000/svg"';
+    expect(check("svg", SVG("<a\u1680:script/>", ns))).toBe("svg contains a script element");
+    expect(check("svg", SVG('<a\u1680:image href="https://example.com/x.png"/>', ns))).toBe("svg contains an external resource (href)");
+    refusesAsCss([["svg", SVG("<a\u1680:style>p{background:image-set('https://example.com/x.png' 1x)}</a\u1680:style>", ns)]]);
+  });
+
   it("PRD-001.R65 review: the markup check scales linearly on hostile shapes", ({ annotate }) => {
     const shapes: readonly [string, (n: number) => string][] = [
       ["tag starts", (n) => "<a ".repeat(n)],

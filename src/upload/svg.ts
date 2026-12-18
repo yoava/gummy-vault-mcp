@@ -19,7 +19,7 @@ export function hasSvgRoot(text: string): boolean {
 }
 
 /** An svg start tag, any prefix or case: what a reader sniffing content may take for an svg image. */
-const SVG_START = /<(?:[^\s/>:<!?]+:)?svg[\s/>]/iu;
+const SVG_START = /<(?:[^\t-\r />:<!?]+:)?svg[\s/>]/iu;
 
 /** True when the text holds an svg start tag anywhere, so a reader that sniffs content may render it as svg. */
 export function mentionsSvg(text: string): boolean {
@@ -54,7 +54,7 @@ function prolog(text: string): Prolog | undefined {
       doctype = [at, end];
       at = end;
     } else {
-      return /^<svg[\s/>]/u.test(text.slice(at, at + 5)) ? { doctype } : undefined;
+      return /^<svg[\t\n\r />]/u.test(text.slice(at, at + 5)) ? { doctype } : undefined;
     }
   }
 }

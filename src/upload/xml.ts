@@ -202,8 +202,8 @@ function nameEnd(text: string, i: number): number {
   return at;
 }
 
-/** Whether `text[i]` is white space: ASCII by its code, anything else as `\s` reads it. */
+/** Whether `text[i]` is XML white space (space, tab, line feed, carriage return); never non-ASCII, as XML names may hold U+1680. */
 function isSpace(text: string, i: number): boolean {
   const c = text.charCodeAt(i);
-  return c < 0x80 ? c === 0x20 || (c >= 0x09 && c <= 0x0d) : /\s/u.test(text.charAt(i));
+  return c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d;
 }
