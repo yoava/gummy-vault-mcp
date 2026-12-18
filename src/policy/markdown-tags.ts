@@ -671,7 +671,7 @@ const QUOTE_MARKER = / {0,3}> ?/uy;
  * gap is the item's, and the box may be indented code.
  */
 const LIST_MARKER = / {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}\[[^\]]\])?([ \t]+)(?=\S)/uy;
-/** A list marker with nothing after it: an empty item, whose content starts one column past the marker. */
+/** A list marker with nothing after it: an empty item, whose content starts one column past the marker (or its tab). */
 const EMPTY_ITEM = / {0,3}(?:[-+*]|[0-9]{1,9}[.)])[ \t]*$/uy;
 
 interface IndentedCode {
@@ -744,7 +744,9 @@ function markerWalk(line: string, start: number): Pick<IndentedCode, "code" | "m
       EMPTY_ITEM.lastIndex = at;
       if (EMPTY_ITEM.test(line)) {
         listed = true;
-        content = width(line.slice(at).trimEnd(), column) + 1;
+        // Obsidian may count a tab after an empty item's marker into its content column; take the wider.
+        const rest = line.slice(at);
+        content = width(rest.includes("\t") ? rest : rest.trimEnd(), column) + 1;
       }
       return { code: false, marker, quoted, listed, content };
     }

@@ -380,6 +380,8 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     ["a line after such a code line", "  1. a\n    * a\n    #x"],
     ["a list marker short of a tab-indented item's content", " 1)  a\n\t10. #x"],
     ["a list marker after a task box", "1.   [ ] a\n    + #x"],
+    ["a heading short of an empty item's tab", "1.    \t\na\n    # #x"],
+    ["a heading short of an empty item's tab, after a paragraph", "a\n1.    \t\na\n    # * |     #x y"],
   ])("TASK-009 AC-3 (PRD-001.R7): an indented line %s may be code", (_, text) => {
     expectMaybeX(`${text}\n`);
   });
