@@ -159,6 +159,8 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
   let paragraph = false;
   /** Whether the last line read has a block quote marker. */
   let quotedParagraph = false;
+  /** Whether a list marker came before: list items continue past empty lines, so it never resets. */
+  let listSeen = false;
   let reference: Reference | undefined;
   const poison = (from: number): void => {
     state.poisoned = true;
@@ -172,6 +174,9 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
     const line = lines[i] ?? "";
     classes.push("maybe");
     if (state.poisoned) continue;
+    // Every line, whichever branch reads it: a list marker in a fence or definition line still opens an item.
+    const listBefore = listSeen;
+    listSeen ||= indentedCode(line).listed;
     if (reference !== undefined) {
       const step = referenceStep(reference, line);
       reference = step.next;
@@ -259,7 +264,7 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
     const code = indentedCode(line);
     // Indentation alone cannot interrupt a paragraph, but a list item or quote marker on the line can,
     // and Obsidian reads an indented line after a quote line as code.
-    const indented: boolean = code.code && (!paragraph || code.marker || quotedParagraph);
+    const indented: boolean = code.code && (!paragraph || code.marker || quotedParagraph || (listBefore && code.nested));
     quotedParagraph = code.quoted;
     const spans = codeSpans(line);
     const wasOpen = open.size > 0;
@@ -591,15 +596,36 @@ const QUOTE_MARKER = / {0,3}> ?/uy;
  */
 const LIST_MARKER = / {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}\[[^\]]\])?([ \t]+)(?=\S)/uy;
 
+interface IndentedCode {
+  /** A viewer may read the line as indented code. */
+  readonly code: boolean;
+  /** A container marker on the line comes before the code indentation. */
+  readonly marker: boolean;
+  /** The line has a block quote marker. */
+  readonly quoted: boolean;
+  /** The line has a list marker. */
+  readonly listed: boolean;
+  /** After plain indentation, the line's own markers lead to code: in a list item it is code. */
+  readonly nested: boolean;
+}
+
 /**
- * Whether a viewer may read a line as indented code (four columns after
+ * Whether a viewer may read a line as indented code: four columns after
  * block quote markers, or five or a tab after a list marker or task box,
- * at any nesting); `marker` when a container marker on the line comes
- * first, and `quoted` when the line has a block quote marker.
+ * at any nesting, also after plain indentation that a list item takes.
  */
-function indentedCode(line: string): { code: boolean; marker: boolean; quoted: boolean } {
+function indentedCode(line: string): IndentedCode {
+  const walk = markerWalk(line);
+  if (!walk.code || walk.marker) return { ...walk, nested: false };
+  const inner = markerWalk(line.trimStart());
+  return { code: true, marker: false, quoted: inner.quoted, listed: inner.listed, nested: inner.code };
+}
+
+/** The container markers at a line's start, and whether code indentation follows them. */
+function markerWalk(line: string): Omit<IndentedCode, "nested"> {
   let at = 0;
   let quoted = false;
+  let listed = false;
   for (;;) {
     QUOTE_MARKER.lastIndex = at;
     const quote = QUOTE_MARKER.exec(line);
@@ -609,12 +635,13 @@ function indentedCode(line: string): { code: boolean; marker: boolean; quoted: b
       continue;
     }
     const marker = at > 0;
-    if (columns(line.slice(at, at + 4)) >= 4) return { code: true, marker, quoted };
+    if (columns(line.slice(at, at + 4)) >= 4) return { code: true, marker, quoted, listed };
     LIST_MARKER.lastIndex = at;
     const item = LIST_MARKER.exec(line);
-    if (item === null) return { code: false, marker, quoted };
+    if (item === null) return { code: false, marker, quoted, listed };
+    listed = true;
     const gap = item[1] ?? "";
-    if (gap.includes("\t") || gap.length >= 5) return { code: true, marker: true, quoted };
+    if (gap.includes("\t") || gap.length >= 5) return { code: true, marker: true, quoted, listed };
     at += item[0].length;
   }
 }

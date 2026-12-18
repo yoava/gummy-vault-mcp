@@ -76,7 +76,9 @@ where the sources are silent, each fail closed:
   list items. After a paragraph line only plain
   indentation continues the paragraph; a list or quote marker on the
   line, or a quote marker on the line before (Obsidian), still makes it
-  possible code.
+  possible code; so does an indented line whose own list or quote
+  markers lead to code, once a list marker came anywhere before (a list
+  item takes the indentation).
 - A `#` after anything other than a space, tab or line start (`**#a**`,
   `(#a)`, `x#a`, `\#a`, a URL fragment) gives a maybe tag. A tag is sure
   only when a space, tab, ASCII punctuation or the line end follows it
@@ -239,6 +241,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T8e | definitions under a carry, `fix(policy): start a definition under a carried code span` | done |
 | T8f | carries in definitions, `fix(policy): end a carried code span at an empty definition line` | done |
 | T15 | empty wikilinks, `fix(policy): run an empty wikilink to the line end` | done |
+| FR2-1 | nested markers after indentation, `fix(policy): find code after a list item's own indented marker` | done |
 | T13 | backtick info strings, `fix(policy): treat a backtick run with a backtick info as uncertain` | done |
 
 ## Run log
@@ -394,6 +397,14 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
         wikilink at the first `]]` and called `#x` sure. An empty
         wikilink now runs to the line end. 2 tests failed before, pass
         after.
+  - Fable re-review of 1786bef (other-family: owed), six false sures,
+    all present at b54638e:
+    - FR2-1: `- a\n    -     #x` is code in a list item, but the
+      scanner stopped at the plain indentation, which a paragraph
+      continues. An indented line whose own markers lead to code is
+      now possible code once a list marker came before. 3 tests failed
+      before, pass after; a plain paragraph's indented marker line
+      stays sure.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without
