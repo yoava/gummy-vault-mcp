@@ -41,7 +41,7 @@ const PART_TYPE: Refusal = { code: "part-type", message: "holds a part that is n
 const UNDECLARED: Refusal = { code: "part-type", message: "holds a part with no declared content type" };
 const BAD_IMAGE: Refusal = { code: "part-type", message: "holds an image part its content does not match" };
 const TYPE_CONFLICT: Refusal = { code: "part-type", message: "holds a part whose name and declared content type disagree" };
-const GZIP: Refusal = { code: "part-type", message: "holds a gzip-compressed part the check cannot read" };
+const OPAQUE_MEMBER: Refusal = { code: "part-type", message: "holds a member that is not XML, a known image or a metafile" };
 /** A declared svg content type, parameters allowed. */
 const SVG_TYPE = /^image\/svg\+xml(?:\s*;|$)/u;
 /** Relationship types (last segment, lowercase) whose target a reader renders as an image, so generic XML does not fit them. */
@@ -101,6 +101,16 @@ function isEmf(bytes: Uint8Array): boolean {
 /** A JPEG XR (HD Photo) image: "II", 0xBC, then format version 0 or 1. */
 function isJxr(bytes: Uint8Array): boolean {
   return bytes.length > 4 && bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0xbc && (bytes[3] === 0x00 || bytes[3] === 0x01);
+}
+
+/** Raster signatures an ODF picture or object replacement may carry, by the upload types that define them. */
+const PICTURE_SIGNATURES = ["png", "jpeg", "gif", "bmp", "tiff", "webp"].map((ext) => UPLOAD_TYPES[ext]?.signature).filter((signature) => signature !== undefined);
+
+/** Whether an ODF member of no checked kind is empty or a known image or metafile: a raster signature, EMF, WMF or a StarView metafile (`VCLMTF`). */
+function isKnownPicture(bytes: Uint8Array): boolean {
+  if (bytes.length === 0 || isEmf(bytes) || isWmf(bytes)) return true;
+  if (Buffer.from(bytes.subarray(0, 6)).toString("latin1") === "VCLMTF") return true;
+  return PICTURE_SIGNATURES.some((signature) => signature(bytes));
 }
 
 /** A Windows metafile: the placeable header key, or a memory or disk metafile header of nine words. */
@@ -296,8 +306,8 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
     const part = partOf(entry);
     if (part.folder) continue;
     const name = entry.name.toLowerCase();
-    // An ODF svg member is checked as svg; any other member, though not checked, still inflates within the budget.
-    let kind: PartKind | undefined = part.ext === "xml" || part.ext === "rels" ? "xml" : RASTER.has(part.ext) ? "image" : odf && part.ext === "svg" ? "svg" : undefined;
+    // An ODF svg member is checked as svg, an rdf one (manifest.rdf) as XML; any other must be a known picture (see below).
+    let kind: PartKind | undefined = part.ext === "xml" || part.ext === "rels" || (odf && part.ext === "rdf") ? "xml" : RASTER.has(part.ext) ? "image" : odf && part.ext === "svg" ? "svg" : undefined;
     let type: string | undefined;
     if (declared !== undefined && name !== "[content_types].xml") {
       type = declared.overrides.get(`/${name}`) ?? declared.defaults.get(part.ext);
@@ -357,11 +367,9 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
     if (kind === "package" && depth >= MAX_PACKAGE_DEPTH) return named(NESTED_PACKAGE);
     const content = read(entry);
     if (!(content instanceof Uint8Array)) return content;
-    // A reader sniffs an ODF member's content, so one holding an svg start tag is checked as svg, and a gzip one (svgz) cannot be read.
-    if (odf && (kind === undefined || kind === "xml")) {
-      if (content[0] === 0x1f && content[1] === 0x8b) return named(GZIP);
-      if (mentionsSvg(Buffer.from(content).toString("utf8"))) kind = "svg";
-    }
+    // A reader sniffs an ODF member's content: one of no checked kind passes only as a known image or metafile, and an XML one (UTF-8, or refused below) holding an svg start tag is checked as svg.
+    if (odf && kind === undefined && name !== "mimetype" && !isKnownPicture(content)) return named(OPAQUE_MEMBER);
+    if (odf && kind === "xml" && mentionsSvg(Buffer.from(content).toString("utf8"))) kind = "svg";
     if (kind === undefined) continue;
     const part = partOf(entry);
     if (kind === "package") {
