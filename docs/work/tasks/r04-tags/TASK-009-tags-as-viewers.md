@@ -98,7 +98,7 @@ where the sources are silent, each fail closed:
   lone CR has unknown properties and tags.
 - A line ending inside an inline construct that may continue (an HTML
   tag or attribute, a link destination or title, a reference definition
-  title, a wikilink, odd `$`, a `\` before a backtick, a code span
+  title, a wikilink, odd or escaped `$`, a `\` before a backtick, a code span
   holding a delimiter that opened before it in the paragraph) makes the following lines maybe up to an
   empty line (Obsidian continues it, and an HTML block, past a line of
   spaces or tabs); after a comment, math or HTML block closes, an indented
@@ -264,6 +264,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | FR3-3 | strong ends inside a word, `fix(policy): end a tag at a double underscore after a strong opener` | done |
 | FR3-4 | fence closers with list markers, `fix(policy): read a fence after a new list marker as an opener` | done |
 | FR3-5 | tabs in empty items, `fix(policy): widen an empty item's content column past its tab` | done |
+| FR3-6 | escaped dollars, `fix(policy): carry math an escaped dollar may leave open` | done |
 | FR2-6 | nested wikilink openers, `fix(policy): run a wikilink holding another opener to the line end` | done |
 | T13 | backtick info strings, `fix(policy): treat a backtick run with a backtick info as uncertain` | done |
 
@@ -492,12 +493,17 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       markers blanked, closed the first fence and called `#x` sure. A
       closing run after a list marker now poisons. 3 tests failed
       before, pass after; a fence closed inside its item stays clean.
-    - FR3-5 (list2 fuzz, seed 1, present since 79cf6cc's column rule):
+    - FR3-5 (list2 fuzz, seed 1, present since b54638e):
       after the empty item `1.    \t`, Obsidian reads `    # #x` as
       code, so it counts the tab into the item's content column; the
       scanner put the column one past the marker. An empty item with
       a tab after its marker now takes the column past the tab. 2
       tests failed before, pass after.
+    - FR3-6 (tick fuzz, seed 3, beyond Fable's seeds, present since
+      b54638e): `$a\$` holds one real `$`, which opens math over the
+      next lines in Obsidian; the scanner counted two and carried
+      nothing. A line with `\$` now carries. 2 tests failed before,
+      pass after; math closed on its line still ends there.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without

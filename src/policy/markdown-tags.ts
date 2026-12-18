@@ -490,6 +490,8 @@ function carries(line: string): boolean {
     line.lastIndexOf(">") < tag ||
     line.lastIndexOf("]]") < line.lastIndexOf("[[") ||
     count("$") % 2 === 1 ||
+    // An escaped `$` opens no math, so it can leave another unpaired.
+    line.includes("\\$") ||
     destinations(line).open ||
     labels(line).open ||
     line.includes("\\`")
