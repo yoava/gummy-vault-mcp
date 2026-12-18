@@ -92,7 +92,8 @@ where the sources are silent, each fail closed:
   lone CR has unknown properties and tags.
 - A line ending inside an inline construct that may continue (an HTML
   tag or attribute, a link destination or title, a reference definition
-  title, a wikilink, odd `$`, a `\` before a backtick) makes the following lines maybe up to an
+  title, a wikilink, odd `$`, a `\` before a backtick, a code span
+  holding a delimiter that opened before it in the paragraph) makes the following lines maybe up to an
   empty line (Obsidian continues it, and an HTML block, past a line of
   spaces or tabs); after a comment, math or HTML block closes, an indented
   line may be code. A raw HTML start (`<pre`, `<script`, `<style`,
@@ -251,6 +252,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | FR2-5 | escaped backticks, `fix(policy): carry a code span an escaped backtick may leave open` | done |
 | FR2-1b | markers short of an item's content, `fix(policy): read a marker short of an item's content as maybe code` | done |
 | FR2-1c | linear content columns, `fix(policy): keep a line of list markers linear` | done |
+| FR3-1 | straddled code spans, `fix(policy): carry a code span a delimiter may straddle` | done |
 | FR2-6 | nested wikilink openers, `fix(policy): run a wikilink holding another opener to the line end` | done |
 | T13 | backtick info strings, `fix(policy): treat a backtick run with a backtick info as uncertain` | done |
 
@@ -451,6 +453,18 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       perf.mjs: 55 s for 160,000 `- `). The walk now keeps its column
       as it moves: 17 ms. Two AC-6 rows (1 MiB of `- ` or `- [ ] ` on
       one line) ran over 180 s before and were stopped; pass after.
+  - Fable re-review of d62b3c2 (other-family: owed), one false sure,
+    present since b54638e:
+    - FR3-1: in `*`*`` then `#x` then `` ` `` Obsidian closes the
+      emphasis inside the span, so the span's closing run is literal
+      and its opening run pairs with the later backtick; the scanner
+      closed the span and called `#x` sure. A code span holding a
+      delimiter that may close a construct (emphasis, highlight,
+      strikethrough, bracket, wikilink, link destination, math,
+      comment, HTML attribute quote) opened before it in the
+      paragraph now carries maybe to the next empty line. 13 tests
+      failed before, pass after; a span with no delimiter before it,
+      or after an empty line, still closes.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without

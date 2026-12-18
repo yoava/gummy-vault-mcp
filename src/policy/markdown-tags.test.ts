@@ -419,6 +419,28 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expectMaybeX(`${text}\n`);
   });
 
+  it.each([
+    ["emphasis", "*`*`\n#x\n`"],
+    ["strong emphasis", "**`**`\n#x\n`"],
+    ["underscore emphasis", "a_`_`\n#x\n`"],
+    ["a highlight", "==`==`\n#x\n`"],
+    ["a strikethrough", "~~`~~`\n#x\n`"],
+    ["a bracket", "[`]`\n#x\n`"],
+    ["a wikilink", "[[`]]`\n#x\n`"],
+    ["a link destination", "[a](`)`\n#x\n`"],
+    ["inline math", "a $`$ `\n#x\n`"],
+    ["a comment", "<!--`-->`\n#x\n`"],
+    ["an HTML attribute quote", "a <b title='`'> ` c\n#x\n`"],
+    ["emphasis opened on an earlier line", "*a\n`*`\n#x\n`"],
+    ["emphasis, with the tag on its line", "*`*` #x\n`"],
+  ])("TASK-009 AC-3 (PRD-001.R7): a code span whose closing run sits inside %s may stay open", (_, text) => {
+    expectMaybeX(`${text}\n`);
+  });
+
+  it("TASK-009 AC-3 (PRD-001.R62): a code span with no delimiter around it, or after an empty line, still closes", () => {
+    expect(read("a ` b ` c\n#y\n`\n\ndon't `x's`\n#z\n`\n\n*a\n\n`*`\n#w\n`\n")).toEqual({ sure: ["w", "y", "z"], maybe: [] });
+  });
+
   it("TASK-009 AC-3 (PRD-001.R62): an empty line still ends an HTML block", () => {
     expect(read("<div>\n#x\n\n#y\n")).toEqual({ sure: ["y"], maybe: ["x"] });
   });

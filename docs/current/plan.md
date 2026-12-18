@@ -118,7 +118,12 @@ Highest first. An item leaves in the commit that does it.
 12. Tag readings left maybe (TASK-009): inline code, comments, HTML,
    math, links, a `#` after punctuation, a non-ASCII end, the `tag` key
    and other spellings. A recorded Obsidian run per construct could make
-   each sure or absent and narrow the over-restriction.
+   each sure or absent and narrow the over-restriction. Two whole-note
+   costs, not measured on real notes: once a list appears, the list flag
+   and the last item's content column never reset, so every later
+   indented marker line is maybe; a code span holding a delimiter that
+   opened before it in the paragraph carries maybe to the next empty
+   line.
 13. Bounded folding outside tags (found in TASK-009): `search` folds
    each note line and `property` selectors and `explain` fold each
    frontmatter key with NFC, quadratic in a run of combining marks

@@ -167,6 +167,8 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
   let listSeen = false;
   /** The content column of the last list item seen. */
   let itemContent = -1;
+  /** Whether a delimiter that may open an inline construct came since the last empty line. */
+  let openerSeen = false;
   let reference: Reference | undefined;
   const poison = (from: number): void => {
     state.poisoned = true;
@@ -184,6 +186,8 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
     const listBefore = listSeen;
     const quoteBefore = quoteSeen;
     const contentBefore = itemContent;
+    const openerBefore = openerSeen;
+    openerSeen ||= INLINE_OPENER.test(line);
     const containers = indentedCode(line);
     listSeen ||= containers.listed;
     quoteSeen ||= containers.quoted;
@@ -198,7 +202,7 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
           fenceRun(stripContainers(line)) !== undefined ||
           fenceAfterLabel(line) ||
           [...markers(line)].some((kind) => kind !== "span") ||
-          codeSpans(line).open ||
+          spanMayStayOpen(line, openerBefore) ||
           carries(line);
         if (opens) poison(i);
         // An empty line still ends a carried inline construct.
@@ -221,6 +225,7 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
       }
       paragraph = false;
       quoteSeen = false;
+      if (line === "") openerSeen = false;
       continue;
     }
     if (strict !== undefined) {
@@ -280,6 +285,7 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
     const indented: boolean =
       code.code && (!paragraph || code.marker || quoteBefore || (listBefore && (code.nested || shortOfItem)));
     const spans = codeSpans(line);
+    const spanOpen = spanMayStayOpen(line, openerBefore, spans);
     const wasOpen = open.size > 0;
     const htmlBlock = !wasOpen && found.includes("html");
     const ambiguous =
@@ -296,7 +302,7 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
     const definition = [...open].every((kind) => kind === "span") ? referenceStart(stripped) : undefined;
     if (definition !== undefined) {
       // A reader that sees no definition reads the line as paragraph text, where a code span or link may go on.
-      if (spans.open || carries(line) || fenceAfterLabel(stripped)) {
+      if (spanOpen || carries(line) || fenceAfterLabel(stripped)) {
         poison(i);
         continue;
       }
@@ -304,7 +310,7 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
       paragraph = false;
       continue;
     }
-    if ((spans.open || carries(line)) && open.size === 0) open.add("span");
+    if ((spanOpen || carries(line)) && open.size === 0) open.add("span");
     // After a block that just closed (comment, math, HTML) an indented line may start code.
     paragraph = !wasOpen && found.length === 0 && !htmlBlock && !indented && paragraphLike(stripped);
     if (wasOpen || open.size > 0 || indented || htmlBlock || inlineUnsure(line)) continue;
@@ -542,6 +548,30 @@ function labels(line: string): { ranges: [number, number][]; open: boolean } {
     start = line.indexOf("[", end + 1);
   }
   return { ranges, open: false };
+}
+
+/** A delimiter that may open an inline construct: emphasis, highlight, strikethrough, link, math, HTML or comment. */
+const INLINE_OPENER = /[*_~[($<]|==/u;
+/** A delimiter that may close one, an HTML attribute quote included. */
+const INLINE_CLOSER = /[*_~\])$>"']|==/u;
+
+/** Whether a code span on the line may run on to the next line: left open, or straddled by a delimiter. */
+function spanMayStayOpen(line: string, openerBefore: boolean, spans = codeSpans(line)): boolean {
+  return spans.open || straddled(line, spans.spans, openerBefore);
+}
+
+/**
+ * Whether a code span on the line may not close for Obsidian, which lets a
+ * construct opened before the span end inside it: the span's closing run is
+ * then literal and its opening run pairs with a later backtick. True when a
+ * delimiter that may open one comes before a span (earlier in the
+ * paragraph, or on the line) and the span holds one that may close it.
+ */
+function straddled(line: string, spans: readonly (readonly [number, number])[], openerBefore: boolean): boolean {
+  const first = line.search(INLINE_OPENER);
+  return spans.some(
+    ([from, to]) => (openerBefore || (first >= 0 && first < from)) && INLINE_CLOSER.test(line.slice(from, to)),
+  );
 }
 
 /** CommonMark code spans on one line: a backtick run closed by the next run of the same length. */
