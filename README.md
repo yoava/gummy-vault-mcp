@@ -343,7 +343,9 @@ with that reason, never the content.
 ## Configuration
 
 One YAML file outside the root, read once at start; any problem refuses
-the start and lists every problem found. [examples/config.example.yaml](examples/config.example.yaml)
+the start and lists every problem found. The file judged outside the root
+is the file read: a path that names another file by the time of the check
+refuses the start, as does a `--prev-config` file inside the root. [examples/config.example.yaml](examples/config.example.yaml)
 documents every option. Access is set by rules
 ([ADR-003](docs/current/adr/ADR-003-access-rules.md)):
 

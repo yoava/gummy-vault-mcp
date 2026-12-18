@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Config, ToolName } from "./contracts.js";
 import { acceptedOf, readAccepted, writeAccepted } from "./config/accepted.js";
-import { insideRoot, parseConfig, readConfigResolved, readConfigText } from "./config/config.js";
+import { openConfig, parseConfig, placementProblem, readConfigResolved, readConfigText, withResolvedRoot } from "./config/config.js";
 import { migrateConfigText } from "./config/migrate.js";
 import { type AcceptedConfig, diffConfigs, EMPTY_CONFIG, type RulesDiff } from "./policy/diff.js";
 import { auditAccess, callerOf, explain, formatAudit, formatExplanation, type Inspection } from "./policy/explain.js";
@@ -235,9 +235,10 @@ async function baseline(config: Config, prev: string | undefined, io: Output): P
     return previous === undefined ? { previous: EMPTY_CONFIG, record: true, first: true } : { previous, record: true };
   }
   if (prev !== undefined) {
-    const previous = acceptedOf(await readConfigResolved(prev));
-    if (await insideRoot(config.root, prev)) throw new Error("--prev-config: must be outside root");
-    return { previous, record: false };
+    const read = await openConfig(prev);
+    const placement = await placementProblem(config.root, read);
+    if (placement !== undefined) throw new Error(`--prev-config: ${placement}`);
+    return { previous: acceptedOf(await withResolvedRoot(parseConfig(read.text))), record: false };
   }
   io.err("warning: no stateDir, so widening checks are off; set stateDir or pass --prev-config");
   return { record: false };
