@@ -317,10 +317,11 @@ with that reason, never the content.
   part declared `image/svg+xml` without an `.svg` name refuses, and an
   image, thumbnail or hdphoto relationship may not target an XML part.
   Only a `.rels` part in a `_rels` folder is a relationship part: it must
-  declare the relationships type and have a `Relationships` root; any
-  other `.rels` part is checked by its declared type. Every
-  OpenDocument member and every OOXML part read inflates within four
-  times the largest upload, `min(uploadBytes, fileBytes)`.
+  declare the relationships type and have a `Relationships` root in the
+  OPC relationships namespace; any other `.rels` part is checked by its
+  declared type. Every OpenDocument member and every OOXML part read
+  inflates within four times the largest upload,
+  `min(uploadBytes, fileBytes)`.
 - PDF: dictionaries live in the file body or in object streams, so the
   check reads those, including object streams inside object streams up to
   four levels deep; a deeper one refuses. Refused when they name JavaScript, a launch action, a

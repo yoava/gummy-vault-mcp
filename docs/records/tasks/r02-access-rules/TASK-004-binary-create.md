@@ -171,6 +171,8 @@ their prefix (README says so).
   - E1: object streams sharing a number merge their member numbers as
     they decode, so each compressed row is one lookup; 2292 system PDFs
     unchanged.
+  - E2: a relationship part's root must be `Relationships` in the OPC
+    relationships namespace.
 
 ## Independent review
 
