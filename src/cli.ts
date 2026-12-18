@@ -15,7 +15,7 @@ import {
 import { migrateConfigText } from "./config/migrate.js";
 import { hostOf, type Host } from "./fs/host.js";
 import { type AcceptedConfig, diffConfigs, EMPTY_CONFIG, type RulesDiff } from "./policy/diff.js";
-import { auditAccess, callerOf, explain, formatAudit, formatExplanation, type Inspection } from "./policy/explain.js";
+import { auditAccess, callerOf, explain, explainOperands, formatAudit, formatExplanation, type Inspection } from "./policy/explain.js";
 import { uploadExtensions } from "./upload/types.js";
 import { ACTIONS } from "./policy/rules.js";
 import { FileAccess } from "./view/access.js";
@@ -222,6 +222,7 @@ async function migrate(file: string, io: Output): Promise<number> {
  * caller, read-only; no audit record, no accepted state, no network.
  */
 async function inspect(command: InspectCommand, io: Output, deps: CliDeps): Promise<number> {
+  if (command.name === "explain") explainOperands(command);
   const config = await deps.wiring.loadConfig(command.config);
   for (const warning of config.warnings) io.err(`warning: ${warning}`);
   const caller = callerOf(config.accessSource, command.as);
