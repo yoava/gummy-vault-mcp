@@ -230,7 +230,19 @@ strings (one misread `url(` token shifts every later string).
 
 ## Independent review
 
-Pending
+Codex is capped (spend cap; Gemini and Grok quotas also spent), so each
+round was reviewed by Claude Fable as a same-family stand-in, per the
+owner; other-family: owed, to be rerun with Codex when its cap resets.
+
+- Round G upload commits: six items fixed; two older Medium gaps found
+  (ISO-2022-JP css, quoted URLs in svg presentation attributes) and one
+  Low (a non-text type mapped to markup), fixed in round H.
+- Round H: gaps 1 and 3 closed; gap 2 open for unquoted values ended by
+  non-ASCII white space (N1, Medium), plus N2 and N3 (Low), fixed in
+  round I.
+- Round I: N1-N3 closed; no new bypass in 148 probes (vertical tab,
+  NUL, form feed and every `\s` left wide checked in the less-refusing
+  direction).
 
 ## Outcome
 

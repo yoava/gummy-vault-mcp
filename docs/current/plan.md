@@ -119,7 +119,10 @@ Highest first. An item leaves in the commit that does it.
    feed, form feed or carriage return; such a string in any markup
    attribute value (`title="Source: 'https://example.com/'"`). Word field attributes are looked up by local
    name, conservative since duplicate local names are refused;
-   namespace-aware lookup is open (Codex final recheck, F7).
+   namespace-aware lookup is open (Codex final recheck, F7); white space
+   wider than Word's in field codes (`office.ts`) and in a relationship's
+   trimmed `TargetMode` are unreviewed for the less-refusing direction
+   (Fable, round I).
 9. Other ways in: stdio (R18), OIDC issuers (R26), static tokens (R28).
 10. Packaging for publish (D-03): `bin`, `files` allowlist, tarball smoke
    test, npm and container image.
