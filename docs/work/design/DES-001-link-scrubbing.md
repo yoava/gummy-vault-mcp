@@ -104,7 +104,7 @@ cannot tell (fail closed: an unrendered hit never opens the R49 gate).
 | --- | --- | --- | --- |
 | Wikilink, embed | `[[...]]`, `![[...]]` on one line | text before the first `#` or `\|` (a `\` ending it, from a table's `\|`, dropped); subpath from that `#` to the `\|` | whole construct, display text included |
 | Markdown link, image | `[text](dest "title")`, `![...](...)`, text over several lines and nested brackets | `<dest>`, or a bare dest with balanced parentheses, or up to the line's closing `)` when it holds spaces; entity then backslash decoding, then split at the first `#`, then percent decoding of each part (raw text when it fails) | from the matching `[` (searched back to a blank line) to `)`; from `](` when no `[` matches |
-| Reference definition | `[label]: dest` after any run of container markers (`>`, `-`, `+`, `*`, `1.`, `1)`) and indentation, dest on the same or next line | dest, as above; label normalized (case fold, whitespace collapsed) | the definition, title included |
+| Reference definition | `[label]: dest` after any run of container markers (`>`, `-`, `+`, `*`, or one to nine digits then `.` or `)`, any start number, CommonMark 0.31.2 section 5.2) and indentation, dest on the same or next line | dest, as above; label normalized (case fold, whitespace collapsed) | the definition, title included |
 | Reference use | `[text][label]`, `[label][]`, `[label]` whose label some definition in the file uses | the definition's | the whole use, text included |
 | HTML attribute | `href`, `src`, `srcset` (each item), `data`, `poster`, `background`, `xlink:href`, quoted or not, inside `<...>` | the value, as a Markdown dest | the value |
 | Vault URL | `obsidian://...?file=` or `path=` anywhere; `file:` URLs | `file` decoded; `path` and `file:` made root-relative when inside the root | the URL |
@@ -167,10 +167,15 @@ file by that name is available, and it opens no gate by alias.
 
 ### Availability (R8)
 
-- The caller's sets: `listable` holds the walk's candidates
-  (`Vault.candidates`: no dot folders, only allowlisted types) whose `list`
-  the access rules allow; `available` holds the listable files that pass
-  R49 below.
+- The caller's sets: `listable` holds what `list` would show with R49
+  off: the walk's candidates (`Vault.candidates`: no dot folders, only
+  allowlisted types) that `Vault.get` judges servable (within `fileBytes`,
+  valid UTF-8 for text types, and for a canvas the parse check below:
+  the same verdict `list`, `search` and `read` use, `vault.ts:54-79`,
+  `caller-view.ts:142`) and whose `list` the access rules allow;
+  `available` holds the listable files that pass R49 below. A file absent
+  from `list`, `search` and `read`, such as a malformed canvas, never wins
+  a lookup, so it cannot shadow a later match either way.
 - A link is kept if and only if `resolve(link, source, available)` returns
   a file, and, when the link has a subpath, the caller may `read` that file;
   otherwise its span is replaced. A failed read check does not fall back to
@@ -222,24 +227,31 @@ file by that name is available, and it opens no gate by alias.
   by the rules alone, since no file exists there; this keeps ADR-002's
   upload-then-embed flow working. A create onto an existing hidden
   attachment answers "exists" (R34).
-- Shortcut: when the caller reads a witness, each rendered link in it whose
-  `listable` winner is an attachment needs no scan, since that note itself
-  is the witness, and that winner is also the `available` winner. The scan
-  runs only for a remaining link or path in an attachment folder.
+- Shortcut: a rendered link in a witness the caller reads never needs the
+  scan. If its `listable` winner is an attachment, that note witnesses it,
+  so it is also the `available` winner; otherwise R49 does not touch the
+  winner. The answer is the same whatever hidden files exist.
 
 ### Witness scan, bounds and freshness
 
 - Two kinds of bound. A bound whose answer the caller sees (`searchFiles`,
   `searchBytes`) is charged only quantities fixed by the caller's view,
   so it cannot tell hidden state. Work on hidden files is bounded by the
-  deadline and one internal ceiling, and shows only as timing (N3) or, past
-  the ceiling, as a limit answer (N12).
+  deadline and one internal entry budget, and shows only as timing (N3)
+  or, past the budget, as a limit answer (N12).
+- Directory buffering: `heldEntries` (`fd.ts:147-157`) reads a whole
+  folder and sorts it before yielding its first entry. Every walk in a
+  request charges each entry as `opendir` returns it, dot entries and
+  special files included, to one request budget of 1,000,000 entries and
+  64 MiB of entry names (UTF-8), checked before the entry is buffered;
+  past either the listing stops and the request ends with the
+  search-limit answer (N12). Buffered entries and the sort are so bounded
+  per request, whatever one folder holds (owner question W83).
 - Per request, built lazily once: a fresh walk, shared with `search`'s
-  own, that stops at 1,000,000 candidates with the search-limit answer
-  (N12); over the walked paths, without any decision, an exact map, a
-  lowercase map and suffix buckets (each segment suffix, exact and
-  lowercase), O(sum of path depths) entries, at most 1,000,000 times the
-  deepest path. A bucket's winner within a set is found by deciding its
+  own and charged to that budget; over the walked paths, without any
+  decision, an exact map, a lowercase map and suffix buckets (each segment suffix, exact and
+  lowercase), O(sum of path depths) entries, at most the entry budget
+  times the deepest path. A bucket's winner within a set is found by deciding its
   members in tie-break order until one is in the set, once per request
   per set, so bucket visits total at most the sum of path depths per set,
   and each file's listability and availability are decided at most once.
@@ -249,8 +261,19 @@ file by that name is available, and it opens no gate by alias.
   one), before the target is opened or the folder walked. The trigger is
   the path, never what exists, so a missing attachment and an existing
   unlinked one meet the same scan and the same bounds: both answer
-  missing, or both the same limit answer. A `read` of a note whose
-  remaining links name attachment paths triggers it the same way.
+  missing, or both the same limit answer.
+- Links trigger it by form, also never by what exists. Every link a
+  served or searched file holds outside the shortcut (a link in code or a
+  comment, any link in a canvas or in a note inside an attachment
+  folder) triggers the scan when its form can
+  reach an attachment folder: a relative or vault path whose resolved
+  path, or that path plus `.md`, is under an attachment glob, or a
+  linkpath that can reach the suffix step (no leading `./`, `../` or `/`,
+  not a canvas `file` or `background`, `obsidian://` `path` or `file:`
+  URL). A basename-only link outside a witness therefore always triggers
+  the scan while R49 is on, whether or not a file by that name exists,
+  so the limit answer tells nothing hidden; the price is a scan on such
+  files (N13).
 - Charge: each witness counts one file toward `searchFiles` and toward
   `searchBytes` its size as if every link span in it were scrubbed (disk
   size, minus each span's length, plus the fixed text's length per span),
@@ -280,19 +303,26 @@ file by that name is available, and it opens no gate by alias.
   before an `edit`, move or `delete` of an attachment calls the writer,
   every attachment the response relies on (the target, and each kept
   link whose winner is an attachment) has its first recorded witness
-  rechecked: stat through `Vault.stat` (or a re-read without it); when
-  the stat changed, its link facts are re-extracted and its `read`
-  decision redone. If it no longer witnesses that attachment, the
+  rechecked. Its `read` decision is always redone, with the rules in
+  force and a fresh coverage probe (`FactStore.coverage`, which re-stats
+  every `.gitattributes`, info/attributes, config and index input on
+  each call, `facts.ts:483-500` and `636-661`; never the request's
+  `known` coverage, `access.ts:6`), so a policy input changed with the
+  note untouched is seen. Its link facts are re-extracted when its stat
+  through `Vault.stat` (or a re-read without it) changed. If it no longer
+  witnesses that attachment, the
   attachment is unavailable for the rest of the request: a target answers
   missing, a link is scrubbed. A note read as its own witness needs no
   recheck: its witness bytes are the bytes served. The window left is the
   one between the recheck and the reply or rename, the same window the
   writer's revision recheck leaves (`writer.ts:273-276`; residual N6).
-- A write that changes a note's links changes its witness contributions:
-  the scan's record for that note is replaced by the links of the new
-  bytes before the served revision is computed, so a write that adds or
-  removes the only witness of an attachment returns the revision a reread
-  returns.
+- A write computes its served revision against the prospective vault:
+  the walk's path set with the created or moved-to path added and the
+  moved-from or deleted path removed, and the scan's record for the
+  written note replaced by the links of the new bytes. A new note's
+  explicit link to itself, or to a file it moves next to, then resolves as
+  a reread resolves it, and a write that adds or removes the only witness
+  of an attachment returns the revision a reread returns.
 
 ### The fixed text
 
@@ -368,7 +398,8 @@ Residuals use impact × probability (1-5 each).
 | `fileBytes` checks on read and edit | disk size | N5 |
 | witness scan charge | size with every link scrubbed | none known |
 | missing versus existing unlinked attachment | scan triggered by path, same bounds | timing only, N3 |
-| walk past 1,000,000 candidates | search-limit answer | N12 |
+| walk past the entry budget | search-limit answer | N12, owner question W83 |
+| basename-only link outside a witness | scan triggered by form, same bounds | N13 |
 | errors, audit | fixed messages; hidden paths hashed | none known |
 | `explain`, `audit --as` | local operator CLIs; show R49 and the witness | operator-only by design (R64) |
 | `dry-run` | caller-independent; R49 counts per glob | documented |
@@ -393,7 +424,8 @@ Narrowed claims, each a residual risk:
 | N9 | over-scrubbing: link syntax in code examples with unavailable targets is replaced | 2×3=6 | 2×3=6 |
 | N10 | bare aliases: scrubbed unless a file by that name is available | 1×3=3 | 1×3=3 |
 | N11 | chains: R49 servable files reached only through another attachment stay hidden | 2×2=4 | 2×2=4 |
-| N12 | R10 on vault size: a walk past 1,000,000 candidates answers the search limit, which counts hidden files too (owner question W82) | 2×1=2 | 2×1=2 |
+| N12 | R10 on vault size: a walk past the entry budget answers the search limit, which counts hidden files too (owner questions W82, W83) | 2×1=2 | 2×1=2 |
+| N13 | R52 on cost: while R49 is on, a basename-only link outside a witness (in a canvas, code, a comment or an attachment-folder note) triggers the full scan even when no attachment is involved, so such a read costs a walk and a witness pass, and near the entry budget answers the search limit | 2×3=6 | 2×2=4 (cached link facts, `Vault.stat`) |
 
 ## ADR
 
@@ -441,18 +473,18 @@ like any other.
 
 | Requirement | Evidence |
 | --- | --- |
-| R8 extraction | table tests per row, definitions after block-quote and list markers, every reference use form, first-definition witnessing, multi-line and nested text, encoded `#`; property test: every `[[`...`]]` in random text is inside a span |
-| R8 resolution | per step: relative and rooted paths, `./`, `../`, case and `.md` collisions, suffix ties, canvas and file URL paths exact only; the `getFirstLinkpathDest` example |
+| R8 extraction | table tests per row, definitions after block-quote and list markers (ordered with start numbers `1.`, `2.`, `10)`, `123456789.`; `1234567890.` is not a marker), every reference use form, first-definition witnessing, multi-line and nested text, encoded `#`; property test: every `[[`...`]]` in random text is inside a span |
+| R8 resolution | per step: relative and rooted paths, an unservable candidate (malformed canvas, too large, invalid UTF-8) never winning or shadowing, `./`, `../`, case and `.md` collisions, suffix ties, canvas and file URL paths exact only; the `getFirstLinkpathDest` example |
 | R8, R10, R45, R51 | paired vaults differing only in hidden targets (denied versus missing), and in hidden link text and length with served text held equal: byte-identical `read`, `search` (both sides of `limit` and `searchBytes`), `list`, cursors, `edit` answers, revisions and audit outcome, reason and bytes |
 | R36 | exact digests of served bytes, BOM and non-ASCII cases; revision parity after `create` and `edit` and a reread |
-| R49 | per caller: positive and negative witnesses, unrendered links, ambiguous targets, writer-created and writer-edited witnesses, no chains, write sources and destinations, a write adding or removing the only witness; witness revoked between scan and reply or commit; paired vaults differing only in unlinked attachments, also with bounds and deadline hit during the scan |
+| R49 | per caller: positive and negative witnesses, unrendered links, ambiguous targets, writer-created and writer-edited witnesses, no chains, write sources and destinations, a write adding or removing the only witness; witness revoked between scan and reply or commit, also by a `.gitattributes` change with the note untouched; a new note linking itself returns the reread revision; a basename-only link in a canvas gives the same answer with and without a same-named hidden attachment, also at a bound; paired vaults differing only in unlinked attachments, also with bounds and deadline hit during the scan |
 | R49 canvas | each node kind, `file` with `subpath`, encoded strings, valid served JSON, malformed canvas in `read`, `search` and `list` |
 | R9 | facts probe failure makes that target unavailable; deadline and bounds end the request |
-| R52, R54 | counters of bytes read, parses, bucket visits and decisions; the walk ceiling; bench: warm and cold `read` of a 50-link note and `list` of an attachment folder at 10,000 notes, and 10,000 attachments with 10 witnesses, expiry, no open after abort; denied-versus-missing timing recorded |
+| R52, R54 | counters of bytes read, parses, bucket visits and decisions; the entry budget hit inside one large folder before its sort; bench: warm and cold `read` of a 50-link note and `list` of an attachment folder at 10,000 notes, and 10,000 attachments with 10 witnesses, expiry, no open after abort; denied-versus-missing timing recorded |
 
 Independent review by another model family before acceptance.
 
 ## Open questions
 
-Owner questions W34 to W38 and W80 to W82 in the planning report; each has a
+Owner questions W34 to W38 and W80 to W83 in the planning report; each has a
 recommended default this design already follows.
