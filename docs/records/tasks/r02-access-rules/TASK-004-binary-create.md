@@ -151,6 +151,9 @@ their prefix (README says so).
 - Codex final recheck 2 (1530cc8..e915a66), fixed in round D:
   - D1: the PDF name sweep stops once the work is spent, and each `/URI`
     value's comments are walked once; 2292 system PDFs unchanged.
+  - D2: relationship parts are OOXML `_rels/*.rels` only, with their type
+    and a `Relationships` root; OpenDocument inline image data must be a
+    known picture, decoded within the budget.
 
 ## Independent review
 
