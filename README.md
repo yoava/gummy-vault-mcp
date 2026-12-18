@@ -155,7 +155,8 @@ an agent upload into `attachments/` only.
   the file is opened in a browser (see Upload safety). A file moved to
   another extension must pass that extension's content check (the
   upload check for an uploadable type), refused with a fixed message
-  that does not echo the content.
+  that does not echo the content; such a move also needs `read` on the
+  file, and the check runs only after every access decision allows it.
 
 ### Upload safety
 
