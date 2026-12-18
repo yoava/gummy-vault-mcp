@@ -453,6 +453,14 @@ describe("PRD-001.R6: git-crypt coverage", () => {
     const store = new FactStore({ root, maxContentBytes: BOUND, git: scratch.git });
     await expect(store.coverage(["../outside.md"])).rejects.toThrow(TypeError);
   });
+
+  it("TASK-012 AC-7 (PRD-001.R62): coverage refuses a path any segment rule refuses, not only one parseRel refuses", async () => {
+    const store = new FactStore({ root, maxContentBytes: BOUND, git: scratch.git });
+    for (const rel of ["NUL.md", "notes/PROGRA~1/a.md", "a:b.md", "notes/..namedfork/rsrc", "note.md."]) {
+      await expect(store.coverage(["sub/b.md", rel]), rel).rejects.toThrow(`not a vault path: ${JSON.stringify(rel)}`);
+    }
+    expect((await store.coverage(["sub/b.md"])).covered.get("sub/b.md")).toBe(false);
+  });
 });
 
 describe("ADR-003 review fixes: content facts in the store", () => {

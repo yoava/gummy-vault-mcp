@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { type Document, isMap, isScalar, parseDocument, visit } from "yaml";
 
 import type { FileFacts, Tri } from "../contracts.js";
-import { closeQuietly, errorCode, validSegment } from "../resolver/fd.js";
+import { closeQuietly, errorCode, segmentsOf, validSegment } from "../resolver/fd.js";
 import { fileFlags } from "../fs/flags.js";
 import { fold } from "../view/fold.js";
 import { parseRel } from "../view/path.js";
@@ -479,10 +479,12 @@ export class FactStore {
    * each vault-relative path: false for every path when the vault is not in
    * a git work tree and no .gitattributes under the root mentions
    * git-crypt; undefined with `probeError` when it does or the probe fails.
+   * Throws for a path `parseRel` or a segment rule (`segmentsOf`) refuses,
+   * so no caller probes git with a spelling the resolver never serves.
    */
   async coverage(rels: readonly string[]): Promise<Coverage> {
     for (const rel of rels) {
-      if (rel !== "" && parseRel(rel) !== rel) throw new TypeError(`not a vault path: ${JSON.stringify(rel)}`);
+      if (rel !== "" && (parseRel(rel) !== rel || segmentsOf(rel) === undefined)) throw new TypeError(`not a vault path: ${JSON.stringify(rel)}`);
     }
     try {
       let repo = await this.#discover();
