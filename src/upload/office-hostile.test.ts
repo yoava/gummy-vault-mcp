@@ -522,6 +522,44 @@ describe("PRD-001.R65 review: real Office content passes", () => {
   });
 });
 
+describe("PRD-001.R65 codex final recheck: OpenDocument relationship-named members and inline images reach a check (D2)", () => {
+  const ACTIVE = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>';
+  const PNG = Buffer.from("\x89PNG\r\n\x1a\n-sample", "latin1");
+  const OPAQUE = "odt holds a member that is not XML, a known image or a metafile";
+  const INLINE = "odt holds inline image data that is not a known image or metafile";
+  const styles = (inner: string): TestEntry => ({ name: "styles.xml", data: `<office:document-styles><draw:frame><draw:image>${inner}</draw:image></draw:frame></office:document-styles>` });
+  const inline = (bytes: Buffer, wrap = (b64: string): string => b64): TestEntry => styles(`<office:binary-data>${wrap(bytes.toString("base64"))}</office:binary-data>`);
+
+  it("PRD-001.R65 codex final recheck: an OpenDocument .rels member is no relationship part and must be a known picture", () => {
+    expect(check("odt", odf(ODT, [{ name: "Pictures/image1.rels", data: ACTIVE }]))).toBe(OPAQUE);
+    expect(check("odt", odf(ODT, [{ name: "Pictures/_rels/image1.png.rels", data: ACTIVE }]))).toBe(OPAQUE);
+    expect(check("odt", odf(ODT, [{ name: "Pictures/image1.rels", data: PNG }]))).toBeUndefined();
+  });
+
+  it("PRD-001.R65 codex final recheck: an OOXML relationship part needs a Relationships root and its type; another .rels part is checked as XML", () => {
+    expect(check("docx", docx("<w:document/>", [{ name: "word/_rels/document.xml.rels", data: ACTIVE }]))).toBe("docx has an unreadable XML part");
+    expect(check("docx", docx("<w:document/>", [rels("word/_rels/document.xml.rels")]))).toBeUndefined();
+    const typed = (type: string): Buffer => docx("<w:document/>", [rels("word/_rels/document.xml.rels")], [`<Override PartName="/word/_rels/document.xml.rels" ContentType="${type}"/>`]);
+    expect(check("docx", typed("application/xml"))).toBe("docx holds a part that is neither XML, an image, printer settings nor a font");
+    expect(check("docx", docx("<w:document/>", [{ name: "word/other.rels", data: '<w:document><w:fldSimple w:instr="DDE x"/></w:document>' }]))).toBe("docx contains a DDE field");
+  });
+
+  it("PRD-001.R65 codex final recheck: inline image data passes only as a known picture, decoded under the budget", () => {
+    expect(check("odt", odf(ODT, [inline(PNG)]))).toBeUndefined();
+    expect(check("odt", odf(ODT, [inline(PNG, (b64) => `\n  ${b64.slice(0, 4)}\n  ${b64.slice(4)}\n`)]))).toBeUndefined();
+    expect(check("odt", odf(ODT, [styles("<office:binary-data/>")]))).toBeUndefined();
+    expect(check("odt", odf(ODT, [inline(Buffer.from(ACTIVE))]))).toBe(INLINE);
+    expect(check("odt", odf(ODT, [inline(Buffer.from(ACTIVE, "utf16le"))]))).toBe(INLINE);
+    expect(check("odt", odf(ODT, [inline(PNG, (b64) => `${b64}!`)]))).toBe(INLINE);
+    expect(check("odt", odf(ODT, [inline(PNG, (b64) => `<![CDATA[${b64}]]>`)]))).toBeUndefined();
+    expect(check("odt", odf(ODT, [inline(PNG, (b64) => `${b64}<text:span/>`)]))).toBe(INLINE);
+    expect(check("odt", odf(ODT, [styles(`<office:binary-data>${PNG.toString("base64")}`)]))).toBe(INLINE);
+    // The part inflates within the budget; its decoded image does not fit what is left.
+    const big = Buffer.concat([PNG, Buffer.alloc(Math.floor(0.7 * LIMITS.inflateBytes))]);
+    expect(check("odt", odf(ODT, [inline(big)]))).toBe("odt expands past the check limit");
+  });
+});
+
 describe("PRD-001.R65 review: XML parts are read lazily and capped", () => {
   it("PRD-001.R65 review: a part over a million tags refuses, reading tags holds no list of them, and its time scales linearly", async ({ annotate }) => {
     const notes: string[] = [];
