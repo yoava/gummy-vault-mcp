@@ -235,6 +235,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T8d | fence in a footnote's container, `fix(policy): find a fence in a footnote's quote or list` | done |
 | T7a | raw HTML in an HTML block, `fix(policy): treat a raw HTML start inside an HTML block as uncertain` | done |
 | T8e | definitions under a carry, `fix(policy): start a definition under a carried code span` | done |
+| T8f | carries in definitions, `fix(policy): end a carried code span at an empty definition line` | done |
 | T13 | backtick info strings, `fix(policy): treat a backtick run with a backtick info as uncertain` | done |
 
 ## Run log
@@ -381,6 +382,9 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
         under the carry and called `#x` sure. A definition now also
         starts under a carried inline construct. 1 test failed before,
         passes after.
+      - T8f: after T8e an empty line inside such a definition no longer
+        ended the carry, so a tag after it turned maybe without cause.
+        1 test failed before, passes after.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without

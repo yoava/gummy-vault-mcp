@@ -185,6 +185,8 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
           codeSpans(line).open ||
           carries(line);
         if (opens) poison(i);
+        // An empty line still ends a carried inline construct.
+        if (line === "") open.delete("span");
         paragraph = false;
         continue;
       }

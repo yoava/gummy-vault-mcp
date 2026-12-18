@@ -336,6 +336,10 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expectMaybeX("`\n=\n[a]:\n\n#x\n");
   });
 
+  it("TASK-009 AC-3 (PRD-001.R62): an empty line in a definition still ends a carried code span", () => {
+    expect(read("a `b\n[c]: d\n\n#y\n")).toEqual({ sure: ["y"], maybe: [] });
+  });
+
   it("TASK-009 AC-3 (PRD-001.R62): an empty line still ends an HTML block", () => {
     expect(read("<div>\n#x\n\n#y\n")).toEqual({ sure: ["y"], maybe: ["x"] });
   });
