@@ -187,26 +187,19 @@ const EXTERNAL_FORMULA: Refusal = { code: "external-data", message: "has a formu
  *   calculated-column and totals-row formulas.
  * - `attributes`: attributes holding a formula on any element: OpenDocument
  *   `formula`, `condition` and `expression`, pivot `formula`, form control
- *   `linkedCell` and `listFillRange`, and a shape's `textlink`.
- * - `valueOf`: elements whose value attribute is a formula, by element:
- *   `calcext:condition`, `calcext:formatting-entry` and
- *   `calcext:color-scale-entry` `value`, and `cfvo` `val`. Any element
- *   whose `type` is `formula` holds one in its `value` or `val` too.
+ *   `linkedCell` and `listFillRange`, a shape's `textlink`, and every
+ *   `value` and `val`: conditional-format thresholds (`calcext:condition`,
+ *   formatting, color-scale and data-bar entries, `cfvo`) hold a formula
+ *   there whatever their `type`, and checking all of them needs no reading
+ *   of the element or of a `type` a duplicate could hide.
  * - `prefix`: element and attribute names starting `fmla`, the form control
  *   links of VML and `ctrlProp` parts.
  */
 const FORMULA_LOCATIONS = {
   text: new Set(["f", "formula", "formula1", "formula2", "definedname", "calculatedcolumnformula", "totalsrowformula"]),
-  attributes: new Set(["formula", "condition", "expression", "linkedcell", "listfillrange", "textlink"]),
-  valueOf: new Map([
-    ["condition", "value"],
-    ["formatting-entry", "value"],
-    ["color-scale-entry", "value"],
-    ["cfvo", "val"],
-  ]),
+  attributes: new Set(["formula", "condition", "expression", "linkedcell", "listfillrange", "textlink", "value", "val"]),
   prefix: "fmla",
 } as const;
-const VALUE_ATTRIBUTES: ReadonlySet<string> = new Set(["value", "val"]);
 /**
  * Functions that fetch, call code, or link outside the file, as a whole
  * name or a prefixed one (`_xlfn.IMAGE`, `COM.MICROSOFT.WEBSERVICE`).
@@ -221,16 +214,14 @@ function isExternalFormula(formula: string): boolean {
 
 /** The refusal for a tag holding an external formula: OOXML by its text up to the next tag, OpenDocument by its formula attributes. */
 function formulaRefusal(text: string, tag: Tag): Refusal | undefined {
-  const { text: elements, attributes, valueOf, prefix } = FORMULA_LOCATIONS;
+  const { text: elements, attributes, prefix } = FORMULA_LOCATIONS;
   if ((elements.has(tag.local) || tag.local.startsWith(prefix)) && !tag.empty) {
     const next = text.indexOf("<", tag.after);
     if (isExternalFormula(decodeXml(text.slice(tag.after, next === -1 ? text.length : next)))) return EXTERNAL_FORMULA;
   }
-  const typedFormula = attribute(tag.attributes, "type")?.trim().toLowerCase() === "formula";
   for (const [name, value] of tag.attributes) {
     const local = localName(name).toLowerCase();
-    const formula = attributes.has(local) || local.startsWith(prefix) || valueOf.get(tag.local) === local || (typedFormula && VALUE_ATTRIBUTES.has(local));
-    if (formula && isExternalFormula(value)) return EXTERNAL_FORMULA;
+    if ((attributes.has(local) || local.startsWith(prefix)) && isExternalFormula(value)) return EXTERNAL_FORMULA;
   }
   return undefined;
 }
