@@ -398,8 +398,9 @@ the gummy-vault-mcp system.
   - IF the decoded bytes lack their type's signature, are not valid UTF-8
     for svg, html, htm or css, or are an svg without an `<svg>` root
     element, THEN the server shall refuse the create.
-  - IF svg, html, htm or css written from `bytes`, from `content`, as an
-    edit's result or by a move from another extension (whose file must
+  - IF svg, html, htm or css, xht, xhtml or xml text, or text of an
+    extension configured as css, html or xml, written from `bytes`, from
+    `content`, as an edit's result or by a move from another extension (whose file must
     pass the new extension's content check, the upload check for an
     uploadable type), or an svg part of an Office file, holds what runs
     script or navigates once a browser opens it (a script, frame, plugin,
@@ -426,7 +427,8 @@ the gummy-vault-mcp system.
     any but IF, = or COMPARE, an ADDIN field payload holding a link other
     than http or https, an external workbook link, a spreadsheet
     connection, query table or data source, a formula calling WEBSERVICE,
-    RTD, CALL, REGISTER, DDE, IMAGE or HYPERLINK or using DDE's `|` form,
+    RTD, CALL, REGISTER, DDE, IMAGE or HYPERLINK, using DDE's `|` form
+    or naming another document (`'<url>'#`),
     an XML part over 1,000,000 tags, or an OpenDocument event listener,
     script, macro folder, OLE object, applet, plugin or DDE link, THEN the
     server shall refuse the create.

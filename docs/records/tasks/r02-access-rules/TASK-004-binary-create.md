@@ -158,6 +158,9 @@ their prefix (README says so).
     its index, so the URI a reader loads is one the check resolved; a
     decoded stream's `/Length` must resolve and not be given twice;
     2292 system PDFs unchanged.
+  - D5: a formula naming another document (`'<url>'#`) refuses; xht,
+    xhtml, xml and extensions configured as css, html or xml get the
+    script check on every text write.
 
 ## Independent review
 
