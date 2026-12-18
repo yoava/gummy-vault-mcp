@@ -154,6 +154,10 @@ their prefix (README says so).
   - D2: relationship parts are OOXML `_rels/*.rels` only, with their type
     and a `Relationships` root; OpenDocument inline image data must be a
     known picture, decoded within the budget.
+  - D4: a compressed cross-reference entry must name its own object at
+    its index, so the URI a reader loads is one the check resolved; a
+    decoded stream's `/Length` must resolve and not be given twice;
+    2292 system PDFs unchanged.
 
 ## Independent review
 
