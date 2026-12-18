@@ -427,8 +427,8 @@ the gummy-vault-mcp system.
     any but IF, = or COMPARE, an ADDIN field payload holding a link other
     than http or https, an external workbook link, a spreadsheet
     connection, query table or data source, a formula calling WEBSERVICE,
-    RTD, CALL, REGISTER, DDE, IMAGE or HYPERLINK, using DDE's `|` form
-    or naming another document (`'<url>'#`),
+    RTD, CALL, REGISTER, DDE, IMAGE, HYPERLINK or INDIRECT, using DDE's
+    `|` form or naming another document (`'<url>'#`),
     an XML part over 1,000,000 tags, or an OpenDocument event listener,
     script, macro folder, OLE object, applet, plugin or DDE link, THEN the
     server shall refuse the create.

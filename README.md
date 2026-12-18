@@ -297,7 +297,7 @@ with that reason, never the content.
   `definedName`, `calculatedColumnFormula` or `totalsRowFormula` text;
   `formula`, `condition`, `expression`, `linkedCell`, `listFillRange`,
   `textlink`, `value`, `val` and `fmla*` attributes on any element) calling WEBSERVICE, RTD, CALL, REGISTER, REGISTER.ID, DDE,
-  IMAGE or HYPERLINK, any prefix, holding `|` (DDE's `app|topic!item`),
+  IMAGE, HYPERLINK or INDIRECT, any prefix, holding `|` (DDE's `app|topic!item`),
   or a quote followed by `#` (a reference into another document such as
   `'file:///b.ods'#$Sheet1.A1`), string literals apart; and OpenDocument OLE objects, applets,
   plugins, DDE links, an `href` on anything but a hyperlink that is not a
