@@ -379,41 +379,53 @@ export function parseConfig(text: string): Config {
   return validateConfig(value);
 }
 
-/** The configuration file's text: a regular file of bounded size, valid UTF-8. */
-export async function readConfigText(path: string): Promise<string> {
-  let text: string;
+/** A configuration file's text and the identity of the file it was read from. */
+export interface ConfigFile {
+  readonly path: string;
+  readonly text: string;
+  readonly dev: bigint;
+  readonly ino: bigint;
+}
+
+/** Reads a configuration file: a regular file of bounded size, valid UTF-8, through one handle. */
+export async function openConfig(path: string): Promise<ConfigFile> {
   const handle = await open(path, "r").catch(() => {
     throw new ConfigError([`${path}: cannot open`]);
   });
   try {
-    const info = await handle.stat();
-    if (!info.isFile() || info.size > MAX_CONFIG_BYTES) {
+    const info = await handle.stat({ bigint: true });
+    if (!info.isFile() || info.size > BigInt(MAX_CONFIG_BYTES)) {
       throw new ConfigError([`${path}: must be a regular file of at most ${String(MAX_CONFIG_BYTES)} bytes`]);
     }
-    text = new TextDecoder("utf-8", { fatal: true }).decode(await handle.readFile());
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(await handle.readFile());
+    return { path, text, dev: info.dev, ino: info.ino };
   } catch (error) {
     if (error instanceof ConfigError) throw error;
     throw new ConfigError([`${path}: not readable UTF-8`]);
   } finally {
     await handle.close();
   }
-  return text;
 }
 
-/** Reads and validates a configuration file without checking the filesystem it names (`diff`, `--prev-config`). */
-export async function readConfig(path: string): Promise<Config> {
-  return parseConfig(await readConfigText(path));
+/** The configuration file's text (`migrate`). */
+export async function readConfigText(path: string): Promise<string> {
+  return (await openConfig(path)).text;
 }
 
-/** `readConfig` with the root realpath'd when it exists, so `diff` compares the root a start would serve (R64). */
-export async function readConfigResolved(path: string): Promise<Config> {
-  const config = await readConfig(path);
+/** `config` with the root realpath'd when it exists, so a comparison sees the root a start would serve (R64). */
+export async function withResolvedRoot(config: Config): Promise<Config> {
   return { ...config, root: await realpath(config.root).catch(() => config.root) };
+}
+
+/** Reads and validates a configuration file, root realpath'd, without checking the filesystem it names (`diff`). */
+export async function readConfigResolved(path: string): Promise<Config> {
+  return withResolvedRoot(parseConfig(await readConfigText(path)));
 }
 
 /** Reads the configuration file at start (R47); refuses on any problem (R9). */
 export async function loadConfig(path: string): Promise<Config> {
-  const config = await readConfig(path);
+  const read = await openConfig(path);
+  const config = parseConfig(read.text);
   let root: string;
   try {
     root = await realpath(config.root);
@@ -424,7 +436,8 @@ export async function loadConfig(path: string): Promise<Config> {
   const file = await resolveParent(config.audit.file);
   const keyFile = await resolveParent(config.audit.keyFile);
   const problems: string[] = [];
-  if (await insideRoot(root, path)) problems.push("configuration file: must be outside root");
+  const placement = await placementProblem(root, read);
+  if (placement !== undefined) problems.push(`configuration file: ${placement}`);
   if (beneath(root, file)) problems.push("audit.file: must be outside root");
   if (beneath(root, keyFile)) problems.push("audit.keyFile: must be outside root");
   if (file === keyFile) problems.push("audit.keyFile: must differ from audit.file");
@@ -436,12 +449,22 @@ export async function loadConfig(path: string): Promise<Config> {
 }
 
 /**
- * True when the existing file at `path`, symlinks resolved, lies in the
- * realpath'd `root`: a configuration or baseline a caller could edit
- * through the vault could change its own access.
+ * Why a configuration or baseline file that was read may not be used:
+ * its path, symlinks resolved, lies in the realpath'd `root`, where a caller
+ * could edit it through the vault and change its own access; or the path no
+ * longer names the file that was read. Undefined when it may be used.
  */
-export async function insideRoot(root: string, path: string): Promise<boolean> {
-  return beneath(root, await realpath(path));
+export async function placementProblem(root: string, read: ConfigFile): Promise<string | undefined> {
+  let real: string;
+  let now: { readonly dev: bigint; readonly ino: bigint };
+  try {
+    real = await realpath(read.path);
+    now = await stat(real, { bigint: true });
+  } catch {
+    return "changed while it was read";
+  }
+  if (now.dev !== read.dev || now.ino !== read.ino) return "changed while it was read";
+  return beneath(root, real) ? "must be outside root" : undefined;
 }
 
 /** `path` with its folder realpath'd when that folder exists, so a symlinked folder cannot hide the root. */
