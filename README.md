@@ -278,7 +278,8 @@ with that reason, never the content.
   start tag (so a style sheet `link`, an svg `image` or `use` refuse);
   in a css `url()` or `src()` (anywhere in markup text, as presentation
   attributes such as `fill` take one; the name a style sheet's
-  `@namespace` declares before its first `{` apart), after `@import`, or
+  `@namespace` declares before its first `{` apart, never in an
+  attribute value), after `@import`, or
   in a css string a reader may take as a URL: one after anything but a
   name, a number, `=` or a comment's start (`@import`, `ltr` and `rtl`
   count), wherever it stands in css and in any attribute value (svg
