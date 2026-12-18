@@ -150,9 +150,12 @@ an agent upload into `attachments/` only.
 - svg and html are stored and returned as data, never rendered by the
   server: it serves no pages, only JSON MCP responses marked `nosniff`.
   They are opt-in, and every write of svg, html, htm or css (from
-  `bytes`, from `content`, or an edit's result) is refused when it holds
-  something that runs script once the file is opened in a browser (see
-  Upload safety).
+  `bytes`, from `content`, an edit's result, or a move from another
+  extension) is refused when it holds something that runs script once
+  the file is opened in a browser (see Upload safety). A file moved to
+  another extension must pass that extension's content check (the
+  upload check for an uploadable type), refused with a fixed message
+  that does not echo the content.
 
 ### Upload safety
 

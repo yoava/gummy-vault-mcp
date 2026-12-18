@@ -13,7 +13,7 @@ import { LinuxResolver } from "../resolver/resolver.js";
 import { LinuxWriter, MAX_HELD_BYTES, type Approve, type Inspection, type Writer, type WriterOptions } from "../write/writer.js";
 import { createTools } from "./tools.js";
 import { WRITES_STOPPED } from "./tools.js";
-import { EXISTS, FILE_LIMIT, OLD_ABSENT, OLD_SEVERAL, STALE, TYPE_CHANGE } from "./write-view.js";
+import { EXISTS, FILE_LIMIT, MOVED_CONTENT, OLD_ABSENT, OLD_SEVERAL, STALE, TYPE_CHANGE } from "./write-view.js";
 
 const linux = process.platform === "linux";
 const ISSUER = "https://example.cloudflareaccess.com";
@@ -762,5 +762,23 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     expect(audit.records.at(-1)).toMatchObject({ event: "edit", outcome: "invalid", reason: "active-content" });
     expect(await read("notes/page.html")).toBe("<p>hi</p>");
     expect(await writes.edit(alice, { path: "notes/page.html", revision: sha("<p>hi</p>"), append: "<p>more</p>" })).toMatchObject({ ok: true });
+  });
+
+  it("PRD-001.R65 codex final recheck: a move to another extension passes the new type's content check (C3)", async () => {
+    // txt and svg share a media type here, so only the content check stands between them.
+    const types = { ...DEFAULT_TYPES, svg: "text/plain", html: "text/plain" };
+    await writeFile(join(root, "notes", "x.txt"), '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>');
+    await writeFile(join(root, "notes", "page.txt"), "<p>hi</p><script>alert(1)</script>");
+    await writeFile(join(root, "notes", "clean.txt"), '<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>');
+    const { writes, audit } = await setup([ALL], { types });
+    const refused = { ok: false, outcome: "invalid", message: MOVED_CONTENT };
+    expect(await writes.move(alice, { path: "notes/x.txt", to: "notes/x.svg" })).toEqual(refused);
+    expect(audit.records.at(-1)).toMatchObject({ event: "move", outcome: "invalid", reason: "moved-content" });
+    expect(await writes.move(alice, { path: "notes/page.txt", to: "notes/page.html" })).toEqual(refused);
+    expect(await read("notes/x.txt")).toContain("onload");
+    await expect(readdir(join(root, "notes"))).resolves.not.toContain("x.svg");
+    expect(await writes.move(alice, { path: "notes/clean.txt", to: "notes/clean.svg" })).toMatchObject({ ok: true });
+    // The same extension keeps its content unchecked, as any other move does.
+    expect(await writes.move(alice, { path: "notes/x.txt", to: "notes/y.txt" })).toMatchObject({ ok: true });
   });
 });
