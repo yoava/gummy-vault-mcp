@@ -65,7 +65,11 @@ Highest first. An item leaves in the commit that does it.
    Target 1 s at 10k notes may need an index (ADR). A hidden subtree
    slows a refusal and can turn an empty search into a time-limit answer,
    which tells hidden from missing (0.2.0 Codex review A3); a visibility
-   index would close both.
+   index would close both. A file found only by name counts its bytes
+   toward `searchBytes`, so a limit answer tells a caller with `list` and
+   `search` whether files it cannot read cross that bound (Codex final
+   recheck A3); the read stays because `list` hides text that is not
+   UTF-8, and response time shows size anyway.
 8. Content type check (R50). Upload check gaps (0.2.0 Codex review): an
    OpenDocument formula's external sheet reference
    (`'file:///...'#$Sheet1.A1`) is not refused (F8); xml and xht written
@@ -85,7 +89,9 @@ Highest first. An item leaves in the commit that does it.
    CDATA- or comment-wrapped style sheet and a `<` in css (media ranges);
    a `|` in any Office `value` or `val`; gzip (emz, svgz) and other
    unsigned ODF members; a manifest with a DOCTYPE (macOS textutil's ODT,
-   refused before too).
+   refused before too). Word field attributes are looked up by local
+   name, conservative since duplicate local names are refused;
+   namespace-aware lookup is open (Codex final recheck, F7).
 9. Other ways in: stdio (R18), OIDC issuers (R26), static tokens (R28).
 10. Packaging for publish (D-03): `bin`, `files` allowlist, tarball smoke
    test, npm and container image.
