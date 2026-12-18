@@ -71,25 +71,33 @@ export function bodyTags(body: string): BodyTags | undefined {
   const loneCr = /\r(?!\n)/u.test(body);
   const sure = new Set<string>();
   const maybe = new Set<string>();
-  /** Per distinct tag: whether its characters alone allow a sure reading. */
+  /** Per distinct tag, and whether a double underscore came before it: whether its characters allow a sure reading. */
   const shape = new Map<string, boolean>();
+  /** Whether a run of two or more underscores came since the last empty line. */
+  let strongSeen = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
     const kind = classes[i];
+    const strongBefore = strongSeen;
+    const firstStrong = line.indexOf("__");
+    strongSeen = line === "" ? false : strongSeen || firstStrong >= 0;
     // Under the other line-ending reading a code line may be prose: its tags stay maybe.
     if (!line.includes("#") || (kind === "code" && !loneCr)) continue;
     const unsure = mask(line.length, ranges.get(i) ?? []);
     for (const match of line.matchAll(HASH_TAG)) {
       const tag = match[1] ?? "";
-      let sureShape = shape.get(tag);
+      // Obsidian may close a strong run opened before the tag at any double underscore in it.
+      const strong = strongBefore || (firstStrong >= 0 && firstStrong < match.index);
+      const key = `${strong ? "1" : "0"}${tag}`;
+      let sureShape = shape.get(key);
       if (sureShape === undefined) {
         if (isDigits(tag)) continue;
         // A match holds only tag characters, so isSureTagBody reduces to these two tests.
         const prefix = unsurePrefix(tag);
-        const emphasis = emphasisEnds(tag);
+        const emphasis = emphasisEnds(tag, strong);
         if (emphasis === undefined) return undefined;
         sureShape = prefix === undefined && emphasis.length === 0 && !/^\p{N}+$/u.test(tag) && isSureTagBody(tag);
-        shape.set(tag, sureShape);
+        shape.set(key, sureShape);
         for (const part of [prefix, ...emphasis]) if (part !== undefined && part !== "" && !isDigits(part)) maybe.add(part);
       }
       const at = match.index;
@@ -112,18 +120,23 @@ export function bodyTags(body: string): BodyTags | undefined {
  * The prefixes of a tag that end at an underscore run that may close
  * emphasis: one at the tag's end or before a character that is no letter,
  * number or mark (CommonMark's right-flanking run). Obsidian then ends the
- * tag before the run (`_a #x_` tags `x`). Undefined past MAX_EMPHASIS_ENDS.
+ * tag before the run (`_a #x_` tags `x`). With `strong` (a double
+ * underscore came before the tag in its paragraph) Obsidian may also end
+ * it inside any run of two or more, before its last two (`__ #x___a` tags
+ * `x_`). Undefined past MAX_EMPHASIS_ENDS.
  */
-function emphasisEnds(tag: string): string[] | undefined {
+function emphasisEnds(tag: string, strong: boolean): string[] | undefined {
   const ends: string[] = [];
   let at = tag.indexOf("_");
   while (at >= 0) {
     let end = at;
     while (tag.charAt(end) === "_") end++;
     const next = tag.codePointAt(end);
-    if (next === undefined || !/[\p{L}\p{N}\p{M}]/u.test(String.fromCodePoint(next))) {
+    const flanking = next === undefined || !/[\p{L}\p{N}\p{M}]/u.test(String.fromCodePoint(next));
+    const last = strong && end - at >= 2 ? end - 2 : flanking ? at : at - 1;
+    for (let cut = at; cut <= last; cut++) {
       if (ends.length === MAX_EMPHASIS_ENDS) return undefined;
-      ends.push(tag.slice(0, at));
+      ends.push(tag.slice(0, cut));
     }
     at = tag.indexOf("_", end);
   }

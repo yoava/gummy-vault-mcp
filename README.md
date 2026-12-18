@@ -491,7 +491,9 @@ documents every option. Access is set by rules
   readers may take another way) makes a `tag` selector naming it unknown,
   so a limit or deny using it matches whether or not it sits under `not`.
   A tag ending in an underscore run that may close emphasis (`_a #x_`)
-  is maybe, and so is the part before the run. A tag or frontmatter key
+  is maybe, and so is the part before the run; after `__` earlier in
+  its paragraph, so is a tag holding `__` (`__ #x__a`) and each part
+  before such a run. A tag or frontmatter key
   with more than 30 combining marks in a row, or a tag with more than 30
   such underscore runs, makes the note's tags unknown.
   A selector nests at most 32 deep and expands to at most 10,000 tests,

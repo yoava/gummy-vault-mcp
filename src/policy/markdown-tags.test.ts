@@ -283,6 +283,21 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expect(found !== "unknown" && found.sure).not.toContain(whole);
   });
 
+  it.each([
+    ["after a double underscore on its line", "__ #x__a", "x__a"],
+    ["after a double underscore on an earlier line", "__\n#x__a", "x__a"],
+    ["inside a longer run", "__ #x___a", "x___a"],
+    ["after a word and a double underscore", "a__ #x__a", "x__a"],
+  ])("TASK-009 AC-3 (PRD-001.R7): a double underscore between letters %s may end the tag", (_, text, whole) => {
+    expectMaybeX(`${text}\n`);
+    const found = read(`${text}\n`);
+    expect(found !== "unknown" && found.sure).not.toContain(whole);
+  });
+
+  it("TASK-009 AC-3 (PRD-001.R62): a double underscore between letters stays sure with none before it in the paragraph", () => {
+    expect(read("__\n\n#a__b _c\n")).toEqual({ sure: ["a__b"], maybe: [] });
+  });
+
   it("TASK-009 AC-3 (PRD-001.R62): an underscore between letters or numbers keeps a tag sure", () => {
     expect(read("#to_do #a_1 #a__b\n")).toEqual({ sure: ["a_1", "a__b", "to_do"], maybe: [] });
   });

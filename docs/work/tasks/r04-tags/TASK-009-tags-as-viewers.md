@@ -72,6 +72,9 @@ where the sources are silent, each fail closed:
 - An underscore run in a tag at its end or before a character that is no
   letter, number or mark may close emphasis, where Obsidian ends the tag
   (`_a #x_` tags `x`): the tag and the part before the run are maybe.
+  After two or more underscores earlier in the paragraph, Obsidian may
+  end a tag inside any run of two or more (`__ #x__a` tags `x`): the tag
+  and each such part are maybe.
 - A possible indented code block: four columns after block quote
   markers, or five (or a tab) after a list marker or a task box (one
   counting only after one to four spaces), at any nesting of quotes and
@@ -256,6 +259,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | FR2-1c | linear content columns, `fix(policy): keep a line of list markers linear` | done |
 | FR3-1 | straddled code spans, `fix(policy): carry a code span a delimiter may straddle` | done |
 | FR3-2 | callout types, `fix(policy): read a tag in a callout's type as maybe` | done |
+| FR3-3 | strong ends inside a word, `fix(policy): end a tag at a double underscore after a strong opener` | done |
 | FR2-6 | nested wikilink openers, `fix(policy): run a wikilink holding another opener to the line end` | done |
 | T13 | backtick info strings, `fix(policy): treat a backtick run with a backtick info as uncertain` | done |
 
@@ -472,6 +476,12 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       no tag in a callout's type, `>[! #x]`. That range is now maybe.
       4 tests failed before, pass after; a callout's title and body
       stay sure.
+    - FR3-3 (tick fuzz, seed 2, present since b54638e): Obsidian reads
+      `__ #x__a` as tag `x`, closing the strong run between letters,
+      where CommonMark would not; the scanner called `x__a` sure and
+      missed `x`. After a double underscore earlier in the paragraph,
+      each run of two or more in a tag now gives maybe ends. 4 tests
+      failed before, pass after; with none before, `#a__b` stays sure.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without
