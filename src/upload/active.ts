@@ -29,13 +29,6 @@ const SCHEMES = ["javascript:", "vbscript:", "data:text/html", "data:application
 /** CSS that runs script in some reader, compared lowercased with white space removed and escapes undone. */
 const CSS_NEEDLES = ["expression(", "behavior:", "-moz-binding", "javascript:", "vbscript:"];
 const STYLE_START = /<(?:[^\s/>:<]*:)?style(?=[\s/>]|$)/giu;
-/**
- * An end tag that may close a style element: group 1 the name as written.
- * HTML ends an unprefixed one at `</style`, any case, then white space,
- * `/`, `>` or the end (its RAWTEXT end-tag boundary); XML ends one at
- * `</` and exactly its name, white space allowed, then `>`.
- */
-const STYLE_END = /<\/((?:[^\s/>:<]*:)?style)(?=([\t\n\f\r />]|$))/giu;
 
 /**
  * HTML named character references that produce ASCII (or, for nbsp, the
@@ -250,77 +243,44 @@ function urlRefusal(text: string): string | undefined {
 
 /**
  * The css of every style element, refused by `cssRefusal` raw or with
- * references decoded, read as one range: from the first style start to
- * the last end tag any reader accepts, or to the end of the text when a
- * reader's last start has no end after it. Each reader (HTML for
- * unprefixed starts, XML per exact name) ends an element at some end tag
- * no later than its last one, so the range holds every style sheet
- * whatever comments, CDATA sections, nesting or other names lie inside.
- * An unprefixed `style` with no XML end is left to HTML's end. The range
- * is checked raw and as an XML reader yields its text (see `asXmlText`).
+ * references decoded. A style element holds no markup: the first `<` after
+ * its start must begin its own end tag, `</` and its name as written then
+ * `>` after optional white space (for an unprefixed one, HTML's `</style`
+ * then white space, `/` or `>` too), and a `<` followed by anything but
+ * white space, a digit or `=` refuses, so no comment, processing
+ * instruction, CDATA section or element can split or hide css, and every
+ * reader ends the element where the check does. One with no `<` after it
+ * runs to the end of the text.
  */
 function styleElementRefusal(text: string): string | undefined {
-  // Per reader ("" is HTML, any other key an XML name): its last start and last end.
-  const readers = new Map<string, { start: number; end: number }>();
-  const reader = (key: string): { start: number; end: number } => {
-    let found = readers.get(key);
-    if (found === undefined) readers.set(key, (found = { start: -1, end: -1 }));
-    return found;
-  };
-  let first = -1;
   for (const match of text.matchAll(STYLE_START)) {
     const from = match.index + match[0].length;
-    if (first === -1) first = from;
     const name = match[0].slice(1);
-    reader(`x${name}`).start = from;
-    if (!name.includes(":")) reader("").start = from;
-  }
-  if (first === -1) return undefined;
-  for (const match of text.matchAll(STYLE_END)) {
-    const name = match[1] ?? "";
-    if (!name.includes(":")) {
-      const html = readers.get("");
-      if (html !== undefined) html.end = match.index;
+    let end = text.length;
+    for (let at = text.indexOf("<", from); at !== -1; at = text.indexOf("<", at + 1)) {
+      if (/^[\s\d=]/u.test(text.charAt(at + 1))) continue;
+      if (!closesStyle(text, at, name)) return MARKUP_IN_STYLE;
+      end = at;
+      break;
     }
-    let after = match.index + match[0].length;
-    while (" \t\r\n".includes(text.charAt(after) || "x")) after += 1;
-    const xml = readers.get(`x${name}`);
-    if (xml !== undefined && text[after] === ">") xml.end = match.index;
+    const css = text.slice(from, end);
+    const refusal = cssRefusal(css) ?? cssRefusal(decodeHtml(css));
+    if (refusal !== undefined) return refusal;
   }
-  let last = first;
-  for (const [key, { start, end }] of readers) {
-    if (start === -1) continue;
-    // An unprefixed style with no XML end leaves the XML unreadable, so HTML's end governs it.
-    if (end <= start && key === "xstyle") continue;
-    last = Math.max(last, end > start ? end : text.length);
-  }
-  const css = text.slice(first, last);
-  const xml = asXmlText(css);
-  return cssRefusal(css) ?? cssRefusal(decodeHtml(css)) ?? cssRefusal(xml) ?? cssRefusal(decodeHtml(xml));
+  return undefined;
 }
 
-/** The text as an XML reader yields it: comments and processing instructions dropped, CDATA sections unwrapped, read left to right; an unclosed one runs to the end. */
-function asXmlText(text: string): string {
-  const parts: string[] = [];
-  let at = 0;
-  for (;;) {
-    const open = text.indexOf("<", at);
-    if (open === -1) break;
-    const kind = text.startsWith("<![CDATA[", open) ? "]]>" : text.startsWith("<!--", open) ? "-->" : text.startsWith("<?", open) ? "?>" : undefined;
-    if (kind === undefined) {
-      parts.push(text.slice(at, open + 1));
-      at = open + 1;
-      continue;
-    }
-    parts.push(text.slice(at, open));
-    const body = open + (kind === "]]>" ? 9 : kind === "-->" ? 4 : 2);
-    const close = text.indexOf(kind, body);
-    if (kind === "]]>") parts.push(text.slice(body, close === -1 ? text.length : close));
-    if (close === -1) return parts.join("");
-    at = close + kind.length;
+const MARKUP_IN_STYLE = "a style element holding markup";
+
+/** Whether the `<` at `at` begins the end tag of a style element named `name` as written. */
+function closesStyle(text: string, at: number, name: string): boolean {
+  const open = `</${name}`;
+  if (text.startsWith(open, at)) {
+    let after = at + open.length;
+    while (" \t\r\n".includes(text.charAt(after) || "x")) after += 1;
+    if (text[after] === ">") return true;
   }
-  parts.push(text.slice(at));
-  return parts.join("");
+  return !name.includes(":") && /^<\/style[\t\n\f\r />]/iu.test(text.slice(at, at + 8));
 }
 
 /**

@@ -135,6 +135,8 @@ their prefix (README says so).
   - C5 follow-up (coordinator): style css is also checked as XML reads
     it (comments and processing instructions dropped, CDATA unwrapped),
     so markup splitting a keyword no longer hides it.
+  - C5 follow-up (coordinator): a style element may hold no markup, only
+    its own end tag after its css; replaces the range and XML-text reads.
   - C4: an svg type on a non-svg name refuses (OOXML content type, ODF
     manifest), image relationships may not target XML, ODF members are
     sniffed for svg and gzip members refuse; calibration samples pass.
