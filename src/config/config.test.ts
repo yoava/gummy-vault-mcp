@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ConfigError, DEFAULT_BOUNDS, DEFAULT_TYPES, loadConfig, parseConfig } from "./config.js";
+import { ConfigError, DEFAULT_BOUNDS, DEFAULT_TYPES, loadConfig, openConfig, parseConfig, placementProblem } from "./config.js";
 import { facts } from "../policy/testing.js";
 import { CONVERTED_WARNING } from "./migrate.js";
 
@@ -370,5 +370,23 @@ describe("ADR-003 codex F2: the configuration file lies outside the vault", () =
     await expect(loadConfig(join(base, "link.yaml"))).rejects.toThrow("configuration file: must be outside root");
     await writeFile(join(base, "config.yaml"), text);
     expect((await loadConfig(join(base, "config.yaml"))).root).toBe(vault);
+  });
+
+  it("ADR-003 codex final recheck A2 (PRD-001.R47, PRD-001.R64): the placement check judges the file that was read", async () => {
+    const vault = join(base, "vault");
+    const text = rulesMinimal.replace("/srv/vault", vault);
+    await writeFile(join(vault, "planted.yaml"), text);
+    await writeFile(join(base, "outside.yaml"), text);
+    const link = join(base, "config.yaml");
+    await symlink(join(vault, "planted.yaml"), link);
+    const read = await openConfig(link);
+    // The path is repointed outside the root after the read and before the check.
+    await rm(link);
+    await symlink(join(base, "outside.yaml"), link);
+    expect(await placementProblem(vault, read)).toBe("changed while it was read");
+    await rm(link);
+    expect(await placementProblem(vault, read)).toBe("changed while it was read");
+    expect(await placementProblem(vault, await openConfig(join(base, "outside.yaml")))).toBeUndefined();
+    expect(await placementProblem(vault, await openConfig(join(vault, "planted.yaml")))).toBe("must be outside root");
   });
 });
