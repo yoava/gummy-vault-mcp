@@ -150,7 +150,7 @@ function parseProperties(yaml: string): ReadonlyMap<string, unknown> | undefined
     if (!isMap(doc.contents)) return undefined;
     if (!doc.contents.items.every(({ key }) => isScalar(key) && typeof key.value === "string")) return undefined;
     // YAML 1.2 keeps `<<` as a plain key, but YAML 1.1 readers such as Obsidian's merge it: the facts would differ.
-    if (hasMergeKey(doc)) return undefined;
+    if (hasAmbiguousKey(doc)) return undefined;
     const js: unknown = doc.toJS({ maxAliasCount: 100 });
     if (typeof js !== "object" || js === null) return undefined;
     return new Map(Object.entries(js));
@@ -159,12 +159,15 @@ function parseProperties(yaml: string): ReadonlyMap<string, unknown> | undefined
   }
 }
 
-/** True when any mapping in the document has a plain `<<` key, a merge in YAML 1.1. */
-function hasMergeKey(doc: Document): boolean {
+/**
+ * True when any mapping key at any depth is a plain `<<` (a merge in YAML 1.1),
+ * an alias (which may resolve to `<<`), or not a scalar.
+ */
+function hasAmbiguousKey(doc: Document): boolean {
   let found = false;
   visit(doc, {
     Pair(_, pair) {
-      if (!isScalar(pair.key) || pair.key.value !== "<<" || pair.key.type !== "PLAIN") return undefined;
+      if (isScalar(pair.key) && (pair.key.value !== "<<" || pair.key.type !== "PLAIN")) return undefined;
       found = true;
       return visit.BREAK;
     },
