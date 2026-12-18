@@ -3,7 +3,15 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Config, ToolName } from "./contracts.js";
 import { acceptedOf, readAccepted, writeAccepted } from "./config/accepted.js";
-import { openConfig, parseConfig, placementProblem, readConfigResolved, readConfigText, withResolvedRoot } from "./config/config.js";
+import {
+  type IdentityOf,
+  openConfig,
+  parseConfig,
+  placementProblem,
+  readConfigResolved,
+  readConfigText,
+  withResolvedRoot,
+} from "./config/config.js";
 import { migrateConfigText } from "./config/migrate.js";
 import { type AcceptedConfig, diffConfigs, EMPTY_CONFIG, type RulesDiff } from "./policy/diff.js";
 import { auditAccess, callerOf, explain, formatAudit, formatExplanation, type Inspection } from "./policy/explain.js";
@@ -23,6 +31,8 @@ export interface CliDeps {
   readonly wiring: Wiring;
   /** Resolves when the server should stop. */
   readonly untilStopped: () => Promise<void>;
+  /** Stats a path for the `--prev-config` placement check; real stats when absent. */
+  readonly identityOf?: IdentityOf;
 }
 
 export const USAGE = [
@@ -228,7 +238,12 @@ interface Baseline {
   readonly first?: boolean;
 }
 
-async function baseline(config: Config, prev: string | undefined, io: Output): Promise<Baseline> {
+async function baseline(
+  config: Config,
+  prev: string | undefined,
+  io: Output,
+  identityOf: IdentityOf | undefined,
+): Promise<Baseline> {
   if (config.stateDir !== undefined) {
     if (prev !== undefined) throw new Error("--prev-config: not used when the configuration sets stateDir");
     const previous = await readAccepted(config.stateDir);
@@ -236,7 +251,7 @@ async function baseline(config: Config, prev: string | undefined, io: Output): P
   }
   if (prev !== undefined) {
     const read = await openConfig(prev);
-    const placement = await placementProblem(config.root, read);
+    const placement = await placementProblem(config.root, read, identityOf);
     if (placement !== undefined) throw new Error(`--prev-config: ${placement}`);
     return { previous: acceptedOf(await withResolvedRoot(parseConfig(read.text))), record: false };
   }
@@ -254,7 +269,7 @@ function unacknowledged(config: Config, base: Baseline): RulesDiff | undefined {
 async function start(command: StartCommand, io: Output, deps: CliDeps): Promise<number> {
   const config = await deps.wiring.loadConfig(command.config);
   for (const warning of config.warnings) io.err(`warning: ${warning}`);
-  const base = await baseline(config, command.prev, io);
+  const base = await baseline(config, command.prev, io, deps.identityOf);
   const pending = unacknowledged(config, base);
   if (command.name === "dry-run") {
     const report = await deps.wiring.dryRun(config);
