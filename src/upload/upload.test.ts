@@ -77,6 +77,17 @@ describe("PRD-001.R65 signatures (R50 at upload)", () => {
     expect(checkUpload("htm", Buffer.from("<p>x</p>"), LIMITS, "text/css")).toBeUndefined();
   });
 
+  it("PRD-001.R65 Fable review G: a non-text upload type configured as markup or css gets the text check of that media type (TASK-012 AC-13)", () => {
+    // bmp's signature is ASCII, so bytes can be both a bmp and a page.
+    expect(checkUpload("bmp", Buffer.from("BM<p>x</p><script>alert(1)</script>"), LIMITS, "text/html")?.message).toBe("bmp contains a script element");
+    expect(checkUpload("bmp", Buffer.from('BM;@import "https://example.com/x.css";'), LIMITS, "text/css")?.message).toBe("bmp contains an external resource (css)");
+    expect(checkUpload("bmp", Buffer.from("BM<p>x</p>"), LIMITS, "image/svg+xml")).toBeUndefined();
+    // A page a browser reads in a legacy encoding is not checked: not UTF-8 refuses.
+    expect(checkUpload("png", SAMPLES.png, LIMITS, "text/html")).toMatchObject({ code: "not-utf8", message: "png content must be valid UTF-8 as text/html" });
+    expect(checkUpload("bmp", Buffer.from("BM<p>x</p>"), LIMITS, "image/bmp")).toBeUndefined();
+    expect(checkUpload("png", SAMPLES.png, LIMITS, "image/png")).toBeUndefined();
+  });
+
   it("PRD-001.R65: the svg root scan skips the prolog and refuses anything else first", () => {
     const ok = [
       "<svg>",

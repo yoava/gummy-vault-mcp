@@ -55,6 +55,9 @@ is ambiguous, the check refuses.
   with references decoded, as svg presentation attributes (`mask`,
   `cursor`) and animation values (`<set to>`, `values`) are css
   (`active.ts`).
+- AC-13 (Fable review G, 3): an upload type configured as a markup or
+  css media type is checked as that type whatever its extension's class:
+  it must be valid UTF-8 and pass `activeContent` (`check.ts`).
 - AC-8: each fix has a test named with its acceptance ID that fails
   before the fix; README, PRD-001 R65 and plan backlog item 8 state the
   new refusals and the accepted false refusals.
@@ -168,6 +171,12 @@ strings (one misread `url(` token shifts every later string).
   `image(` and `image-set(` outside style was rejected, as it refuses
   prose (`image(s)`), and with white space removed misses `mask="luminance
   image('…')"` unless it reads tokens. Sweep: none refused more.
+- AC-13: confirmed; `checkUpload("bmp", "BM<p>x</p><script>…", limits,
+  "text/html")` passed (bmp's signature is ASCII), and on Linux a move
+  from `s.cx` to `s.bmp`, both `text/html`, succeeded. A move to an
+  extension outside the upload list already decoded the bytes (lossily)
+  and checked them by media type; AC-11's reasoning holds for that
+  reading, as an invalid byte is never read as ASCII either.
 
 ## Independent review
 

@@ -233,7 +233,9 @@ with that reason, never the content.
   anything: bmp (`BM`), mp3 (`ID3` or a frame sync), mov (one of six atom
   names), m4a and mp4 (an `ftyp` box), gif, ogg, flac and webm; such a
   file may hold other content after its prefix.
-- svg, html and css must be valid UTF-8; an svg must have an `<svg>` root
+- svg, html and css must be valid UTF-8, as must any upload type `types`
+  maps to a markup or css media type (a bmp mapped to `text/html`), which
+  then gets that type's check; an svg must have an `<svg>` root
   element (a scan of the prolog, not an XML parse; a byte order mark is
   skipped; a DOCTYPE passes only as `<!DOCTYPE svg>` or naming a DTD at
   `http(s)://www.w3.org/`, with no internal subset). `read` returns an

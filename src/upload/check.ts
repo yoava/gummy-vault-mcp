@@ -1,4 +1,4 @@
-import { activeContent } from "./active.js";
+import { activeContent, isActiveType } from "./active.js";
 import { checkOffice } from "./office.js";
 import { checkPdf } from "./pdf.js";
 import type { Refusal } from "./refusal.js";
@@ -18,7 +18,9 @@ export interface UploadLimits {
  * types must be valid UTF-8, every other type must carry its signature,
  * PDF, OOXML, OpenDocument and svg files pass their deeper check, and
  * svg, html and css hold nothing that runs script (see `activeContent`),
- * by their extension and by `mediaType`, the type configured for it.
+ * by their extension and by `mediaType`, the type configured for it. A
+ * type configured as markup or css is text whatever its extension, so a
+ * png configured as `text/html` must be UTF-8 and pass the markup check.
  */
 export function checkUpload(extension: string, bytes: Uint8Array, limits: UploadLimits, mediaType = ""): Refusal | undefined {
   const type = Object.hasOwn(UPLOAD_TYPES, extension) ? UPLOAD_TYPES[extension] : undefined;
@@ -27,11 +29,12 @@ export function checkUpload(extension: string, bytes: Uint8Array, limits: Upload
     return { code: "signature", message: `content is not ${extension}: its signature does not match` };
   }
   let text: string | undefined;
-  if (type.text === true) {
+  const active = isActiveType(mediaType);
+  if (type.text === true || active) {
     try {
       text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     } catch {
-      return { code: "not-utf8", message: `${extension} content must be valid UTF-8` };
+      return { code: "not-utf8", message: `${extension} content must be valid UTF-8${type.text === true ? "" : ` as ${mediaType}`}` };
     }
   }
   const deep = deepCheck(extension, bytes, type, text, limits);

@@ -396,8 +396,9 @@ the gummy-vault-mcp system.
     `bounds.uploadBytes` or `bounds.fileBytes`, THEN the server shall
     refuse the create.
   - IF the decoded bytes lack their type's signature, are not valid UTF-8
-    for svg, html, htm or css, or are an svg without an `<svg>` root
-    element, THEN the server shall refuse the create.
+    for svg, html, htm or css or for a type configured as markup or css,
+    or are an svg without an `<svg>` root element, THEN the server shall
+    refuse the create.
   - IF svg, html, htm or css, xht, xhtml or xml text, or text of an
     extension configured as css, html or xml, written from `bytes`, from
     `content`, as an edit's result or by a move from another extension (whose file must
