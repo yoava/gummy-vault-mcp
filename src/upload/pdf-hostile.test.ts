@@ -808,3 +808,35 @@ describe("PRD-001.R65 codex final recheck: cross-reference stream rows are charg
     }
   }, 120_000);
 });
+
+describe("PRD-001.R65 codex final recheck: the URI sweep stops when the work is spent and walks each comment once (D1)", () => {
+  /** `/URI` names inside one long comment line, each value lookup once walking the rest of it; then inside dictionary values and unclosed strings. */
+  const SHAPES: Readonly<Record<string, string>> = {
+    "uris in a comment": "/URI %",
+    "uris before comments in dictionaries": "/URI <<%",
+    "uris before hex strings in a comment": "/URI <%",
+    "uris before comments in arrays": "/URI [%",
+  };
+
+  it("PRD-001.R65 codex final recheck: each shape scales linearly from 64 to 256 KiB", async ({ annotate }) => {
+    const notes: string[] = [];
+    for (const [name, unit] of Object.entries(SHAPES)) expectLinear(name, (scale) => repeated(unit, 64 * 1024 * scale), notes);
+    await annotate(notes.join("; "));
+  });
+
+  it("PRD-001.R65 codex final recheck: each shape at the upload limit refuses under 2 s", () => {
+    for (const [name, unit] of Object.entries(SHAPES)) {
+      const bytes = repeated(unit, DEFAULT_BOUNDS.uploadBytes);
+      const started = process.cpuUsage();
+      expect(check(bytes), name).toBeDefined();
+      const spent = process.cpuUsage(started);
+      expect((spent.user + spent.system) / 1000, `${name}: CPU ms`).toBeLessThan(2000);
+    }
+  }, 120_000);
+
+  it("PRD-001.R65 codex final recheck: a /URI value after a comment is still read", () => {
+    expect(check(body("<< /S /URI /URI %c\n(javascript:x) >>"))).toBe("pdf contains a javascript: link");
+    expect(check(body("<< /S /URI /URI %c\n(https://example.com/) >>"))).toBeUndefined();
+    expect(check(body("<< /Type /Action /S /URI %c\n>>"))).toBeUndefined();
+  });
+});
