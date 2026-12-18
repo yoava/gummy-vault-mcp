@@ -227,8 +227,10 @@ last.
   - R5: a name-only search hit's bytes count toward searchBytes. a72f15d
     Skipping its open would show files the vault refuses; plan backlog item 7.
 - Codex final recheck, agent A3 fixes (r02-fix-a3):
-  - A1: an alias or non-scalar frontmatter key at any depth makes properties and tags unknown.
-  - A2: the configuration and --prev-config are read through one handle and that file's identity is placement-checked.
+  - A1: an alias or non-scalar frontmatter key at any depth makes properties and tags unknown. a43c801
+  - A2: the configuration and --prev-config are read through one handle and that file's identity is placement-checked. c88dcd8
+  - A3: the searchBytes size signal from name-only files goes to plan backlog item 7, unfixed: the open is needed for list's UTF-8 check.
+  - F7 (partly): namespace-aware Word field lookup goes to plan backlog item 8.
 
 ## Independent review
 
