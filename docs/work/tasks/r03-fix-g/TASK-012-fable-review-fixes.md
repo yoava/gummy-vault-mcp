@@ -141,8 +141,12 @@ strings (one misread `url(` token shifts every later string).
   sheet); a comment's start joined the list, and the sweep matches the
   earlier result again.
 - Not covered: `attr()` in an image function or `src()` reads a markup
-  attribute this check does not read as css; CSS Values 5 forbids an
-  `attr()` value as a URL, so the check relies on the browser there.
+  attribute this check does not read as css; CSS Values and Units 5,
+  section 7.7.2 "Security" (8.7.2 in the editor's draft), makes an
+  `attr()`-tainted value used as or in a `<url>` invalid at
+  computed-value time (`src(attr(x))`, `image(attr(x))`, through
+  registered custom properties too), so the check relies on the browser
+  there: an engine with typed `attr()` but no taint tracking would load.
 
 - AC-10: confirmed; `@charset "iso-2022-jp";@import ESC(B"https://…";`
   passed (the check read `@import(b"`, a quote after a name), and
