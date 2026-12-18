@@ -184,6 +184,17 @@ describe("PRD-001.R65 review: spreadsheet external data", () => {
     expect(check("ods", ods('table:formula="of:=DDE(&quot;soffice&quot;;&quot;x&quot;;&quot;y&quot;)"'))).toBe(`ods ${FORMULA}`);
   });
 
+  it("PRD-001.R65 codex final recheck: refuses such formulas in table columns, totals rows, conditional-format thresholds and form-control links (C2)", () => {
+    const part = (name: string, body: string): Buffer => xlsx([{ name, data: body }]);
+    const column = (inner: string): string => `<table xmlns="${SHEET}" id="1" name="T" ref="A1:A3"><tableColumns count="1"><tableColumn id="1" name="A">${inner}</tableColumn></tableColumns></table>`;
+    expect(check("xlsx", part("xl/tables/table1.xml", column("<calculatedColumnFormula>WEBSERVICE(A1)</calculatedColumnFormula>")))).toBe(`xlsx ${FORMULA}`);
+    expect(check("xlsx", part("xl/tables/table1.xml", column('<totalsRowFormula array="1">_xlfn.IMAGE("https://example.com/i.png")</totalsRowFormula>')))).toBe(`xlsx ${FORMULA}`);
+    expect(check("xlsx", sheet('<c r="A1"><v>1</v></c></row></sheetData><conditionalFormatting sqref="A1"><cfRule type="dataBar" priority="1"><dataBar><cfvo type="formula" val="WEBSERVICE(A1)"/><cfvo type="max"/></dataBar></cfRule></conditionalFormatting><sheetData><row>'))).toBe(`xlsx ${FORMULA}`);
+    expect(check("xlsx", part("xl/ctrlProps/ctrlProp1.xml", '<formControlPr xmlns="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" objectType="List" fmlaRange="WEBSERVICE(A1)"/>'))).toBe(`xlsx ${FORMULA}`);
+    expect(check("xlsx", part("xl/tables/table1.xml", column("<calculatedColumnFormula>[@A]*2</calculatedColumnFormula>")))).toBeUndefined();
+    expect(check("xlsx", part("xl/ctrlProps/ctrlProp1.xml", '<formControlPr xmlns="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" objectType="List" fmlaRange="$A$1:$A$3" fmlaLink="$B$1"/>'))).toBeUndefined();
+  });
+
   it("PRD-001.R65 review: ordinary formulas and text naming those functions pass", () => {
     for (const formula of ["SUM(A1:A3)", 'IF(A1="IMAGE(x)",1,2)', "IMAGESIZE(A1)", 'CONCAT("a|b")', "RECALL(A1)", "Sheet1!A1*2"]) expect(check("xlsx", cell(formula)), formula).toBeUndefined();
     expect(check("xlsx", sheet('<c r="A1" t="inlineStr"><is><t>=WEBSERVICE("x") and a|b</t></is></c>'))).toBeUndefined();
