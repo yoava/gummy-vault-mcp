@@ -133,8 +133,8 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
   const objectStreams = new Set<number>();
   /** Decoded cross-reference stream data in the file body, by the offset of its `stream` keyword. */
   const xrefData = new Map<number, Buffer>();
-  /** The object numbers each decoded object stream holds, by index, by the stream's object number; one list per stream of that number. */
-  const memberNumbers = new Map<number, (readonly number[])[]>();
+  /** By object stream number, the object number every decoded object stream of that number holds at each index, -1 where they differ; as long as the shortest. */
+  const memberNumbers = new Map<number, number[]>();
   const streams: Stream[] = [];
   const byNumber = new Map<number, Stream[]>();
   const decoded = new Set<Stream>();
@@ -177,11 +177,17 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
         for (const listed of byNumber.get(number) ?? []) pending.push(listed);
       }
     }
-    const numbers = members.map(({ number }) => number);
     work.remaining -= KEPT_WORK;
-    const lists = memberNumbers.get(stream.owner.number);
-    if (lists === undefined) memberNumbers.set(stream.owner.number, [numbers]);
-    else lists.push(numbers);
+    // Merged as each stream decodes, at most one pass over its members, so a cross-reference row looks its index up once.
+    const agreed = memberNumbers.get(stream.owner.number);
+    if (agreed === undefined) {
+      memberNumbers.set(stream.owner.number, members.map(({ number }) => number));
+    } else {
+      agreed.length = Math.min(agreed.length, members.length);
+      agreed.forEach((number, i) => {
+        if (members[i]?.number !== number) agreed[i] = -1;
+      });
+    }
     for (const { number, at } of members) append(compressed, `${String(number)} 0`, { text: content, at });
     const inner = ownedStreams(content, members, stream.level + 1, work, noteFonts);
     if (!Array.isArray(inner)) return inner;
@@ -229,7 +235,8 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
  * from there. Every in-use entry must resolve: an offset to a header of
  * that object number and generation, or an object stream and an index
  * that holds that object number in every decoded object stream of that
- * number, as a reader returns the member at the index whatever its
+ * number (`memberNumbers`, merged as they decode, so each row costs one
+ * lookup), as a reader returns the member at the index whatever its
  * number. So every object an entry selects is one of the definitions
  * `resolveUris` checks under its number. The names are checked elsewhere, by the physical sweep; this
  * only proves a reader has one well-formed revision chain to follow.
@@ -238,7 +245,7 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
  * headers, so a file passes if its body has objects, defines each once
  * and has no object or cross-reference stream (`rebuildable`).
  */
-function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberNumbers: ReadonlyMap<number, readonly (readonly number[])[]>, work: Work, rebuildable: () => boolean): Refusal | undefined {
+function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberNumbers: ReadonlyMap<number, readonly number[]>, work: Work, rebuildable: () => boolean): Refusal | undefined {
   const last = text.lastIndexOf("startxref");
   if (last === -1) return NO_XREF;
   const first = parseObject(text, last + "startxref".length, work)?.value;
@@ -249,10 +256,7 @@ function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberNu
   }
   // Each entry is judged as it is read, and nothing is kept per entry, so memory stays flat however many rows a section has.
   const resolves: Resolves = (kind, place, last, number) => {
-    if (kind === 2) {
-      const lists = memberNumbers.get(place) ?? [];
-      return lists.length > 0 && lists.every((numbers) => numbers[last] === number);
-    }
+    if (kind === 2) return memberNumbers.get(place)?.[last] === number;
     // Quartz marks unused objects in use at offset 0, where only the file header is; readers treat them as free.
     if (place === 0) return true;
     const start = place < text.length ? skipSpace(text, place, work) : undefined;
