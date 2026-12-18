@@ -115,7 +115,8 @@ Highest first. An item leaves in the commit that does it.
    comment's start (`content: "Note: "`, such a quoted URL in a comment,
    a quote closing an inline svg attribute after `)`); a `url()` after
    `@namespace` past a style sheet's first `{`, where a reader ignores
-   it. Word field attributes are looked up by local
+   it; a css file holding a control character other than tab, line
+   feed, form feed or carriage return. Word field attributes are looked up by local
    name, conservative since duplicate local names are refused;
    namespace-aware lookup is open (Codex final recheck, F7).
 9. Other ways in: stdio (R18), OIDC issuers (R26), static tokens (R28).

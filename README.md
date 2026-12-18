@@ -253,8 +253,11 @@ with that reason, never the content.
   element refused as css (a style element holds no markup: its start tag
   may hold no `<`, and no `>` inside a value, and the first `<` after it
   must begin its own end tag, so a comment, CDATA section, processing
-  instruction or element inside refuses). css is refused for
-  `expression(`, `behavior:`,
+  instruction or element inside refuses). A css file is refused for a
+  control character other than tab, line feed, form feed or carriage
+  return, as markup is: `@charset` or the linking page may name an
+  encoding (ISO-2022-JP) whose escapes hide text from the UTF-8 reading.
+  css is refused for `expression(`, `behavior:`,
   `-moz-binding`, `javascript:` or `vbscript:`, any case, after escapes
   are undone, with comments kept and removed, white space dropped. The
   check reads every `<` and `=` wherever it stands, comments and quoted
