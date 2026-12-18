@@ -107,6 +107,7 @@ strings (one misread `url(` token shifts every later string).
 - AC-6: confirmed; `NUL .md`, `CONIN$` and `CONOUT$` were valid
   segments. Leading spaces (` NUL.md`) are left as they were: not shown
   to reach a device.
+- AC-7: confirmed; `coverage(["NUL.md"])` resolved and ran git.
 - Not covered: `attr()` in an image function or `src()` reads a markup
   attribute this check does not read as css; CSS Values 5 forbids an
   `attr()` value as a URL, so the check relies on the browser there.
