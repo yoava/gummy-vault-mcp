@@ -1,5 +1,5 @@
 ---
-status: planned
+status: active
 release: r03-cross-platform
 number: 006
 size: L
@@ -242,6 +242,8 @@ last closes this task.
 | H3 listener | `fix(http)`: AC-5; `listen.ts`, `config.ts` warning, `cli.ts` warnings, tests, example, runbook | planned (after W29, W31) |
 
 ## Run log
+
+- 2026-12-18: plan gate passed under the standing yes (AGENTS.md section 6): the decision process ran, the planner (Claude) and the other-family reviewer (Codex, session 01a28766-ba92-7133-a29a-4c3007cba031) agree, and a plan is cheap to undo within a week. Codex cleared this plan at 9ebe3f8 (fourth review); H2 and H3 land only after the owner answers W29 to W31.
 
 ## Independent review
 

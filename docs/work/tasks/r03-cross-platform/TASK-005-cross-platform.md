@@ -1,5 +1,5 @@
 ---
-status: planned
+status: active
 release: r03-cross-platform
 number: 005
 size: M
@@ -285,6 +285,8 @@ between S1 and S2 (S1 is independent and can also land after it):
 | S3 evidence | `test`: AC-6 and AC-8, on the final release code; plan backlog; close this task | planned |
 
 ## Run log
+
+- 2026-12-18: plan gate passed under the standing yes (AGENTS.md section 6): the decision process ran, the planner (Claude) and the other-family reviewer (Codex, session 01a28766-ba92-7133-a29a-4c3007cba031) agree, and a plan is cheap to undo within a week. Codex cleared this plan at a41e040/16cede0 (third review).
 
 ## Independent review
 
