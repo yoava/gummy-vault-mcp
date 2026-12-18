@@ -373,6 +373,14 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expect(read("> a\n\nb\n    #y\n- c\nd\n    #z\n")).toEqual({ sure: ["y", "z"], maybe: [] });
   });
 
+  it.each([
+    ["a task box", "- [x] ~~~\n#x"],
+    ["an ordered task box", "1. [x] ~~~\n#x"],
+    ["a task box in a quote", "> - [ ] ~~~\n#x"],
+  ])("TASK-009 AC-3 (PRD-001.R7): a fence after %s opens a code block", (_, text) => {
+    expectMaybeX(`${text}\n`);
+  });
+
   it("TASK-009 AC-3 (PRD-001.R62): an empty line still ends an HTML block", () => {
     expect(read("<div>\n#x\n\n#y\n")).toEqual({ sure: ["y"], maybe: ["x"] });
   });

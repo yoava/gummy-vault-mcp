@@ -53,7 +53,7 @@ where the sources are silent, each fail closed:
 - Code blocks: only a closed top-level fence (opener at most 3 spaces
   indented, no container prefix, every line at least as indented as the
   opener) holds no tag (Search page). An unclosed fence, a fence inside a
-  block quote or list prefix, and a possibly indented code block give
+  block quote or list prefix (a task box included), and a possibly indented code block give
   maybe tags. A backtick run with a backtick after it on its line (no
   fence in CommonMark, maybe one in another viewer) makes every later
   tag maybe.
@@ -244,6 +244,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T15 | empty wikilinks, `fix(policy): run an empty wikilink to the line end` | done |
 | FR2-1 | nested markers after indentation, `fix(policy): find code after a list item's own indented marker` | done |
 | FR2-2 | indented lines after lazy quote lines, `fix(policy): keep a quote's hold on indented lines to a blank line` | done |
+| FR2-3 | fences after task boxes, `fix(policy): read a fence after a task box as a list item's fence` | done |
 | T13 | backtick info strings, `fix(policy): treat a backtick run with a backtick info as uncertain` | done |
 
 ## Run log
@@ -412,6 +413,10 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       the line directly before. A quote marker now holds until the next
       blank line. 5 tests failed before, pass after; after a blank line
       indented paragraph lines stay sure.
+    - FR2-3: `- [x] ~~~` opens a code block in the item in Obsidian;
+      the container strip stopped at the task box, so no fence was
+      seen and the next tag was sure. The strip now skips a task box
+      after a list marker. 3 tests failed before, pass after.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without

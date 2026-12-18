@@ -583,7 +583,8 @@ function stripContainers(line: string): string {
       at++;
       continue;
     }
-    const marker = /^(?:[-+*]|[0-9]{1,9}[.)])(?=[ \t]|$)/u.exec(line.slice(at, at + 11));
+    // A list marker, and a task box after it, which Obsidian reads as part of the item's start.
+    const marker = /^(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]+\[[^\]]\](?=[ \t]|$))?(?=[ \t]|$)/u.exec(line.slice(at, at + 15));
     if (marker === null) return line.slice(at);
     at += marker[0].length;
   }
