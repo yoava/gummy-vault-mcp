@@ -1,0 +1,95 @@
+---
+status: active
+release: r03-fix-g
+number: 012
+size: M
+prd: PRD-001.R2, R6, R50, R65
+---
+
+# TASK-012 — Fable review fixes
+
+## Spec
+
+Closes the seven "New bypass" items of the r03 Fable review of TASK-006
+H1 and TASK-007. Governing: PRD-001 R65 and R50, ADR-003 (an extension's
+content check applies on every write route; coverage probes only vault
+paths), ADR-004 Breaks 5 (names refused on every platform), ADR-002
+(`src/upload/` decides whether bytes are safe to store). Where a reading
+is ambiguous, the check refuses.
+
+- AC-1: css whose `@import` is split by a comment, with `/*` inside an
+  earlier string, refuses (`active.ts`).
+- AC-2: a css URL whose leading characters are C0 controls (by escape
+  or raw) refuses as the URL a parser reads (`active.ts`).
+- AC-3: an escaped `\@namespace` before `url(` no longer reaches the
+  namespace exemption; only the xhtml and svg namespace names pass as
+  css URLs (`active.ts`).
+- AC-4: a quoted URL from elsewhere refuses wherever it stands in css,
+  so one defined in a custom property and used through `var()` in an
+  image function refuses, in a css file, a style element and across html
+  `style` attributes; a string after `=` (an attribute selector) and the
+  two namespace names pass (`active.ts`).
+- AC-5: the create and move routes check an upload type's content
+  against its configured media type too, so a markup type configured as
+  css or css configured as markup gets both checks (`check.ts`,
+  `write-view.ts`).
+- AC-6: device stems with spaces before the dot (`NUL .md`) and
+  `CONIN$`, `CONOUT$`, with or without an extension, refuse as segments
+  (`fd.ts`).
+- AC-7: `FactStore.coverage` throws for a path any segment rule refuses,
+  not only for one `parseRel` refuses (`facts.ts`).
+- AC-8: each fix has a test named with its acceptance ID that fails
+  before the fix; README, PRD-001 R65 and plan backlog item 8 state the
+  new refusals and the accepted false refusals.
+
+## Scope
+
+Expected files: `src/upload/active.ts`, `src/upload/check.ts`,
+`src/view/write-view.ts`, `src/resolver/fd.ts`, `src/policy/facts.ts`,
+their tests (`active.test.ts`, `upload.test.ts` or
+`write-view.test.ts`, `resolver.test.ts`, `facts.test.ts`),
+`README.md`, `docs/current/product/PRD-001-*.md` (R65 wording),
+`docs/current/plan.md` (item 8).
+
+Negative scope: no PDF or Office change; no new dependency; no change
+to `parseRel` or `pathFacts`; the review's "Not covered" questions stay
+open.
+
+## Plan
+
+Confirm each finding with a failing test first, then fix; one
+`fix(...)` commit per group (css AC-1 to AC-4 with AC-8 docs, move
+route AC-5, device stems AC-6, coverage AC-7), each with `Task: 012`.
+
+- css: one rule replaces the image-function string rule: every quote in
+  css (escapes undone, comments kept) starting a URL from elsewhere
+  refuses, read as a URL parser reads a string (leading and trailing C0
+  controls and spaces dropped, tab and line breaks removed), unless the
+  quote follows `=` or the string is a namespace name. This closes AC-1
+  and AC-4 without a css tokenizer; `fold` also drops C0 controls
+  (AC-2); the `@namespace` lookbehind goes, replaced by the two namespace
+  names (AC-3).
+- AC-5: `checkUpload` takes the configured media type and passes it to
+  `activeContent`.
+- AC-6, AC-7: widen the device rule; validate with `segmentsOf` in
+  `coverage`.
+
+Verification: targeted Vitest files, `tsc --noEmit`, ESLint on changed
+files, `make docs`, `git diff --check`, full suite on Linux; the
+real-file sweep of fix F (svg, html and css under /Applications and
+/System) before and after the css change.
+
+Rejected: refusing `var(` inside an image function (needs a paren reading
+that strings, comments and url tokens can each mislead, so a css
+tokenizer); exempting `@namespace` only at statement start (needs the
+escapes the folded text has undone).
+
+## Run log
+
+## Independent review
+
+Pending
+
+## Outcome
+
+Pending
