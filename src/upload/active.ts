@@ -54,14 +54,19 @@ const CSS_LOAD = /(?:(?:url|src)\(|@import)["']?/gu;
 /** Where `lastIndex` points, in css with white space removed: just after `@namespace` and its optional prefix. */
 const AFTER_NAMESPACE = /(?<=@namespace[-\w]*)/uy;
 /**
- * The end of what may stand before a css string a reader takes as a URL,
- * lowercased, white space apart: nothing; an image function's `(` or a
- * list's `,` (`image-set(`, `image(`, `var()` fallbacks); a custom
- * property's `:`, as `var()` carries its value into them; the `)` of a
- * `var()` before one; a comment's end; `@import`; or `ltr` and `rtl`,
- * which `image()` takes first.
+ * The end of what, lowercased and white space apart, stands before a css
+ * quote that no reader takes to open a URL string: `=` (an attribute
+ * selector's value), or a name or number character, which ends the text
+ * of a string the quote closes, or an identifier or number no URL string
+ * follows in the css grammar. `@import`, and `ltr` and `rtl` (which
+ * `image()` takes first), are names a URL string follows; see
+ * BEFORE_URL_NAME. A comment's start, unless its `/` ends a comment, is
+ * also left out: the quote after it is in a comment or closes a string.
+ * Any other character before a quote (`(`, `,`, `:`, `)`, `{`, `;`, `[`,
+ * a comment's end) counts, so an unforeseen grammar fails closed.
  */
-const BEFORE_URL_STRING = /(?:^|[(),:]|\*\/|@import|ltr|rtl)$/u;
+const NOT_BEFORE_URL_STRING = /(?:[=\w\u0080-\uffff-]|(?:^|[^*])\/\*)$/u;
+const BEFORE_URL_NAME = /(?:@import|ltr|rtl)$/u;
 /** The text of a css string as a URL check reads it: to the next quote, either kind. */
 const STRING_TEXT = /[^"']*/uy;
 
@@ -473,13 +478,13 @@ function cssUrlRefusal(folded: string, sheet: boolean): string | undefined {
 
 /**
  * Whether a css string, escapes undone, that a reader may take as a URL
- * starts a URL from elsewhere: a quote after BEFORE_URL_STRING (white
- * space apart), its text read as a URL parser reads a string (to the
- * next quote, controls and spaces dropped before it, tab and line breaks
- * anywhere). Every such quote counts, in a comment or closing a string
- * too, so no comment, earlier string or `var()` hides one; a quote inside
- * a string or comment after other text (a quoted attribute in an inline
- * svg) does not. A `url(` or `src(` string is left to `cssUrlRefusal`.
+ * starts a URL from elsewhere: a quote not after NOT_BEFORE_URL_STRING
+ * (white space apart), its text read as a URL parser reads a string (to
+ * the next quote, controls and spaces dropped before it, tab and line
+ * breaks anywhere). Every such quote counts, in a comment or closing a
+ * string too, so no comment, earlier string or `var()` hides one; a quote
+ * closing a string after a name (a quoted attribute in an inline svg) does
+ * not. A `url(` or `src(` string is left to `cssUrlRefusal`.
  * Each quote reads back over white space and on to the next quote, so
  * the scan is linear.
  */
@@ -488,7 +493,7 @@ function quotedUrlRefusal(css: string): string | undefined {
     let before = quote.index;
     while (before > 0 && css.charCodeAt(before - 1) <= 0x20) before -= 1;
     const lead = css.slice(Math.max(0, before - 7), before).toLowerCase();
-    if (!BEFORE_URL_STRING.test(lead) || /(?:url|src)\($/u.test(lead)) continue;
+    if ((NOT_BEFORE_URL_STRING.test(lead) && !BEFORE_URL_NAME.test(lead)) || /(?:url|src)\($/u.test(lead)) continue;
     let start = quote.index + 1;
     while (start < css.length && css.charCodeAt(start) <= 0x20) start += 1;
     STRING_TEXT.lastIndex = start;

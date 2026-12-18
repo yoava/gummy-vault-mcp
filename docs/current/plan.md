@@ -110,8 +110,8 @@ Highest first. An item leaves in the commit that does it.
    font or media, and an external link after a tag holding a quoted `>`;
    a file naming `/Linearized` whose first `endobj` is not followed by a
    cross-reference section. Accepted with TASK-012: a css string starting
-   like a scheme or host after `(`, `,`, `:`, `)`, a comment, `@import`,
-   `ltr` or `rtl` (`content: "Note: "`, such a quoted URL in a comment,
+   like a scheme or host after anything but a name, a number, `=` or a
+   comment's start (`content: "Note: "`, such a quoted URL in a comment,
    a quote closing an inline svg attribute after `)`); a `url()` after
    `@namespace` past a style sheet's first `{`, where a reader ignores
    it. Word field attributes are looked up by local

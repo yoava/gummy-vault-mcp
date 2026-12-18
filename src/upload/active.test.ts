@@ -359,6 +359,22 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     for (const css of passed) expect(check("css", css), css).toBeUndefined();
   });
 
+  it("PRD-001.R65 security review: a quoted URL refuses after any character but a name or =, so { and ; hide none (TASK-012 AC-4)", () => {
+    refusesAsCss([
+      ["css", ':root{--u:{"https://example.com/x.png"}}'],
+      ["css", ':root{--a:x;"https://example.com/x.png"}'],
+      ["css", 'p{background:if(media(print): none;"https://example.com/x.png")}'],
+      ["css", 'p{--u:["https://example.com/x.png"]}'],
+      ["css", 'p{--u:x!"https://example.com/x.png"}'],
+      ["css", 'p{--u:%"//example.com/x.png"}'],
+      ["css", 'p{--u:""\n"https://example.com/x.png"}'],
+      ["html", '<p style=\'--u:{"https://example.com/x.png"}\'>x</p>'],
+    ]);
+    expect(check("css", '@namespace svg "http://www.w3.org/2000/svg";\nsvg|a[href="http://example.com/"] { color: red }')).toBeUndefined();
+    expect(check("css", 'p { position: fixed; /* "top: 0; right: 0;" would be better */ }')).toBeUndefined();
+    refusesAsCss([["css", 'p { --u: /**/*"https://example.com/x.png" }']]);
+  });
+
   it("PRD-001.R65 review: the markup check scales linearly on hostile shapes", ({ annotate }) => {
     const shapes: readonly [string, (n: number) => string][] = [
       ["tag starts", (n) => "<a ".repeat(n)],

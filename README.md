@@ -273,9 +273,10 @@ with that reason, never the content.
   in a css `url()` or `src()` (anywhere in markup text, as presentation
   attributes such as `fill` take one; the name a style sheet's
   `@namespace` declares before its first `{` apart), after `@import`, or
-  in a css string a reader may take as a URL: one after `(`, `,`, `:`,
-  `)`, a comment, `@import`, `ltr` or `rtl`, wherever it stands, so a
-  custom property cannot carry one into `image-set()` through `var()`;
+  in a css string a reader may take as a URL: one after anything but a
+  name, a number, `=` or a comment's start (`@import`, `ltr` and `rtl`
+  count), wherever it stands, so a custom property cannot carry one into
+  `image-set()` through `var()` or `if()`;
   an `xml:base` attribute; `http-equiv` naming Link. css URLs are read as
   a URL parser reads them (escapes undone, leading controls and spaces
   dropped). Relative references, fragments and inline `data:` images
