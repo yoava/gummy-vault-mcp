@@ -220,8 +220,10 @@ const FORMULA_LOCATIONS = {
 /**
  * Functions that fetch, call code, or link outside the file, as a whole
  * name or a prefixed one (`_xlfn.IMAGE`, `COM.MICROSOFT.WEBSERVICE`).
+ * INDIRECT turns any text, a cell's included, into a reference, so it can
+ * name another document where no literal shows one.
  */
-const EXTERNAL_FUNCTION = /(?<![A-Z0-9_])(?:WEBSERVICE|RTD|CALL|REGISTER(?:\.ID)?|DDE|IMAGE|HYPERLINK)\s*\(/u;
+const EXTERNAL_FUNCTION = /(?<![A-Z0-9_])(?:WEBSERVICE|RTD|CALL|REGISTER(?:\.ID)?|DDE|IMAGE|HYPERLINK|INDIRECT)\s*\(/u;
 
 /** A quote then `#`: OpenFormula's reference into another document, `'file:///b.ods'#$Sheet1.A1` or any `'<url>'#`. */
 const EXTERNAL_DOCUMENT = /'\s*#/u;

@@ -185,6 +185,14 @@ describe("PRD-001.R65 review: spreadsheet external data", () => {
     expect(check("ods", ods('table:formula="of:=DDE(&quot;soffice&quot;;&quot;x&quot;;&quot;y&quot;)"'))).toBe(`ods ${FORMULA}`);
   });
 
+  it("PRD-001.R65 security review: refuses INDIRECT, which turns any text, a cell's included, into a reference to another document", () => {
+    for (const formula of ['INDIRECT("\'file:///b.ods\'#$Sheet1.A1")', "INDIRECT(A1)", '_xlfn.INDIRECT("[b.xlsx]S!A1")', 'indirect ("x"&"y")']) {
+      expect(check("xlsx", cell(formula)), formula).toBe(`xlsx ${FORMULA}`);
+    }
+    expect(check("ods", ods('table:formula="of:=INDIRECT(&quot;&apos;file:///b.ods&apos;#$Sheet1.A1&quot;)"'))).toBe(`ods ${FORMULA}`);
+    expect(check("xlsx", cell("SUM(A1:A3)"))).toBeUndefined();
+  });
+
   it("PRD-001.R65 codex final recheck: refuses such formulas in table columns, totals rows, conditional-format thresholds and form-control links (C2)", () => {
     const part = (name: string, body: string): Buffer => xlsx([{ name, data: body }]);
     const column = (inner: string): string => `<table xmlns="${SHEET}" id="1" name="T" ref="A1:A3"><tableColumns count="1"><tableColumn id="1" name="A">${inner}</tableColumn></tableColumns></table>`;

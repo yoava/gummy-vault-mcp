@@ -87,8 +87,8 @@ Highest first. An item leaves in the commit that does it.
    only pick the main part). False refusals accepted in that round: a
    CDATA- or comment-wrapped style sheet and a `<` in css (media ranges);
    a `|` in any Office `value` or `val`; gzip (emz, svgz) and other
-   unsigned ODF members; a manifest with a DOCTYPE (macOS textutil's ODT,
-   refused before too). Word field attributes are looked up by local
+   unsigned ODF members; any INDIRECT formula; a manifest with a DOCTYPE
+   (macOS textutil's ODT, refused before too). Word field attributes are looked up by local
    name, conservative since duplicate local names are refused;
    namespace-aware lookup is open (Codex final recheck, F7).
 9. Other ways in: stdio (R18), OIDC issuers (R26), static tokens (R28).
