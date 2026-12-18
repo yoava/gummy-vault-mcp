@@ -195,6 +195,21 @@ describe("PRD-001.R65 review: spreadsheet external data", () => {
     expect(check("xlsx", part("xl/ctrlProps/ctrlProp1.xml", '<formControlPr xmlns="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" objectType="List" fmlaRange="$A$1:$A$3" fmlaLink="$B$1"/>'))).toBeUndefined();
   });
 
+  it("PRD-001.R65 codex final recheck: refuses such formulas in ods conditional-format thresholds and xlsx control and shape links (C2)", () => {
+    const web = "of:=COM.MICROSOFT.WEBSERVICE(&quot;https://example.com/&quot;)";
+    const format = (entry: string): Buffer => odsOf(`<calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="Sheet1.A1:Sheet1.A3">${entry}</calcext:conditional-format></calcext:conditional-formats>`);
+    expect(check("ods", format(`<calcext:color-scale><calcext:color-scale-entry calcext:value="${web}" calcext:type="formula" calcext:color="#ff0000"/></calcext:color-scale>`))).toBe(`ods ${FORMULA}`);
+    expect(check("ods", format(`<calcext:icon-set calcext:icon-set-type="3Arrows"><calcext:formatting-entry calcext:value="${web}" calcext:type="formula"/></calcext:icon-set>`))).toBe(`ods ${FORMULA}`);
+    expect(check("ods", format(`<calcext:data-bar><calcext:data-bar-entry calcext:value="${web}" calcext:type="formula"/></calcext:data-bar>`))).toBe(`ods ${FORMULA}`);
+    expect(check("ods", format('<calcext:color-scale><calcext:color-scale-entry calcext:value="0" calcext:type="minimum" calcext:color="#ff0000"/></calcext:color-scale>'))).toBeUndefined();
+    const part = (name: string, body: string): Buffer => xlsx([{ name, data: body }]);
+    const X14 = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
+    expect(check("xlsx", sheet(`<c r="A1"><v>1</v></c></row></sheetData><controls><control shapeId="1025" r:id="rId1" name="List"><controlPr xmlns="${X14}" linkedCell="WEBSERVICE(A1)"/></control></controls><sheetData><row>`))).toBe(`xlsx ${FORMULA}`);
+    expect(check("xlsx", sheet(`<c r="A1"><v>1</v></c></row></sheetData><controls><control shapeId="1025" r:id="rId1" name="List"><controlPr xmlns="${X14}" listFillRange="_xlfn.IMAGE(A1)"/></control></controls><sheetData><row>`))).toBe(`xlsx ${FORMULA}`);
+    expect(check("xlsx", part("xl/drawings/drawing1.xml", '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"><xdr:sp textlink="WEBSERVICE(A1)"/></xdr:wsDr>'))).toBe(`xlsx ${FORMULA}`);
+    expect(check("xlsx", part("xl/drawings/drawing1.xml", '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"><xdr:sp textlink="$A$1"/></xdr:wsDr>'))).toBeUndefined();
+  });
+
   it("PRD-001.R65 review: ordinary formulas and text naming those functions pass", () => {
     for (const formula of ["SUM(A1:A3)", 'IF(A1="IMAGE(x)",1,2)', "IMAGESIZE(A1)", 'CONCAT("a|b")', "RECALL(A1)", "Sheet1!A1*2"]) expect(check("xlsx", cell(formula)), formula).toBeUndefined();
     expect(check("xlsx", sheet('<c r="A1" t="inlineStr"><is><t>=WEBSERVICE("x") and a|b</t></is></c>'))).toBeUndefined();
