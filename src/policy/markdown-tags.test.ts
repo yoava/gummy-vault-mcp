@@ -469,6 +469,18 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expect(read("> [!note] #y\n> #z\n")).toEqual({ sure: ["y", "z"], maybe: [] });
   });
 
+  it.each([
+    ["another bullet", "* ~~~\n\n+ ~~~\n#x"],
+    ["the same bullet", "- ~~~\n- ~~~\n#x"],
+    ["an ordered item", "1. ```\n2. ```\n#x"],
+  ])("TASK-009 AC-3 (PRD-001.R7): a fence line starting %s opens a new item's fence", (_, text) => {
+    expectMaybeX(`${text}\n`);
+  });
+
+  it("TASK-009 AC-3 (PRD-001.R62): a fence in a list item still closes on its own line", () => {
+    expect(read("- ~~~\n  a\n  ~~~\n- #y\n")).toEqual({ sure: ["y"], maybe: [] });
+  });
+
   it("TASK-009 AC-3 (PRD-001.R62): an empty line still ends an HTML block", () => {
     expect(read("<div>\n#x\n\n#y\n")).toEqual({ sure: ["y"], maybe: ["x"] });
   });

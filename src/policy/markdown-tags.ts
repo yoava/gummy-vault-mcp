@@ -257,7 +257,9 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
     if (loose !== undefined) {
       paragraph = false;
       if (fenceLike !== undefined && closes(stripped, loose)) {
-        if (fencePrefix(line, stripped) === loose.prefix) loose = undefined;
+        // A list marker before the run starts a new item, whose fence the run opens.
+        const listed = /[-+*.)]/u.test(line.slice(0, line.length - stripped.length));
+        if (fencePrefix(line, stripped) === loose.prefix && !listed) loose = undefined;
         else poison(i);
       } else if ([...markers(line)].some((kind) => kind !== "span")) {
         // Inside a fence these are code; if a viewer saw no fence they would open constructs.

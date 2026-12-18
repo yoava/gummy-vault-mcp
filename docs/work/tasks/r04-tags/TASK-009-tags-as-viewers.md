@@ -53,7 +53,8 @@ where the sources are silent, each fail closed:
 - Code blocks: only a closed top-level fence (opener at most 3 spaces
   indented, no container prefix, every line at least as indented as the
   opener) holds no tag (Search page). An unclosed fence, a fence inside a
-  block quote or list prefix (a task box included), and a possibly indented code block give
+  block quote or list prefix (a task box included), a fence closer
+  holding a list marker (it opens the new item's fence), and a possibly indented code block give
   maybe tags. A backtick run with a backtick after it on its line (no
   fence in CommonMark, maybe one in another viewer) makes every later
   tag maybe.
@@ -260,6 +261,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | FR3-1 | straddled code spans, `fix(policy): carry a code span a delimiter may straddle` | done |
 | FR3-2 | callout types, `fix(policy): read a tag in a callout's type as maybe` | done |
 | FR3-3 | strong ends inside a word, `fix(policy): end a tag at a double underscore after a strong opener` | done |
+| FR3-4 | fence closers with list markers, `fix(policy): read a fence after a new list marker as an opener` | done |
 | FR2-6 | nested wikilink openers, `fix(policy): run a wikilink holding another opener to the line end` | done |
 | T13 | backtick info strings, `fix(policy): treat a backtick run with a backtick info as uncertain` | done |
 
@@ -482,6 +484,12 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       missed `x`. After a double underscore earlier in the paragraph,
       each run of two or more in a tag now gives maybe ends. 4 tests
       failed before, pass after; with none before, `#a__b` stays sure.
+    - FR3-4 (list2 fuzz, seed 1, present since b54638e): in
+      `- ~~~\n- ~~~\n#x` the second line starts a new item, so its run
+      opens that item's fence; the scanner compared prefixes with the
+      markers blanked, closed the first fence and called `#x` sure. A
+      closing run after a list marker now poisons. 3 tests failed
+      before, pass after; a fence closed inside its item stays clean.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without
