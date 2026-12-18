@@ -273,28 +273,63 @@ function carries(line: string): boolean {
   for (const match of line.matchAll(/<[A-Za-z/!?]/gu)) tag = match.index;
   return (
     line.lastIndexOf(">") < tag ||
-    line.lastIndexOf(")") < line.lastIndexOf("](") ||
     line.lastIndexOf("]]") < line.lastIndexOf("[[") ||
-    count("$") % 2 === 1
+    count("$") % 2 === 1 ||
+    destinationCarries(line)
   );
 }
 
-/** Wikilinks and link destinations, unclosed ones to the line end. */
+/**
+ * True when a link destination or title may continue on the next line:
+ * an unclosed `](`, or an uncertain one whose quotes, parentheses or angle
+ * brackets do not balance up to the line end.
+ */
+function destinationCarries(line: string): boolean {
+  const { ranges, uncertain } = destinations(line);
+  if (ranges.some(([, to]) => to === line.length)) return uncertain < 0 || unbalanced(line.slice(uncertain));
+  return false;
+}
+
+function unbalanced(tail: string): boolean {
+  const count = (char: string): number => tail.split(char).length - 1;
+  return count('"') % 2 === 1 || count("'") % 2 === 1 || count("(") > count(")") || count("<") > count(">");
+}
+
+/**
+ * Link destinations: `](` to the next `)`. One holding a quote, `(`, `<`
+ * or `\` may hold a title or bracket that the next `)` does not close, so
+ * it runs to the line end and `uncertain` is its start (-1 when none).
+ */
+function destinations(line: string): { ranges: [number, number][]; uncertain: number } {
+  const ranges: [number, number][] = [];
+  let from = line.indexOf("](");
+  while (from >= 0) {
+    const end = line.indexOf(")", from + 2);
+    if (end < 0) {
+      ranges.push([from, line.length]);
+      return { ranges, uncertain: -1 };
+    }
+    if (/["'(<\\]/u.test(line.slice(from + 2, end))) {
+      ranges.push([from, line.length]);
+      return { ranges, uncertain: from };
+    }
+    ranges.push([from, end + 1]);
+    from = line.indexOf("](", end + 1);
+  }
+  return { ranges, uncertain: -1 };
+}
+
+/** Wikilinks and link destinations, unclosed or uncertain ones to the line end. */
 function linkTargets(line: string): [number, number][] {
   const found: [number, number][] = [];
-  for (const [open, close] of [
-    ["[[", "]]"],
-    ["](", ")"],
-  ] as const) {
-    let from = line.indexOf(open);
-    while (from >= 0) {
-      const end = line.indexOf(close, from + open.length);
-      const to = end < 0 ? line.length : end + close.length;
-      found.push([from, to]);
-      from = line.indexOf(open, to);
-    }
+  let from = line.indexOf("[[");
+  while (from >= 0) {
+    const end = line.indexOf("]]", from + 2);
+    const to = end < 0 ? line.length : end + 2;
+    found.push([from, to]);
+    from = line.indexOf("[[", to);
   }
-  return found;
+  return [...found, ...destinations(line).ranges];
 }
 
 /** CommonMark code spans on one line: a backtick run closed by the next run of the same length. */
@@ -351,17 +386,30 @@ function fencePrefix(line: string, stripped: string): string {
   return line.slice(0, line.length - stripped.length).replace(/[-+*.)0-9]/gu, " ");
 }
 
-/** A line a viewer may read as indented code: four columns after block quote markers, or five after a list marker. */
+const QUOTE_MARKER = / {0,3}> ?/uy;
+const LIST_MARKER = / {0,3}(?:[-+*]|[0-9]{1,9}[.)])([ \t]+)(?=\S)/uy;
+
+/**
+ * A line a viewer may read as indented code: four columns after block
+ * quote markers, or five (or a tab) after a list marker, at any nesting.
+ */
 function indentedCode(line: string): boolean {
-  let rest = line;
+  let at = 0;
   for (;;) {
-    const quote = /^ {0,3}> ?/u.exec(rest);
-    if (quote === null) break;
-    rest = rest.slice(quote[0].length);
+    QUOTE_MARKER.lastIndex = at;
+    const quote = QUOTE_MARKER.exec(line);
+    if (quote !== null) {
+      at += quote[0].length;
+      continue;
+    }
+    if (columns(line.slice(at, at + 4)) >= 4) return true;
+    LIST_MARKER.lastIndex = at;
+    const item = LIST_MARKER.exec(line);
+    if (item === null) return false;
+    const gap = item[1] ?? "";
+    if (gap.includes("\t") || gap.length >= 5) return true;
+    at += item[0].length;
   }
-  if (columns(rest) >= 4) return true;
-  const gap = /^ {0,3}(?:[-+*]|[0-9]{1,9}[.)])([ \t]+)\S/u.exec(rest)?.[1] ?? "";
-  return gap.includes("\t") || gap.length >= 5;
 }
 
 /** Leading whitespace width, a tab reaching the next multiple of four. */

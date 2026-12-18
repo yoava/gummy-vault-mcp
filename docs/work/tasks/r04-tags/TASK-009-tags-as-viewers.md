@@ -57,7 +57,13 @@ where the sources are silent, each fail closed:
   maybe tags.
 - Inline code, `%%` comments, HTML comments, blocks and inline elements,
   `$` math, wikilinks and link destinations, a `\` before a backtick: the
-  line's tags are maybe.
+  line's tags are maybe. A link destination holding a quote, `(`, `<` or
+  `\` before its first `)` may hold a title that `)` does not close: it
+  runs to the line end, and to the next blank line when its quotes or
+  brackets do not balance.
+- A possible indented code block: four columns after block quote
+  markers, or five (or a tab) after a list marker, at any nesting of
+  quotes and list items.
 - A `#` after anything other than a space, tab or line start (`**#a**`,
   `(#a)`, `x#a`, `\#a`, a URL fragment) gives a maybe tag. A tag is sure
   only when a space, tab, ASCII punctuation or the line end follows it
@@ -116,7 +122,9 @@ Acceptance:
   HTML block, a multi-line comment or math block, and after an ambiguous
   construct are maybe. A reference definition's label, destination and
   title give maybe tags, and a fence line as its destination makes every
-  later tag maybe (Codex review of 3d846fd, findings 1 and 3).
+  later tag maybe (Codex review of 3d846fd, findings 1 and 3). A link
+  title holding `)`, on one line or two, and indented code in a nested
+  list item give maybe tags (finding 3).
 - AC-4: Frontmatter as in Spec: `tags` list and one-tag string sure;
   multi-word strings, leading `#`, digits-only items, `tag` and other
   spellings maybe; non-text values unknown. A `---`-prefixed YAML line,
@@ -178,7 +186,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T3 | reference definitions, `fix(policy): keep tags in reference definitions maybe` | done |
 | T4 | frontmatter readings, `fix(policy): keep frontmatter tags maybe where readers split differently` | done |
 | T3a | escaped label brackets, `fix(policy): keep a label open past an escaped bracket` | done |
-| T5 | link titles and nested list code, `fix(policy): keep tags in link titles and nested code maybe` | planned |
+| T5 | link titles and nested list code, `fix(policy): keep tags in link titles and nested code maybe` | done |
 | T6 | linear time, `fix(policy): scan tags in linear time for every input` | planned |
 
 ## Run log
@@ -220,6 +228,10 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
     then `b]: /url` closed the label at the escaped bracket and left
     `#x` sure. 1 test failed before, passes after; a guard for a label
     line ending in a backslash passes both.
+  - T5: `[a](b ") #x")` ended the destination at the first `)`, and
+    `- -     #x` checked only the first list marker's gap; both gave a
+    sure `#x` that readers keep in a title or code. 5 tests failed
+    before, pass after; an angle-bracket destination guard passes both.
 
 ## Independent review
 

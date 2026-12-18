@@ -134,6 +134,11 @@ describe("TASK-009 AC-3: block structure", () => {
     ["a reference definition label over two lines", "[a #x\nb]: /url\n\n#real"],
     ["a reference definition label with an escaped bracket", "[a\\] #x\nb]: /url\n\n#real"],
     ["a reference definition label ending in a backslash", "[a #x \\\nb]: /url\n\n#real"],
+    ["a link title holding a parenthesis", '[a](b ") #x")\n\n#real'],
+    ["a link title holding a parenthesis over two lines", '[a](b ")\n#x\n")\n\n#real'],
+    ["a link destination in angle brackets", "[a](<b) #x>)\n\n#real"],
+    ["indented code in a nested list item", "- -     #x\n\n#real"],
+    ["indented code in a list item in a quote in a list item", "- > -     #x\n\n#real"],
   ])("TASK-009 AC-3 (PRD-001.R62): %s gives maybe tags, prose after it sure", (_, text) => {
     expect(read(`${text}\n`)).toEqual({ sure: ["real"], maybe: ["x"] });
   });
@@ -152,6 +157,12 @@ describe("TASK-009 AC-3: block structure", () => {
   it("TASK-009 AC-3 (PRD-001.R7): a reference definition neither hides a tag from a deny nor makes one sure for a limit", () => {
     expect(refusing("#public\n\n[a]:\n~~~\n#secret\n~~~\n")).toEqual(["secret"]);
     expect(refusing('[a]: b " #public"\n')).toEqual(["public-only"]);
+  });
+
+  it("TASK-009 AC-3 (PRD-001.R7): a link title or nested indented code does not make a tag sure for a limit", () => {
+    expect(refusing('[a](b ") #public")\n')).toEqual(["public-only"]);
+    expect(refusing("- -     #public\n")).toEqual(["public-only"]);
+    expect(refusing("[a](b) #public\n- - #public\n")).toEqual([]);
   });
 });
 
