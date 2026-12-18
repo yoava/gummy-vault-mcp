@@ -381,6 +381,19 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expectMaybeX(`${text}\n`);
   });
 
+  it.each([
+    ["an open angle bracket", "[a]: <\n#x>"],
+    ["an open angle bracket and an empty line", "[a]: <\n\n#x>"],
+    ["an open angle bracket on the next line", "[a]:\n<\n#x>"],
+    ["text after an open angle bracket", "[a]: <b\n#x\n#x>"],
+  ])("TASK-009 AC-3 (PRD-001.R7): a reference destination with %s runs to its closing bracket", (_, text) => {
+    expectMaybeX(`${text}\n`);
+  });
+
+  it("TASK-009 AC-3 (PRD-001.R62): a closed angle-bracket destination ends at its line", () => {
+    expect(read("[a]: <b>\n#y\n")).toEqual({ sure: ["y"], maybe: [] });
+  });
+
   it("TASK-009 AC-3 (PRD-001.R62): an empty line still ends an HTML block", () => {
     expect(read("<div>\n#x\n\n#y\n")).toEqual({ sure: ["y"], maybe: ["x"] });
   });

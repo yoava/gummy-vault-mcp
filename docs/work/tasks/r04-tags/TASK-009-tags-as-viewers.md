@@ -103,7 +103,7 @@ where the sources are silent, each fail closed:
   or leaves its label open, where an escaped `\]` does not close it) has
   maybe tags, and so do the lines that may continue it, empty lines not
   ending it (Obsidian): the rest of its label, a destination on a later
-  line, and a title opening on the next non-empty line until its closing
+  line, an angle-bracket destination up to its `>`, and a title opening on the next non-empty line until its closing
   quote or parenthesis or an empty line. A fence or block marker on those
   lines, or a code span or construct left open there, or a fence line
   right after the definition or right after its `]:`, in or out of
@@ -245,6 +245,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | FR2-1 | nested markers after indentation, `fix(policy): find code after a list item's own indented marker` | done |
 | FR2-2 | indented lines after lazy quote lines, `fix(policy): keep a quote's hold on indented lines to a blank line` | done |
 | FR2-3 | fences after task boxes, `fix(policy): read a fence after a task box as a list item's fence` | done |
+| FR2-4 | open angle destinations, `fix(policy): run an angle-bracket destination to its closing bracket` | done |
 | T13 | backtick info strings, `fix(policy): treat a backtick run with a backtick info as uncertain` | done |
 
 ## Run log
@@ -417,6 +418,11 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       the container strip stopped at the task box, so no fence was
       seen and the next tag was sure. The strip now skips a task box
       after a list marker. 3 tests failed before, pass after.
+    - FR2-4: Obsidian runs `[a]: <` across lines, empty ones too, to
+      its `>`, so `[a]: <\n#x>` holds no tag; the scanner expected a
+      title on the next line and called `#x` sure. An open angle
+      bracket now keeps the definition's lines maybe to its `>`. 3
+      tests failed before, pass after; a closed one ends at its line.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without

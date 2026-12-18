@@ -48,12 +48,13 @@ const ATX_HEADING = /^#{1,6}(?:[ \t]|$)/u;
 const BREAK_OR_UNDERLINE = /^(?:[-*_=][ \t]*)+$/u;
 /**
  * Where a link reference definition stands after a line: inside its label,
- * waiting for its destination or a title, or inside a title ended by
- * `close`. Obsidian lets each part follow after empty lines.
+ * waiting for its destination or a title, inside an angle-bracket
+ * destination, or inside a title ended by `close`. Obsidian lets each part follow after empty lines.
  */
 type Reference =
   | { readonly part: "label" }
   | { readonly part: "destination" }
+  | { readonly part: "angle" }
   | { readonly part: "title?" }
   | { readonly part: "title"; readonly close: string };
 
@@ -340,6 +341,10 @@ function referenceStep(reference: Reference, line: string): { part: boolean; nex
     }
     case "destination":
       return { part: true, next: text === "" ? reference : afterColon(text) };
+    case "angle": {
+      const end = unescaped(line, ">", 0);
+      return { part: true, next: end < 0 ? reference : afterDestination(line.slice(end + 1).trimStart()) };
+    }
     case "title?":
       if (text === "") return { part: true, next: reference };
       return /^["'(]/u.test(text) ? { part: true, next: afterDestination(text) } : { part: false, next: undefined };
@@ -354,7 +359,9 @@ function referenceStep(reference: Reference, line: string): { part: boolean; nex
 function afterColon(rest: string): Reference | undefined {
   const text = rest.trimStart();
   if (text === "") return { part: "destination" };
-  const end = text.startsWith("<") ? text.indexOf(">") + 1 : text.search(/[ \t]/u);
+  // Obsidian runs an angle-bracket destination across lines, empty ones too, to its `>`.
+  if (text.startsWith("<") && unescaped(text, ">", 1) < 0) return { part: "angle" };
+  const end = text.startsWith("<") ? unescaped(text, ">", 1) + 1 : text.search(/[ \t]/u);
   return end <= 0 ? { part: "title?" } : afterDestination(text.slice(end).trimStart());
 }
 
