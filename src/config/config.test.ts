@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -388,5 +388,115 @@ describe("ADR-003 codex F2: the configuration file lies outside the vault", () =
     expect(await placementProblem(vault, read)).toBe("changed while it was read");
     expect(await placementProblem(vault, await openConfig(join(base, "outside.yaml")))).toBeUndefined();
     expect(await placementProblem(vault, await openConfig(join(vault, "planted.yaml")))).toBe("must be outside root");
+  });
+});
+
+describe("TASK-005 AC-5: outside-root checks by file identity", () => {
+  let base: string;
+  let vault: string;
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), "config-")));
+    vault = join(base, "vault");
+    await mkdir(vault);
+  });
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  type IdentityOf = (path: string) => Promise<{ readonly dev: bigint; readonly ino: bigint }>;
+
+  const configWith = (fields: { root?: string; file?: string; keyFile?: string; stateDir?: string }): string =>
+    `${rulesMinimal
+      .replace("/srv/vault", fields.root ?? vault)
+      .replace(/^ {2}file: .*$/mu, `  file: ${fields.file ?? join(base, "audit.jsonl")}`)
+      .replace(/^ {2}keyFile: .*$/mu, `  keyFile: ${fields.keyFile ?? join(base, "audit.key")}`)}${
+      fields.stateDir === undefined ? "" : `stateDir: ${fields.stateDir}\n`
+    }`;
+
+  const problemsOf = (path: string, identityOf?: IdentityOf): Promise<readonly string[]> =>
+    (identityOf === undefined ? loadConfig(path) : loadConfig(path, identityOf)).then(
+      () => [],
+      (error: unknown) => (error instanceof ConfigError ? error.problems : [String(error)]),
+    );
+
+  /** Loads a configuration whose only placement under test is `fields`, from a file outside the root. */
+  const load = async (fields: Parameters<typeof configWith>[0]): Promise<readonly string[]> => {
+    const path = join(base, "config.yaml");
+    await writeFile(path, configWith(fields));
+    return problemsOf(path);
+  };
+
+  it("TASK-005 AC-5 (PRD-001.R19, PRD-001.R47): a second spelling of the root is refused for all five files", async () => {
+    // spelling stands for another spelling of the root (other case, bind mount): the injected stat gives it the root's identity.
+    const other = join(base, "spelling");
+    await mkdir(other);
+    const rootId = await stat(vault, { bigint: true });
+    const identityOf: IdentityOf = async (path) => (path === other ? rootId : stat(path, { bigint: true }));
+    const path = join(other, "config.yaml");
+    await writeFile(
+      path,
+      configWith({ file: join(other, "audit.jsonl"), keyFile: join(other, "keys", "audit.key"), stateDir: join(other, "state") }),
+    );
+    expect(await problemsOf(path, identityOf)).toEqual([
+      "configuration file: must be outside root",
+      "audit.file: must be outside root",
+      "audit.keyFile: must be outside root",
+      "stateDir: must be outside root",
+    ]);
+    // Under real stats spelling is another folder: the identity alone refuses them.
+    expect(await problemsOf(path)).toEqual([]);
+    // --prev-config (cli.ts) is placed by placementProblem.
+    const prev = join(other, "prev.yaml");
+    await writeFile(prev, configWith({}));
+    expect(await placementProblem(vault, await openConfig(prev), identityOf)).toBe("must be outside root");
+    expect(await placementProblem(vault, await openConfig(prev))).toBeUndefined();
+  });
+
+  it("TASK-005 AC-5 (PRD-001.R19): a symlinked root refuses files under its real path", async () => {
+    await symlink(vault, join(base, "alias"));
+    expect(await load({ root: join(base, "alias"), file: join(vault, "audit.jsonl"), stateDir: join(vault, "state") })).toEqual([
+      "audit.file: must be outside root",
+      "stateDir: must be outside root",
+    ]);
+  });
+
+  it("TASK-005 AC-5 (PRD-001.R19): a symlink followed by .. resolves as the kernel opens it", async () => {
+    await mkdir(join(vault, "sub"));
+    await symlink(join(vault, "sub"), join(base, "down"));
+    // Lexically base/state; the kernel follows down into the root first, so this is vault/state.
+    expect(await load({ stateDir: `${join(base, "down")}/../state` })).toEqual(["stateDir: must be outside root"]);
+    expect(await load({ file: `${join(base, "down")}/../audit.jsonl` })).toEqual(["audit.file: must be outside root"]);
+  });
+
+  it("TASK-005 AC-5 (PRD-001.R19): a missing suffix is placed by its nearest existing folder", async () => {
+    await symlink(vault, join(base, "alias"));
+    expect(await load({ stateDir: join(base, "alias", "a", "b") })).toEqual(["stateDir: must be outside root"]);
+    expect(await load({ keyFile: join(base, "alias", "keys", "audit.key") })).toEqual(["audit.keyFile: must be outside root"]);
+    expect(await load({ stateDir: join(base, "out", "a", "b") })).toEqual([]);
+    // The server uses the location it checked: here base/state, not the spelling given.
+    const path = join(base, "config.yaml");
+    await writeFile(path, configWith({ stateDir: `${base}/./state` }));
+    expect((await loadConfig(path)).stateDir).toBe(join(base, "state"));
+  });
+
+  it("TASK-005 AC-5 (PRD-001.R19): an outside sibling whose name extends the root's is outside", async () => {
+    await mkdir(join(base, "vault2"));
+    expect(
+      await load({ file: join(base, "vault2", "audit.jsonl"), keyFile: join(base, "vault2", "audit.key"), stateDir: join(base, "vault2") }),
+    ).toEqual([]);
+  });
+
+  it("TASK-005 AC-5 (PRD-001.R9): a location the kernel cannot resolve refuses, naming the field", async () => {
+    await symlink(join(base, "none"), join(base, "dangling"));
+    await symlink(join(base, "loop"), join(base, "loop"));
+    await writeFile(join(base, "plain"), "");
+    expect(await load({ stateDir: join(base, "dangling", "state") })).toEqual(["stateDir: a symlink on its path leads nowhere"]);
+    expect(await load({ stateDir: join(base, "dangling") })).toEqual(["stateDir: a symlink on its path leads nowhere"]);
+    expect(await load({ stateDir: join(base, "loop", "x") })).toEqual(["stateDir: cannot be resolved (ELOOP)"]);
+    expect(await load({ keyFile: join(base, "plain", "x", "audit.key") })).toEqual(["audit.keyFile: cannot be resolved (ENOTDIR)"]);
+    expect(await load({ stateDir: `${base}/missing/../state` })).toEqual([
+      "stateDir: has ., .. or an empty name after a missing folder",
+    ]);
+    expect(await load({ file: `${base}/logs/` })).toEqual(["audit.file: must name a file"]);
   });
 });

@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -320,13 +321,17 @@ describe("PRD-001.R64: start warnings and ack (AC-11, AC-15, AC-20)", () => {
   });
 
   it("ADR-003 AC-20: without stateDir, --prev-config compares with that file and records nothing", async () => {
-    const prev = file("prev.yaml", configText(narrow));
-    const refused = await serve(configText(wide), ["--prev-config", prev]);
+    // The placement check stats the root, so it must exist, as it does after loadConfig.
+    const vault = join(realpathSync(dir), "vault");
+    mkdirSync(vault);
+    const own = (text: string): string => text.replace("root: /srv/vault", `root: ${vault}`);
+    const prev = file("prev.yaml", own(configText(narrow)));
+    const refused = await serve(own(configText(wide)), ["--prev-config", prev]);
     expect(refused.code).toBe(WIDENED);
     expect(refused.err).not.toContain(OFF_WARNING);
-    const acked = await serve(configText(wide, `ack: "${hashOf(refused.err)}"\n`), ["--prev-config", prev]);
+    const acked = await serve(own(configText(wide, `ack: "${hashOf(refused.err)}"\n`)), ["--prev-config", prev]);
     expect(acked.code).toBe(0);
-    expect((await serve(configText(narrower), ["--prev-config", prev])).code).toBe(0);
+    expect((await serve(own(configText(narrower)), ["--prev-config", prev])).code).toBe(0);
   });
 
   it("ADR-003 fix A2 R4b (PRD-001.R64): --prev-config inside the root is refused, also through a symlink", async () => {
@@ -342,6 +347,25 @@ describe("PRD-001.R64: start warnings and ack (AC-11, AC-15, AC-20)", () => {
       expect(result.calls).toEqual([]);
     }
     expect((await serve(own(configText(wide)), ["--prev-config", file("prev.yaml", own(configText(wide)))])).code).toBe(0);
+  });
+
+  it("TASK-005 AC-5 (PRD-001.R47): --prev-config under a second spelling of the root is refused", async () => {
+    const vault = join(realpathSync(dir), "vault");
+    const other = join(realpathSync(dir), "spelling");
+    mkdirSync(vault);
+    mkdirSync(other);
+    const text = configText(wide).replace("root: /srv/vault", `root: ${vault}`);
+    const prev = join(other, "prev.yaml");
+    writeFileSync(prev, text);
+    // spelling stands for another spelling of the root (other case, bind mount).
+    const rootId = statSync(vault, { bigint: true });
+    const identityOf = (path: string) => (path === other ? Promise.resolve(rootId) : stat(path, { bigint: true }));
+    const args = ["serve", "--config", "c.yaml", "--prev-config", prev];
+    const refused = fake(text);
+    const result = await capture(args, { wiring: refused.wiring, untilStopped: () => Promise.resolve(), identityOf });
+    expect([result.code, result.err.at(-1)]).toEqual([1, "serve: --prev-config: must be outside root"]);
+    expect(refused.calls).toEqual([]);
+    expect((await capture(args, { wiring: fake(text).wiring, untilStopped: () => Promise.resolve() })).code).toBe(0);
   });
 
   it("PRD-001.R64: --prev-config is refused when the configuration sets stateDir", async () => {
