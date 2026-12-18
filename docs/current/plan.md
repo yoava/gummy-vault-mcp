@@ -48,7 +48,10 @@ Highest first. An item leaves in the commit that does it.
    folder move or delete racing a concurrent sync (A1, ADR-002
    limitation); bind mounts on the read side (A5); the `.gitattributes`
    fallback read, by absolute path, following a folder swapped for a
-   symlink (A8).
+   symlink (A8). Codex final recheck: `--prev-config` is placed by a
+   realpath and stat after it is opened, so a path swapped between them
+   can pass; kept, as only the local operator starting the server can
+   race it, outside the MCP threat model.
 6. Request limits: concurrency limit and refusal auditing; cache growth
    and enumeration bounds (0.1 reviews); rate limits (R31). From the
    0.2.0 Codex review: cancel the vault walk, git subprocesses and upload
@@ -69,7 +72,10 @@ Highest first. An item leaves in the commit that does it.
    toward `searchBytes`, so a limit answer tells a caller with `list` and
    `search` whether files it cannot read cross that bound (Codex final
    recheck A3); the read stays because `list` hides text that is not
-   UTF-8, and response time shows size anyway.
+   UTF-8, and response time shows size anyway. Codex final recheck holds
+   that these timing and size signals tell denied from missing, against
+   the constitution's rule that the two look the same; the next
+   access-rules task decides it.
 8. Content type check (R50). Codex final recheck partials, each
    harmless or bounded today: PDF inflate work after a failed layer (F32;
    bounded at a few times the budget, and a damaged content stream must
