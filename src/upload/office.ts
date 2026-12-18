@@ -180,17 +180,33 @@ const ODF_ELEMENTS: ReadonlyMap<string, Refusal> = new Map([
 ]);
 const EXTERNAL_FORMULA: Refusal = { code: "external-data", message: "has a formula that fetches, runs or links outside the file" };
 /**
- * OOXML elements whose text is a formula, as the SpreadsheetML schema
- * types them: cells and chart references (`f`), defined names, conditional
- * formats, validations, and table calculated-column and totals-row
- * formulas; also any element whose local name starts with `fmla` (VML form
- * control links).
+ * Where a formula sits, as the SpreadsheetML, DrawingML and OpenDocument
+ * schemas type them (local names, lowercase, any prefix), in one place:
+ * - `text`: elements whose text is a formula: cells and chart references
+ *   (`f`), defined names, conditional formats, validations, and table
+ *   calculated-column and totals-row formulas.
+ * - `attributes`: attributes holding a formula on any element: OpenDocument
+ *   `formula`, `condition` and `expression`, pivot `formula`, form control
+ *   `linkedCell` and `listFillRange`, and a shape's `textlink`.
+ * - `valueOf`: elements whose value attribute is a formula, by element:
+ *   `calcext:condition`, `calcext:formatting-entry` and
+ *   `calcext:color-scale-entry` `value`, and `cfvo` `val`. Any element
+ *   whose `type` is `formula` holds one in its `value` or `val` too.
+ * - `prefix`: element and attribute names starting `fmla`, the form control
+ *   links of VML and `ctrlProp` parts.
  */
-const FORMULA_ELEMENTS = new Set(["f", "formula", "formula1", "formula2", "definedname", "calculatedcolumnformula", "totalsrowformula"]);
-/** Attributes (local names) holding a formula: OpenDocument's, pivot cache fields' and calculated items' `formula`; also a `calcext:condition`'s or a `cfvo`'s `value`/`val`, and any starting with `fmla` (form control links). */
-const FORMULA_ATTRIBUTES = new Set(["formula", "condition", "expression"]);
-/** Prefix of form control link names, elements in VML and attributes in `ctrlProp` parts, whose value Excel reads as a formula. */
-const FORM_LINK = "fmla";
+const FORMULA_LOCATIONS = {
+  text: new Set(["f", "formula", "formula1", "formula2", "definedname", "calculatedcolumnformula", "totalsrowformula"]),
+  attributes: new Set(["formula", "condition", "expression", "linkedcell", "listfillrange", "textlink"]),
+  valueOf: new Map([
+    ["condition", "value"],
+    ["formatting-entry", "value"],
+    ["color-scale-entry", "value"],
+    ["cfvo", "val"],
+  ]),
+  prefix: "fmla",
+} as const;
+const VALUE_ATTRIBUTES: ReadonlySet<string> = new Set(["value", "val"]);
 /**
  * Functions that fetch, call code, or link outside the file, as a whole
  * name or a prefixed one (`_xlfn.IMAGE`, `COM.MICROSOFT.WEBSERVICE`).
@@ -205,13 +221,15 @@ function isExternalFormula(formula: string): boolean {
 
 /** The refusal for a tag holding an external formula: OOXML by its text up to the next tag, OpenDocument by its formula attributes. */
 function formulaRefusal(text: string, tag: Tag): Refusal | undefined {
-  if ((FORMULA_ELEMENTS.has(tag.local) || tag.local.startsWith(FORM_LINK)) && !tag.empty) {
+  const { text: elements, attributes, valueOf, prefix } = FORMULA_LOCATIONS;
+  if ((elements.has(tag.local) || tag.local.startsWith(prefix)) && !tag.empty) {
     const next = text.indexOf("<", tag.after);
     if (isExternalFormula(decodeXml(text.slice(tag.after, next === -1 ? text.length : next)))) return EXTERNAL_FORMULA;
   }
+  const typedFormula = attribute(tag.attributes, "type")?.trim().toLowerCase() === "formula";
   for (const [name, value] of tag.attributes) {
     const local = localName(name).toLowerCase();
-    const formula = FORMULA_ATTRIBUTES.has(local) || local.startsWith(FORM_LINK) || (local === "value" && tag.local === "condition") || (local === "val" && tag.local === "cfvo");
+    const formula = attributes.has(local) || local.startsWith(prefix) || valueOf.get(tag.local) === local || (typedFormula && VALUE_ATTRIBUTES.has(local));
     if (formula && isExternalFormula(value)) return EXTERNAL_FORMULA;
   }
   return undefined;
