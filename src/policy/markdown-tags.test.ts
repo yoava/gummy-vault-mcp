@@ -496,6 +496,23 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expect(read("$a$\n#y\n$\n")).toEqual({ sure: ["y"], maybe: [] });
   });
 
+  it.each([
+    ["after text", "a%%\n%%\n~~~\n#x\n~~~"],
+    ["after text, then an empty line", "a%%\n\n%%\n~~~\n#x\n~~~"],
+    ["after text, then a line of text", "a%%\nb\n%%\n~~~\n#x\n~~~"],
+    ["in a list item", "- a%%\n%%\n~~~\n#x\n~~~"],
+    ["alone in a list item", "- %%\n%%\n~~~\n#x\n~~~"],
+    ["in a block quote", "> %%\n%%\n~~~\n#x\n~~~"],
+    ["after a backtick", "`%%\n%%\n~~~\n#x\n~~~"],
+    ["after an asterisk", "*%%\n%%\n~~~\n#x\n~~~"],
+  ])("TASK-009 AC-3 (PRD-001.R7): a lone comment marker %s may open no comment, so a later fence may be comment text", (_, text) => {
+    expectMaybeX(`${text}\n`);
+  });
+
+  it("TASK-009 AC-3 (PRD-001.R62): a comment opened at a line start closes at a marker line", () => {
+    expect(read("%%a\nb\n%%\n#y\n")).toEqual({ sure: ["y"], maybe: [] });
+  });
+
   it("TASK-009 AC-3 (PRD-001.R62): an empty line still ends an HTML block", () => {
     expect(read("<div>\n#x\n\n#y\n")).toEqual({ sure: ["y"], maybe: ["x"] });
   });

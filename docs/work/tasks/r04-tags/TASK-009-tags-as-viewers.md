@@ -266,6 +266,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | FR3-5 | tabs in empty items, `fix(policy): widen an empty item's content column past its tab` | done |
 | FR3-6 | escaped dollars, `fix(policy): carry math an escaped dollar may leave open` | done |
 | FR3-7 | trailing spaces in empty items, `fix(policy): widen an empty item's column past its trailing spaces` | done |
+| FR4-1 | comment openers after text, `fix(policy): open a comment block only at a line-start marker` | done |
 | FR2-6 | nested wikilink openers, `fix(policy): run a wikilink holding another opener to the line end` | done |
 | T13 | backtick info strings, `fix(policy): treat a backtick run with a backtick info as uncertain` | done |
 
@@ -517,6 +518,14 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       it (no `__` in the note, no code span on the line, a shape cache
       without key strings) brings local times back to d62b3c2's (blank
       lines 63 ms against 65 ms, nested items 60 ms against 60 ms).
+  - Fable review of 8274d20 (other-family: owed), one dropped tag,
+    present since b54638e:
+    - FR4-1: Obsidian opens no comment at `a%%`, `- %%` or `> %%`;
+      the scanner did, paired it with a later `%%` and read a fence
+      after it as real, dropping `#x` that Obsidian reads. A lone `%%`
+      now opens a block only first on its line, outside containers,
+      like `$$`; anything else poisons. 8 tests failed before, pass
+      after; `%%a` then a marker line still closes cleanly.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without

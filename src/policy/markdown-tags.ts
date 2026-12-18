@@ -451,14 +451,17 @@ function advance(line: string, stripped: string, open: Set<Construct>, htmlBlock
 
 /** A line holding only a block marker, after at most three spaces and no container. */
 const MARKER_LINE = { "%%": /^ {0,3}%%[ \t]*$/u, "$$": /^ {0,3}\$\$[ \t]*$/u } as const;
+/** A line where a block of the marker opens for every reader: the marker first, after at most three spaces. */
+const BLOCK_START = { "%%": /^ {0,3}%%/u, "$$": /^ {0,3}\$\$/u } as const;
 
 /**
  * Updates an open `%%` comment or `$$` math block for one line; false when
  * Obsidian may read the line's markers otherwise. A run of three or more
  * marker characters pairs ambiguously. A block closes only at a line
- * holding just its marker; a math block opens only at a line starting
- * with its one marker, outside containers (Obsidian opens none at `x$$`,
- * and one at `$$$$`). Pairs outside a block are inline.
+ * holding just its marker; a block opens only at a line starting with its
+ * one marker, outside containers (Obsidian opens no math at `x$$`, one at
+ * `$$$$`, and no comment at `a%%` or `- %%`). Pairs outside a block are
+ * inline.
  */
 function block(line: string, open: Set<Construct>, marker: "%%" | "$$", kind: Construct): boolean {
   const count = line.split(marker).length - 1;
@@ -470,7 +473,7 @@ function block(line: string, open: Set<Construct>, marker: "%%" | "$$", kind: Co
   }
   if (count % 2 === 0) return true;
   open.add(kind);
-  return marker === "%%" || (count === 1 && /^ {0,3}\$\$/u.test(line));
+  return count === 1 && BLOCK_START[marker].test(line);
 }
 
 /** A line whose tags a viewer may not read: math, inline HTML, comments, an escaped backtick. */
