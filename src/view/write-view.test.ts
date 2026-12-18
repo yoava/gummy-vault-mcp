@@ -764,6 +764,32 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     expect(await writes.edit(alice, { path: "notes/page.html", revision: sha("<p>hi</p>"), append: "<p>more</p>" })).toMatchObject({ ok: true });
   });
 
+  it("PRD-001.R65 codex final recheck: xml, xht and an extension configured as html get the markup check on create, edit and move (D5)", async () => {
+    // Each move source shares its target's media type, so only the content check stands between them.
+    const types = { ...DEFAULT_TYPES, xml: "text/xml", xht: "text/plain", page: "text/html", sx: "text/xml", sp: "text/html" };
+    const script = '<x xmlns:h="http://www.w3.org/1999/xhtml"><h:script>alert(1)</h:script></x>';
+    const sources = [
+      ["xml", "notes/s.sx"],
+      ["xht", "notes/s.txt"],
+      ["page", "notes/s.sp"],
+    ] as const;
+    for (const [, source] of sources) await writeFile(join(root, source), script);
+    const { writes, audit } = await setup([ALL], { types });
+    for (const [extension, source] of sources) {
+      expect(await writes.create(alice, { path: `notes/a.${extension}`, content: script })).toEqual({ ok: false, outcome: "invalid", message: `${extension} contains a script element` });
+      expect(audit.records.at(-1)).toMatchObject({ event: "create", outcome: "invalid", reason: "active-content" });
+      expect(await writes.create(alice, { path: `notes/a.${extension}`, content: "<x/>" })).toMatchObject({ ok: true });
+      expect(await writes.edit(alice, { path: `notes/a.${extension}`, revision: sha("<x/>"), append: script })).toEqual({
+        ok: false,
+        outcome: "invalid",
+        message: `${extension} contains a script element`,
+      });
+      expect(await writes.move(alice, { path: source, to: `notes/m.${extension}` })).toEqual({ ok: false, outcome: "invalid", message: MOVED_CONTENT });
+    }
+    expect(await read("notes/s.txt")).toBe(script);
+    await expect(readdir(join(root, "notes"))).resolves.not.toContain("m.xml");
+  });
+
   it("PRD-001.R65 codex final recheck: a move to another extension passes the new type's content check (C3)", async () => {
     // txt and svg share a media type here, so only the content check stands between them.
     const types = { ...DEFAULT_TYPES, svg: "text/plain", html: "text/plain" };

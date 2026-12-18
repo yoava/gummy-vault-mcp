@@ -226,6 +226,19 @@ describe("PRD-001.R65 review: spreadsheet external data", () => {
     expect(check("xlsx", sheet('<c r="A1" t="inlineStr"><is><t>=WEBSERVICE("x") and a|b</t></is></c>'))).toBeUndefined();
     expect(check("ods", ods('table:formula="of:=SUM([.A1:.A3])" office:value-type="float" calcext:value-type="float"'))).toBeUndefined();
   });
+
+  it("PRD-001.R65 codex final recheck: refuses an ods or xlsx formula that reads another document by url (D5)", () => {
+    for (const reference of ["'file:///tmp/b.ods'#$Sheet1.A1", "'https://example.com/b.ods'#$Sheet1.A1", "'b.ods' #$Sheet1.A1", "'a\"b.ods'#$Sheet1.A1"]) {
+      const attribute = reference.replaceAll("'", "&apos;").replaceAll('"', "&quot;");
+      expect(check("ods", ods(`table:formula="of:=[${attribute}]"`)), reference).toBe(`ods ${FORMULA}`);
+      expect(check("ods", ods(`table:formula="of:=SUM([&apos;x&apos;.A1];[${attribute}])"`)), reference).toBe(`ods ${FORMULA}`);
+      expect(check("xlsx", cell(reference.replaceAll('"', "&quot;"))), reference).toBe(`xlsx ${FORMULA}`);
+    }
+    // A double quote inside a quoted sheet name starts no string that could hide a function.
+    expect(check("xlsx", cell("'a&quot;b'!A1&amp;WEBSERVICE(A2)&amp;\"x\""))).toBe(`xlsx ${FORMULA}`);
+    expect(check("ods", ods('table:formula="of:=[$&apos;My Sheet&apos;.A1]&amp;&quot;#&apos;x&quot;"'))).toBeUndefined();
+    expect(check("xlsx", cell("'My Sheet'!A1&amp;\"'#\""))).toBeUndefined();
+  });
 });
 
 describe("PRD-001.R65 review: Word fields are allowed by name", () => {
