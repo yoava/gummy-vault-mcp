@@ -210,6 +210,16 @@ describe("PRD-001.R65 review: spreadsheet external data", () => {
     expect(check("xlsx", part("xl/drawings/drawing1.xml", '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"><xdr:sp textlink="$A$1"/></xdr:wsDr>'))).toBeUndefined();
   });
 
+  it("PRD-001.R65 codex final recheck: every value or val attribute gets the formula check, whatever its element or type (C2)", () => {
+    const web = "of:=COM.MICROSOFT.WEBSERVICE(&quot;https://example.com/&quot;)";
+    const entry = (attributes: string): Buffer => odsOf(`<calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="Sheet1.A1:Sheet1.A3"><calcext:data-bar>${`<calcext:data-bar-entry ${attributes}/>`}</calcext:data-bar></calcext:conditional-format></calcext:conditional-formats>`);
+    expect(check("ods", entry(`x:type="number" calcext:type="formula" calcext:value="${web}"`))).toBe(`ods ${FORMULA}`);
+    expect(check("ods", entry(`calcext:type="number" calcext:value="${web}"`))).toBe(`ods ${FORMULA}`);
+    expect(check("ods", odsOf(`<table:table><table:table-row><table:table-cell office:value-type="float" office:value="${web}"/></table:table-row></table:table>`))).toBe(`ods ${FORMULA}`);
+    expect(check("xlsx", sheet('<c r="A1"><v>1</v></c></row></sheetData><extLst><ext><x14:cfRule xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:cfvo type="num"><xm:f>1</xm:f></x14:cfvo><x14:cfIcon val="WEBSERVICE(A1)"/></x14:cfRule></ext></extLst><sheetData><row>'))).toBe(`xlsx ${FORMULA}`);
+    expect(check("ods", entry('calcext:type="number" calcext:value="0.5"'))).toBeUndefined();
+  });
+
   it("PRD-001.R65 review: ordinary formulas and text naming those functions pass", () => {
     for (const formula of ["SUM(A1:A3)", 'IF(A1="IMAGE(x)",1,2)', "IMAGESIZE(A1)", 'CONCAT("a|b")', "RECALL(A1)", "Sheet1!A1*2"]) expect(check("xlsx", cell(formula)), formula).toBeUndefined();
     expect(check("xlsx", sheet('<c r="A1" t="inlineStr"><is><t>=WEBSERVICE("x") and a|b</t></is></c>'))).toBeUndefined();
