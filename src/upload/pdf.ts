@@ -113,8 +113,8 @@ interface Stream {
   readonly owner: Owner;
   /** 1 in the file body, one more per object stream around it. */
   readonly level: number;
-  /** Offsets of every `endstream` in `text`, ascending. */
-  readonly ends: readonly number[];
+  /** Offset of the first `endstream` in `text` after its `stream` keyword, where a reader searching for the word frames it; undefined when none follows. */
+  readonly firstEnd: number | undefined;
 }
 
 function checkText(text: string, inflateBytes: number, work: Work): Refusal | undefined {
@@ -599,13 +599,16 @@ function ownedStreams(text: string, starts: readonly ObjectStart[], level: numbe
   });
   const streams: Stream[] = [];
   let next = 0;
+  // Keywords come in ascending order, so one forward pass over `ends` finds each stream's first endstream.
+  let firstEnd = 0;
   for (let at = text.indexOf("stream"); at !== -1; at = text.indexOf("stream", at + 1)) {
     if (!isStreamKeyword(text, at)) continue;
     const claim = claims.get(at);
     if (claim === undefined && !dictionaryBefore.has(at)) continue;
     while (next < sorted.length && (sorted[next]?.at ?? Infinity) < at) next += 1;
     if (claim === undefined || claim === null || claim.index !== next - 1) return MALFORMED;
-    streams.push({ text, at, owner: claim.owner, level, ends });
+    while ((ends[firstEnd] ?? Infinity) < at + "stream".length) firstEnd += 1;
+    streams.push({ text, at, owner: claim.owner, level, firstEnd: ends[firstEnd] });
   }
   if (level === 1) {
     const byKeyword = new Map(streams.map((stream) => [stream.at, stream]));
@@ -692,19 +695,11 @@ function endstreamAt(text: string, at: number): number | undefined {
  * one is not a whole token (`endstreaming`).
  */
 function dataEnd(stream: Stream, start: number): number | undefined {
-  const { text, ends } = stream;
+  const { text, firstEnd: found } = stream;
   const length = stream.owner.dict.entries.get("Length");
   if (length?.kind === "number" && Number.isInteger(length.value) && length.value >= 0 && endstreamAt(text, start + length.value) !== undefined) {
     return start + length.value;
   }
-  let low = 0;
-  let high = ends.length;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if ((ends[middle] ?? Infinity) < start) low = middle + 1;
-    else high = middle;
-  }
-  const found = ends[low];
   return found !== undefined && !isRegular(text.charCodeAt(found + "endstream".length)) ? found : undefined;
 }
 

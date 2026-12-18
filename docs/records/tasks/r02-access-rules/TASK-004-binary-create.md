@@ -173,6 +173,8 @@ their prefix (README says so).
     unchanged.
   - E2: a relationship part's root must be `Relationships` in the OPC
     relationships namespace.
+  - E3: each stream's first `endstream` is found in one forward pass,
+    not searched per stream.
 
 ## Independent review
 
