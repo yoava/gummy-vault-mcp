@@ -170,6 +170,29 @@ describe("TASK-009 AC-3: block structure", () => {
   });
 });
 
+/** Fails unless `x` is a maybe tag of the note: a viewer may read it, and the scanner does not call it sure. */
+function expectMaybeX(text: string): void {
+  const found = read(text);
+  if (found === "unknown") throw new Error("expected known tags");
+  expect(found.sure).not.toContain("x");
+  expect(found.maybe).toContain("x");
+}
+
+describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of b54638e)", () => {
+  it.each([
+    ["an HTML block past a line of spaces, then a fence", "<div>\n \n~~~\n\n#x\n~~~"],
+    ["an HTML block past a line of spaces", "<div>\n \n#x"],
+    ["an HTML block past a line of tabs", "<div>\n\t\n#x"],
+    ["a link title past a line of tabs", '[a](b "\n\t\n#x")'],
+  ])("TASK-009 AC-3 (PRD-001.R7): only an empty line ends %s", (_, text) => {
+    expectMaybeX(`${text}\n`);
+  });
+
+  it("TASK-009 AC-3 (PRD-001.R62): an empty line still ends an HTML block", () => {
+    expect(read("<div>\n#x\n\n#y\n")).toEqual({ sure: ["y"], maybe: ["x"] });
+  });
+});
+
 describe("TASK-009 AC-4: frontmatter", () => {
   it("TASK-009 AC-4 (PRD-001.R62): the key tags as a list of one-tag strings or one tag is sure", () => {
     expect(read("---\ntags: [Alpha, nested/Tag]\n---\n")).toEqual({ sure: ["alpha", "nested/tag"], maybe: [] });

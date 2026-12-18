@@ -129,9 +129,12 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
     classes.push("maybe");
     if (state.poisoned) continue;
     if (strict === undefined && loose === undefined && BLANK.test(line)) {
-      // A blank line holds no tag; it ends a paragraph, an HTML block and a code span.
-      open.delete("span");
-      open.delete("html");
+      // A blank line holds no tag and ends a paragraph. Only an empty line ends an HTML block or a
+      // construct carried to the next line: Obsidian continues both past a line of spaces or tabs.
+      if (line === "") {
+        open.delete("span");
+        open.delete("html");
+      }
       paragraph = false;
       continue;
     }
@@ -224,14 +227,8 @@ function markers(line: string): Set<Construct> {
  * line is ambiguous. `htmlBlock` opens an HTML block at this line.
  */
 function advance(line: string, stripped: string, open: Set<Construct>, htmlBlock: boolean): boolean {
-  if (open.has("span")) {
-    if (BLANK.test(line)) open.delete("span");
-    return !/%%|\$\$|<!--|-->/u.test(line);
-  }
-  if (open.has("html")) {
-    if (BLANK.test(line)) open.delete("html");
-    return true;
-  }
+  if (open.has("span")) return !/%%|\$\$|<!--|-->/u.test(line);
+  if (open.has("html")) return true;
   if (htmlBlock) {
     const raw = RAW_HTML.exec(stripped);
     // Raw-text and processing blocks may hold blank lines; their end is not tracked.

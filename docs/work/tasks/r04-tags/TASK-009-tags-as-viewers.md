@@ -76,8 +76,9 @@ where the sources are silent, each fail closed:
   lone CR has unknown properties and tags.
 - A line ending inside an inline construct that may continue (an HTML
   tag or attribute, a link destination or title, a reference definition
-  title, a wikilink, odd `$`) makes the following lines maybe up to a
-  blank line; after a comment, math or HTML block closes, an indented
+  title, a wikilink, odd `$`) makes the following lines maybe up to an
+  empty line (Obsidian continues it, and an HTML block, past a line of
+  spaces or tabs); after a comment, math or HTML block closes, an indented
   line may be code.
 - A line that may belong to a link reference definition (one holding
   `]:`, or opening a `[` label it does not close, where an escaped `\]`
@@ -195,6 +196,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T5 | link titles and nested list code, `fix(policy): keep tags in link titles and nested code maybe` | done |
 | T6 | linear time, `fix(policy): scan tags in linear time for every input` | done |
 | T5a | uncertain link titles, `fix(policy): carry every uncertain link title to the next line` | done |
+| T7 | blank-line ends, `fix(policy): end carried constructs only at an empty line` | done |
 
 ## Run log
 
@@ -253,6 +255,13 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
     quote in the destination (`[a](b'c 'x)`) or an escaped quote in the
     title left the next line's tag sure. Any uncertain destination now
     carries to the blank line. 3 tests failed before, pass after.
+  - Fable review of b54638e (Codex capped; recorded as other-family:
+    owed), checked against Obsidian 1.15.1's metadata worker run outside
+    the repository:
+    - T7: an HTML block or a carried link title ended at a line of
+      spaces or tabs, where Obsidian continues it: a fence after it hid
+      `#x`, or a tag inside it was sure. 4 tests failed before, pass
+      after; an empty line still ends an HTML block.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without
