@@ -148,6 +148,9 @@ their prefix (README says so).
   - C4 follow-up (coordinator): an ODF member of no checked kind must be
     empty, the mimetype, or a known raster or metafile by signature, so
     UTF-16, NUL-interleaved or compressed svg refuses; `.rdf` reads as XML.
+- Codex final recheck 2 (1530cc8..e915a66), fixed in round D:
+  - D1: the PDF name sweep stops once the work is spent, and each `/URI`
+    value's comments are walked once; 2292 system PDFs unchanged.
 
 ## Independent review
 
