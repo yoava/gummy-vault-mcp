@@ -324,6 +324,14 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expectMaybeX(`${text}\n`);
   });
 
+  it.each([
+    ["a top-level line", "```'`\n```\n#x"],
+    ["a line with text between", "```a`\n#y\n```\n#x"],
+    ["a block quote line", "> ```a`\n> #y\n> ```\n#x"],
+  ])("TASK-009 AC-3 (PRD-001.R7): a backtick run with a backtick after it on %s may leave the next run an opener", (_, text) => {
+    expectMaybeX(`${text}\n`);
+  });
+
   it("TASK-009 AC-3 (PRD-001.R62): an empty line still ends an HTML block", () => {
     expect(read("<div>\n#x\n\n#y\n")).toEqual({ sure: ["y"], maybe: ["x"] });
   });

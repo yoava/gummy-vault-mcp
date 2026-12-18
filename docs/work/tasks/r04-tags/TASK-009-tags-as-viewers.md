@@ -54,7 +54,9 @@ where the sources are silent, each fail closed:
   indented, no container prefix, every line at least as indented as the
   opener) holds no tag (Search page). An unclosed fence, a fence inside a
   block quote or list prefix, and a possibly indented code block give
-  maybe tags.
+  maybe tags. A backtick run with a backtick after it on its line (no
+  fence in CommonMark, maybe one in another viewer) makes every later
+  tag maybe.
 - Inline code, `%%` comments, HTML comments, blocks and inline elements,
   `$` math, wikilinks and link destinations, a `\` before a backtick: the
   line's tags are maybe. A tag in an image's text or a reference link's
@@ -232,6 +234,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T8c | fence in a footnote, `fix(policy): treat a fence after a label colon as uncertain` | done |
 | T8d | fence in a footnote's container, `fix(policy): find a fence in a footnote's quote or list` | done |
 | T7a | raw HTML in an HTML block, `fix(policy): treat a raw HTML start inside an HTML block as uncertain` | done |
+| T13 | backtick info strings, `fix(policy): treat a backtick run with a backtick info as uncertain` | done |
 
 ## Run log
 
@@ -366,6 +369,10 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
         fence (`[^1]:>~~~`), which T8c's check missed. Container
         markers after `]:` are now stripped first. 2 tests failed
         before, pass after.
+      - T13: "```'`" is no fence in CommonMark, so Obsidian opens one at
+        the next "```", but the scanner took the two lines as a loose
+        fence and its close: `#x` after them was sure. Such a line now
+        makes every later tag maybe. 3 tests failed before, pass after.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without

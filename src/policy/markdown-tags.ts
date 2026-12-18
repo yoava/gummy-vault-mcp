@@ -239,8 +239,13 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
       while (indent < 4 && line.charAt(indent) === " ") indent++;
       // Strict: at most three spaces, no container prefix, before the run.
       const topLevel = indent <= 3 && fenceRun(line.slice(indent)) !== undefined;
-      // A backtick in a backtick fence's info string makes no fence in CommonMark; a viewer may still read one.
-      if (topLevel && !(run.startsWith("`") && info.includes("`"))) {
+      // A backtick in a backtick fence's info string makes no fence in CommonMark, so a later run opens
+      // one there; a viewer may still read a fence here, and the two readings never meet again.
+      if (run.startsWith("`") && info.includes("`")) {
+        poison(i);
+        continue;
+      }
+      if (topLevel) {
         strict = { char: run.charAt(0), length: run.length, indent, prefix: "", start: i };
       } else {
         loose = { char: run.charAt(0), length: run.length, indent: 0, prefix: fencePrefix(line, stripped), start: i };
