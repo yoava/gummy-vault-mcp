@@ -50,6 +50,11 @@ is ambiguous, the check refuses.
   WHATWG Encoding standard, with ASCII the UTF-8 reading lacks; a
   multi-byte decoder may only take one byte 0x40 to 0x7E after a
   non-ASCII character as a trail (`active.test.ts`).
+- AC-12 (Fable review G, 2): a quoted URL from elsewhere that AC-4
+  refuses in css refuses in any markup attribute value too, raw and
+  with references decoded, as svg presentation attributes (`mask`,
+  `cursor`) and animation values (`<set to>`, `values`) are css
+  (`active.ts`).
 - AC-8: each fix has a test named with its acceptance ID that fails
   before the fix; README, PRD-001 R65 and plan backlog item 8 state the
   new refusals and the accepted false refusals.
@@ -157,6 +162,12 @@ strings (one misread `url(` token shifts every later string).
   UTF-8, or detection, since HTML and CSS Syntax 3 (section 3.2) read a
   UTF-16 label as UTF-8, and reads ASCII only from a zero byte, a
   refused control; replacement (14.1) reads the input as one U+FFFD.
+- AC-12: confirmed; `mask="image-set('https://…' 1x)"`, the same in
+  `cursor` and `<set to>`, passed: only style attributes and elements
+  got the string rule. Every attribute value now gets it; refusing
+  `image(` and `image-set(` outside style was rejected, as it refuses
+  prose (`image(s)`), and with white space removed misses `mask="luminance
+  image('…')"` unless it reads tokens. Sweep: none refused more.
 
 ## Independent review
 

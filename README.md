@@ -278,7 +278,9 @@ with that reason, never the content.
   `@namespace` declares before its first `{` apart), after `@import`, or
   in a css string a reader may take as a URL: one after anything but a
   name, a number, `=` or a comment's start (`@import`, `ltr` and `rtl`
-  count), wherever it stands, so a custom property cannot carry one into
+  count), wherever it stands in css and in any attribute value (svg
+  presentation attributes such as `mask` and `cursor`, and animation
+  values, are css), so a custom property cannot carry one into
   `image-set()` through `var()` or `if()`;
   an `xml:base` attribute; `http-equiv` naming Link. css URLs are read as
   a URL parser reads them (escapes undone, leading controls and spaces
