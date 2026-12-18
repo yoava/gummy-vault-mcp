@@ -238,11 +238,11 @@ function attributeRefusal(text: string, hrefs: number[]): string | undefined {
     budget -= value.end - value.start;
     if (budget < 0) return "attribute values too complex to check";
     const raw = text.slice(value.start, value.end);
-    // svg presentation attributes (mask, cursor) and animation values (to, values) are css, so any value may hold an image function's URL string;
-    // only a quote, a reference or an escape can make one.
+    // svg presentation attributes (mask, cursor) and animation values (to, values) are css, so any value may hold an image function's URL string,
+    // which only a quote, a reference or an escape can make, or a url(), read with no @namespace exemption, as a value is no style sheet.
     if (!known) {
-      const string = /["'&\\]/u.test(raw) ? (cssStringRefusal(raw) ?? (raw.includes("&") ? cssStringRefusal(decodeHtml(raw)) : undefined)) : undefined;
-      if (string !== undefined) return string;
+      const refusal = valueCssRefusal(raw) ?? (raw.includes("&") ? valueCssRefusal(decodeHtml(raw)) : undefined);
+      if (refusal !== undefined) return refusal;
       continue;
     }
     const decoded = decodeHtml(raw).toLowerCase();
@@ -526,6 +526,11 @@ function quotedUrlRefusal(css: string): string | undefined {
     if (startsElsewhere((STRING_TEXT.exec(css)?.[0] ?? "").replace(/[\t\n\r]/gu, "").toLowerCase(), 0)) return EXTERNAL_CSS;
   }
   return undefined;
+}
+
+/** What `cssStringRefusal` and `cssUrlRefusal` (no `@namespace` exemption) refuse in an attribute value, read only when a quote, `(` or escape can make one. */
+function valueCssRefusal(value: string): string | undefined {
+  return (/["'\\]/u.test(value) ? cssStringRefusal(value) : undefined) ?? (/[(\\]/u.test(value) ? cssUrlRefusal(fold(value), false) : undefined);
 }
 
 /** `quotedUrlRefusal` of css text, escapes undone, with comments kept and (when it has one) removed, as `cssRefusal` reads it. */

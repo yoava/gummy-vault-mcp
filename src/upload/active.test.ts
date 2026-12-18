@@ -510,6 +510,16 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     refusesAsCss([["svg", SVG("<a\u1680:style>p{background:image-set('https://example.com/x.png' 1x)}</a\u1680:style>", ns)]]);
   });
 
+  it("PRD-001.R65 Fable review H: the @namespace url() exemption holds only in a style sheet, never across markup text (TASK-012 AC-16)", () => {
+    refusesAsCss([
+      ["svg", SVG('<rect mask="\\@namespace url(https://example.com/x.png)"/>')],
+      ["svg", SVG('<rect mask="@namespace url(https://example.com/x.png)"/>')],
+      ["html", '<p title="@namespace url(https://example.com/x.png)">x</p>'],
+    ]);
+    expect(check("css", "@namespace url(http://www.w3.org/1999/xhtml);")).toBeUndefined();
+    expect(check("svg", SVG('<style>@namespace svg "http://www.w3.org/2000/svg";</style><rect/>'))).toBeUndefined();
+  });
+
   it("PRD-001.R65 review: the markup check scales linearly on hostile shapes", ({ annotate }) => {
     const shapes: readonly [string, (n: number) => string][] = [
       ["tag starts", (n) => "<a ".repeat(n)],

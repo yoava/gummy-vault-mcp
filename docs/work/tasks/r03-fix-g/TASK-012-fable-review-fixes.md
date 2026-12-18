@@ -67,6 +67,9 @@ is ambiguous, the check refuses.
   scans and the Office XML reader, so a prefix holding U+1680 (an XML
   name character libxml2 accepts) hides no element or `href`
   (`active.ts`, `svg.ts`, `xml.ts`).
+- AC-16 (Fable review H, N3): the `@namespace` `url()` exemption holds
+  only in a style sheet (a css file or style element), never in a
+  markup attribute value (`active.ts`).
 - AC-8: each fix has a test named with its acceptance ID that fails
   before the fix; README, PRD-001 R65 and plan backlog item 8 state the
   new refusals and the accepted false refusals.
@@ -212,6 +215,18 @@ strings (one misread `url(` token shifts every later string).
   space; the lookaheads after a name stay wide (they only refuse more),
   and `hasSvgRoot` now wants XML white space, `/` or `>` after `<svg`.
   Sweep: none refused more.
+- AC-16: confirmed; `<rect mask="\@namespace url(https://…)"/>` passed:
+  the whole-text `url()` pass reads markup as a style sheet. Running that
+  pass without the exemption refused the namespace declarations in style
+  elements that AC-3's test keeps (EPUB and dictionary sheets), so each
+  attribute value outside the named ones now also gets the `url()` rule
+  without it, read only when it holds `(` or an escape. Sweep: none
+  refused more; the linearity test stays at its round H time.
+- Kept wide, as the white space there only adds refusals: `srcset`
+  splitting, css white space removal, the svg DOCTYPE system id, and the
+  lookaheads after a tag name. The URL scheme check now ends values the
+  HTML way as well; U+00A0 before `javascript:` reaches no scheme, as a
+  URL parser strips only U+0000 to U+0020.
 
 ## Independent review
 
