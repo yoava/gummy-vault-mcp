@@ -61,6 +61,9 @@ where the sources are silent, each fail closed:
   `\` before its first `)` may hold a title that `)` does not close: it
   runs to the line end, and the lines after it up to an empty line are
   maybe (quote counts cannot tell where a title ends).
+- An underscore run in a tag at its end or before a character that is no
+  letter, number or mark may close emphasis, where Obsidian ends the tag
+  (`_a #x_` tags `x`): the tag and the part before the run are maybe.
 - A possible indented code block: four columns after block quote
   markers, or five (or a tab) after a list marker or a task box (one
   counting only after one to four spaces), at any nesting of quotes and
@@ -153,7 +156,9 @@ Acceptance:
   character two ways. A tag or frontmatter key with more than 30
   (`MAX_MARK_RUN`, the UAX #15 stream-safe bound) combining marks in a
   row makes tags unknown without being folded (Codex review of 3d846fd,
-  finding 4).
+  finding 4); so does a tag with more than 30 (`MAX_EMPHASIS_ENDS`)
+  underscore runs that may close emphasis, and a 1 MiB tag of such runs
+  is read in under a second.
 
 ## Scope
 
@@ -213,6 +218,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T9 | indented code in containers, `fix(policy): find indented code in containers after a paragraph` | done |
 | T9a | gap before a task box, `fix(policy): count a task box only after a short gap` | done |
 | T10 | math and comment markers, `fix(policy): track math and comment blocks as Obsidian opens them` | done |
+| T11 | underscore emphasis ends, `fix(policy): keep tags maybe where an underscore may close emphasis` | done |
 
 ## Run log
 
@@ -308,6 +314,12 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       or code was sure. 6 tests failed before, pass after; inline pairs
       and clean blocks keep later tags sure. Cost: a comment closed as
       `%% text` now makes every later tag maybe.
+    - T11: a tag's trailing underscores were part of the tag, but
+      Obsidian ends it where they close emphasis (`_#x_` and `_a #x_`
+      tag `x`, also before `-` or `/`): `x` was dropped and `x_` sure.
+      Such a tag and its part before the run are now maybe; past 30
+      such runs in one tag the tags are unknown (AC-6). 7 tests failed
+      before, pass after; underscores between letters stay sure.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without

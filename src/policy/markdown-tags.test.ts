@@ -258,6 +258,23 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     });
   });
 
+  it.each([
+    ["at the tag's end after a hash in emphasis", "_#x_", "x_"],
+    ["at the tag's end", "_a #x_", "x_"],
+    ["on an earlier line", "_a\n#x_", "x_"],
+    ["in a strong run", "__a #x__", "x__"],
+    ["before a hyphen", "_a #x_-y_", "x_-y_"],
+    ["before a slash", "_a #x_/y b_", "x_/y"],
+  ])("TASK-009 AC-3 (PRD-001.R7): an underscore that may close emphasis %s ends the tag there", (_, text, whole) => {
+    expectMaybeX(`${text}\n`);
+    const found = read(`${text}\n`);
+    expect(found !== "unknown" && found.sure).not.toContain(whole);
+  });
+
+  it("TASK-009 AC-3 (PRD-001.R62): an underscore between letters or numbers keeps a tag sure", () => {
+    expect(read("#to_do #a_1 #a__b\n")).toEqual({ sure: ["a_1", "a__b", "to_do"], maybe: [] });
+  });
+
   it("TASK-009 AC-3 (PRD-001.R62): an empty line still ends an HTML block", () => {
     expect(read("<div>\n#x\n\n#y\n")).toEqual({ sure: ["y"], maybe: ["x"] });
   });
@@ -371,6 +388,13 @@ describe("TASK-009 AC-6: linear scanning", () => {
     expect(read(`---\ntags: ["a${marks(32)}"]\n---\n`)).toBe("unknown");
     expect(read(`---\nta${marks(32)}gs: [x]\n---\n`)).toBe("unknown");
     expect(fastest(`#a${marks(48_000)}\n`)).toBeLessThan(1000);
+  });
+
+  it("TASK-009 AC-6 (PRD-001.R46): a tag with more than 30 underscore runs that may close emphasis makes tags unknown", () => {
+    expect(read(`#a${"_-".repeat(30)} #b\n`)).not.toBe("unknown");
+    expect(read(`#a${"_-".repeat(31)} #b\n`)).toBe("unknown");
+    expect(fastest(`#a${"_-".repeat(500_000)}\n`)).toBeLessThan(1000);
+    expect(fastest(`${"#a_- ".repeat(200_000)}\n`)).toBeLessThan(1000);
   });
 
   it("TASK-009 AC-6: a 1 MiB note of escaped reference labels is read in under a second", () => {

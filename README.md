@@ -490,8 +490,10 @@ documents every option. Access is set by rules
   punctuation, the legacy `tag` key, frontmatter whose markers or keys
   readers may take another way) makes a `tag` selector naming it unknown,
   so a limit or deny using it matches whether or not it sits under `not`.
-  A tag or frontmatter key with more than 30 combining marks in a row
-  makes the note's tags unknown.
+  A tag ending in an underscore run that may close emphasis (`_a #x_`)
+  is maybe, and so is the part before the run. A tag or frontmatter key
+  with more than 30 combining marks in a row, or a tag with more than 30
+  such underscore runs, makes the note's tags unknown.
   A selector nests at most 32 deep and expands to at most 10,000 tests,
   counting named selectors as written out; a `property` value must be a
   finite number, a string, a boolean or null.

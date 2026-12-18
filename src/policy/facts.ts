@@ -126,14 +126,14 @@ export function contentFacts(bytes: Uint8Array | undefined, markdown: boolean, m
   const properties = splitProperties(split);
   if (properties === undefined) return { ...UNKNOWN, encrypted };
   const strictBody = bodyTags(split.body);
-  const strict = rawTags(properties, strictBody);
+  const strict = strictBody === undefined ? undefined : rawTags(properties, strictBody);
   if (strict === undefined) return { properties, tags: "unknown", maybeTags: EMPTY_TAGS, encrypted };
   const readings = [strict];
   for (const other of otherSplits(text)) {
     const otherProperties = splitProperties(other);
     // A split that moves only the frontmatter's end keeps the strict body: scan it once.
     const inline = other.body === split.body ? strictBody : bodyTags(other.body);
-    const found = otherProperties === undefined ? undefined : rawTags(otherProperties, inline);
+    const found = otherProperties === undefined || inline === undefined ? undefined : rawTags(otherProperties, inline);
     if (found === undefined) return { properties, tags: "unknown", maybeTags: EMPTY_TAGS, encrypted };
     readings.push(found);
   }

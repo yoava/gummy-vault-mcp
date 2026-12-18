@@ -21,6 +21,13 @@ export interface BodyTags {
 
 type LineClass = "prose" | "code" | "maybe";
 
+/**
+ * The most underscore runs in one tag that may close emphasis; each adds a
+ * maybe prefix, so more would cost quadratic time (AC-6) and make tags
+ * unknown.
+ */
+export const MAX_EMPHASIS_ENDS = 30;
+
 interface Fence {
   readonly char: string;
   readonly length: number;
@@ -50,8 +57,12 @@ type Reference =
   | { readonly part: "title?" }
   | { readonly part: "title"; readonly close: string };
 
-/** Sure and maybe inline tag bodies of a note body (the text after frontmatter), each distinct. */
-export function bodyTags(body: string): BodyTags {
+/**
+ * Sure and maybe inline tag bodies of a note body (the text after
+ * frontmatter), each distinct; undefined when a tag has more than
+ * MAX_EMPHASIS_ENDS possible ends.
+ */
+export function bodyTags(body: string): BodyTags | undefined {
   if (!body.includes("#")) return { sure: [], maybe: [] };
   const lines = body.split(/\r\n|\r|\n/u);
   const { classes, ranges } = classify(lines);
@@ -61,10 +72,11 @@ export function bodyTags(body: string): BodyTags {
   const maybe = new Set<string>();
   /** Per distinct tag: whether its characters alone allow a sure reading. */
   const shape = new Map<string, boolean>();
-  lines.forEach((line, i) => {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
     const kind = classes[i];
     // Under the other line-ending reading a code line may be prose: its tags stay maybe.
-    if (!line.includes("#") || (kind === "code" && !loneCr)) return;
+    if (!line.includes("#") || (kind === "code" && !loneCr)) continue;
     const unsure = mask(line.length, ranges.get(i) ?? []);
     for (const match of line.matchAll(HASH_TAG)) {
       const tag = match[1] ?? "";
@@ -73,9 +85,11 @@ export function bodyTags(body: string): BodyTags {
         if (isDigits(tag)) continue;
         // A match holds only tag characters, so isSureTagBody reduces to these two tests.
         const prefix = unsurePrefix(tag);
-        sureShape = prefix === undefined && !/^\p{N}+$/u.test(tag) && isSureTagBody(tag);
+        const emphasis = emphasisEnds(tag);
+        if (emphasis === undefined) return undefined;
+        sureShape = prefix === undefined && emphasis.length === 0 && !/^\p{N}+$/u.test(tag) && isSureTagBody(tag);
         shape.set(tag, sureShape);
-        if (prefix !== undefined && prefix !== "") maybe.add(prefix);
+        for (const part of [prefix, ...emphasis]) if (part !== undefined && part !== "" && !isDigits(part)) maybe.add(part);
       }
       const at = match.index;
       const end = at + 1 + tag.length;
@@ -89,8 +103,30 @@ export function bodyTags(body: string): BodyTags {
         (end >= line.length || sureEnd(line.charCodeAt(end)));
       (certain ? sure : maybe).add(tag);
     }
-  });
+  }
   return { sure: [...sure], maybe: [...maybe] };
+}
+
+/**
+ * The prefixes of a tag that end at an underscore run that may close
+ * emphasis: one at the tag's end or before a character that is no letter,
+ * number or mark (CommonMark's right-flanking run). Obsidian then ends the
+ * tag before the run (`_a #x_` tags `x`). Undefined past MAX_EMPHASIS_ENDS.
+ */
+function emphasisEnds(tag: string): string[] | undefined {
+  const ends: string[] = [];
+  let at = tag.indexOf("_");
+  while (at >= 0) {
+    let end = at;
+    while (tag.charAt(end) === "_") end++;
+    const next = tag.codePointAt(end);
+    if (next === undefined || !/[\p{L}\p{N}\p{M}]/u.test(String.fromCodePoint(next))) {
+      if (ends.length === MAX_EMPHASIS_ENDS) return undefined;
+      ends.push(tag.slice(0, at));
+    }
+    at = tag.indexOf("_", end);
+  }
+  return ends;
 }
 
 /** Space, tab and ASCII punctuation end a tag for every reader. */
