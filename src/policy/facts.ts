@@ -115,6 +115,8 @@ export function contentFacts(bytes: Uint8Array | undefined, markdown: boolean, m
   } catch {
     return { ...UNKNOWN, encrypted };
   }
+  // A reader that ends lines at a lone CR may find other frontmatter, so its declared tags are unknown.
+  if (text.startsWith("---") && /\r(?!\n)/u.test(text)) return { ...UNKNOWN, encrypted };
   const split = splitFrontmatter(text);
   if (split === undefined) return { ...UNKNOWN, encrypted };
   const { yaml, body, loose } = split;
@@ -124,8 +126,9 @@ export function contentFacts(bytes: Uint8Array | undefined, markdown: boolean, m
   const declared = declaredTags(properties);
   if (declared === undefined) return { properties, tags: "unknown", maybeTags: EMPTY_TAGS, encrypted };
   const inline = bodyTags(body);
-  // A reader that does not take a marker with trailing blanks reads the YAML as body text.
-  const asBody = loose && yaml !== undefined ? bodyTags(yaml) : { sure: [], maybe: [] };
+  // A reader that does not take a marker with trailing blanks reads the whole note as body text,
+  // where a fence opened in the YAML can change which body lines are code.
+  const asBody = loose ? bodyTags(text) : { sure: [], maybe: [] };
   const tags = new Set<string>();
   const unsure: string[] = [...declared.maybe, ...inline.maybe, ...asBody.sure, ...asBody.maybe];
   for (const raw of [...declared.sure, ...inline.sure]) {

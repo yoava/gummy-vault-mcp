@@ -65,7 +65,9 @@ where the sources are silent, each fail closed:
   U+2E00-2E7F: the zero-width joiner, `‼`); otherwise it and the part
   before that character are maybe (the help's "other symbols" is
   unbounded). A tag whose case fold (R46) differs from lowercasing (`ß`,
-  `ﬁ`, final sigma) is maybe. A body with a lone CR has only maybe tags.
+  `ﬁ`, final sigma) is maybe. A body with a lone CR has only maybe tags,
+  its fenced lines included; a note that opens with `---` and holds a
+  lone CR has unknown properties and tags.
 - A line ending inside an inline construct that may continue (an HTML
   tag or attribute, a link destination or title, a reference definition
   title, a wikilink, odd `$`) makes the following lines maybe up to a
@@ -79,7 +81,9 @@ where the sources are silent, each fail closed:
   number or date), the legacy `tag` key and any other spelling folding
   to `tags` or `tag` give maybe tags; a value that is not text still
   makes tags unknown. When a `---` marker line has trailing blanks, a
-  `#tag` in the YAML is maybe (a reader may not take it as frontmatter).
+  `#tag` anywhere in the note, read as one body, is maybe (a reader may
+  not take it as frontmatter, and a fence opened in the YAML moves which
+  body lines are code).
 - When the scanner cannot tell where a construct ends (a fence line
   inside another open construct, a fence line less indented than its
   opener, `%%`, `$$` or `<!--` inside a code span), every later tag is
@@ -170,7 +174,11 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
   attributes and link or reference titles spanning lines (Medium); an
   ASCII control character ending a tag (Low). Its Low notes on lone CR,
   case folding, YAML 1.1 scalars and trailing-blank frontmatter markers
-  were fixed fail-closed too.
+  were fixed fail-closed too. The automated security review of 3d846fd
+  found two more parser differentials (Medium), fixed with tests: fenced
+  lines skipped under a lone CR, and a loose frontmatter marker whose
+  YAML opens a fence; the same reading also left frontmatter split at
+  lone CRs unseen, now unknown.
 - Speed at 8 MiB (the default `fileBytes`), local macOS: blank lines
   took 4.6 s before a blank-line fast path. The first Linux suite run
   failed AC-6 (1 MiB of `#a`: 2.6 s under suite load, 135 ms locally);

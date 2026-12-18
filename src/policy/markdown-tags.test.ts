@@ -165,6 +165,22 @@ describe("TASK-009 AC-4: frontmatter", () => {
     expect(read("---\ntags: [a]\n#x\n---\n")).toEqual({ sure: ["a"], maybe: [] });
   });
 
+  it("TASK-009 AC-4 (PRD-001.R7): with a loose marker, a #tag in a fence that only the frontmatter split closes is maybe", () => {
+    // Read as one body, the fence opened in the YAML closes at the body's first fence line, leaving #x as prose.
+    expect(read("--- \ntags: [a]\nnote: |\n  ```\n---\n```\n#x\n```\n")).toEqual({ sure: ["a"], maybe: ["x"] });
+    expect(read("---\ntags: [a]\nnote: |\n  ```\n---\n```\n#x\n```\n")).toEqual({ sure: ["a"], maybe: [] });
+  });
+
+  it("TASK-009 AC-4 (PRD-001.R7): a note opening with a marker and holding a lone CR has unknown tags", () => {
+    expect(read("---\rtags: [secret]\r---\rbody\n")).toBe("unknown");
+    expect(read("--- \r\ntags: [a]\r\n---\r\n#x\rbody")).toBe("unknown");
+  });
+
+  it("TASK-009 AC-1 (PRD-001.R7): with a lone CR, a #tag on a fenced line is maybe", () => {
+    expect(read("x\r```\n#secret\n```\n")).toEqual({ sure: [], maybe: ["secret"] });
+    expect(read("```\n#secret\n```\n")).toEqual({ sure: [], maybe: [] });
+  });
+
   it("TASK-009 AC-4 (PRD-001.R7): a value that is not text keeps tags unknown", () => {
     expect(read("---\ntags: [1, a]\n---\n")).toBe("unknown");
     expect(read("---\ntag: {a: 1}\n---\n")).toBe("unknown");

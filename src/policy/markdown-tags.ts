@@ -56,7 +56,8 @@ export function bodyTags(body: string): BodyTags {
   const shape = new Map<string, boolean>();
   lines.forEach((line, i) => {
     const kind = classes[i];
-    if (kind === "code" || !line.includes("#")) return;
+    // Under the other line-ending reading a code line may be prose: its tags stay maybe.
+    if (!line.includes("#") || (kind === "code" && !loneCr)) return;
     const unsure = mask(line.length, ranges.get(i) ?? []);
     for (const match of line.matchAll(HASH_TAG)) {
       const tag = match[1] ?? "";
