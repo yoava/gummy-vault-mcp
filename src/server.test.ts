@@ -353,6 +353,13 @@ describe("PRD-001.R22 walking skeleton over a Unix socket", () => {
     expect((await rpc({ jsonrpc: "2.0", id: 24, method: "ping" }, [], "/vault-a/mcp?x=1")).status).toBe(200);
   });
 
+  it.each(["/x/../mcp", "/vault-a/%2e%2e/mcp", "/./mcp", "//x/mcp", "http://x/mcp", "/vault-a\\mcp", "/mcp#f"])(
+    "answers 404 for %s, which a URL parser would resolve onto a configured path",
+    async (path) => {
+      expect((await rpc({ jsonrpc: "2.0", id: 25, method: "ping" }, [], path)).status).toBe(404);
+    },
+  );
+
   it("answers 404 off the MCP path, after authentication", async () => {
     const token = await mint(key);
     const reply = await send(socket, {
