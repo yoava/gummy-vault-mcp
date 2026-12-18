@@ -4,6 +4,7 @@ import { parseDocument } from "yaml";
 import type { AccessRules, Bounds, Config, Grant, Permission, RulesDocument } from "../contracts.js";
 import { listenTarget } from "../http/listen.js";
 import { loadRules } from "../policy/rules.js";
+import { hostRootType, type RootType } from "../fs/root-type.js";
 import { uploadProblem } from "../upload/types.js";
 import { errorCode } from "../resolver/fd.js";
 import { patternProblem } from "../view/grants.js";
@@ -434,8 +435,15 @@ export type IdentityOf = (path: string) => Promise<Identity>;
 
 export const statIdentity: IdentityOf = (path) => stat(path, { bigint: true });
 
-/** Reads the configuration file at start (R47); refuses on any problem (R9). */
-export async function loadConfig(path: string, identityOf: IdentityOf = statIdentity): Promise<Config> {
+/**
+ * Reads the configuration file at start (R47); refuses on any problem (R9),
+ * a root on a filesystem `rootType` refuses included.
+ */
+export async function loadConfig(
+  path: string,
+  identityOf: IdentityOf = statIdentity,
+  rootType: RootType = hostRootType,
+): Promise<Config> {
   const read = await openConfig(path);
   const config = parseConfig(read.text);
   let root: string;
@@ -449,6 +457,8 @@ export async function loadConfig(path: string, identityOf: IdentityOf = statIden
     throw new ConfigError(["root: must be an existing folder"]);
   }
   const problems: string[] = [];
+  const rootProblem = await rootType(root);
+  if (rootProblem !== undefined) problems.push(`root: ${rootProblem}`);
   const placement = await placementProblem(root, read, identityOf);
   if (placement !== undefined) problems.push(`configuration file: ${placement}`);
   const file = await leafOutside(rootId, config.audit.file, "audit.file", identityOf, problems);

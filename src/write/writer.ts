@@ -13,6 +13,7 @@ import {
   segmentsOf,
 } from "../resolver/fd.js";
 import { createFlags, dirFlags, fileFlags } from "../fs/flags.js";
+import { hostRootType, type RootType } from "../fs/root-type.js";
 import type { FileFacts } from "../contracts.js";
 import { readChecked, type OpenStatus } from "../resolver/resolver.js";
 import { revisionOf } from "./revision.js";
@@ -100,6 +101,8 @@ export interface WriterOptions {
   readonly hooks?: WriterHooks;
   /** mv candidates, first that supports --update=none-fail and --no-copy wins. */
   readonly mv?: readonly string[];
+  /** The filesystem check on the held root; the running host's when absent. */
+  readonly rootType?: RootType;
 }
 
 const DEFAULT_MV = ["/usr/bin/mv", "/bin/mv"];
@@ -169,7 +172,7 @@ export class LinuxWriter {
     this.#where.set(rootHandle, "");
   }
 
-  /** Pins `root` and finds an mv that refuses to replace or copy; throws when none does. */
+  /** Pins `root` and finds an mv that refuses to replace or copy; throws when none does, or when the root type is refused. */
   static async create(root: string, options: WriterOptions = {}): Promise<LinuxWriter> {
     if (process.platform !== "linux") throw new Error("unsupported platform");
     // Checked here, so a missing flag stops the start by name instead of failing each write.
@@ -178,7 +181,7 @@ export class LinuxWriter {
     const mv = await findMv(options.mv ?? DEFAULT_MV);
     const newMode = 0o666 & ~(await processUmask());
     const hooks = options.hooks ?? {};
-    const { real, handle } = await openRoot(root);
+    const { real, handle } = await openRoot(root, options.rootType ?? hostRootType);
     try {
       const rootMount = await (hooks.mountOf ?? mountId)(handle);
       return new LinuxWriter(real, handle, rootMount, mv, newMode, hooks);

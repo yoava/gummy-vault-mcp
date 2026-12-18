@@ -3,7 +3,7 @@
 [![ci](https://github.com/yoava/gummy-vault-mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yoava/gummy-vault-mcp/actions/workflows/ci.yml)
 [![version](https://img.shields.io/github/v/tag/yoava/gummy-vault-mcp?sort=semver&label=version)](https://github.com/yoava/gummy-vault-mcp/tags)
 [![license](https://img.shields.io/github/license/yoava/gummy-vault-mcp)](LICENSE)
-![platform: Linux](https://img.shields.io/badge/platform-Linux-blue)
+![platform: Linux, Windows through WSL 2](https://img.shields.io/badge/platform-Linux%20%7C%20WSL%202-blue)
 
 A secure MCP server that lets AI agents read and use a folder of Markdown
 notes. Works with Obsidian vaults (unofficial; not affiliated with or endorsed
@@ -18,10 +18,8 @@ with or endorsed by Anthropic or OpenAI).
 
 ## Running
 
-Requires Node 26.15.0 on Linux (the path resolver refuses other platforms).
-Where an open flag is missing (Windows has no `O_NOFOLLOW`), the first open
-that needs it fails naming the flag; `--version`, `diff` and
-`migrate-config` need none and still run.
+Requires Node 26.15.0 on Linux, or on Windows inside WSL 2 (see
+[Platforms](#platforms)).
 
 ```sh
 npm ci && npm run build
@@ -36,6 +34,57 @@ node dist/cli.js --version
 The server has no public listener and authenticates every request with a
 Cloudflare Access assertion. Deploy it behind Cloudflare Tunnel and Access:
 [docs/current/runbooks/deploy-cloudflare.md](docs/current/runbooks/deploy-cloudflare.md).
+
+## Platforms
+
+| Host | Status |
+| --- | --- |
+| Linux | Supported |
+| Windows | Through WSL 2 only, with the vault in the distro's own filesystem |
+| macOS | Unsupported until the native addon ([ADR-004](docs/current/adr/ADR-004-cross-platform.md)) |
+
+On macOS, native Windows and an unsupported WSL, `serve`, `dry-run`,
+`explain` and `audit` exit 1 with one line before reading any file;
+`--version`, `diff` and `migrate-config` run as on Linux. A vault shared
+into a Linux VM or container from a macOS or Windows host is unsupported.
+
+### Windows through WSL 2
+
+1. In an administrator PowerShell: `wsl --install -d Ubuntu-24.04`;
+   `wsl --list --verbose` must show the distro at version 2.
+2. In the distro, turn on systemd if it is off: add `[boot]` and
+   `systemd=true` to `/etc/wsl.conf`, then run `wsl --shutdown` from
+   Windows.
+3. In the distro, install Node 26.15.0, then clone and build the server in
+   your home folder, not under `/mnt/c`.
+4. Keep the vault in the distro's own filesystem, such as `~/vault`.
+5. Run the server and `cloudflared` inside the distro as systemd services:
+   [docs/current/runbooks/deploy-cloudflare.md](docs/current/runbooks/deploy-cloudflare.md).
+
+Windows apps such as Obsidian open the vault at
+`\\wsl.localhost\<distro>\home\<user>\vault`. Caveats:
+
+- They write as the distro's default user; run the server as that user so
+  it can read and change what they write.
+- They write alongside the server. An edit through the server whose
+  revision no longer matches the file is refused, so nothing is
+  overwritten unseen, but the caller must read the file again.
+- Over `\\wsl.localhost`, Obsidian can be slow or fail.
+- The vault is reachable only while the distro runs.
+
+Under WSL, a root whose filesystem is not ext4 (or ext2, ext3), btrfs or
+xfs is refused, at load and again on the opened root folder: a vault under
+`/mnt/c` fails with `root: filesystem type 0x1021997 is not supported under
+WSL`. The check covers the root's own mount only: a filesystem mounted
+below the root is read by the reader and refused by the writer, and is
+unsupported.
+
+Supported profile: WSL 2 with Microsoft's stock kernel, whose release
+(`uname -r`) ends in `-microsoft-standard-WSL2`. WSL 1, or a kernel that
+names Microsoft or registers WSL interop (`/proc/sys/fs/binfmt_misc/WSLInterop`
+or `WSLInterop-late`) without that ending, is refused as an unsupported or
+unknown WSL. A custom kernel with neither marker cannot be told from native
+Linux: it runs as Linux, without the filesystem check.
 
 ## What the server reads, stores, logs and sends
 

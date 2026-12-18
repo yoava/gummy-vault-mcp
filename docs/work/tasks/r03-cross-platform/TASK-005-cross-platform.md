@@ -287,7 +287,7 @@ between S1 and S2 (S1 is independent and can also land after it):
 | Key | Scope | Status |
 | --- | --- | --- |
 | S1 identity | `fix(config)`: AC-5; `config.ts`, `cli.ts` `--prev-config`, tests, case-insensitive record | done |
-| S2 platforms | `feat`: AC-1 to AC-4, AC-7; `host.ts`, `root-type.ts`, `cli.ts`, resolver, writer, wiring test, README, runbook, CI patch | planned |
+| S2 platforms | `feat`: AC-1 to AC-4, AC-7; `host.ts`, `root-type.ts`, `cli.ts`, resolver, writer, wiring test, README, runbook, CI patch | done; CI patch awaits the owner |
 | S3 evidence | `test`: AC-6 and AC-8, on the final release code; plan backlog; close this task | planned |
 
 ## Run log
@@ -299,6 +299,13 @@ between S1 and S2 (S1 is independent and can also land after it):
   case-insensitive record ran on macOS only; Linux needs root (S3 step 4).
 - 2026-12-18: S1 fix round for the Codex review (below): same gates on
   the final tree.
+- 2026-12-18: S2 landed (AC-1 to AC-4, AC-7). Gates on the final tree:
+  tsc, eslint, `make docs`, `git diff --check`, the Linux suite (exit 0).
+  Each new test failed on 15e3fe2 (production code there, final tests and
+  test support). The CI job for AC-8 is
+  `tmp/patches/TASK-005-ci-refusal.patch`, for the owner to apply; its
+  steps ran by hand on macOS and passed. Other-family and security review
+  of S2: pending.
 
 ## Deviations
 
@@ -315,6 +322,16 @@ between S1 and S2 (S1 is independent and can also land after it):
 - S1: macOS `realpath` returns the on-disk case (APFS and FAT), so the
   case-insensitive record shows refusal before and after; the Linux
   case moved to S3 step 4.
+- S2: the descriptor check sits in `openRoot` (`fd.ts`), which the
+  resolver and writer share; it closes the root on refusal.
+- S2: the wiring takes the check through `wiringWith(rootType)`; the
+  test injects `statfs` into the real `rootTypeCheck`. The wiring now
+  creates the dry-run resolver, so the same check covers `dry-run`.
+- S2: CLI tests of other behavior that run vault commands inject a Linux
+  host, since on a macOS development machine the host refusal now comes
+  first; their assertions are unchanged.
+- S2: README drops the open-flag paragraph: on Windows the host refusal
+  now comes first. The flag check stays as defense in depth.
 
 ## Independent review
 

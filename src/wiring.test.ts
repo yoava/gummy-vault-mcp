@@ -1,10 +1,12 @@
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FakeAudit } from "./audit/testing.js";
+import { run } from "./cli.js";
 import { validateConfig } from "./config/config.js";
-import { wiring } from "./wiring.js";
+import { EXT4, heldPaths, V9FS, wsl2RootType } from "./fs/testing.js";
+import { wiring, wiringWith } from "./wiring.js";
 
 describe.skipIf(process.platform !== "linux")("PRD-001.R33 wiring", () => {
   let root: string;
@@ -37,5 +39,88 @@ describe.skipIf(process.platform !== "linux")("PRD-001.R33 wiring", () => {
     } finally {
       await opened.close();
     }
+  });
+});
+
+describe.skipIf(process.platform !== "linux")("TASK-005 AC-3 (PRD-001.R9): the WSL root allowlist through the real wiring", () => {
+  const REFUSAL = `root: filesystem type 0x1021997 is not supported under WSL; keep the vault in the distro's own ext4, btrfs or xfs filesystem (README "Platforms")`;
+  const PROC_FD = expect.stringMatching(/^\/proc\/self\/fd\/\d+$/u) as unknown;
+  let base: string;
+  let root: string;
+  let auditFile: string;
+
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), "wiring-wsl-")));
+    root = join(base, "vault");
+    auditFile = join(base, "audit.jsonl");
+    await mkdir(root);
+  });
+
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  /** `serve` under WSL 2 whose statfs answers `types` in order; the run's exit, its last error line and each statfs call. */
+  async function serve(types: readonly number[], writes: boolean) {
+    const file = join(base, "config.yaml");
+    await writeFile(
+      file,
+      [
+        `root: ${root}`,
+        "audit:",
+        `  file: ${auditFile}`,
+        `  keyFile: ${join(base, "audit.key")}`,
+        "http:",
+        `  socket: ${join(base, "mcp.sock")}`,
+        "cloudflare:",
+        "  teamDomain: https://example.cloudflareaccess.com",
+        "  audience: example-audience",
+        `writes: ${String(writes)}`,
+        "principals:",
+        "  owner: { issuer: https://example.cloudflareaccess.com, email: owner@example.com }",
+        "rules:",
+        '  - { id: owner-all, files: { path: ["**"] }, allow: { owner: [list] } }',
+        "",
+      ].join("\n"),
+    );
+    const { rootType, calls } = wsl2RootType(types);
+    const err: string[] = [];
+    const code = await run(["serve", "--config", file], { out: () => undefined, err: (l) => err.push(l) }, {
+      wiring: wiringWith(rootType),
+      untilStopped: () => Promise.resolve(),
+      host: { platform: "linux", wsl: "wsl2" },
+    });
+    return { code, last: err.at(-1), calls };
+  }
+
+  const exists = (path: string): Promise<boolean> => access(path).then(() => true, () => false);
+
+  it("TASK-005 AC-3: a root refused by path stops the start before the audit log exists", async () => {
+    expect(await serve([V9FS], false)).toEqual({ code: 1, last: `serve: invalid configuration:\n${REFUSAL}`, calls: [{ path: root }] });
+    expect(await exists(auditFile)).toBe(false);
+    expect(await exists(join(base, "audit.key"))).toBe(false);
+  });
+
+  it("TASK-005 AC-3: a root allowed by path and refused on the resolver's descriptor closes the root and the audit log", async () => {
+    expect(await serve([EXT4, V9FS], false)).toEqual({
+      code: 1,
+      last: `serve: ${REFUSAL}`,
+      calls: [{ path: root }, { path: PROC_FD, held: root }],
+    });
+    expect(await exists(auditFile)).toBe(true);
+    const held = await heldPaths();
+    expect(held).not.toContain(root);
+    expect(held).not.toContain(auditFile);
+  });
+
+  it("TASK-005 AC-3: with writes on, a refusal on the writer's descriptor closes both root handles and the audit log", async () => {
+    expect(await serve([EXT4, EXT4, V9FS], true)).toEqual({
+      code: 1,
+      last: `serve: ${REFUSAL}`,
+      calls: [{ path: root }, { path: PROC_FD, held: root }, { path: PROC_FD, held: root }],
+    });
+    const held = await heldPaths();
+    expect(held).not.toContain(root);
+    expect(held).not.toContain(auditFile);
   });
 });

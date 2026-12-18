@@ -13,6 +13,7 @@ import {
   withResolvedRoot,
 } from "./config/config.js";
 import { migrateConfigText } from "./config/migrate.js";
+import { hostOf, type Host } from "./fs/host.js";
 import { type AcceptedConfig, diffConfigs, EMPTY_CONFIG, type RulesDiff } from "./policy/diff.js";
 import { auditAccess, callerOf, explain, formatAudit, formatExplanation, type Inspection } from "./policy/explain.js";
 import { uploadExtensions } from "./upload/types.js";
@@ -33,6 +34,8 @@ export interface CliDeps {
   readonly untilStopped: () => Promise<void>;
   /** Stats a path for the `--prev-config` placement check; real stats when absent. */
   readonly identityOf?: IdentityOf;
+  /** The host the vault commands judge; the running host when absent. */
+  readonly host?: Host;
 }
 
 export const USAGE = [
@@ -130,6 +133,23 @@ function parse(args: readonly string[]): Command | undefined {
   return undefined;
 }
 
+/**
+ * Why the vault commands (`serve`, `dry-run`, `explain`, `audit`) cannot run
+ * on this host, or undefined (ADR-004 M0, W0): one line, before any file is read.
+ */
+function hostRefusal(host: Host): string | undefined {
+  if (host.platform === "darwin") {
+    return 'macOS is not supported until the native addon ships; see README "Platforms"';
+  }
+  if (host.platform === "win32") {
+    return 'native Windows is not supported; run the server inside WSL 2 with the vault in the distro\'s own filesystem; see README "Platforms"';
+  }
+  if (host.wsl === "unknown") {
+    return 'this WSL version is unsupported or unknown; run inside WSL 2 with its stock kernel; see README "Platforms"';
+  }
+  return undefined;
+}
+
 /** Entry point; resolves to the process exit code. */
 export async function run(
   args: readonly string[],
@@ -144,6 +164,13 @@ export async function run(
   if (command === undefined) {
     io.err(USAGE);
     return 2;
+  }
+  if (command.name !== "diff" && command.name !== "migrate-config") {
+    const refusal = hostRefusal(deps.host ?? hostOf());
+    if (refusal !== undefined) {
+      io.err(`${command.name}: ${refusal}`);
+      return 1;
+    }
   }
   try {
     switch (command.name) {

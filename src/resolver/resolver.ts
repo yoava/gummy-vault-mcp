@@ -11,6 +11,7 @@ import {
   segmentsOf,
 } from "./fd.js";
 import { fileFlags } from "../fs/flags.js";
+import { hostRootType, type RootType } from "../fs/root-type.js";
 
 export { segmentsOf, validSegment } from "./fd.js";
 
@@ -63,12 +64,15 @@ export class LinuxResolver implements StatusResolver {
     private readonly hooks: ResolverHooks,
   ) {}
 
-  /** Pins `root` (realpath'd); throws on any platform but Linux, or naming an open flag the platform lacks. */
-  static async create(root: string, hooks: ResolverHooks = {}): Promise<LinuxResolver> {
+  /**
+   * Pins `root` (realpath'd); throws on any platform but Linux, naming an
+   * open flag the platform lacks, or when `rootType` refuses the held root.
+   */
+  static async create(root: string, hooks: ResolverHooks = {}, rootType: RootType = hostRootType): Promise<LinuxResolver> {
     if (process.platform !== "linux") throw new Error("unsupported platform");
     // Checked here, so a missing flag stops the start by name instead of turning every read into "unparseable".
     fileFlags();
-    const { real, handle } = await openRoot(root);
+    const { real, handle } = await openRoot(root, rootType);
     return new LinuxResolver(real, handle, hooks);
   }
 
