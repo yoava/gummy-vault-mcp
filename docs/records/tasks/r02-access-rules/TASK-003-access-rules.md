@@ -226,6 +226,8 @@ last.
   - R4a: case-insensitive Linux mounts go to plan backlog item 1, unfixed.
   - R5: a name-only search hit's bytes count toward searchBytes. a72f15d
     Skipping its open would show files the vault refuses; plan backlog item 7.
+- Codex final recheck, agent A3 fixes (r02-fix-a3):
+  - A1: an alias or non-scalar frontmatter key at any depth makes properties and tags unknown.
 
 ## Independent review
 

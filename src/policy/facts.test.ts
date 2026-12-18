@@ -628,6 +628,15 @@ describe("ADR-003 review fixes: coverage", () => {
     }
     expect(note("---\nkey: \"<<\"\n---\n").properties).not.toBe("unknown");
   });
+
+  it("ADR-003 codex final recheck A1 (ADR-003 facts): an alias or non-scalar key at any depth makes properties and tags unknown", () => {
+    for (const yaml of ["k: &m <<\nc:\n  *m : {tags: [secret]}\n", "k: &m x\nc:\n  *m : 1\n", "c:\n  ? [a, b]\n  : 1\n"]) {
+      const facts = note(`---\n${yaml}---\nbody\n`);
+      expect(facts.properties).toBe("unknown");
+      expect(facts.tags).toBe("unknown");
+    }
+    expect(note("---\nk: &m x\nc:\n  d: *m\n---\n").properties).not.toBe("unknown");
+  });
 });
 
 describe("ADR-003 codex fixes: the fact store", () => {
