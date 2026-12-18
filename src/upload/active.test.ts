@@ -286,6 +286,79 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     for (const [extension, text] of passed) expect(check(extension, text), text).toBeUndefined();
   });
 
+  const EXTERNAL_CSS = (extension: string): string => `${extension} contains an external resource (css)`;
+  const refusesAsCss = (cases: readonly [string, string][]): void => {
+    for (const [extension, text] of cases) expect(check(extension, text), text).toBe(EXTERNAL_CSS(extension));
+  };
+
+  it("PRD-001.R65 Fable review: an @import split by a comment refuses, a /* in an earlier string apart (TASK-012 AC-1)", () => {
+    refusesAsCss([
+      ["css", '@import "/*.css"; @import/**/"https://example.com/x.css";'],
+      ["css", "@import '/*.css'; @import/**/'//example.com/x.css';"],
+      ["html", '<style>@import "/*.css"; @import/**/"https://example.com/x.css";</style><p>x</p>'],
+    ]);
+  });
+
+  it("PRD-001.R65 Fable review: a css URL refuses after leading C0 controls, as a URL parser drops them (TASK-012 AC-2)", () => {
+    refusesAsCss([
+      ["css", 'body{background:url("\\1 https://example.com/x.png")}'],
+      ["css", "body{background:url(\\1f //example.com/x.png)}"],
+      ["css", '@import "\\1 https://example.com/x.css";'],
+      ["css", 'p{background:image-set("\\1f\\1 https://example.com/x.png" 1x)}'],
+      ["html", "<body style='background:url(\"\\1 https://example.com/x.png\")'>x</body>"],
+      ["svg", SVG('<style>rect{fill:url("\\1 https://example.com/p.svg#a")}</style><rect/>')],
+    ]);
+  });
+
+  it("PRD-001.R65 Fable review: an escaped @namespace, or one past a { or in a style attribute, exempts no url() (TASK-012 AC-3)", () => {
+    refusesAsCss([
+      ["css", 'li{list-style:\\@namespace url("https://example.com/x.png")}'],
+      ["css", "li{list-style:\\@namespace url(https://example.com/x.png)}"],
+      ["css", "li{list-style:\\40 namespace url(//example.com/x.png)}"],
+      ["css", "p{color:red}\n@namespace x url(https://example.com/x.png);"],
+      ["css", '@media all { li { list-style: x } } @namespace url("https://example.com/x.png");'],
+      ["html", "<ul><li style='list-style:\\@namespace url(\"https://example.com/x.png\")'>x</li></ul>"],
+      ["html", "<ul><li style='list-style:\\@namespace url(https://example.com/x.png)'>x</li></ul>"],
+      ["svg", SVG('<rect style="list-style:\\@namespace url(https://example.com/x.png)"/>')],
+    ]);
+    const namespaces = [
+      '@charset "utf-8";\n/* namespaces */\n@namespace url(http://www.w3.org/1999/xhtml);\n@namespace svg "http://www.w3.org/2000/svg";',
+      '@namespace d url( "http://example.com/dtds/dictionary.rng" );\n@namespace epub "http://example.com/ops";\nsvg|rect, d|entry { fill: red }',
+    ];
+    for (const css of namespaces) {
+      expect(check("css", css), css).toBeUndefined();
+      expect(check("html", `<style>${css}</style><p>x</p>`), css).toBeUndefined();
+    }
+  });
+
+  it("PRD-001.R65 Fable review: a quoted URL from elsewhere refuses wherever a reader may take a string as one, so a custom property cannot carry one into an image function (TASK-012 AC-4)", () => {
+    refusesAsCss([
+      ["css", ':root{--u:"https://example.com/x.png"} body{background:image-set(var(--u) 1x)}'],
+      ["css", "body{--u:'//example.com/x.png';background:src(var(--u))}"],
+      ["css", ':root{--u:"\\68ttps://example.com/x.png"}'],
+      ["css", ':root{--u: "a.png" 1x,"https://example.com/x.png" 2x}'],
+      ["css", ':root{--e:;--u:var(--e)"https://example.com/x.png"}'],
+      ["css", 'p{background:image(rtl "https://example.com/x.png")}'],
+      ["css", 'p{background:image-set(/* x */ "https://example.com/x.png" 1x)}'],
+      ["html", "<html style='--u:\"https://example.com/x.png\"'><body style='background:image-set(var(--u) 1x)'>x</body></html>"],
+      ["html", '<html style="--u:&quot;https://example.com/x.png&quot;"><body>x</body></html>'],
+      ["html", '<style>:root{--u:"https://example.com/x.png"}</style><p style="background:image-set(var(--u) 1x)">x</p>'],
+      ["svg", SVG('<style>:root{--u:"https://example.com/x.png"}</style><rect/>')],
+      // Accepted false refusals: a string after a colon that starts like a scheme, and such a quoted URL in a comment.
+      ["css", 'p::before{content:"Note: "}'],
+      ["css", '/* source: "https://example.com/" */ p{color:red}'],
+    ]);
+    const passed = [
+      'a[href^="http://"]::after, a[href^=\'mailto:\'], a[href *= "//"] { content: " (" attr(href) ")" }',
+      'p { font-family: "Helvetica Neue", sans-serif; background: image-set("p.png" 1x, "data:image/png;base64,iVBORw0KGgo=" 2x) }',
+      'q::before { content: "\\201C" } p::after { content: " (see http://example.com)" } /* don\'t change this: */',
+      ':root { --u: "images/p.png" } p { background: image-set(var(--u) 1x) }',
+      "/* theme 'A Name'\n   https://example.com/theme */ p { color: red }",
+      "i { background: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' xml:space='preserve'%3E%3C/svg%3E\") }",
+    ];
+    for (const css of passed) expect(check("css", css), css).toBeUndefined();
+  });
+
   it("PRD-001.R65 review: the markup check scales linearly on hostile shapes", ({ annotate }) => {
     const shapes: readonly [string, (n: number) => string][] = [
       ["tag starts", (n) => "<a ".repeat(n)],
@@ -308,6 +381,9 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       ["external links in anchors", (n) => '<a href="https://example.com/">x</a>'.repeat(n)],
       ["css urls", (n) => `<p style="${"url(".repeat(n)}">`],
       ["css strings after an image function", (n) => `<style>p{background:image-set(${'"a'.repeat(n)}`],
+      ["css quotes after equals and white space", (n) => `<style>p{content:${'= \t"a'.repeat(n)}`],
+      ["css strings padded with spaces", (n) => `<style>p{content:${" ".repeat(n)}"${" ".repeat(n)}a`],
+      ["long css strings", (n) => `<style>p{content:"${"a".repeat(n)}`],
     ];
     const notes: string[] = [];
     for (const [name, make] of shapes) {

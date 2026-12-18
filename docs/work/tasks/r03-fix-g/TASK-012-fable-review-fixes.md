@@ -22,13 +22,13 @@ is ambiguous, the check refuses.
 - AC-2: a css URL whose leading characters are C0 controls (by escape
   or raw) refuses as the URL a parser reads (`active.ts`).
 - AC-3: an escaped `\@namespace` before `url(` no longer reaches the
-  namespace exemption; only the xhtml and svg namespace names pass as
-  css URLs (`active.ts`).
-- AC-4: a quoted URL from elsewhere refuses wherever it stands in css,
-  so one defined in a custom property and used through `var()` in an
-  image function refuses, in a css file, a style element and across html
-  `style` attributes; a string after `=` (an attribute selector) and the
-  two namespace names pass (`active.ts`).
+  namespace exemption: it holds only in a style sheet before its first
+  `{`, never in a style attribute (`active.ts`).
+- AC-4: a quoted URL from elsewhere refuses wherever a reader may take
+  the string as a URL (after `(`, `,`, `:`, `)`, a comment, `@import`,
+  `ltr`, `rtl`), so one defined in a custom property and used through
+  `var()` in an image function refuses, in a css file, a style element
+  and across html `style` attributes (`active.ts`).
 - AC-5: the create and move routes check an upload type's content
   against its configured media type too, so a markup type configured as
   css or css configured as markup gets both checks (`check.ts`,
@@ -62,13 +62,16 @@ Confirm each finding with a failing test first, then fix; one
 route AC-5, device stems AC-6, coverage AC-7), each with `Task: 012`.
 
 - css: one rule replaces the image-function string rule: every quote in
-  css (escapes undone, comments kept) starting a URL from elsewhere
-  refuses, read as a URL parser reads a string (leading and trailing C0
-  controls and spaces dropped, tab and line breaks removed), unless the
-  quote follows `=` or the string is a namespace name. This closes AC-1
-  and AC-4 without a css tokenizer; `fold` also drops C0 controls
-  (AC-2); the `@namespace` lookbehind goes, replaced by the two namespace
-  names (AC-3).
+  css (escapes undone, comments kept) that follows what may stand before
+  a URL string in the grammar (`(`, `,`, `:`, `)`, a comment end,
+  `@import`, `ltr`, `rtl`) and starts a URL from elsewhere refuses, read
+  as a URL parser reads a string (leading controls and spaces dropped,
+  tab and line breaks removed). Quotes are never paired, so no comment
+  or string can hide one; a quote closing an attribute inside an inline
+  svg data URL, or in prose in a comment, follows other text and passes.
+  This closes AC-1 and AC-4 without a css tokenizer. `fold` also drops
+  C0 controls (AC-2). The `@namespace` exemption holds only before a
+  style sheet's first `{`, where no url() but `@import`'s loads (AC-3).
 - AC-5: `checkUpload` takes the configured media type and passes it to
   `activeContent`.
 - AC-6, AC-7: widen the device rule; validate with `segmentsOf` in
@@ -81,10 +84,24 @@ real-file sweep of fix F (svg, html and css under /Applications and
 
 Rejected: refusing `var(` inside an image function (needs a paren reading
 that strings, comments and url tokens can each mislead, so a css
-tokenizer); exempting `@namespace` only at statement start (needs the
-escapes the folded text has undone).
+tokenizer); refusing every quote that starts a URL (the first draft:
+`a[href^="http://"]`, the svg namespace attributes inside inline svg
+data URLs, and EPUB and dictionary `@namespace` strings refused, 15
+real files); exempting only the xhtml and svg namespace names (refused
+the real EPUB and dictionary style sheets); a css tokenizer that pairs
+strings (one misread `url(` token shifts every later string).
 
 ## Run log
+
+- AC-1 to AC-4: each test failed before the fix (`expected undefined to
+  be 'css contains an external resource (css)'`).
+- Real-file sweep (6472 UTF-8 css, svg, html and htm paths under
+  /Applications and /System, 3254 outside the /System/Volumes/Data
+  aliases; base 49a5da6 against the fix): the first draft refused 15
+  more files; the final rule refuses none more.
+- Not covered: `attr()` in an image function or `src()` reads a markup
+  attribute this check does not read as css; CSS Values 5 forbids an
+  `attr()` value as a URL, so the check relies on the browser there.
 
 ## Independent review
 
