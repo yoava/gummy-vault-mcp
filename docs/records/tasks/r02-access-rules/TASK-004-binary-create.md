@@ -126,6 +126,9 @@ their prefix (README says so).
     table; OpenDocument formatting and color-scale entry values, any
     `value` typed `formula`, form control `linkedCell` and
     `listFillRange`, and shape `textlink` are checked.
+  - C5 follow-up (coordinator): style css is one range from the first
+    start to the last end any reader accepts, so a prefixed range,
+    commented or CDATA end tags and nesting no longer hide css.
 
 ## Independent review
 
