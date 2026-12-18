@@ -41,7 +41,9 @@ Today, from code reading:
   `file-audit.ts:180`, `accepted.ts:62`).
 - `http.socketMode` takes any mode up to 0o777, both in `readHttp`
   (`config.ts:260`) and in `listenTarget` (`listen.ts:26`), which
-  `startServer` calls on the `Config` it is given (`server.ts:21`).
+  `validateConfig` calls for every parse, offline commands included
+  (`config.ts:326`), and `startServer` calls on the `Config` it is given
+  (`server.ts:21`).
   `WideningKind` (`diff.ts:23-51`) has no listener kind, so a wider
   socket, another `http.host` or `allowNonLoopback` turned on starts
   without an ack. Every request still needs a valid Access token
@@ -65,8 +67,11 @@ Acceptance:
   without `~`, so refusing exact short-name aliases belongs to W2's
   on-disk checks. The resolver, the writer and the views refuse such a
   path before any lookup; `list` and `search` check an explicit folder
-  with the same rules before the vault walk starts; a walk reports such
-  an entry as special (R2; ADR-004 Breaks 5).
+  with the same rules before the vault walk starts. A walk keeps today's
+  order (`fd.ts:136-138`): a dot-named entry, `..namedfork` included, is
+  skipped unless `includeDot` admits it; any other entry with a refused
+  name, or an admitted dot-named one, is reported as special (R2; ADR-004
+  Breaks 5).
 - AC-3: Attack tests on Linux, with a real folder `fork.md` holding
   `..namedfork/rsrc`, which `LinuxResolver.openStatus` serves today:
   after H1, a resolver read, a writer create at that path, and a writer
@@ -79,12 +84,13 @@ Acceptance:
   read's catch unchanged. `diff` and `migrate-config` read without the
   check (R9, R47; owner auth review 2026-12-18).
 - AC-5: A listener change starts only as W31 (Q3) decides. On the
-  default, `listenTarget`, the listener validation `startServer` shares,
-  refuses a `http.socketMode` with any bit for other (0o007), so a
-  `Config` supplied to `startServer` is refused too; `readHttp` keeps
-  accepting modes up to 0o777, so `diff` and `migrate-config` accept such
-  an older configuration and print a warning that `serve` refuses it (R9,
-  R47; owner auth review 2026-12-18).
+  default, one predicate, `socketModeTooOpen` in `listen.ts` (any bit for
+  other, 0o007), decides the socket mode everywhere: `loadConfig` refuses
+  it as a configuration error and `startServer` refuses it on a supplied
+  `Config`; `listenTarget` keeps only the shared address checks, so
+  parsing for `diff` and `migrate-config` accepts such an older
+  configuration and they print a warning, from the same predicate, that
+  `serve` refuses it (R9, R47; owner auth review 2026-12-18).
 
 ## Scope
 
@@ -145,10 +151,16 @@ Negative scope:
   inherit them. `list` and `search` run `segmentsOf` on a non-root
   folder before the walk and answer `invalid-path`; their tests give a
   vault whose `candidates()` fails the test if called.
-- AC-3's no-open assertion: the resolver test checks its `afterSegment`
-  hook never runs; the writer tests use a passthrough `vi.mock` of
-  `node:fs/promises` that records every `open` after
-  `LinuxWriter.create` and expect none.
+- AC-3's no-open assertion: the resolver and writer tests share one
+  passthrough `vi.mock` of `node:fs/promises` that records every `open`,
+  `lstat` and `opendir` once `LinuxResolver.create` or
+  `LinuxWriter.create` returns; each test asserts the refusal reason
+  (`outside-root` for the resolver) and zero recorded calls, so a failed
+  open attempt or a leaf open also counts (`afterSegment` runs only after
+  a successful folder open, `resolver.ts:91-95`).
+- Walk tests: a vault holding `fork.md/..namedfork/rsrc` and `a:b.md`;
+  without `includeDot` the walk omits the fork entry and reports `a:b.md`
+  as special; with `includeDot` admitting it, the fork entry is special.
 - H2: `readConfigText` takes an `owned` option; `loadConfig` and the
   `--prev-config` read set it; the check runs `requireOwner` on the
   opened handle's `stat` with the shared 0o022 mask and throws a
@@ -157,9 +169,10 @@ Negative scope:
   `chmod` fixtures (0o664 and 0o646 refused, 0o600 and 0o644 accepted),
   each for the configuration and for `--prev-config` separately, and
   `diff` unaffected.
-- H3 (default B): `listenTarget` refuses any of 0o007; `readHttp` adds a
-  warning for it; `diff` and `migrate-config` print configuration
-  warnings to stderr. Tests: 0o660 accepted, 0o604 and 0o666 refused,
+- H3 (default B): `socketModeTooOpen` in `listen.ts`; `loadConfig` and
+  `startServer` refuse on it; `validateConfig` adds a warning on it;
+  `listenTarget` keeps its address checks and 0..0o777 range; `diff` and
+  `migrate-config` print configuration warnings to stderr. Tests: 0o660 accepted, 0o604 and 0o666 refused,
   each through YAML (`loadConfig`, then `serve`) and through
   `startServer` with a supplied `Config`; `diff` and `migrate-config`
   exit as before with the warning.
@@ -195,9 +208,11 @@ the complete fix and can follow as a CHG if the owner wants it.
   check at use.
 - Refusing only names starting with `..namedfork`: `..`-prefixed names
   have no other use, and ADR-004 Breaks 5 refuses the prefix.
-- The socket mode bound in `readHttp` only: `diff` and `migrate-config`
-  would reject older configurations while `startServer` still accepted
-  the mode from a supplied `Config`.
+- The socket mode bound in `readHttp` only: `startServer` would still
+  accept the mode from a supplied `Config`.
+- The bound in `listenTarget`: `validateConfig` calls it on every parse
+  (`config.ts:326`), so `diff` and `migrate-config` would reject older
+  configurations.
 
 ### Open questions for the owner
 
@@ -239,6 +254,13 @@ Plan review, Codex (session 01a28766-ba92-7133-a29a-4c3007cba031), at
 turn an owner error into "not readable UTF-8" (`config.ts:394-396`).
 Not checkable here: Windows assigning a short name without `~` (cited
 `fsutil file` page). Each point is addressed above.
+
+Plan re-review, same session, at a41e040: hold on two points, both
+checked and holding: `afterSegment` runs only after a successful folder
+open (`resolver.ts:91-95`), and `heldEntries` skips dot names before the
+special check (`fd.ts:136-138`); `validateConfig` calls `listenTarget`
+on every parse (`config.ts:326`). Addressed in AC-2, AC-3, AC-5 and the
+Approach.
 
 ## Outcome
 
