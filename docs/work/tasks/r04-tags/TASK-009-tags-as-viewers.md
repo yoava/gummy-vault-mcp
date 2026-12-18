@@ -62,8 +62,11 @@ where the sources are silent, each fail closed:
   runs to the line end, and the lines after it up to a blank line are
   maybe (quote counts cannot tell where a title ends).
 - A possible indented code block: four columns after block quote
-  markers, or five (or a tab) after a list marker, at any nesting of
-  quotes and list items.
+  markers, or five (or a tab) after a list marker or task box, at any
+  nesting of quotes and list items. After a paragraph line only plain
+  indentation continues the paragraph; a list or quote marker on the
+  line, or a quote marker on the line before (Obsidian), still makes it
+  possible code.
 - A `#` after anything other than a space, tab or line start (`**#a**`,
   `(#a)`, `x#a`, `\#a`, a URL fragment) gives a maybe tag. A tag is sure
   only when a space, tab, ASCII punctuation or the line end follows it
@@ -200,6 +203,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T5a | uncertain link titles, `fix(policy): carry every uncertain link title to the next line` | done |
 | T7 | blank-line ends, `fix(policy): end carried constructs only at an empty line` | done |
 | T8 | reference definitions, `fix(policy): follow reference definitions past empty lines` | done |
+| T9 | indented code in containers, `fix(policy): find indented code in containers after a paragraph` | done |
 
 ## Run log
 
@@ -271,6 +275,12 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       was sure. 6 tests failed before, pass after; guards that a
       definition ends at an unrelated line, that a footnote starts none,
       and an escaped `\]` in a label, pass both.
+    - T9: after a paragraph line the scanner never looked for indented
+      code, though a list item or quote marker interrupts the
+      paragraph (`a\n- -     #x`), Obsidian reads an indented line
+      after a quote line as code, and a task box (`- [ ]     #x`) was
+      not part of the marker. 6 tests failed before, pass after; list
+      and paragraph continuations stay sure.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without

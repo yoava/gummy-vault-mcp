@@ -206,6 +206,24 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expect(read("[^1]: note\n\n#y\n")).toEqual({ sure: ["y"], maybe: [] });
   });
 
+  it.each([
+    ["a list item after a list item", "- a\n-     #x"],
+    ["a nested list item after a paragraph line", "a\n- -     #x"],
+    ["a block quote after a paragraph line", "a\n>     #x"],
+    ["an indented line after a block quote line", "> a\n    #x"],
+    ["an indented line after a block quote in a list item", "- a\n  > b\n      #x"],
+    ["a task list item", "- [ ]     #x"],
+  ])("TASK-009 AC-3 (PRD-001.R7): indented code in %s is maybe", (_, text) => {
+    expectMaybeX(`${text}\n`);
+  });
+
+  it("TASK-009 AC-3 (PRD-001.R62): an indented line continuing a list item or paragraph stays prose", () => {
+    expect(read("- a\n    - b #y\n- c\n    d #z\n- [ ] e\n      #w\n\nf\n    #v\n")).toEqual({
+      sure: ["v", "w", "y", "z"],
+      maybe: [],
+    });
+  });
+
   it("TASK-009 AC-3 (PRD-001.R62): an empty line still ends an HTML block", () => {
     expect(read("<div>\n#x\n\n#y\n")).toEqual({ sure: ["y"], maybe: ["x"] });
   });

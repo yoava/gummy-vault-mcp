@@ -121,6 +121,8 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
   let loose: Fence | undefined;
   const state = { poisoned: false };
   let paragraph = false;
+  /** Whether the last line read has a block quote marker. */
+  let quotedParagraph = false;
   let reference: Reference | undefined;
   const poison = (from: number): void => {
     state.poisoned = true;
@@ -199,7 +201,11 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
     }
 
     const found = [...markers(line)].filter((kind) => kind !== "span");
-    const indented: boolean = indentedCode(line) && !paragraph;
+    const code = indentedCode(line);
+    // Indentation alone cannot interrupt a paragraph, but a list item or quote marker on the line can,
+    // and Obsidian reads an indented line after a quote line as code.
+    const indented: boolean = code.code && (!paragraph || code.marker || quotedParagraph);
+    quotedParagraph = code.quoted;
     const spans = codeSpans(line);
     const wasOpen = open.size > 0;
     const htmlBlock = !wasOpen && found.includes("html");
@@ -462,27 +468,33 @@ function fencePrefix(line: string, stripped: string): string {
 }
 
 const QUOTE_MARKER = / {0,3}> ?/uy;
-const LIST_MARKER = / {0,3}(?:[-+*]|[0-9]{1,9}[.)])([ \t]+)(?=\S)/uy;
+/** A list marker, a task box after it, and the gap before the item's content. */
+const LIST_MARKER = / {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]+\[[^\]]\])?([ \t]+)(?=\S)/uy;
 
 /**
- * A line a viewer may read as indented code: four columns after block
- * quote markers, or five (or a tab) after a list marker, at any nesting.
+ * Whether a viewer may read a line as indented code (four columns after
+ * block quote markers, or five or a tab after a list marker or task box,
+ * at any nesting); `marker` when a container marker on the line comes
+ * first, and `quoted` when the line has a block quote marker.
  */
-function indentedCode(line: string): boolean {
+function indentedCode(line: string): { code: boolean; marker: boolean; quoted: boolean } {
   let at = 0;
+  let quoted = false;
   for (;;) {
     QUOTE_MARKER.lastIndex = at;
     const quote = QUOTE_MARKER.exec(line);
     if (quote !== null) {
       at += quote[0].length;
+      quoted = true;
       continue;
     }
-    if (columns(line.slice(at, at + 4)) >= 4) return true;
+    const marker = at > 0;
+    if (columns(line.slice(at, at + 4)) >= 4) return { code: true, marker, quoted };
     LIST_MARKER.lastIndex = at;
     const item = LIST_MARKER.exec(line);
-    if (item === null) return false;
+    if (item === null) return { code: false, marker, quoted };
     const gap = item[1] ?? "";
-    if (gap.includes("\t") || gap.length >= 5) return true;
+    if (gap.includes("\t") || gap.length >= 5) return { code: true, marker: true, quoted };
     at += item[0].length;
   }
 }
