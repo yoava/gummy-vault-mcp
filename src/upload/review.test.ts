@@ -1074,7 +1074,8 @@ describe("PRD-001.R65 review: custom XML, link attributes and svg fragments", ()
       ]);
     expect(check("docx", docxSvg(inside))).toBeUndefined();
     expect(check("pptx", pptxSvg(inside))).toBeUndefined();
-    expect(check("docx", docxSvg('<image href="https://example.com/x.png"/>'))).toBe(outside);
-    expect(check("pptx", pptxSvg('<use xlink:href="\\\\host\\x.svg#a"/>'))).toBe("pptx links a target outside the package");
+    // The markup rule refuses a load from elsewhere first (TASK-007 AC-4); the package link rule stays behind it.
+    expect(check("docx", docxSvg('<image href="https://example.com/x.png"/>'))).toBe("docx has an svg part that contains an external resource (href)");
+    expect(check("pptx", pptxSvg('<use xlink:href="\\\\host\\x.svg#a"/>'))).toBe("pptx has an svg part that contains an external resource (href)");
   });
 });

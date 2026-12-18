@@ -80,6 +80,10 @@ wider and needs no grammar).
   first header strictly, so `+10 0.0 obj`, which PDF.js reads as a header,
   skipped the first-page check; now any `/Linearized` name in the raw bytes
   triggers it. Calibration unchanged.
+- AC-4: finding confirmed; `<link rel=stylesheet href=https://...>`, external
+  `src` and css `url()` passed. Two svg-in-Office tests now refuse by the
+  markup rule before the package link rule (message changed, still
+  refused).
 ## Independent review
 
 Pending

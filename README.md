@@ -214,6 +214,19 @@ with that reason, never the content.
   attribute values take more than four reads of the text refuses; escaped
   markup (`&lt;script&gt;`) passes. Editors that write labels as `foreignObject` (such as
   diagram exports) produce svg that refuses.
+- svg, html and css are also refused when a browser would fetch something
+  from elsewhere on open: a URL with a scheme or host (`https:`,
+  `http:host`, `//`, `\\`, any scheme but `data:` image, font, audio or
+  video) in `src`, `srcset`, `poster`, `background`, `data`, `manifest`
+  and the like on any element; in an `href` anywhere but an `a` or `area`
+  start tag (so a style sheet `link`, an svg `image` or `use` refuse);
+  in a css `url()` or `src()` (anywhere in markup text, as presentation
+  attributes such as `fill` take one; `@namespace` apart), after
+  `@import`, or in any string after an image function (`image-set(`,
+  `image(`, `cross-fade(`); an `xml:base` attribute; `http-equiv` naming
+  Link. Relative references, fragments and inline `data:` images pass. An
+  external link passes only where every tag up to it ends one way: no `<`
+  in a tag and no `>` in a quoted value, else it refuses.
 - docx, xlsx, pptx, odt, ods and odp must be strictly structured ZIP files:
   one end record, one disk, no ZIP64, no encryption, stored or deflated
   entries, safe names unique after NFC and full case folding, at most 10,000
