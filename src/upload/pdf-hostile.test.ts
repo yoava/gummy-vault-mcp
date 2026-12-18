@@ -773,3 +773,38 @@ describe("PRD-001.R65 review: every byte is scanned for active names, strings an
     expect(check(pdf({ objectStream: ["<< /Title (Paper /Java#53cript edition) >>"] }))).toBe(JAVASCRIPT);
   });
 });
+
+describe("PRD-001.R65 codex final recheck: cross-reference stream rows are charged as read (C1)", () => {
+  const MB = 1024 * 1024;
+  /** Row data filling the inflate budget but a little. */
+  const ROW_BYTES = LIMITS.inflateBytes - 1024;
+
+  /** A file whose only cross-reference stream has `/W widths` and the given rows. */
+  const xrefOnly = (widths: string, rowCount: number, rows: Buffer): Buffer => {
+    const writer = new PdfWriter("1.5");
+    writer.object(1, "<< /Type /Catalog >>");
+    const at = writer.size;
+    writer.object(2, `<< /Type /XRef /Size ${String(rowCount)} /W ${widths} /Root 1 0 R /Filter /FlateDecode >>`, deflateSync(rows));
+    writer.push(`startxref\n${String(at)}\n%%EOF\n`);
+    return writer.bytes();
+  };
+
+  it("PRD-001.R65 codex final recheck: millions of one-byte rows or of rows naming distinct object streams refuse as too complex, under 2 s and 256 MB", () => {
+    const named = Buffer.alloc(ROW_BYTES - (ROW_BYTES % 4));
+    for (let at = 0, n = 1; at < named.length; at += 4, n += 1) named.writeUInt32BE(0x02000000 + n, at);
+    const shapes: Record<string, Buffer> = {
+      "one-byte rows, each an in-use entry at offset 0": xrefOnly("[0 1 0]", ROW_BYTES, Buffer.alloc(ROW_BYTES)),
+      "four-byte rows, each naming another object stream": xrefOnly("[1 3 0]", named.length / 4, named),
+    };
+    for (const [name, bytes] of Object.entries(shapes)) {
+      const rss = process.memoryUsage().rss;
+      const peak = process.resourceUsage().maxRSS * 1024;
+      const started = process.cpuUsage();
+      expect(check(bytes), name).toBe("pdf is too complex to check");
+      const spent = process.cpuUsage(started);
+      const grown = Math.max(process.memoryUsage().rss - rss, process.resourceUsage().maxRSS * 1024 - peak);
+      expect(grown, `${name}: memory growth`).toBeLessThan(256 * MB);
+      expect((spent.user + spent.system) / 1000, `${name}: CPU ms`).toBeLessThan(2000);
+    }
+  }, 120_000);
+});

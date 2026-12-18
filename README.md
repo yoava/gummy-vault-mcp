@@ -335,7 +335,9 @@ with that reason, never the content.
   stream's data, an object header inside another object before its
   `endobj` or stream, and a file the parser cannot check within four
   characters examined per byte read, sliced or inflated, plus a fixed
-  allowance per file, each inflate call costing 4 KiB of it. Headers and dictionaries are found by linear scans, never a
+  allowance per file, each inflate call costing 4 KiB of it and each
+  cross-reference row 8 characters, charged before the row is read; rows
+  are judged as read, so none is kept. Headers and dictionaries are found by linear scans, never a
   backtracking pattern, so no input slows the check. This is a
   heuristic, not antivirus: a file that passes can still exploit a flawed
   viewer.

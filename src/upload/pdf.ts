@@ -52,6 +52,10 @@ const WORK_FACTOR = 4;
 const INFLATE_CALL_WORK = 4096;
 /** Work every file starts with on top of WORK_FACTOR per byte, so a small file may still inflate its streams. */
 const BASE_WORK = 256 * INFLATE_CALL_WORK;
+/** Work charged per cross-reference row read, before it is judged: rows can be one byte wide, so their count is capped by work, not by bytes. */
+const ROW_WORK = 8;
+/** Work charged per object stream number a cross-reference stream names that the check keeps: each holds memory until the check ends. */
+const KEPT_WORK = 32;
 
 const FLATE = new Set(["FlateDecode", "Fl"]);
 /** Stream types whose decoded bytes a reader parses into objects or offsets. */
@@ -92,7 +96,7 @@ interface Budget {
  * at most `inflateBytes` over at most MAX_STREAMS such streams, and
  * parsing examines at most BASE_WORK plus WORK_FACTOR characters per byte
  * of file and of inflated output, each inflate call costing
- * INFLATE_CALL_WORK.
+ * INFLATE_CALL_WORK and each cross-reference row ROW_WORK.
  */
 export function checkPdf(bytes: Uint8Array, inflateBytes: number): Refusal | undefined {
   const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("latin1");
@@ -165,7 +169,7 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
     if (!Array.isArray(members)) return members;
     if (dict.entries.has("W")) {
       if (stream.level === 1) xrefData.set(stream.at, data);
-      const named = objectStreamsOf(data, dict);
+      const named = objectStreamsOf(data, dict, work);
       if (!(named instanceof Set)) return named;
       for (const number of named) {
         if (objectStreams.has(number)) continue;
@@ -232,15 +236,14 @@ function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberCo
   if (at === undefined || (!(text.startsWith("xref", at) && !isRegular(text.charCodeAt(at + "xref".length))) && headerAt(text, at, work) === undefined)) {
     return rebuildable() ? undefined : NO_XREF;
   }
-  const headers = new Map<number, string | undefined>();
-  /** Whether a header `N G obj` for `key` starts at `offset`, past white space. */
-  const resolves = (offset: number, key: string): boolean => {
-    if (!headers.has(offset)) {
-      const start = offset < text.length ? skipSpace(text, offset, work) : undefined;
-      const header = start === undefined ? undefined : headerAt(text, start, work);
-      headers.set(offset, header === undefined ? undefined : `${String(header.number)} ${String(header.generation)}`);
-    }
-    return headers.get(offset) === key;
+  // Each entry is judged as it is read, and nothing is kept per entry, so memory stays flat however many rows a section has.
+  const resolves: Resolves = (kind, place, last, number) => {
+    if (kind === 2) return last < (memberCounts.get(place) ?? 0);
+    // Quartz marks unused objects in use at offset 0, where only the file header is; readers treat them as free.
+    if (place === 0) return true;
+    const start = place < text.length ? skipSpace(text, place, work) : undefined;
+    const header = start === undefined ? undefined : headerAt(text, start, work);
+    return header !== undefined && header.number === number && header.generation === last;
   };
   const seen = new Set<number>();
   const pending = [first.value];
@@ -248,15 +251,10 @@ function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberCo
     if (seen.has(offset)) continue;
     seen.add(offset);
     if (!Number.isInteger(offset) || offset < 0 || offset >= text.length || work.remaining < 0) return NO_XREF;
-    const section = readSection(text, offset, xrefData, work);
-    if (section === undefined) return NO_XREF;
-    for (const entry of section.entries) {
-      // Quartz marks unused objects in use at offset 0, where only the file header is; readers treat them as free.
-      if (entry.kind === "offset" && entry.offset === 0) continue;
-      if (entry.kind === "offset" ? !resolves(entry.offset, entry.key) : entry.index >= (memberCounts.get(entry.stream) ?? 0)) return NO_XREF;
-    }
+    const trailer = readSection(text, offset, xrefData, work, resolves);
+    if (trailer === undefined) return NO_XREF;
     for (const key of ["Prev", "XRefStm"]) {
-      const next = section.trailer.entries.get(key);
+      const next = trailer.entries.get(key);
       if (next === undefined) continue;
       if (next.kind !== "number") return NO_XREF;
       pending.push(next.value);
@@ -265,26 +263,28 @@ function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberCo
   return undefined;
 }
 
-/** An in-use cross-reference entry: an object at a file offset, or one in an object stream. */
-type XrefEntry = { readonly kind: "offset"; readonly offset: number; readonly key: string } | { readonly kind: "compressed"; readonly stream: number; readonly index: number };
+/**
+ * Whether an in-use cross-reference entry of object `number` resolves:
+ * type 1, a header of that number and generation `last` at file offset
+ * `place`; type 2, index `last` within decoded object stream `place`.
+ */
+type Resolves = (kind: 1 | 2, place: number, last: number, number: number) => boolean;
 
-/** A cross-reference section at `offset`: its in-use entries and its trailer (a stream's own dictionary); undefined when it does not read. */
-function readSection(text: string, offset: number, xrefData: ReadonlyMap<number, Buffer>, work: Work): { entries: XrefEntry[]; trailer: PdfDict } | undefined {
+/** The trailer of the cross-reference section at `offset` (a stream's own dictionary) once each in-use entry `resolves`; undefined when it does not read or one does not resolve. */
+function readSection(text: string, offset: number, xrefData: ReadonlyMap<number, Buffer>, work: Work, resolves: Resolves): PdfDict | undefined {
   const at = skipSpace(text, offset, work);
-  if (text.startsWith("xref", at) && !isRegular(text.charCodeAt(at + "xref".length))) return readTable(text, at + "xref".length, work);
+  if (text.startsWith("xref", at) && !isRegular(text.charCodeAt(at + "xref".length))) return readTable(text, at + "xref".length, work, resolves);
   const header = headerAt(text, at, work);
   if (header === undefined) return undefined;
   const parsed = parseObject(text, header.at, work);
   if (parsed?.value.kind !== "dict") return undefined;
   const data = xrefData.get(skipSpace(text, parsed.end, work));
   if (data === undefined) return undefined;
-  const entries = streamEntries(data, parsed.value);
-  return entries === undefined ? undefined : { entries, trailer: parsed.value };
+  return streamEntriesResolve(data, parsed.value, work, resolves) ? parsed.value : undefined;
 }
 
-/** A classic table after its `xref` keyword: subsections of `start count`, each entry `offset generation n|f`, then `trailer` and a dictionary. */
-function readTable(text: string, from: number, work: Work): { entries: XrefEntry[]; trailer: PdfDict } | undefined {
-  const entries: XrefEntry[] = [];
+/** A classic table after its `xref` keyword: subsections of `start count`, each entry `offset generation n|f`, then `trailer` and a dictionary; undefined when it does not read or an in-use entry does not resolve. */
+function readTable(text: string, from: number, work: Work, resolves: Resolves): PdfDict | undefined {
   let i = from;
   const integer = (): number | undefined => {
     i = skipSpace(text, i, work);
@@ -300,57 +300,61 @@ function readTable(text: string, from: number, work: Work): { entries: XrefEntry
     const count = integer();
     if (start === undefined || count === undefined || work.remaining < 0) return undefined;
     for (let k = 0; k < count; k += 1) {
+      work.remaining -= ROW_WORK;
       const place = integer();
       const generation = integer();
       i = skipSpace(text, i, work);
       const kind = text[i];
       if (place === undefined || generation === undefined || (kind !== "n" && kind !== "f") || isRegular(text.charCodeAt(i + 1)) || work.remaining < 0) return undefined;
       i += 1;
-      if (kind === "n") entries.push({ kind: "offset", offset: place, key: `${String(start + k)} ${String(generation)}` });
+      if (kind === "n" && !resolves(1, place, generation, start + k)) return undefined;
     }
   }
   const trailer = parseObject(text, i + "trailer".length, work);
-  return trailer?.value.kind === "dict" ? { entries, trailer: trailer.value } : undefined;
+  return trailer?.value.kind === "dict" ? trailer.value : undefined;
 }
 
-/** The in-use entries of a decoded cross-reference stream, by its `/W` and `/Index`; undefined when its rows do not fit them or name an unknown type. */
-function streamEntries(data: Buffer, dict: PdfDict): XrefEntry[] | undefined {
+/**
+ * Whether every in-use entry of a decoded cross-reference stream, read by
+ * its `/W` and `/Index`, `resolves`; false when its rows do not fit them,
+ * name an unknown type, or run the work out (ROW_WORK each, charged before
+ * the row is read).
+ */
+function streamEntriesResolve(data: Buffer, dict: PdfDict, work: Work, resolves: Resolves): boolean {
   const widths = xrefWidths(dict);
-  if (widths === undefined) return undefined;
+  if (widths === undefined) return false;
   const [w1, w2, w3] = widths;
   const size = w1 + w2 + w3;
   const index = dict.entries.get("Index");
   const sizeValue = dict.entries.get("Size");
   const ranges: number[] = [];
   if (index === undefined) {
-    if (sizeValue?.kind !== "number") return undefined;
+    if (sizeValue?.kind !== "number") return false;
     ranges.push(0, sizeValue.value);
   } else if (index.kind === "array" && index.items.length % 2 === 0) {
     for (const item of index.items) {
-      if (item.kind !== "number" || !Number.isInteger(item.value) || item.value < 0) return undefined;
+      if (item.kind !== "number" || !Number.isInteger(item.value) || item.value < 0) return false;
       ranges.push(item.value);
     }
   } else {
-    return undefined;
+    return false;
   }
   let rows = 0;
   for (let k = 1; k < ranges.length; k += 2) rows += ranges[k] ?? 0;
-  if (rows * size > data.length) return undefined;
-  const entries: XrefEntry[] = [];
+  if (rows * size > data.length) return false;
   let row = 0;
   for (let k = 0; k + 1 < ranges.length; k += 2) {
     const [start = 0, count = 0] = [ranges[k], ranges[k + 1]];
     for (let n = 0; n < count; n += 1, row += 1) {
+      work.remaining -= ROW_WORK;
+      if (work.remaining < 0) return false;
       const at = row * size;
       const type = w1 === 0 ? 1 : rowField(data, at, w1);
-      const second = rowField(data, at + w1, w2);
-      const third = rowField(data, at + w1 + w2, w3);
-      if (type === 1) entries.push({ kind: "offset", offset: second, key: `${String(start + n)} ${String(third)}` });
-      else if (type === 2) entries.push({ kind: "compressed", stream: second, index: third });
-      else if (type !== 0) return undefined;
+      if (type === 0) continue;
+      if ((type !== 1 && type !== 2) || !resolves(type, rowField(data, at + w1, w2), rowField(data, at + w1 + w2, w3), start + n)) return false;
     }
   }
-  return entries;
+  return true;
 }
 
 /**
@@ -400,9 +404,11 @@ function xrefWidths(dict: PdfDict): [number, number, number] | undefined {
 /**
  * The object stream numbers a cross-reference stream's type 2 entries
  * name; refuses a stream whose `/W` it cannot read, whose data is not a
- * whole number of rows, or whose rows name a type other than 0, 1 or 2.
+ * whole number of rows, or whose rows name a type other than 0, 1 or 2,
+ * and once the work runs out: ROW_WORK per row, charged before it is
+ * read, and KEPT_WORK per number kept.
  */
-function objectStreamsOf(data: Buffer, dict: PdfDict): Set<number> | Refusal {
+function objectStreamsOf(data: Buffer, dict: PdfDict, work: Work): Set<number> | Refusal {
   const widths = xrefWidths(dict);
   if (widths === undefined) return MALFORMED;
   const [w1, w2] = widths;
@@ -410,9 +416,15 @@ function objectStreamsOf(data: Buffer, dict: PdfDict): Set<number> | Refusal {
   if (data.length % size !== 0) return MALFORMED;
   const named = new Set<number>();
   for (let at = 0; at + size <= data.length; at += size) {
+    work.remaining -= ROW_WORK;
+    if (work.remaining < 0) return COMPLEX;
     const type = w1 === 0 ? 1 : rowField(data, at, w1);
     if (type > 2) return MALFORMED;
-    if (type === 2) named.add(rowField(data, at + w1, w2));
+    if (type !== 2) continue;
+    const number = rowField(data, at + w1, w2);
+    if (named.has(number)) continue;
+    work.remaining -= KEPT_WORK;
+    named.add(number);
   }
   return named;
 }
