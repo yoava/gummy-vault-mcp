@@ -171,7 +171,7 @@ none: no request has been read (narrowed claim, risk 5, W62).
   writes stop and reads answer the internal error (ADR-002, unchanged).
 - Cost, 10,000 notes: two counter updates per request. Peak memory falls
   from unbounded to `activeCalls` times one call's peak: 8 x (3 MiB body +
-  448 MiB worst case) about 3.6 GiB; under 100 MiB per call with the
+  448 MiB worst case) = 3,608 MiB, about 3.5 GiB; under 100 MiB per call with the
   bench's notes (13.6 MiB in all; inferred from the 64 MiB batch cap). CPU:
   four concurrent full scans take about 4 x 3 to 3.6 s on one thread, near
   the 15 s deadline (inferred from the bench). These defaults are
