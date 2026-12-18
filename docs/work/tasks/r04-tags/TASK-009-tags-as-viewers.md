@@ -59,8 +59,8 @@ where the sources are silent, each fail closed:
   `$` math, wikilinks and link destinations, a `\` before a backtick: the
   line's tags are maybe. A link destination holding a quote, `(`, `<` or
   `\` before its first `)` may hold a title that `)` does not close: it
-  runs to the line end, and to the next blank line when its quotes or
-  brackets do not balance.
+  runs to the line end, and the lines after it up to a blank line are
+  maybe (quote counts cannot tell where a title ends).
 - A possible indented code block: four columns after block quote
   markers, or five (or a tab) after a list marker, at any nesting of
   quotes and list items.
@@ -194,6 +194,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T3a | escaped label brackets, `fix(policy): keep a label open past an escaped bracket` | done |
 | T5 | link titles and nested list code, `fix(policy): keep tags in link titles and nested code maybe` | done |
 | T6 | linear time, `fix(policy): scan tags in linear time for every input` | done |
+| T5a | uncertain link titles, `fix(policy): carry every uncertain link title to the next line` | done |
 
 ## Run log
 
@@ -247,6 +248,11 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
     nested above it stays maybe, so no restriction misses; pinned by a
     test passing before and after. YAML 1.1 scalars and lone CR already
     failed closed.
+  - T5a (automated security review of 860f910, Medium): quote and
+    bracket parity decided whether an uncertain title continued, so a
+    quote in the destination (`[a](b'c 'x)`) or an escaped quote in the
+    title left the next line's tag sure. Any uncertain destination now
+    carries to the blank line. 3 tests failed before, pass after.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without

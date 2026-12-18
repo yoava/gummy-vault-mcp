@@ -275,48 +275,30 @@ function carries(line: string): boolean {
     line.lastIndexOf(">") < tag ||
     line.lastIndexOf("]]") < line.lastIndexOf("[[") ||
     count("$") % 2 === 1 ||
-    destinationCarries(line)
+    destinations(line).open
   );
-}
-
-/**
- * True when a link destination or title may continue on the next line:
- * an unclosed `](`, or an uncertain one whose quotes, parentheses or angle
- * brackets do not balance up to the line end.
- */
-function destinationCarries(line: string): boolean {
-  const { ranges, uncertain } = destinations(line);
-  if (ranges.some(([, to]) => to === line.length)) return uncertain < 0 || unbalanced(line.slice(uncertain));
-  return false;
-}
-
-function unbalanced(tail: string): boolean {
-  const count = (char: string): number => tail.split(char).length - 1;
-  return count('"') % 2 === 1 || count("'") % 2 === 1 || count("(") > count(")") || count("<") > count(">");
 }
 
 /**
  * Link destinations: `](` to the next `)`. One holding a quote, `(`, `<`
  * or `\` may hold a title or bracket that the next `)` does not close, so
- * it runs to the line end and `uncertain` is its start (-1 when none).
+ * like an unclosed one it runs to the line end and `open` is true: the
+ * next line may continue it. Quote and bracket counts cannot tell (a quote
+ * in the destination, an escaped quote in the title).
  */
-function destinations(line: string): { ranges: [number, number][]; uncertain: number } {
+function destinations(line: string): { ranges: [number, number][]; open: boolean } {
   const ranges: [number, number][] = [];
   let from = line.indexOf("](");
   while (from >= 0) {
     const end = line.indexOf(")", from + 2);
-    if (end < 0) {
+    if (end < 0 || /["'(<\\]/u.test(line.slice(from + 2, end))) {
       ranges.push([from, line.length]);
-      return { ranges, uncertain: -1 };
-    }
-    if (/["'(<\\]/u.test(line.slice(from + 2, end))) {
-      ranges.push([from, line.length]);
-      return { ranges, uncertain: from };
+      return { ranges, open: true };
     }
     ranges.push([from, end + 1]);
     from = line.indexOf("](", end + 1);
   }
-  return { ranges, uncertain: -1 };
+  return { ranges, open: false };
 }
 
 /** Wikilinks and link destinations, unclosed or uncertain ones to the line end. */

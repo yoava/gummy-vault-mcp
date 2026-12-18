@@ -137,6 +137,8 @@ describe("TASK-009 AC-3: block structure", () => {
     ["a link title holding a parenthesis", '[a](b ") #x")\n\n#real'],
     ["a link title holding a parenthesis over two lines", '[a](b ")\n#x\n")\n\n#real'],
     ["a link destination in angle brackets", "[a](<b) #x>)\n\n#real"],
+    ["a link title after a quote in the destination", "[a](b'c 'y)\n#x')\n\n#real"],
+    ["a link title holding an escaped quote", '[a](b "\\" y)\n#x")\n\n#real'],
     ["indented code in a nested list item", "- -     #x\n\n#real"],
     ["indented code in a list item in a quote in a list item", "- > -     #x\n\n#real"],
   ])("TASK-009 AC-3 (PRD-001.R62): %s gives maybe tags, prose after it sure", (_, text) => {
@@ -162,6 +164,8 @@ describe("TASK-009 AC-3: block structure", () => {
   it("TASK-009 AC-3 (PRD-001.R7): a link title or nested indented code does not make a tag sure for a limit", () => {
     expect(refusing('[a](b ") #public")\n')).toEqual(["public-only"]);
     expect(refusing("- -     #public\n")).toEqual(["public-only"]);
+    expect(refusing("[a](b'c 'x)\n#public')\n")).toEqual(["public-only"]);
+    expect(refusing('[a](b "\\" x)\n#public")\n')).toEqual(["public-only"]);
     expect(refusing("[a](b) #public\n- - #public\n")).toEqual([]);
   });
 });
