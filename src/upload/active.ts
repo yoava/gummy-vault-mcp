@@ -32,6 +32,27 @@ const SCHEMES = ["javascript:", "vbscript:", "data:text/html", "data:application
 /** CSS that runs script in some reader, compared lowercased with white space removed and escapes undone. */
 const CSS_NEEDLES = ["expression(", "behavior:", "-moz-binding", "javascript:", "vbscript:"];
 const STYLE_START = /<(?:[^\s/>:<]*:)?style(?=[\s/>]|$)/giu;
+/** Attributes (local name) whose URL a browser fetches when the file opens, on whatever element. */
+const LOADING = new Set(["src", "srcset", "imagesrcset", "poster", "background", "lowsrc", "dynsrc", "data", "codebase", "archive", "classid", "manifest", "icon"]);
+/** Attributes whose value is a list of URLs and descriptors. */
+const URL_LISTS = new Set(["srcset", "imagesrcset"]);
+/** Elements (local name) whose `href` only navigates when followed. */
+const ANCHORS = new Set(["a", "area"]);
+/** Every place a reader could start a tag: `<` and an XML name start character, wider than HTML's ASCII letter. */
+const TAG_START = /<([A-Za-z_:\u0080-\uffff][^\s/<>]*)/gu;
+/**
+ * The start of a URL that loads from elsewhere, read lowercased with white
+ * space and controls removed: two slashes either way (`//`, `\\`, which a
+ * URL parser reads as a host), or any scheme, as `http:host` also names a
+ * host from a file of another scheme.
+ */
+const ELSEWHERE = /[\\/]{2}|[a-z][a-z0-9+.-]*:/uy;
+/** Inline data a browser renders as an image, font or media, never as a document or style sheet. */
+const INLINE_DATA = /data:(?:image|font|audio|video)\/|data:application\/(?:x-)?font/uy;
+/** In css with white space removed: a `url(` or `src(` (not the namespace name of `@namespace`), or an `@import`, then an optional quote. */
+const CSS_LOAD = /(?:(?<!@namespace[-\w]*)(?:url|src)\(|@import)["']?/gu;
+/** Css functions whose images may be strings. */
+const IMAGE_FUNCTION = /(?:image-set|image|cross-fade)\(/u;
 
 /**
  * HTML named character references that produce ASCII (or, for nbsp, the
@@ -125,7 +146,11 @@ function named(extension: string, problem: string | undefined): Refusal | undefi
  * starting with a javascript:, vbscript:, data:text/html or
  * data:application/xhtml URL; and css refused by `cssRefusal` in a style
  * attribute or element; and markup whose attribute values take more than
- * VALUE_FACTOR reads of the text to check. Linear in the text.
+ * VALUE_FACTOR reads of the text to check. Also refused, as a browser
+ * fetches it on open: a URL from elsewhere (`loadsElsewhere`) in a
+ * LOADING attribute, or in an `href` outside an `a` or `area` start tag
+ * (see `hrefRefusal`), or in a css `url()` anywhere in the text; an
+ * `xml:base` attribute; `http-equiv` naming Link. Linear in the text.
  */
 export function markupRefusal(text: string): string | undefined {
   if (CONTROL.test(text)) return "a control character";
@@ -138,11 +163,15 @@ export function markupRefusal(text: string): string | undefined {
     return `${/^[aeiou]/u.test(name) ? "an" : "a"} ${name} element`;
   }
   if (STYLESHEET_PI.test(text)) return "an xml-stylesheet instruction";
-  const attribute = attributeRefusal(text);
+  const hrefs: number[] = [];
+  const attribute = attributeRefusal(text, hrefs);
   if (attribute !== undefined) return attribute;
   const url = urlRefusal(text);
   if (url !== undefined) return url;
-  return styleElementRefusal(text);
+  const href = hrefs.length === 0 ? undefined : hrefRefusal(text, hrefs);
+  if (href !== undefined) return href;
+  // Presentation attributes (fill, filter, mask, clip-path) take css url()s too, so the whole text is read as css would read it.
+  return styleElementRefusal(text) ?? cssUrlRefusal(fold(text)) ?? cssUrlRefusal(fold(decodeHtml(text)));
 }
 
 /** Most characters of attribute values read, per character of the text, before the check gives up and refuses. */
@@ -156,9 +185,10 @@ const VALUE_FACTOR = 4;
  * `<` (which may start a tag, when the token before it sat in text) is
  * read as an attribute with its own value, so a token in a quoted value
  * or text hides nothing after it. Reading those again is bounded by
- * VALUE_FACTOR.
+ * VALUE_FACTOR. The offset of each `href` from elsewhere goes to `hrefs`
+ * for `hrefRefusal`.
  */
-function attributeRefusal(text: string): string | undefined {
+function attributeRefusal(text: string, hrefs: number[]): string | undefined {
   let checkedTo = -1;
   let budget = VALUE_FACTOR * text.length;
   for (const match of text.matchAll(ATTRIBUTE)) {
@@ -166,7 +196,8 @@ function attributeRefusal(text: string): string | undefined {
     const local = name.slice(name.lastIndexOf(":") + 1);
     if (/^on[a-z]/u.test(local) || /^on[a-z]/u.test(name)) return "an event handler attribute";
     if (local === "action" || local === "formaction") return "a form action";
-    if (local !== "http-equiv" && local !== "style" && local !== "attributename") continue;
+    if (name === "xml:base") return "an xml:base attribute";
+    if (local !== "http-equiv" && local !== "style" && local !== "attributename" && local !== "href" && !LOADING.has(local)) continue;
     const value = valueAt(text, match.index + match[0].length, checkedTo);
     if (value === undefined) continue;
     budget -= value.end - value.start;
@@ -175,6 +206,9 @@ function attributeRefusal(text: string): string | undefined {
     const raw = text.slice(value.start, value.end);
     const decoded = decodeHtml(raw).toLowerCase();
     if (local === "http-equiv" && decoded.includes("refresh")) return "a refresh";
+    if (local === "http-equiv" && decoded.includes("link")) return "a Link header";
+    if (LOADING.has(local) && (URL_LISTS.has(local) ? decoded.split(/[\s,]+/u) : [decoded]).some(loadsElsewhere)) return `an external resource (${local})`;
+    if (local === "href" && loadsElsewhere(decoded)) hrefs.push(match.index);
     if (local === "attributename" && (decoded.includes("href") || /(?:^|[^a-z0-9-])on[a-z]/u.test(decoded))) return "an animated link or event handler";
     if (local === "style") {
       const css = cssRefusal(raw) ?? cssRefusal(decoded);
@@ -182,6 +216,49 @@ function attributeRefusal(text: string): string | undefined {
     }
   }
   return undefined;
+}
+
+/**
+ * Refuses an `href` from elsewhere, at an offset in `hrefs` (ascending),
+ * unless it stands inside an `a` or `area` start tag (local name, any
+ * prefix or case), whose link only navigates when followed. Every place a
+ * reader could start a tag up to the last such `href` (TAG_START, wherever
+ * it stands) must end at a `>` that `startTagEnd` reads one way, so no tag
+ * holds a `<` or a quoted `>`, every reader ends each tag where the check
+ * does, and none can read the `href` as an attribute of another element.
+ */
+function hrefRefusal(text: string, hrefs: readonly number[]): string | undefined {
+  let next = 0;
+  for (const tag of text.matchAll(TAG_START)) {
+    const at = hrefs[next];
+    if (at === undefined) return undefined;
+    if (at < tag.index) return EXTERNAL_HREF;
+    const end = startTagEnd(text, tag.index + tag[0].length);
+    if (end === undefined) return EXTERNAL_HREF;
+    const name = (tag[1] ?? "").toLowerCase();
+    const anchor = ANCHORS.has(name.slice(name.lastIndexOf(":") + 1));
+    for (let href = hrefs[next]; href !== undefined && href < end; href = hrefs[next]) {
+      if (!anchor) return EXTERNAL_HREF;
+      next += 1;
+    }
+  }
+  return next < hrefs.length ? EXTERNAL_HREF : undefined;
+}
+
+const EXTERNAL_HREF = "an external resource (href)";
+
+/** Whether a URL, as an attribute value with references decoded and lowercased, loads from elsewhere: ELSEWHERE once white space and controls go, unless it is INLINE_DATA. */
+function loadsElsewhere(value: string): boolean {
+  const url = value.replace(/[\0-\x20]+/gu, "");
+  return startsElsewhere(url, 0);
+}
+
+/** Whether ELSEWHERE matches at `at` in lowercased `text` and INLINE_DATA does not. */
+function startsElsewhere(text: string, at: number): boolean {
+  ELSEWHERE.lastIndex = at;
+  if (!ELSEWHERE.test(text)) return false;
+  INLINE_DATA.lastIndex = at;
+  return !INLINE_DATA.test(text);
 }
 
 /**
@@ -330,16 +407,45 @@ function closesStyle(text: string, at: number, name: string): boolean {
 }
 
 /**
- * What in css could run script, or undefined: after CSS escapes are
- * undone, with comments kept and with them removed, lowercased and with
- * white space removed, an `expression(`, `behavior:`, `-moz-binding`,
- * `javascript:` or `vbscript:`.
+ * What in css could run script or load from elsewhere, or undefined:
+ * after CSS escapes are undone, with comments kept and with them removed,
+ * lowercased and with white space removed, an `expression(`,
+ * `behavior:`, `-moz-binding`, `javascript:` or `vbscript:`; or a URL
+ * from elsewhere (see `startsElsewhere`) in a `url(` or `src(`, after an
+ * `@import`, or after any quote once an image function (`image-set(`,
+ * `image(`, `cross-fade(`) appears, as those take image strings.
  */
 export function cssRefusal(text: string): string | undefined {
   for (const variant of [text, withoutComments(text)]) {
-    const folded = cssUnescape(variant).replace(/\s+/gu, "").toLowerCase();
+    const folded = fold(variant);
     const needle = CSS_NEEDLES.find((n) => folded.includes(n));
     if (needle !== undefined) return `css that runs script (${needle})`;
+    const load = cssUrlRefusal(folded) ?? imageStringRefusal(folded);
+    if (load !== undefined) return load;
+  }
+  return undefined;
+}
+
+/** Css text as the checks compare it: escapes undone, white space removed, lowercased. */
+function fold(text: string): string {
+  return cssUnescape(text).replace(/\s+/gu, "").toLowerCase();
+}
+
+const EXTERNAL_CSS = "an external resource (css)";
+
+/** Whether `fold`ed css loads from elsewhere through a `url(`, `src(` or `@import` (CSS_LOAD). */
+function cssUrlRefusal(folded: string): string | undefined {
+  for (const match of folded.matchAll(CSS_LOAD)) if (startsElsewhere(folded, match.index + match[0].length)) return EXTERNAL_CSS;
+  return undefined;
+}
+
+/** Whether, from the first image function in `fold`ed css on, any quote starts a URL from elsewhere. */
+function imageStringRefusal(folded: string): string | undefined {
+  const from = folded.search(IMAGE_FUNCTION);
+  if (from === -1) return undefined;
+  for (let at = from; at < folded.length; at += 1) {
+    const c = folded[at];
+    if ((c === '"' || c === "'") && startsElsewhere(folded, at + 1)) return EXTERNAL_CSS;
   }
   return undefined;
 }

@@ -240,6 +240,52 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     expect(check("html", `<a style=${'x"style='.repeat(1000)}`)).toBe("html contains attribute values too complex to check");
   });
 
+  it("PRD-001.R65 codex recheck: refuses markup and css that load a resource from elsewhere on open (TASK-007 AC-4)", () => {
+    const EXTERNAL = (what: string): string => `contains an external resource (${what})`;
+    const refused: readonly [string, string, string][] = [
+      ["html", '<link rel="stylesheet" href="https://example.com/x.css">', EXTERNAL("href")],
+      ["html", "<link rel=stylesheet href=//example.com/x.css>", EXTERNAL("href")],
+      ["html", '<link rel="stylesheet" href="data:text/css,p{}">', EXTERNAL("href")],
+      ["html", '<img src="https://example.com/p.png">', EXTERNAL("src")],
+      ["html", '<img src="&#104;ttps://example.com/p.png">', EXTERNAL("src")],
+      ["html", '<img src="http:example.com/p.png">', EXTERNAL("src")],
+      ["html", '<img src=" \\\\host\\share\\p.png">', EXTERNAL("src")],
+      ["html", '<img src="/\\host/p.png">', EXTERNAL("src")],
+      ["html", '<img src="p.png" srcset="p2.png 2x, https://example.com/p.png 3x">', EXTERNAL("srcset")],
+      ["html", '<video poster="https://example.com/p.png"></video>', EXTERNAL("poster")],
+      ["html", '<body background="https://example.com/b.png">', EXTERNAL("background")],
+      ["html", '<p style="background: url(https://example.com/b.png)">x</p>', EXTERNAL("css")],
+      ["html", '<p style="background: url(\\68ttps://example.com/b.png)">x</p>', EXTERNAL("css")],
+      ["html", '<style>@import "https://example.com/x.css";</style><p>x</p>', EXTERNAL("css")],
+      ["html", "<style>@import url( //example.com/x.css );</style><p>x</p>", EXTERNAL("css")],
+      ["html", '<style>p { background: image-set("p.png" 1x, "https://example.com/p.png" 2x) }</style><p>x</p>', EXTERNAL("css")],
+      ["html", "<style>@font-face { font-family: f; src: url(https://example.com/f.woff2) }</style><p>x</p>", EXTERNAL("css")],
+      ["html", '<meta http-equiv="Link" content="&lt;https://example.com/x.css&gt;; rel=stylesheet">', "contains a Link header"],
+      ["svg", SVG('<image href="https://example.com/p.png" width="1" height="1"/>'), EXTERNAL("href")],
+      ["svg", SVG('<use xlink:href="https://example.com/s.svg#a"/>'), EXTERNAL("href")],
+      ["svg", SVG('<rect fill="url(https://example.com/s.svg#g)" width="1" height="1"/>'), EXTERNAL("css")],
+      ["svg", SVG('<image href="p.png"/>', ' xml:base="https://example.com/"'), "contains an xml:base attribute"],
+      // An a or area tag lets an external href through only where no reader can place it on another tag.
+      ["html", '<link rel=stylesheet title=<a href="https://example.com/x.css">', EXTERNAL("href")],
+      ["html", '<link title=">" x=<a href="https://example.com/x.css" rel=stylesheet>', EXTERNAL("href")],
+      ["html", '<link z="<p>" x=<a href=https://example.com/x.css rel=stylesheet>', EXTERNAL("href")],
+      // Before an external link, a tag no reader can end one way refuses, a quoted > included.
+      ["html", '<p title="a > b"><a href="https://example.com/">x</a></p>', EXTERNAL("href")],
+      ["html", '<p>x</p> href="https://example.com/x.css"', EXTERNAL("href")],
+      ["css", '@import "https://example.com/x.css";', EXTERNAL("css")],
+      ["css", "p { background: url('//example.com/b.png') }", EXTERNAL("css")],
+    ];
+    for (const [extension, text, reason] of refused) expect(check(extension, text), text).toBe(`${extension} ${reason}`);
+    const passed: readonly [string, string][] = [
+      ["html", '<p title="x"><a href="https://example.com/">x</a> <a href=//example.com/b>b</a></p><map><area href="https://example.com/" shape=rect coords="0,0,1,1"></map>'],
+      ["html", '<p title="a > b">x</p><a href="#top">top</a>'],
+      ["html", '<link rel="stylesheet" href="style.css"><img src="images/p.png" srcset="images/p2.png 2x" alt=""><img src="data:image/png;base64,iVBORw0KGgo="><a href="#top">top</a>'],
+      ["svg", SVG('<a xlink:href="https://example.com/"><text>x</text></a><use href="#icon"/><image href="data:image/png;base64,iVBORw0KGgo=" width="1" height="1"/><rect fill="url(#g)"/>')],
+      ["css", '@namespace svg url(http://www.w3.org/2000/svg);\n@font-face { font-family: f; src: url(data:font/woff2;base64,AAAA) }\na[href^="http://"]::after { content: " (" attr(href) ")" }'],
+    ];
+    for (const [extension, text] of passed) expect(check(extension, text), text).toBeUndefined();
+  });
+
   it("PRD-001.R65 review: the markup check scales linearly on hostile shapes", ({ annotate }) => {
     const shapes: readonly [string, (n: number) => string][] = [
       ["tag starts", (n) => "<a ".repeat(n)],
@@ -258,6 +304,10 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       ["css comments", (n) => `<style>${"/*".repeat(n)}`],
       ["long names", (n) => ` ${"x".repeat(n)}`],
       ["doctype starts", (n) => "<!doctype x".repeat(n)],
+      ["external links in tags never closed", (n) => "<a href=//x ".repeat(n)],
+      ["external links in anchors", (n) => '<a href="https://example.com/">x</a>'.repeat(n)],
+      ["css urls", (n) => `<p style="${"url(".repeat(n)}">`],
+      ["css strings after an image function", (n) => `<style>p{background:image-set(${'"a'.repeat(n)}`],
     ];
     const notes: string[] = [];
     for (const [name, make] of shapes) {
