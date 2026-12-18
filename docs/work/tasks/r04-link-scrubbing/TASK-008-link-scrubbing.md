@@ -16,7 +16,7 @@ R36, R45, R51, R52, R54, R56; ADR-001 (no index), ADR-002 (edit modes,
 uploads), ADR-003 (rules, fact cache, `diff` and `ack`, G10); ADR-005
 (proposed, must be accepted first); design
 [DES-001](../../design/DES-001-link-scrubbing.md). Owner answers to the
-planning questions W34 to W38 and W80 to W82 apply; the defaults are written
+planning questions W34 to W38 and W80 to W83 apply; the defaults are written
 here.
 
 - AC-1: Extraction finds, with its span, linkpath,
@@ -26,8 +26,10 @@ here.
   spaced, percent-, entity- and backslash-encoded destinations, an encoded
   `#` read once (`&#35;` and `\#` split, `%23` stays in the path), link
   text over several lines and nested brackets; reference definitions at
-  line start, after block-quote and list markers (`-`, `+`, `*`, `1.`,
-  `1)`) and indented, with the destination on the next line; full,
+  line start, after block-quote and list markers (`-`, `+`, `*`, and
+  ordered markers of one to nine digits with any start number, such as
+  `1.`, `2.`, `10)` and `123456789.`, while `1234567890.` is not one) and
+  indented, with the destination on the next line; full,
   collapsed and shortcut reference uses, text included, labels matched
   after case fold and whitespace collapse; witnessing only by a rendered
   use bound to the label's first, rendered, certainly valid definition,
@@ -42,7 +44,9 @@ here.
   relative before vault path before suffix; `./` and `../` relative only;
   a leading `/` vault path only; canvas `file` and `background`,
   `obsidian://` `path` and `file:` URLs the exact path only, so a visible
-  `diagram.png.md` keeps no reference to a hidden `diagram.png`; exact
+  `diagram.png.md` keeps no reference to a hidden `diagram.png`; a
+  candidate unservable to `list` (malformed canvas, over `fileBytes`,
+  invalid UTF-8) never wins and never shadows a later match; exact
   before lowercase;
   `L` before `L.md`, and never `L.md` for an `L` ending in `.md`; suffix
   ties by fewest segments, then code unit order; nothing above the root;
@@ -112,16 +116,23 @@ here.
   same-named attachments (only the winner opens); a witness the caller
   created, and one it edited or appended to (both open, per W34 option
   a); a create or edit that adds or removes an attachment's only witness
-  returns the revision a reread returns; a witness edited, deleted or made
-  unreadable after the scan and before the reply or the writer call (a
-  test hook) leaves the attachment missing for that request; a chain
+  returns the revision a reread returns, and so does a created note whose
+  explicit link names its own path or a moved note's link resolved at its
+  new path; a witness edited, deleted or made unreadable, also by a
+  `.gitattributes` change that leaves the note untouched, after the scan
+  and before the reply or the writer call (a test hook) leaves the
+  attachment missing for that request; a chain
   through a Markdown note in an attachment folder (stays closed); a canvas (never a witness); create, upload and move destinations
   checked by the rules alone, so an upload then an embed works; a create
   onto a hidden attachment answers "exists". Paired vaults differing only
   in unlinked attachments give identical `list`, `search` and `read`
   answers, also with `searchFiles`, `searchBytes` or the deadline (a test
   hook aborting at the scan's Nth open) hit during the scan: a missing and
-  an existing unlinked attachment then give the same limit answer. Test:
+  an existing unlinked attachment then give the same limit answer. A
+  basename-only link in a canvas, in code and in an attachment-folder
+  note triggers the scan whether or not a file by that name exists, and
+  paired vaults differing only in a same-named unlinked attachment give
+  identical answers, also at a bound. Test:
   `src/view/tools.test.ts`, `src/view/write-view.test.ts`, `PRD-001.R49`.
 - AC-11: Link facts are cached per path in the `FactStore`, reused while
   the stat is unchanged, re-extracted after an external rewrite, dropped
@@ -137,8 +148,10 @@ here.
   warm with `Vault.stat`; the R49 scan charges `searchFiles` and
   `searchBytes` each witness's size with every link scrubbed (equal across
   paired vaults differing in hidden link length) and ends with the limit
-  answer past either; the walk ends with the limit answer past 1,000,000
-  candidates (a test lowers the ceiling); with 10,000 attachments and 10
+  answer past either; a walk ends with the limit answer past the entry
+  budget (1,000,000 entries or 64 MiB of names, W83; a test lowers both),
+  also when one folder alone exceeds it, with no more than the budget's
+  entries buffered before the stop; with 10,000 attachments and 10
   witnesses, decisions and bytes stay proportional to the witnesses; at the
   deadline it ends with the time-limit answer and starts no further open
   (a test counts opens after abort); a facts failure makes that target
@@ -163,7 +176,7 @@ here.
   `fs`, `node:fs` or `node:fs/promises`. Test: an import-boundary test in
   `src/links/`.
 - AC-15: README states what is scrubbed, the fixed text, the revision
-  rule, the edit refusals, the residuals N1 to N12 of DES-001 and the
+  rule, the edit refusals, the residuals N1 to N13 of DES-001 and the
   answer to owner question W34; the read and edit tool descriptions name the
   fixed text; the example configuration documents `attachments`; PRD-001
   R64 and ADR-003's `diff` list name the new widening; plan backlog item 2
@@ -176,7 +189,9 @@ Expected files: `src/links/extract.ts`, `src/links/resolve.ts` and their
 tests (new); `src/view/links.ts` (new, the caller's served view and R49
 scan); `src/view/caller-view.ts`, `src/view/write-view.ts`,
 `src/view/tools.ts`, `src/view/access.ts`, `src/policy/vault.ts`
-(`Vault.stat`), `src/resolver/resolver.ts` (a stat-only open, W81),
+(`Vault.stat`; canvas check in `judge`), `src/resolver/resolver.ts` (a
+stat-only open, W81), `src/resolver/fd.ts` (the entry budget in
+`heldEntries`),
 `src/policy/facts.ts`, `src/policy/diff.ts`, `src/policy/explain.ts`,
 `src/dryrun/dryrun.ts`, `src/config/config.ts`, `src/contracts.ts`,
 `src/mcp/tools.ts`, `src/wiring.ts`, `src/cli.ts`, their tests; `bench/`;
@@ -191,7 +206,7 @@ Negative scope: no new dependency or configuration key besides
 transclusion of embeds; no link rewriting on move; no witness chains; no
 change to search ranking or the writer's commit protocol
 (`src/write/writer.ts` stays unchanged); no other resolver change than the
-stat-only open.
+stat-only open and the entry budget.
 
 ## Plan
 
@@ -217,7 +232,7 @@ ADR-005 B, C and the every-match and vault-wide resolution rules.
 | S1 links | `src/links/extract.ts`, `resolve.ts`, tests, import boundary; AC-1, AC-2, AC-14 | planned |
 | S2 read | `src/view/links.ts`, `caller-view.ts`, `tools.ts`, `mcp/tools.ts` descriptions, canvas, revision, search charge, link fact in `facts.ts`; AC-3 to AC-7, AC-11, AC-12 (tests, R49 off) | planned |
 | S3 edit | `write-view.ts` over the served view, write revisions and audit bytes; AC-8 | planned |
-| S4 attachments | `config.ts`, `diff.ts`, `wiring.ts`, `explain.ts`, `dryrun.ts`, `cli.ts`, the R49 gate and scan in the views; AC-9, AC-10, AC-13 | planned |
+| S4 attachments | `config.ts`, `diff.ts`, `wiring.ts`, `explain.ts`, `dryrun.ts`, `cli.ts`, the entry budget in `resolver/fd.ts`, the R49 gate and scan in the views; AC-9, AC-10, AC-13 | planned |
 | S5 stat | `Vault.stat` and the resolver's stat-only open, used by the R49 scan; AC-12 warm bytes (W81) | planned |
 | S6 ship | bench, README, example config, PRD R64, ADR-003 `diff` list, plan; AC-12 (bench), AC-15 | planned |
 
