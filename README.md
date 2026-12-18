@@ -265,7 +265,8 @@ with that reason, never the content.
   check reads every `<` and `=` wherever it stands, comments and quoted
   values included, so text shaped like such markup (` onload=` in prose,
   `<script` in a comment) refuses too; a token inside a quoted value or
-  text never hides an attribute after its quote or `<`, and markup whose
+  text never hides an attribute after its quote or `<`, an unquoted value
+  ends only at ASCII white space or `>` (U+00A0 stays inside), and markup whose
   attribute values take more than four reads of the text refuses; escaped
   markup (`&lt;script&gt;`) passes. Editors that write labels as `foreignObject` (such as
   diagram exports) produce svg that refuses.
