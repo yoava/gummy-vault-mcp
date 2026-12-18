@@ -497,8 +497,9 @@ function linkTargets(line: string): [number, number][] {
   let from = line.indexOf("[[");
   while (from >= 0) {
     const end = line.indexOf("]]", from + 2);
-    // Obsidian reads no link in `[[]]` and may pair its `[[` with a later `]]`.
-    const to = end < 0 || end === from + 2 ? line.length : end + 2;
+    // Obsidian reads no link in `[[]]` and may pair its `[[` with a later `]]`; so may a `[[` inside.
+    const nested = line.indexOf("[[", from + 2);
+    const to = end < 0 || end === from + 2 || (nested >= 0 && nested < end) ? line.length : end + 2;
     found.push([from, to]);
     from = line.indexOf("[[", to);
   }

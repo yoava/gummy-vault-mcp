@@ -62,8 +62,8 @@ where the sources are silent, each fail closed:
   line's tags are maybe. A tag in an image's text or a reference link's
   label (`![` or `][` to its matching `]`; Obsidian reads none there) is
   maybe, and one left open carries to the next line. An empty wikilink
-  `[[]]` runs to the line end (Obsidian may pair its `[[` with a later
-  `]]`). A link destination holding a quote, `(`, `<` or
+  `[[]]`, or one holding another `[[`, runs to the line end (Obsidian may
+  pair a `[[` with a later `]]`). A link destination holding a quote, `(`, `<` or
   `\` before its first `)` may hold a title that `)` does not close: it
   runs to the line end, and the lines after it up to an empty line are
   maybe (quote counts cannot tell where a title ends).
@@ -247,6 +247,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | FR2-3 | fences after task boxes, `fix(policy): read a fence after a task box as a list item's fence` | done |
 | FR2-4 | open angle destinations, `fix(policy): run an angle-bracket destination to its closing bracket` | done |
 | FR2-5 | escaped backticks, `fix(policy): carry a code span an escaped backtick may leave open` | done |
+| FR2-6 | nested wikilink openers, `fix(policy): run a wikilink holding another opener to the line end` | done |
 | T13 | backtick info strings, `fix(policy): treat a backtick run with a backtick info as uncertain` | done |
 
 ## Run log
@@ -429,6 +430,10 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       paired the two and carried nothing. A line with an escaped
       backtick now carries. 1 test failed before, passes after (a
       second, with a longer later run, passed both).
+    - FR2-6: `[[a[[]] #x]]` holds no tag in Obsidian; the empty-link
+      rule of T15 applied only to a `[[]]` the first `[[` paired with.
+      A wikilink holding another `[[` now runs to the line end. 1 test
+      failed before, passes after.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without

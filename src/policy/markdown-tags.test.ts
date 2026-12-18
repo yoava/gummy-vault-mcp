@@ -343,6 +343,7 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
   it.each([
     ["a later closer", "[[]] #x ]]"],
     ["a link between", "[[]][a]( )')   #x&quot;]]!b"],
+    ["a later closer, from inside an open one", "[[a[[]] #x]]"],
   ])("TASK-009 AC-3 (PRD-001.R7): an empty wikilink may run to %s", (_, text) => {
     expectMaybeX(`${text}\n`);
   });
