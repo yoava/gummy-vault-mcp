@@ -122,8 +122,17 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     }
     expect(check("html", "<style>p{}</style-x>q{}</style>")).toBe("html contains a style element holding markup");
     expect(check("svg", SVG("<style>rect { fill: red } a > b { color: blue }</style><rect/>"))).toBeUndefined();
-    expect(check("html", "<style>@media (width < 600px) and (height<=400px) { p { color: red } }</style><p>x</p>")).toBeUndefined();
+    // Any other `<` refuses, a media range included: XML allows no raw `<` in text anyway.
+    expect(check("html", "<style>@media (width < 600px) { p { color: red } }</style><p>x</p>")).toBe("html contains a style element holding markup");
     expect(check("svg", SVG("<style>rect { fill: red }</style ><text>Notes on behavior: a talk</text>"))).toBeUndefined();
+  });
+
+  it("PRD-001.R65 codex final recheck: a style element's css starts after its start tag, whose attributes hold no < or > (C5)", () => {
+    const MARKUP = "html contains a style element holding markup";
+    for (const start of ['<style title="</style>">', "<style title='a>b'>", '<style title="<b>">', "<style title=a<b>", '<style "x">', "<style title=a\"b>", '<style title="x'])
+      expect(check("html", `${start}x{behavior:url(x.htc)}</style><p>x</p>`), start).toBe(MARKUP);
+    expect(check("html", `<style title='x' media="screen" data-x=y>p { color: red }</style><p>Notes on behavior: a talk</p>`)).toBeUndefined();
+    expect(check("svg", SVG('<s:style xmlns:s="http://www.w3.org/2000/svg"/><rect/>'))).toBeUndefined();
   });
 
   it("PRD-001.R65 review: refuses svg scripts, handlers, foreignObject, handler elements and animated links", () => {
@@ -221,6 +230,9 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       ["style elements", (n) => "<style>".repeat(n)],
       ["style elements closed only for HTML", (n) => "<style></STYLE>".repeat(n)],
       ["prefixed style elements never closed", (n) => "<s:style></s:style ".repeat(n)],
+      ["closed style elements", (n) => '<style media="all">a{}</style>'.repeat(n)],
+      ["style start tags with long values", (n) => `<style title="${"x".repeat(n)}">a{}</style>`],
+      ["style start tags never closed", (n) => "<style a='x' ".repeat(n)],
       ["css comments", (n) => `<style>${"/*".repeat(n)}`],
       ["long names", (n) => ` ${"x".repeat(n)}`],
       ["doctype starts", (n) => "<!doctype x".repeat(n)],
