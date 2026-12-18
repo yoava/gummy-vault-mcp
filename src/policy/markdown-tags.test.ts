@@ -129,6 +129,9 @@ describe("TASK-009 AC-3: block structure", () => {
     ["a link title over two lines", '[a](/url "title\n#x\n")\n\n#real'],
     ["a reference definition title over two lines", '[ref]: /url "title\n#x\n"\n\n#real'],
     ["inline math over two lines", "x $a\n#x\nb$\n\n#real"],
+    ["a reference definition title", '[a]: b " #x"\n\n#real'],
+    ["a reference definition title on the next line", '[a]: /url\n"title\n#x\n"\n\n#real'],
+    ["a reference definition label over two lines", "[a #x\nb]: /url\n\n#real"],
   ])("TASK-009 AC-3 (PRD-001.R62): %s gives maybe tags, prose after it sure", (_, text) => {
     expect(read(`${text}\n`)).toEqual({ sure: ["real"], maybe: ["x"] });
   });
@@ -139,8 +142,14 @@ describe("TASK-009 AC-3: block structure", () => {
     ["a fence line less indented than its opener", "- a\n  ```\n#x\n  ```\n#y"],
     ["a comment marker inside a code span", "`%%` \n#x\n%%\n#y"],
     ["a fence closer under another prefix", "> ```\n#x\n```\n#y"],
+    ["a fence line as a reference destination", "[a]:\n~~~\n#x\n~~~\n#y"],
   ])("TASK-009 AC-3 (PRD-001.R62): after %s every later tag is maybe", (_, text) => {
     expect(read(`#before\n\n${text}\n`)).toEqual({ sure: ["before"], maybe: ["x", "y"] });
+  });
+
+  it("TASK-009 AC-3 (PRD-001.R7): a reference definition neither hides a tag from a deny nor makes one sure for a limit", () => {
+    expect(refusing("#public\n\n[a]:\n~~~\n#secret\n~~~\n")).toEqual(["secret"]);
+    expect(refusing('[a]: b " #public"\n')).toEqual(["public-only"]);
   });
 });
 

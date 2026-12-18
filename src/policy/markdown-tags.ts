@@ -4,12 +4,12 @@
  * Each line is prose, code or maybe. Code is only the inside of a closed
  * top-level fenced code block, which Obsidian's tag search ignores. Maybe
  * is any line whose reading the sources leave open: inline code, comments,
- * HTML, math, links, a possible indented code block, a fence inside a
- * container. A tag is sure only in prose, after a space, tab or line
- * start, and ended by an ASCII character or the line end; every other tag
- * is maybe, so a selector over it is unknown and every limit and deny
- * using it matches (fail closed). Where the scanner cannot tell where a
- * construct ends, every later line is maybe.
+ * HTML, math, links, reference definitions, a possible indented code
+ * block, a fence inside a container. A tag is sure only in prose, after
+ * a space, tab or line start, and ended by an ASCII character or the line
+ * end; every other tag is maybe, so a selector over it is unknown and
+ * every limit and deny using it matches (fail closed). Where the scanner
+ * cannot tell where a construct ends, every later line is maybe.
  */
 import { HASH_TAG, isDigits, isSureTagBody, unsurePrefix } from "./tags.js";
 
@@ -41,7 +41,8 @@ const INLINE_HTML = /<[A-Za-z/!?]/u;
 const RAW_HTML = /^<(pre|script|style|textarea)(?:[\s>]|$)/iu;
 const ATX_HEADING = /^#{1,6}(?:[ \t]|$)/u;
 const BREAK_OR_UNDERLINE = /^(?:[-*_=][ \t]*)+$/u;
-const REFERENCE = /^\[[^\]]+\]:/u;
+/** A line that may be part of a link reference definition: its label's end, or a label left open. */
+const REFERENCE_PART = /\]:|^\[[^\]]*$/u;
 
 /** Sure and maybe inline tag bodies of a note body (the text after frontmatter), each distinct. */
 export function bodyTags(body: string): BodyTags {
@@ -179,6 +180,8 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
     const indented: boolean = indentedCode(line) && !paragraph;
     const spans = codeSpans(line);
     const wasOpen = open.size > 0;
+    // A reference definition's destination and title may sit on the following lines.
+    const reference = REFERENCE_PART.test(stripped);
     const htmlBlock = !wasOpen && found.includes("html");
     const ambiguous =
       (indented && found.length > 0) ||
@@ -190,7 +193,7 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
       poison(i);
       continue;
     }
-    if ((spans.open || carries(line, stripped)) && open.size === 0) open.add("span");
+    if ((spans.open || reference || carries(line)) && open.size === 0) open.add("span");
     // After a block that just closed (comment, math, HTML) an indented line may start code.
     paragraph = !wasOpen && found.length === 0 && !htmlBlock && !indented && paragraphLike(stripped);
     if (wasOpen || open.size > 0 || indented || htmlBlock || inlineUnsure(line)) continue;
@@ -258,10 +261,10 @@ function inlineUnsure(line: string): boolean {
 
 /**
  * True when a line ends inside an inline construct that may continue on
- * the next line: an HTML tag, a link destination or title, a reference
- * definition title, a wikilink, or `$` math.
+ * the next line: an HTML tag, a link destination or title, a wikilink, or
+ * `$` math.
  */
-function carries(line: string, stripped: string): boolean {
+function carries(line: string): boolean {
   const count = (char: string): number => line.split(char).length - 1;
   let tag = -1;
   for (const match of line.matchAll(/<[A-Za-z/!?]/gu)) tag = match.index;
@@ -269,8 +272,7 @@ function carries(line: string, stripped: string): boolean {
     line.lastIndexOf(">") < tag ||
     line.lastIndexOf(")") < line.lastIndexOf("](") ||
     line.lastIndexOf("]]") < line.lastIndexOf("[[") ||
-    count("$") % 2 === 1 ||
-    (REFERENCE.test(stripped) && (count('"') % 2 === 1 || count("'") % 2 === 1 || count("(") > count(")")))
+    count("$") % 2 === 1
   );
 }
 

@@ -73,6 +73,10 @@ where the sources are silent, each fail closed:
   title, a wikilink, odd `$`) makes the following lines maybe up to a
   blank line; after a comment, math or HTML block closes, an indented
   line may be code.
+- A line that may belong to a link reference definition (one holding
+  `]:`, or opening a `[` label it does not close) has maybe tags, and so
+  do the lines after it up to a blank line, where its label, destination
+  or title may continue; a fence line there makes every later tag maybe.
 - Tags in headings, lists, block quotes and tables, after a space, are
   sure; `# Title` is a heading and `#123` is not a tag.
 - Frontmatter: the exact key `tags`, as a list of one-tag strings or one
@@ -103,7 +107,9 @@ Acceptance:
   continuations, block quotes and tables are sure; tags in a fence inside
   a quote or list, an unclosed fence, a possibly indented code block, an
   HTML block, a multi-line comment or math block, and after an ambiguous
-  construct are maybe.
+  construct are maybe. A reference definition's label, destination and
+  title give maybe tags, and a fence line as its destination makes every
+  later tag maybe (Codex review of 3d846fd, findings 1 and 3).
 - AC-4: Frontmatter as in Spec: `tags` list and one-tag string sure;
   multi-word strings, leading `#`, digits-only items, `tag` and other
   spellings maybe; non-text values unknown.
@@ -159,6 +165,10 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | --- | --- | --- |
 | T1 | this task, `docs(tasks): plan reading tags as viewers do` | done |
 | T2 | scanner, facts, selector, explain, docs, `fix(policy): read tags as viewers do` | done |
+| T3 | reference definitions, `fix(policy): keep tags in reference definitions maybe` | done |
+| T4 | frontmatter readings, `fix(policy): keep frontmatter tags maybe where readers split differently` | planned |
+| T5 | link titles and nested list code, `fix(policy): keep tags in link titles and nested code maybe` | planned |
+| T6 | linear time, `fix(policy): scan tags in linear time for every input` | planned |
 
 ## Run log
 
@@ -185,6 +195,12 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
   per-tag work now runs once per distinct tag. Final, 8 MiB: under
   0.5 s for blank lines, prose, nested lists, fences and repeated tags;
   0.6 s for 900k distinct tags (base code: 0.24 s).
+- Codex review of 3d846fd (head 3232b4a), each claim reproduced by a
+  test failing on 3232b4a before its fix:
+  - T3: `[a]:` then a `~~~` line read as a closed fence hid `#x`, which
+    readers take as prose after the destination; `[a]: b " #x"`, a title
+    on the next line and a label over two lines gave sure tags readers
+    keep in the definition. 5 tests failed before, pass after.
 
 ## Independent review
 
