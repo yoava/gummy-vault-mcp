@@ -297,15 +297,16 @@ between S1 and S2 (S1 is independent and can also land after it):
 - 2026-12-18: S1 landed (AC-5). Gates on the final tree: tsc, eslint,
   `make docs`, `git diff --check`, the Linux suite (exit 0). The real
   case-insensitive record ran on macOS only; Linux needs root (S3 step 4).
-  Other-family review of S1 pending: the implementer's brief bars calling
-  Codex.
+- 2026-12-18: S1 fix round for the Codex review (below): same gates on
+  the final tree.
 
 ## Deviations
 
 - S1: `insideRoot` only walks; resolving is `kernelPath`, one job each.
-- S1: `loadConfig` returns `stateDir` as the location it checked.
-  `accepted.ts` joins `stateDir` lexically, so `link/../state`, judged
-  where the kernel resolves it, would otherwise be used elsewhere.
+- S1: `loadConfig` returns `audit.file`, `audit.keyFile` and `stateDir`
+  at the location it checked. `accepted.ts` joins `stateDir` lexically,
+  so `link/../state`, judged where the kernel resolves it, would
+  otherwise be used elsewhere.
 - S1: `placementProblem` stats the root, so `--prev-config` needs an
   existing root, as `loadConfig` guarantees; the AC-20 test's fake
   configuration now names a real folder, assertions unchanged.
@@ -316,6 +317,19 @@ between S1 and S2 (S1 is independent and can also land after it):
   case moved to S3 step 4.
 
 ## Independent review
+
+S1 review, Codex (session 01a28787-0897-7a02-9ed6-e0b9c0ff5335), at
+912061a: no High. Each claim checked in the code and fixed forward:
+
+- Medium: a procfs magic link (`/proc/<pid>/root`) reads as one path and
+  opens another, and the audit files were opened by the original
+  spelling. Each existing part now must open the file its realpath
+  names, and the audit files are used at the checked location.
+- Medium: a string `realpath` turns bytes that are not UTF-8 into U+FFFD,
+  naming another place. `realpath` now returns bytes, refused unless they
+  round-trip through UTF-8.
+- Low: tests that already passed on 11c8e61; added an outward `link/..`
+  case checking where the audit files and accepted state land.
 
 Plan review, Codex (session 01a28766-ba92-7133-a29a-4c3007cba031):
 revise before implementation. Every point is addressed above. Its code
