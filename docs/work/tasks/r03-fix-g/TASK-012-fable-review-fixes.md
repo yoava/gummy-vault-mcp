@@ -99,6 +99,11 @@ strings (one misread `url(` token shifts every later string).
   /Applications and /System, 3254 outside the /System/Volumes/Data
   aliases; base 49a5da6 against the fix): the first draft refused 15
   more files; the final rule refuses none more.
+- AC-5: confirmed; `checkUpload("css", html script, limits, "text/html")`
+  passed, and on Linux a move of html with a script from `s.cx` to
+  `s.css` (both `text/html`) succeeded. The create route had the same
+  gap for `bytes` uploads; one change closes both. README already states
+  the behavior.
 - Not covered: `attr()` in an image function or `src()` reads a markup
   attribute this check does not read as css; CSS Values 5 forbids an
   `attr()` value as a URL, so the check relies on the browser there.

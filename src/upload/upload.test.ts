@@ -69,6 +69,14 @@ describe("PRD-001.R65 signatures (R50 at upload)", () => {
     expect(check("svg", Buffer.from("<html><svg/></html>"))).toBe("svg must have an <svg> root element");
   });
 
+  it("PRD-001.R65 Fable review: svg, html, htm and css also get the check of their configured media type (TASK-012 AC-5)", () => {
+    const script = Buffer.from("<p>x</p><script>alert(1)</script>");
+    expect(checkUpload("css", script, LIMITS, "text/html")?.message).toBe("css contains a script element");
+    expect(checkUpload("css", script, LIMITS, "text/css")).toBeUndefined();
+    expect(checkUpload("html", Buffer.from("<p>x</p>p { behavior: url(x.htc) }"), LIMITS, "text/css")?.message).toBe("html contains css that runs script (behavior:)");
+    expect(checkUpload("htm", Buffer.from("<p>x</p>"), LIMITS, "text/css")).toBeUndefined();
+  });
+
   it("PRD-001.R65: the svg root scan skips the prolog and refuses anything else first", () => {
     const ok = [
       "<svg>",
