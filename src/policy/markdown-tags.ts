@@ -157,8 +157,11 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
   let loose: Fence | undefined;
   const state = { poisoned: false };
   let paragraph = false;
-  /** Whether the last line read has a block quote marker. */
-  let quotedParagraph = false;
+  /**
+   * Whether a block quote marker came since the last blank line: Obsidian reads an indented line as code
+   * after a quote line and any lazy lines after it.
+   */
+  let quoteSeen = false;
   /** Whether a list marker came before: list items continue past empty lines, so it never resets. */
   let listSeen = false;
   let reference: Reference | undefined;
@@ -176,7 +179,10 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
     if (state.poisoned) continue;
     // Every line, whichever branch reads it: a list marker in a fence or definition line still opens an item.
     const listBefore = listSeen;
-    listSeen ||= indentedCode(line).listed;
+    const quoteBefore = quoteSeen;
+    const containers = indentedCode(line);
+    listSeen ||= containers.listed;
+    quoteSeen ||= containers.quoted;
     if (reference !== undefined) {
       const step = referenceStep(reference, line);
       reference = step.next;
@@ -209,6 +215,7 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
         open.delete("html");
       }
       paragraph = false;
+      quoteSeen = false;
       continue;
     }
     if (strict !== undefined) {
@@ -261,11 +268,10 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
     }
 
     const found = [...markers(line)].filter((kind) => kind !== "span");
-    const code = indentedCode(line);
+    const code = containers;
     // Indentation alone cannot interrupt a paragraph, but a list item or quote marker on the line can,
-    // and Obsidian reads an indented line after a quote line as code.
-    const indented: boolean = code.code && (!paragraph || code.marker || quotedParagraph || (listBefore && code.nested));
-    quotedParagraph = code.quoted;
+    // and Obsidian reads an indented line after a quote line and its lazy lines as code.
+    const indented: boolean = code.code && (!paragraph || code.marker || quoteBefore || (listBefore && code.nested));
     const spans = codeSpans(line);
     const wasOpen = open.size > 0;
     const htmlBlock = !wasOpen && found.includes("html");

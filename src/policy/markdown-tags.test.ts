@@ -359,6 +359,20 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expect(read("a\n    -     #y\n\n- b\n    - c #z\n")).toEqual({ sure: ["y", "z"], maybe: [] });
   });
 
+  it.each([
+    ["one lazy line after a quote line", "> a\nb\n    #x"],
+    ["a line after an empty quote line", ">\na\n    #x"],
+    ["two lazy lines after a quote line", "> a\nb\nc\n    #x"],
+    ["a lazy line after a quote opened under a paragraph", "a\n> b\nc\n    #x"],
+    ["a lazy line after a list item in a quote", "> - a\nb\n    #x"],
+  ])("TASK-009 AC-3 (PRD-001.R7): an indented line after %s may be code", (_, text) => {
+    expectMaybeX(`${text}\n`);
+  });
+
+  it("TASK-009 AC-3 (PRD-001.R62): a blank line ends a quote's hold on indented lines", () => {
+    expect(read("> a\n\nb\n    #y\n- c\nd\n    #z\n")).toEqual({ sure: ["y", "z"], maybe: [] });
+  });
+
   it("TASK-009 AC-3 (PRD-001.R62): an empty line still ends an HTML block", () => {
     expect(read("<div>\n#x\n\n#y\n")).toEqual({ sure: ["y"], maybe: ["x"] });
   });

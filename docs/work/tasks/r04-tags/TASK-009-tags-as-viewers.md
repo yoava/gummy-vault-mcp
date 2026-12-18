@@ -75,7 +75,8 @@ where the sources are silent, each fail closed:
   counting only after one to four spaces), at any nesting of quotes and
   list items. After a paragraph line only plain
   indentation continues the paragraph; a list or quote marker on the
-  line, or a quote marker on the line before (Obsidian), still makes it
+  line, or a quote marker on any line since the last blank line (Obsidian
+  reads code after a quote line and its lazy lines), still makes it
   possible code; so does an indented line whose own list or quote
   markers lead to code, once a list marker came anywhere before (a list
   item takes the indentation).
@@ -242,6 +243,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T8f | carries in definitions, `fix(policy): end a carried code span at an empty definition line` | done |
 | T15 | empty wikilinks, `fix(policy): run an empty wikilink to the line end` | done |
 | FR2-1 | nested markers after indentation, `fix(policy): find code after a list item's own indented marker` | done |
+| FR2-2 | indented lines after lazy quote lines, `fix(policy): keep a quote's hold on indented lines to a blank line` | done |
 | T13 | backtick info strings, `fix(policy): treat a backtick run with a backtick info as uncertain` | done |
 
 ## Run log
@@ -405,6 +407,11 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       now possible code once a list marker came before. 3 tests failed
       before, pass after; a plain paragraph's indented marker line
       stays sure.
+    - FR2-2: `> a\nb\n    #x` is code in Obsidian (about 130 per
+      500,000 list notes), but the scanner looked for a quote only on
+      the line directly before. A quote marker now holds until the next
+      blank line. 5 tests failed before, pass after; after a blank line
+      indented paragraph lines stay sure.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without
