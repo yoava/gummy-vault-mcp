@@ -118,6 +118,8 @@ their prefix (README says so).
 - Codex final recheck (c141a89..1530cc8), fixed in round C:
   - C1: cross-reference rows are judged as read, nothing kept per row,
     each charged 8 work before it is read; 2292 system PDFs unchanged.
+  - C2: table calculated-column and totals-row formulas, `cfvo` values
+    and form control `fmla*` links get the external-formula check.
 
 ## Independent review
 

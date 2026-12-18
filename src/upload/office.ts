@@ -179,10 +179,18 @@ const ODF_ELEMENTS: ReadonlyMap<string, Refusal> = new Map([
   ["plugin", NOT_RASTER],
 ]);
 const EXTERNAL_FORMULA: Refusal = { code: "external-data", message: "has a formula that fetches, runs or links outside the file" };
-/** OOXML elements whose text is a formula: cells, defined names, conditional formats, validations. */
-const FORMULA_ELEMENTS = new Set(["f", "formula", "formula1", "formula2", "definedname"]);
-/** OpenDocument attributes (local names) holding a formula; a `calcext:condition`'s `value` too. */
+/**
+ * OOXML elements whose text is a formula, as the SpreadsheetML schema
+ * types them: cells and chart references (`f`), defined names, conditional
+ * formats, validations, and table calculated-column and totals-row
+ * formulas; also any element whose local name starts with `fmla` (VML form
+ * control links).
+ */
+const FORMULA_ELEMENTS = new Set(["f", "formula", "formula1", "formula2", "definedname", "calculatedcolumnformula", "totalsrowformula"]);
+/** Attributes (local names) holding a formula: OpenDocument's, pivot cache fields' and calculated items' `formula`; also a `calcext:condition`'s or a `cfvo`'s `value`/`val`, and any starting with `fmla` (form control links). */
 const FORMULA_ATTRIBUTES = new Set(["formula", "condition", "expression"]);
+/** Prefix of form control link names, elements in VML and attributes in `ctrlProp` parts, whose value Excel reads as a formula. */
+const FORM_LINK = "fmla";
 /**
  * Functions that fetch, call code, or link outside the file, as a whole
  * name or a prefixed one (`_xlfn.IMAGE`, `COM.MICROSOFT.WEBSERVICE`).
@@ -197,13 +205,14 @@ function isExternalFormula(formula: string): boolean {
 
 /** The refusal for a tag holding an external formula: OOXML by its text up to the next tag, OpenDocument by its formula attributes. */
 function formulaRefusal(text: string, tag: Tag): Refusal | undefined {
-  if (FORMULA_ELEMENTS.has(tag.local) && !tag.empty) {
+  if ((FORMULA_ELEMENTS.has(tag.local) || tag.local.startsWith(FORM_LINK)) && !tag.empty) {
     const next = text.indexOf("<", tag.after);
     if (isExternalFormula(decodeXml(text.slice(tag.after, next === -1 ? text.length : next)))) return EXTERNAL_FORMULA;
   }
   for (const [name, value] of tag.attributes) {
-    const local = localName(name);
-    if ((FORMULA_ATTRIBUTES.has(local) || (local === "value" && tag.local === "condition")) && isExternalFormula(value)) return EXTERNAL_FORMULA;
+    const local = localName(name).toLowerCase();
+    const formula = FORMULA_ATTRIBUTES.has(local) || local.startsWith(FORM_LINK) || (local === "value" && tag.local === "condition") || (local === "val" && tag.local === "cfvo");
+    if (formula && isExternalFormula(value)) return EXTERNAL_FORMULA;
   }
   return undefined;
 }
