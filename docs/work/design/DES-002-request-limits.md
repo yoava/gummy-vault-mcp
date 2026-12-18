@@ -35,12 +35,23 @@ call held bytes, accepted until a concurrency limit exists).
 - Every refusal awaits its audit append before answering
   (`handler.ts:124-143`); appends are serialized on one unbounded promise
   chain (`src/audit/file-audit.ts:65-78`). Nothing bounds connections,
-  pending authentications or pending appends.
+  pending authentications or pending appends. Node runs the handler for
+  each pipelined request on a socket without waiting for the previous
+  response (checked locally: three pipelined requests on one socket ran
+  at once), so a socket count does not bound requests.
 - A `tools/call` naming an unknown or disabled tool is answered by the SDK
   before input validation (`@modelcontextprotocol/sdk` 1.32.2,
   `dist/esm/server/mcp.js:152-157`, validation at `175`), so the audit
   wrapper (`src/mcp/tools.ts:147-161`) never sees it, and it skips names
   outside the tool set anyway (`tools.ts:129`): such calls are unaudited.
+- Before dispatch the SDK transport answers 406 for a bad `Accept`, 415 for
+  a bad `Content-Type`, and 400 for a body that is not a JSON-RPC message
+  or an unsupported `MCP-Protocol-Version`
+  (`server/webStandardStreamableHttp.js:463-520`, `559-562`, `774-781`);
+  these are unaudited today. Each message that passes is handed to
+  `transport.onmessage` (`576`, `605`, `681`), a public property that
+  `Protocol.connect` chains (`shared/protocol.js:234-236`); a response
+  sent with `transport.send` is matched to its request by id (`825-829`).
 - Nothing limits requests in flight or per caller. A list or search may
   hold 64 MiB in one facts batch (`src/write/writer.ts:55`,
   `src/view/held.ts:15-38`) plus 16 opened files ahead of it
@@ -52,8 +63,8 @@ call held bytes, accepted until a concurrency limit exists).
   after the write waited in the serial queue (`tools.ts:129-139`).
   `beforeDeadline` only races it (`src/view/deadline.ts:9-27`): the answer
   returns on time, the work goes on. `untilDeadline`'s `return()` waits
-  behind a pending `next()` (`deadline.ts:41-44`). A client that
-  disconnects aborts nothing.
+  behind a pending `next()` and is not awaited (`deadline.ts:41-44`). A
+  client that disconnects aborts nothing.
 - The SDK aborts `extra.signal` when the transport closes
   (`protocol.js:252-266`); the handler closes it when the response closes
   (`handler.ts:116-119`). That signal exists only once the body is read and
@@ -65,6 +76,17 @@ call held bytes, accepted until a concurrency limit exists).
   before the commit's re-verification I/O: `#stillHeld`, `lstat`, `exists`
   (`writer.ts:215-217`, `274-276`, `583-590`). The irreversible steps are
   `link` (`217`), `rename` (`276`) and the `mv` spawn (`590`).
+- On abort, `execFile` calls back with `AbortError` as soon as the kill
+  signal is sent, before the child's `close` (Node 26.15.0
+  `lib/child_process.js`: `abortChildProcess` emits `error`, whose handler
+  runs the callback; the later `close` is ignored).
+- `IncomingMessage.destroy()` destroys the socket: a 408 written after it
+  never reaches the client; written first, with the socket destroyed once
+  the answer ends, it arrives (both checked locally).
+- Shutdown closes the HTTP server and its connections
+  (`src/server.ts:54-61`), then the tools and the audit log
+  (`src/cli.ts:340-349`), without waiting for request work: a write still
+  running can append after the log closed.
 - Upload checks are synchronous (`src/upload/check.ts:22-38`), called
   inside the write (`src/view/write-view.ts:115`, `277`, `346-350`). While
   one runs, the event loop is blocked; CPU tests keep each check under 5 s
@@ -124,21 +146,34 @@ fail whole, never with partial results (ADR-001).
 
 Each step runs only if the one before passed:
 
-1. Connection accepted: at most `MAX_CONNECTIONS` (128, internal) open
+1. Connection: at most `MAX_CONNECTIONS` (128, internal) open
    connections (`server.maxConnections`); Node closes any past it.
-2. Origin, authentication, grant (unchanged, `handler.ts:46-63`).
-3. Path and method (unchanged, `65-74`), so a saturated server still
+2. Ingress slot: at most `MAX_PENDING` (64, internal) requests not yet
+   admitted. A request holds its slot from arrival until its handler has
+   settled, its refusal record included, whatever happens to its socket,
+   so pipelined requests and reconnects cannot add pending
+   authentications or refusal appends past it. Past it: 503 `busy`,
+   `Connection: close`, no authentication and no record; the operator log
+   counts them.
+3. Origin, authentication, grant (unchanged, `handler.ts:46-63`).
+4. Path and method (unchanged, `65-74`), so a saturated server still
    answers 404 and 405.
-4. Admission (section 2): takes a lease or answers 503.
-5. The request signal starts (section 4); then `100 Continue` and the body
+5. Admission (section 2): takes a lease, releasing the ingress slot, or
+   answers 503.
+6. The request signal starts (section 4); then `100 Continue` and the body
    read, both under the signal.
-6. Parse, batch and message checks; the message is classified as a tool
-   call (with its tool name), a protocol message, or malformed.
-7. Rate (section 3), for tool calls only.
-8. MCP dispatch.
+7. Size, JSON parse and batch (unchanged, `77-101`).
+8. The SDK transport's envelope checks: `Accept`, `Content-Type`,
+   JSON-RPC shape, protocol version (unchanged).
+9. Intake (section 3), on each message the transport delivers: a
+   `tools/call` whose params the SDK's `CallToolRequestSchema` refuses is
+   recorded `invalid-message` and left to the SDK to answer; any other
+   `tools/call` is counted against the rate window, and an unknown tool
+   name is recorded `unknown-tool`.
+10. MCP dispatch.
 
-Each refusal at steps 3 to 7 writes exactly one audit record. Step 1 writes
-none: no request has been read (narrowed claim, risk 5, W62).
+Each refusal at steps 3 to 9 writes exactly one audit record. Steps 1 and
+2 write none: no identity is known yet (narrowed claim, risk 5, W62).
 
 ### 2. Admission gate (concurrency limit)
 
@@ -147,26 +182,37 @@ none: no request has been read (narrowed claim, risk 5, W62).
   request is refused at once; there is no queue.
 - A lease is released when the response has closed and every piece of
   work the request started has settled: the body read, the tool call,
-  queued or running writes, the upload worker's exit, a write's post-commit
-  cleanup and the audit append. The handler and tool layer register their
-  promises with the lease. A disconnect therefore frees no slot while its
-  work still holds memory, a process or a handle.
+  queued or running writes, each git child's `close` event (not only
+  `execFile`'s callback), each open's close, the walk iterator's
+  `return()` (also when a search completes early), the upload worker's
+  exit, a write's post-commit cleanup and the audit append. The handler,
+  tool layer and `FactStore` register these promises with the lease; none
+  is left floating. A disconnect therefore frees no slot while its work
+  still holds memory, a process or a handle.
+- Shutdown: the server stops accepting, aborts every lease's signal, and
+  waits until every lease is released before it closes the tools and the
+  audit log. Past `timeMs` + 30 s it logs the leases still held and closes
+  anyway (risk 8).
 - Caller sees: HTTP 503, `Retry-After: 1`, `Connection: close`, body
   `{"error":"busy"}`. No `100 Continue` is sent and the body reader never
-  starts.
+  starts. Before admission, the ingress bound (step 2) gives the same
+  answer, unaudited.
 - Audited: `{event: "request", identity, outcome: "limit", reason: "busy",
   bytes: 0}`.
 - The same `request` event audits the refusals 0.1 left unaudited, outcome
   `invalid`: `unknown-path` (404), `method` (405), `too-large` (413, by
   declared length or by bytes read), `parse-error` and `batch` (400),
-  `invalid-message` (a JSON object that is not one JSON-RPC message), and
+  `envelope` (the SDK transport's 406, 415 or 400 at step 8: recorded once
+  when the request reached no message handler and was answered 4xx),
+  `invalid-message` (a `tools/call` whose params the SDK refuses), and
   `unknown-tool` (a `tools/call` naming no registered tool, including a
   write tool while writes are off; the SDK still answers it).
-- Connections, pending authentications and pending refusal appends: each
-  holds one connection until its answer is sent, so `MAX_CONNECTIONS`
-  bounds all three. When the audit log falls behind, refusals wait for
-  their records, connections fill, and Node closes new ones: backpressure,
-  no unbounded queue. When the log has failed (`file-audit.ts:68`),
+- Pending authentications and refusal appends before admission hold an
+  ingress slot until settled, so `MAX_PENDING` bounds them; after
+  admission they hold the lease. When the audit log falls behind, slots
+  and leases stay held, and new requests get 503 `busy` at step 2,
+  unaudited: backpressure, no unbounded queue. When the log has failed
+  (`file-audit.ts:68`),
   refusals are still answered and the failure is logged (unchanged, R19);
   writes stop and reads answer the internal error (ADR-002, unchanged).
 - Cost, 10,000 notes: two counter updates per request. Peak memory falls
@@ -184,14 +230,19 @@ none: no request has been read (narrowed claim, risk 5, W62).
 
 - Bound: per identity, fixed window: at most `bounds.callsPerWindow` tool
   calls (default 600) per `bounds.windowMs` (default 60,000).
-- Counted at step 7: in the HTTP handler, after the body is parsed and
-  classified, before the MCP server is built, so before any tool
-  permission check, input validation, write queue or vault access. Every
-  `tools/call` from a granted identity counts: known, unknown or disabled
-  tools, invalid arguments, tools the caller is not granted.
-- Precedence: over the quota, the call gets the rate-limit answer and one
-  `rate-limit` record, whatever else is wrong with it. Under the quota it
-  proceeds and gets the one record it gets today (tool, `forbidden`,
+- Counted at step 9 by `src/mcp/intake.ts`, which wraps
+  `transport.onmessage` once `connect` has set it: every SDK envelope
+  check has passed, and no tool lookup, permission check, input
+  validation, write queue or vault access has run. Every `tools/call`
+  from a granted identity whose params `CallToolRequestSchema` accepts
+  counts: known, unknown or disabled tools, invalid arguments, tools the
+  caller is not granted.
+- Precedence, first match wins, one record in all: our HTTP refusals
+  (404, 405, 413, parse, batch) and the SDK's envelope refusals (406, 415,
+  400), none counted; a `tools/call` with malformed params,
+  `invalid-message`, not counted; over the quota, the rate-limit answer
+  and one `rate-limit` record, whatever else is wrong with the call; under
+  it, the one record the call gets today (tool, `forbidden`,
   `invalid-arguments`) or `unknown-tool`.
 - Protocol messages (`initialize`, `tools/list`, `ping`, notifications) are
   outside R31, which counts calls; the admission gate and connection bound
@@ -204,14 +255,15 @@ none: no request has been read (narrowed claim, risk 5, W62).
   one unref'd timer per window
   (`lib/component/MemoryStorage/MemoryStorage.js:43-66`), so state is
   bounded by identities active in one window, and only granted identities
-  reach step 7. A timer past 2,147,483,647 ms fires after 1 ms (Node
+  reach step 9. A timer past 2,147,483,647 ms fires after 1 ms (Node
   timers), which deletes the key at once and silently lifts the limit
   (checked locally: a 3,000,000 s window admitted a second call after
   20 ms), so `windowMs` is capped at 2,147,483,647.
 - Quota state is per process: a restart resets every window.
 - Caller sees: a JSON-RPC result with `isError: true` and the text `rate
   limit reached; retry in N s`, N = ceil(msBeforeNext / 1000), at least 1,
-  for the request's id. The model reads tool results; an HTTP status it
+  sent by intake with `transport.send` for the request's id; the message
+  never reaches the server. The model reads tool results; an HTTP status it
   would not see (inferred).
 - Audited: `{event: <tool, or "request" for an unknown tool>, identity,
   outcome: "limit", reason: "rate-limit", bytes: 0}`, one record per
@@ -231,10 +283,11 @@ none: no request has been read (narrowed claim, risk 5, W62).
   (replacing `tools.ts:94`), and reaches the write queue, walk, opens, git
   and the upload worker. `timeMs` now counts from admission: body upload
   and time queued behind another write count.
-- Body read: on abort it stops, destroys the request, and answers 408
-  `{"error":"request timeout"}` (deadline; audited `request`, `limit`,
-  `time-limit`) or nothing (disconnect; audited `request`, `error`,
-  `cancelled`).
+- Body read: on the deadline it stops reading, answers 408
+  `{"error":"request timeout"}` with `Connection: close`, and destroys the
+  socket only once that answer has ended (destroying first would lose it);
+  audited `request`, `limit`, `time-limit`. On disconnect it stops and
+  answers nothing; audited `request`, `error`, `cancelled`.
 - Outcomes of a call: deadline, `time limit reached`, outcome `limit`,
   reason `time-limit` (unchanged); disconnect, no answer, audited outcome
   `error`, reason `cancelled`.
@@ -253,12 +306,15 @@ none: no request has been read (narrowed claim, risk 5, W62).
 - Vault walk: `Vault.candidates` takes the signal, checked before each
   directory read and each yielded entry in `heldEntries` (`fd.ts:147-186`),
   so the walk ends within one entry of the abort and closes its folder
-  handles. Opens: `Vault.get` checks the signal before opening; at most
-  `OPEN_CONCURRENCY` (16) opens already in the kernel complete, are closed
-  and dropped, under the lease.
+  handles; its `return()` is awaited under the lease, also when a search
+  stops early at its limit. Opens: `Vault.get` checks the signal before
+  opening; at most `OPEN_CONCURRENCY` (16) opens already in the kernel
+  complete, are closed and dropped, under the lease.
 - git: `#runGit` passes `AbortSignal.any([request, timeout(30 s)])` to
   `execFile` (Node child_process: `signal` "allows aborting the child
-  process using an AbortSignal"). Shared discovery runs with its own 30 s
+  process using an AbortSignal"). `#runGit` settles only after both the
+  callback and the child's `close`, since the callback comes first on
+  abort. Shared discovery runs with its own 30 s
   timeout only; each caller waits for it through an abort-aware race, so a
   cancelled caller stops waiting at once and discovery continues for the
   others. In `coverage`, an abort is rethrown before the catch that clears
@@ -270,11 +326,15 @@ none: no request has been read (narrowed claim, risk 5, W62).
   so two workers never hold memory at once. Heap: `resourceLimits`
   `maxOldGenerationSizeMb` 128 (measured in S2); a worker that dies
   refuses the upload. External memory is outside that cap (Node docs) and
-  bounded separately: one copy of the checked bytes (at most `uploadBytes`
-  for create, `fileBytes` for move's content check) plus inflated output
-  at most 4 x min(`uploadBytes`, `fileBytes`) (`write-view.ts:348`), 10 MiB
-  and 16 MiB in all by default, plus zlib's per-call state (not bounded by
-  a key; risk 7). Both move's content check (`write-view.ts:277`) and
+  is estimated, not enforced: the copy of the checked bytes (at most
+  `uploadBytes` for create, `fileBytes` for move's content check), the PDF
+  check's copy of each stream before inflating it (`pdf.ts:164`; streams
+  are disjoint, so at most the file plus the inflated output), the
+  inflated output, at most 4 x min(`uploadBytes`, `fileBytes`)
+  (`write-view.ts:348`), and zlib's per-call state: about 2 x file + 2 x
+  inflate, 20 MiB for create and 32 MiB for move by default (inferred). S2
+  records the worker's peak `external` and `arrayBuffers` on the hostile
+  fixtures (risk 7). Both move's content check (`write-view.ts:277`) and
   create's (`write-view.ts:115`) go through it; text writes keep the
   in-thread `activeContent` scan, bounded by `requestBytes`.
 - Caller sees for a check past the deadline: `time limit reached`; for a
@@ -327,16 +387,18 @@ none: no request has been read (narrowed claim, risk 5, W62).
 - List: keeps only the first `listEntries + 1` visible entries after the
   cursor, in `comparePaths` order (sorted insertion, the last dropped when
   full); pages are therefore the same as today's sort-then-slice. An
-  unconfirmed folder keeps a resume point (the last path handed out)
-  instead of its waiting paths, and its state is dropped once its entry
-  sorts after the kept page. Only folders that already showed a candidate
-  are re-walked, so no new timing difference between a missing folder and
-  a hidden one appears.
-- Narrowed claim: retained memory is independent of vault size, not
-  constant. The walk holds one sorted listing per folder on the current
-  path (`fd.ts:152-158`), so it grows with the widest folder; list holds
-  up to one state per child folder of the listed folder until the page
-  fills. S5 measures both on a 100,000-entry folder and records the figure
+  unconfirmed folder keeps its waiting paths as today (W64 A), and its
+  state is dropped once its entry sorts after the kept page. A resume
+  point instead would re-walk the folder each round, adding walk time for
+  a folder whose files are denied by content, a difference the
+  path-denied comparison does not catch.
+- Narrowed claim: search memory is independent of vault size; walk and
+  list memory are not. The walk holds the sorted listing of every folder
+  on the current path at once (`fd.ts:152-158`), so it grows with the sum
+  of those listings; list holds one state per child folder of the listed
+  folder and the waiting paths of unconfirmed ones, at most every path
+  under it. S5 measures a 100,000-entry folder, a chain of nested wide
+  folders and a folder of content-denied files, and records the figures
   (risk 6).
 - No caller-visible bound on walked entries: any count that includes hidden
   files would let a hidden file change an answer, against R10 and the
@@ -349,8 +411,7 @@ none: no request has been read (narrowed claim, risk 5, W62).
 - Caller sees: nothing new. Audited: nothing new.
 - Cost, 10,000 notes: saves an array of 10,000 paths and its sort per
   search, at the price of two or three more coverage probes per full scan;
-  list re-walks only folders needing a second round (none in the bench
-  fixture, inferred from its 50 notes per leaf folder).
+  list walks as today.
 
 ### 7. `diff` caller pairs (F21)
 
@@ -371,9 +432,13 @@ none: no request has been read (narrowed claim, risk 5, W62).
   after, a principal of each half, through roles and case-folded emails
   as `own` resolves them (`diff.ts:351-357`). Together these report every
   rule and action the exhaustive comparison reports; labels may differ.
-- Work cap: `MAX_PAIRS` = 100,000 pairs and `MAX_TESTS` = 10,000,000 rule
-  entry tests per comparison (internal; S6 measures the capped worst case
-  and lowers them if it exceeds 10 s). Over either, `diff` stops and
+- Work cap: `MAX_PAIRS` = 100,000 candidate pairs, counted as generated,
+  before deduplication, and `MAX_TESTS` = 10,000,000 work units per
+  comparison: each candidate pair generated, each role member or
+  principal scanned while resolving whom an entry names (`naming`,
+  `diff.ts:314-320`), and each rule entry test (internal; S6 measures the
+  capped worst case and lowers them if it exceeds 10 s). The counters are
+  charged before the work they count. Over either, `diff` stops and
   reports the widening `principals: too many subject and email pairs to
   compare; the comparison is incomplete`.
 - Over the cap, fail closed: `serve` refuses to start without the ack. The
@@ -381,9 +446,12 @@ none: no request has been read (narrowed claim, risk 5, W62).
   (`diff.ts:147-151`), so it accepts this exact transition only: any
   change to either configuration needs a new ack. Once started with
   `stateDir`, the new configuration is the accepted baseline
-  (`cli.ts:336-337`) and later starts compare from it. Acking an
-  incomplete comparison accepts pair widenings it did not list (risk 3,
-  W60).
+  (`cli.ts:336-337`) and later starts compare from it. When the two
+  normalized rule documents are equal, the rule comparison is skipped (no
+  rule can widen), so an unchanged restart, or a change to settings only,
+  never meets the cap again; every change to the rules of an over-cap
+  configuration needs its own ack. Acking an incomplete comparison
+  accepts pair widenings it did not list (risk 3, W60).
 - Caller sees: nothing (operator CLI). `diff` and `serve` print the
   widening; exit 3 as for any widening.
 - Cost: start time for the 400 by 400 case above falls from 22.3 s to the
@@ -403,6 +471,7 @@ Each is a positive integer, validated as the other bounds
 `activeCalls` and `windowMs` above 2,147,483,647 are refused at load. None
 widens what a caller can reach, so `diff` does not list them (ADR-003 lists
 the bounds that do). Internal constants: `MAX_CONNECTIONS` 128,
+`MAX_PENDING` 64,
 `MATCHERS_BYTES` 64 MiB, `SEARCH_CHUNK` 4,096, `MAX_PAIRS` 100,000,
 `MAX_TESTS` 10,000,000.
 
@@ -411,11 +480,12 @@ the bounds that do). Internal constants: `MAX_CONNECTIONS` 128,
 - `src/limits/` holds `gate.ts` (admit or refuse a request; hands out and
   releases leases) and `rate.ts` (admit or refuse a tool call by its
   caller's window). It imports only `contracts.ts` and the rate library.
-- `src/mcp/message.ts` classifies one parsed JSON-RPC message (tool call
-  and its name, protocol message, malformed); it imports only the SDK's
-  types and schemas.
-- `src/http/handler.ts` runs the order in section 1 and is the only
-  importer of `gate`, `rate` and `message`.
+- `src/mcp/intake.ts` wraps one transport's `onmessage`: it classifies
+  each delivered message, counts tool calls through `rate`, records
+  `unknown-tool` and `invalid-message`, and answers a rate refusal; it
+  imports `rate`, `contracts.ts` and the SDK's types and schemas.
+- `src/http/handler.ts` runs the order in section 1; it alone imports
+  `gate` and `intake`, and only `intake` imports `rate`.
 - Only `src/upload/isolated.ts` creates a `Worker`; ESLint
   `no-restricted-imports` of `node:worker_threads` elsewhere.
 - Only `src/policy/facts.ts` and `src/write/writer.ts` spawn processes
@@ -452,16 +522,16 @@ design's mitigations, residual with them.
 | --- | --- | --- | --- | --- |
 | 1 | Concurrent calls exhaust memory and the process is killed | 4 x 3 = 12 | gate, leases held until work settles, chunk cap, S7 measurement | 4 x 1 = 4 |
 | 2 | `diff` misses a pair widening and `serve` starts without an ack | 5 x 3 = 15 (draft pruning) | unknown-half singles, limit pairs, differential test against the exhaustive oracle | 5 x 1 = 5 |
-| 3 | An over-cap comparison is acked and hides a widening | 4 x 1 = 4 | widening text says incomplete; hash binds both documents; W60 | 4 x 1 = 4 |
+| 3 | An over-cap comparison is acked and hides a widening (the same exposure as risk 2, so the same impact) | 5 x 1 = 5 | widening text says incomplete; hash binds both documents; equal rules skip the comparison; W60 | 5 x 1 = 5 |
 | 4 | Refusal records of one authenticated caller fill the disk | 3 x 2 = 6 | connection bound, edge rate rule, operator rotation, revocable identity | 3 x 1 = 3 |
-| 5 | Unauthenticated connections exhaust `MAX_CONNECTIONS` where the origin is reachable outside the tunnel; dropped connections are unaudited | 3 x 2 = 6 | `headersTimeout` 10 s, `requestTimeout` 30 s, Access-only ingress documented; W62 | 3 x 1 = 3 |
-| 6 | A very wide folder makes walk or list hold memory in proportion to it | 2 x 2 = 4 | narrowed claim, measured budget recorded | 2 x 1 = 2 |
-| 7 | Upload check memory outside the worker heap cap (zlib state) | 2 x 2 = 4 | copy and inflate bounds, one worker at a time, exit awaited | 2 x 1 = 2 |
-| 8 | An operation the signal cannot stop (a hung kernel open) holds a lease until restart | 3 x 1 = 3 | lease accounting shows it as `busy`, not memory growth | 3 x 1 = 3 |
+| 5 | Unauthenticated clients exhaust `MAX_CONNECTIONS` or `MAX_PENDING` where the origin is reachable outside the tunnel; dropped connections and step-2 refusals are unaudited | 3 x 2 = 6 | `headersTimeout` 10 s, `requestTimeout` 30 s, Access-only ingress documented, log counter; W62 | 3 x 1 = 3 |
+| 6 | Wide or deeply nested wide folders make walk or list hold memory in proportion to them | 2 x 2 = 4 | narrowed claim, three shapes measured and recorded (S5) | 2 x 2 = 4 |
+| 7 | Upload check memory outside the worker heap cap is only estimated | 2 x 2 = 4 | copy and inflate bounds, one worker at a time, exit awaited, peak recorded (S2) | 2 x 1 = 2 |
+| 8 | An operation the signal cannot stop (a hung kernel open) holds a lease until restart, or past the shutdown bound | 3 x 1 = 3 | lease accounting shows it as `busy`; shutdown logs held leases | 3 x 1 = 3 |
 | 9 | A write commits after its client left | 1 x 2 = 2 | by design past the commit point; audited `ok` | 1 x 2 = 2 |
 | 10 | Fixed window admits up to twice the quota across a boundary; restart resets windows | 1 x 3 = 3 | the gate bounds what runs at once | 1 x 3 = 3 |
 
-Highest residual score: 5 (risk 2). Impact-4+ risks: 1, 2 and 3, each
+Highest residual score: 5 (risks 2 and 3). Impact-4+ risks: 1, 2 and 3, each
 probability 1 after mitigation, so any impact-4+ event is rare (inferred).
 
 ## Rollout and rollback
@@ -492,6 +562,9 @@ probability 1 after mitigation, so any impact-4+ event is rare (inferred).
 - **Token bucket (`limiter` 4.1.0, MIT, or custom).** Smooth, no boundary
   burst. R31 speaks of a window; a bucket refills continuously, so R31
   would need rewording.
+- **In the HTTP handler before the SDK.** Counts before the body reaches
+  the SDK, but answers a rate result where the SDK would refuse the
+  envelope (406, 415, 400) (`webStandardStreamableHttp.js:463-520`).
 - **Inside the tool layer.** Unknown and disabled tools bypass it
   (`mcp.js:152-157`), and writes wait in the queue before it runs
   (`tools.ts:136-139`).
@@ -527,6 +600,15 @@ probability 1 after mitigation, so any impact-4+ event is rare (inferred).
   client leaves; `p-limit` 7.3.3 has no per-task removal (its README lists
   only `clearQueue` for all pending tasks).
 
+### List rounds
+
+- **Keep waiting paths (recommended, W64 A).** No new walk; list memory
+  grows with the paths under an unconfirmed folder (about 100 bytes each,
+  inferred).
+- **Resume points.** List memory independent of folder size; each round
+  re-walks the folder, so a folder of content-denied files takes longer
+  than today, a new timing difference.
+
 ### `diff` pairs
 
 - **Unknown-half singles plus limit pairs, capped (recommended).** Linear
@@ -552,6 +634,7 @@ probability 1 after mitigation, so any impact-4+ event is rare (inferred).
 | No new timing or answer difference from enumeration | missing versus path-denied: same caller-visible results; R54 timing test (AC-11) |
 | `diff` reports every widening the exhaustive comparison does; work capped | regressions, differential oracle, cap tests (AC-12) |
 | R54 over-limit requests end with the documented error; default workload fits | e2e on the wire; measured workload (AC-13) |
+| Shutdown waits for request work | lease drain test (AC-5) |
 | Each bound's scope documented | manual artifact check (AC-14) |
 
 Independent boundary: another model family reviews the request signal
@@ -565,8 +648,9 @@ values in the configuration table, provisional until S7 measures them
 (W43); the rate library versus custom code (W42); refusing over the
 concurrency limit versus queuing (W45); the PRD-001 R52 delta adding
 requests in progress (W46); whether an over-cap `diff` can be acknowledged
-(W60); protocol messages outside R31 (W61); dropped connections unaudited
-(W62); the residual risks above (W63). Proposed R52 text:
+(W60); protocol messages outside R31 (W61); dropped connections and step-2
+refusals unaudited (W62); the residual risks above (W63); waiting paths
+versus resume points in list (W64). Proposed R52 text:
 
 - The server shall bound request size, file size, response size, search
   work, request time and the requests in progress, in all and per
