@@ -83,9 +83,9 @@ describe("PRD-001.R65 signatures (R50 at upload)", () => {
     expect(checkUpload("bmp", Buffer.from('BM;@import "https://example.com/x.css";'), LIMITS, "text/css")?.message).toBe("bmp contains an external resource (css)");
     expect(checkUpload("bmp", Buffer.from("BM<p>x</p>"), LIMITS, "image/svg+xml")).toBeUndefined();
     // A page a browser reads in a legacy encoding is not checked: not UTF-8 refuses.
-    expect(checkUpload("png", SAMPLES.png, LIMITS, "text/html")).toMatchObject({ code: "not-utf8", message: "png content must be valid UTF-8 as text/html" });
+    expect(checkUpload("png", SAMPLES.png ?? Buffer.alloc(0), LIMITS, "text/html")).toMatchObject({ code: "not-utf8", message: "png content must be valid UTF-8 as text/html" });
     expect(checkUpload("bmp", Buffer.from("BM<p>x</p>"), LIMITS, "image/bmp")).toBeUndefined();
-    expect(checkUpload("png", SAMPLES.png, LIMITS, "image/png")).toBeUndefined();
+    expect(checkUpload("png", SAMPLES.png ?? Buffer.alloc(0), LIMITS, "image/png")).toBeUndefined();
   });
 
   it("PRD-001.R65: the svg root scan skips the prolog and refuses anything else first", () => {
