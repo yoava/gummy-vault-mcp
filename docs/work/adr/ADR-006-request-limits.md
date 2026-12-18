@@ -40,10 +40,14 @@ caller cannot list (ADR-003 G10, constitution).
   `Retry-After: 1`, before `100 Continue` or any body byte is read. The
   lease is released only when the response has closed and all work the
   request started has settled, git children's `close` and iterator
-  cleanup included; shutdown drains leases before closing the log. One
+  cleanup included, never on the SDK's `handleRequest()` promise, which a
+  disconnect leaves pending; shutdown drains leases and pending ingress
+  work before closing the log, within one deadline after which the
+  process exits. One
   `request` audit record per refusal after authentication starts,
   including the 404, 405, 413, parse, batch, SDK envelope,
-  malformed-call and unknown-tool refusals.
+  malformed-call, task-augmented-call and unknown-tool refusals, with a
+  backstop record for any other SDK error answer to a call.
 - Rate: per identity, `bounds.callsPerWindow` tool calls per
   `bounds.windowMs`, counted by wrapping the transport's public
   `onmessage` after the SDK's envelope checks and before MCP dispatch, so
@@ -203,8 +207,8 @@ worker and the gate.
   not received in time, the tool error text, audit event `request` and
   reasons `busy`, `rate-limit`, `cancelled`, `upload-check-limit`,
   `unknown-path`, `method`, `too-large`, `parse-error`, `batch`,
-  `envelope`, `invalid-message`, `unknown-tool`; `timeMs` counted from
-  admission.
+  `envelope`, `invalid-message`, `unsupported-task`, `unknown-tool`,
+  `sdk-error`; `timeMs` counted from admission.
 - Reversible: the rate library sits behind `rate.ts`; replacing it with
   option B changes one file.
 - Open: client cancellation over stateless HTTP (needs sessions, ADR-001);
