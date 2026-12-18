@@ -11,8 +11,9 @@ const FORBIDDEN_IN_SEGMENT = /[\u0000-\u001f\u007f/\\�]/u;
  * Names refused on every platform (ADR-004 Breaks 5), each a macOS or
  * Windows alias for something other than the plain file: a `..` prefix
  * (`..namedfork`, the macOS resource fork), `:` (an NTFS stream), a trailing
- * dot or space (Windows strips them), a reserved device name with or without
- * an extension, and the 8.3 short-name spelling (a base of at most 8
+ * dot or space (Windows strips them), a reserved device name (`CONIN$` and
+ * `CONOUT$` included) with or without an extension (spaces before its dot
+ * included), and the 8.3 short-name spelling (a base of at most 8
  * characters holding `~` and a digit, an extension of at most 3). The 8.3
  * rule filters spellings only; exact short names need the on-disk check.
  */
@@ -20,8 +21,8 @@ export const REFUSED_SEGMENT_RULES = {
   dotDotPrefix: /^\.\./u,
   stream: /:/u,
   trailingDotOrSpace: /[. ]$/u,
-  // The stem before the first dot: `.` would miss an extension holding U+2028 or U+2029.
-  reservedDevice: /^(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(?:\.|$)/iu,
+  // The stem before the first dot, less the spaces Win32 strips there: `.` would miss an extension holding U+2028 or U+2029.
+  reservedDevice: /^(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³]|CONIN\$|CONOUT\$) *(?:\.|$)/iu,
   shortName: /^(?=[^.]*~)(?=[^.]*[0-9])[^.]{1,8}(?:\.[^.]{1,3})?$/u,
 } as const satisfies Record<string, RegExp>;
 

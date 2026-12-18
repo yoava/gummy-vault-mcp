@@ -47,6 +47,17 @@ describe("TASK-006 AC-2 (PRD-001.R2): segments refused on every platform", () =>
   });
 });
 
+describe("TASK-012 AC-6 (PRD-001.R2): device stems Win32 still reads as devices", () => {
+  it("TASK-012 AC-6: a device stem with spaces before the dot, CONIN$ and CONOUT$ refuse", () => {
+    for (const name of ["NUL .md", "con  .txt", "COM1 .md", "LPT² .log", "CONIN$", "conin$.md", "CONOUT$", "Conout$ .txt"]) {
+      expect(REFUSED_SEGMENT_RULES.reservedDevice.test(name), name).toBe(true);
+      expect(validSegment(name), name).toBe(false);
+      expect(segmentsOf(`notes/${name}/x.md`), name).toBeUndefined();
+    }
+    for (const name of ["NUL x.md", "CONIN.md", "CONIN$x.md", "conout.md", "CON-IN$.md"]) expect(validSegment(name), name).toBe(true);
+  });
+});
+
 describe.skipIf(!linux)("resolver on Linux", () => {
   let base: string;
   let root: string;

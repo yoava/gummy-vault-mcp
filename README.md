@@ -96,7 +96,8 @@ The server has one mode, HTTP, and no optional modules.
   in `stateDir`. It never follows a symlink. On every platform it refuses a
   path segment that starts with `..` (a macOS resource fork), holds `:`,
   ends in a dot or space, is a Windows device name with or without an
-  extension (`CON`, `NUL.md`, `COM1`, `LPT²`) or is spelled like an 8.3
+  extension, spaces before its dot included (`CON`, `NUL.md`, `NUL .md`,
+  `COM1`, `LPT²`, `CONIN$`), or is spelled like an 8.3
   short name (`PROGRA~1`); such a file is never served, written, listed or
   searched, and a folder holding one is neither moved nor deleted.
 - **Runs:** with writes on, `mv` to move files; when a rule selects by
