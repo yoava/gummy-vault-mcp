@@ -212,7 +212,7 @@ describe("PRD-001.R65 review: spreadsheet external data", () => {
 
   it("PRD-001.R65 codex final recheck: every value or val attribute gets the formula check, whatever its element or type (C2)", () => {
     const web = "of:=COM.MICROSOFT.WEBSERVICE(&quot;https://example.com/&quot;)";
-    const entry = (attributes: string): Buffer => odsOf(`<calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="Sheet1.A1:Sheet1.A3"><calcext:data-bar>${`<calcext:data-bar-entry ${attributes}/>`}</calcext:data-bar></calcext:conditional-format></calcext:conditional-formats>`);
+    const entry = (attributes: string): Buffer => odsOf(`<calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="Sheet1.A1:Sheet1.A3"><calcext:data-bar><calcext:data-bar-entry ${attributes}/></calcext:data-bar></calcext:conditional-format></calcext:conditional-formats>`);
     expect(check("ods", entry(`x:type="number" calcext:type="formula" calcext:value="${web}"`))).toBe(`ods ${FORMULA}`);
     expect(check("ods", entry(`calcext:type="number" calcext:value="${web}"`))).toBe(`ods ${FORMULA}`);
     expect(check("ods", odsOf(`<table:table><table:table-row><table:table-cell office:value-type="float" office:value="${web}"/></table:table-row></table:table>`))).toBe(`ods ${FORMULA}`);
