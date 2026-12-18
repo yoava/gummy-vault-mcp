@@ -439,7 +439,8 @@ the gummy-vault-mcp system.
     is encrypted, has an object or cross-reference stream that does not
     decode completely or object streams nested more than four deep, has a
     cross-reference chain from its last `startxref` whose in-use entries
-    do not all resolve to object headers outside strings, has no readable
+    do not all resolve to object headers outside strings or to object
+    stream members of the entry's own object number, has no readable
     chain while it defines an object twice or holds object or
     cross-reference streams, or has streams or object headers that PDF
     readers could frame differently, THEN the server shall refuse the

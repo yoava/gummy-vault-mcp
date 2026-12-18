@@ -133,8 +133,8 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
   const objectStreams = new Set<number>();
   /** Decoded cross-reference stream data in the file body, by the offset of its `stream` keyword. */
   const xrefData = new Map<number, Buffer>();
-  /** How many objects each decoded object stream holds, by object number. */
-  const memberCounts = new Map<number, number>();
+  /** The object numbers each decoded object stream holds, by index, by the stream's object number; one list per stream of that number. */
+  const memberNumbers = new Map<number, (readonly number[])[]>();
   const streams: Stream[] = [];
   const byNumber = new Map<number, Stream[]>();
   const decoded = new Set<Stream>();
@@ -177,7 +177,11 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
         for (const listed of byNumber.get(number) ?? []) pending.push(listed);
       }
     }
-    memberCounts.set(stream.owner.number, Math.max(members.length, memberCounts.get(stream.owner.number) ?? 0));
+    const numbers = members.map(({ number }) => number);
+    work.remaining -= KEPT_WORK;
+    const lists = memberNumbers.get(stream.owner.number);
+    if (lists === undefined) memberNumbers.set(stream.owner.number, [numbers]);
+    else lists.push(numbers);
     for (const { number, at } of members) append(compressed, `${String(number)} 0`, { text: content, at });
     const inner = ownedStreams(content, members, stream.level + 1, work, noteFonts);
     if (!Array.isArray(inner)) return inner;
@@ -189,10 +193,12 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
     const refusal = container(next);
     if (refusal !== undefined) return refusal;
   }
+  /** Streams whose data the check decodes or inflates, so a reader framing them differently could read other data. */
+  const framed = new Set(decoded);
   for (const stream of streams) {
     if (work.remaining < 0) return COMPLEX;
     if (decoded.has(stream) || isFontOrImage(stream.owner.dict) || fontFiles.has(stream.owner.key)) continue;
-    const refusal = scanLoose(stream, budget, uris, work);
+    const refusal = scanLoose(stream, budget, uris, work, () => framed.add(stream));
     if (refusal !== undefined) return refusal;
   }
   // Only an indirect `/URI` or `/Length` needs the body objects by number, so most files never index them.
@@ -205,13 +211,15 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
   };
   for (const stream of streams) {
     const length = stream.owner.dict.entries.get("Length");
+    // Readers may keep either of two lengths; where the data is decoded, that may frame other data.
+    if (framed.has(stream) && stream.owner.dict.conflicts.has("Length")) return MALFORMED;
     if (length?.kind !== "ref") continue;
-    const refusal = checkIndirectLength(stream, [...(objects().get(length.key) ?? []), ...(compressed.get(length.key) ?? [])], work);
+    const refusal = checkIndirectLength(stream, [...(objects().get(length.key) ?? []), ...(compressed.get(length.key) ?? [])], framed.has(stream), work);
     if (refusal !== undefined) return refusal;
   }
   const unresolved = uris.size === 0 ? undefined : resolveUris(uris, objects(), compressed, work);
   const rebuildable = (): boolean => decoded.size === 0 && headers.length > 0 && new Set(headers.map(({ number, generation }) => `${String(number)} ${String(generation)}`)).size === headers.length;
-  return unresolved ?? checkXref(text, xrefData, memberCounts, work, rebuildable);
+  return unresolved ?? checkXref(text, xrefData, memberNumbers, work, rebuildable);
 }
 
 /**
@@ -220,14 +228,17 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
  * a cross-reference stream it decoded, and each `/Prev` or `/XRefStm`
  * from there. Every in-use entry must resolve: an offset to a header of
  * that object number and generation, or an object stream and an index
- * within it. The names are checked elsewhere, by the physical sweep; this
+ * that holds that object number in every decoded object stream of that
+ * number, as a reader returns the member at the index whatever its
+ * number. So every object an entry selects is one of the definitions
+ * `resolveUris` checks under its number. The names are checked elsewhere, by the physical sweep; this
  * only proves a reader has one well-formed revision chain to follow.
  * One exception: when no `xref` keyword or object header starts at the
  * `startxref` offset, a reader rebuilds the table by scanning for
  * headers, so a file passes if its body has objects, defines each once
  * and has no object or cross-reference stream (`rebuildable`).
  */
-function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberCounts: ReadonlyMap<number, number>, work: Work, rebuildable: () => boolean): Refusal | undefined {
+function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberNumbers: ReadonlyMap<number, readonly (readonly number[])[]>, work: Work, rebuildable: () => boolean): Refusal | undefined {
   const last = text.lastIndexOf("startxref");
   if (last === -1) return NO_XREF;
   const first = parseObject(text, last + "startxref".length, work)?.value;
@@ -238,7 +249,10 @@ function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberCo
   }
   // Each entry is judged as it is read, and nothing is kept per entry, so memory stays flat however many rows a section has.
   const resolves: Resolves = (kind, place, last, number) => {
-    if (kind === 2) return last < (memberCounts.get(place) ?? 0);
+    if (kind === 2) {
+      const lists = memberNumbers.get(place) ?? [];
+      return lists.length > 0 && lists.every((numbers) => numbers[last] === number);
+    }
     // Quartz marks unused objects in use at offset 0, where only the file header is; readers treat them as free.
     if (place === 0) return true;
     const start = place < text.length ? skipSpace(text, place, work) : undefined;
@@ -266,7 +280,8 @@ function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberCo
 /**
  * Whether an in-use cross-reference entry of object `number` resolves:
  * type 1, a header of that number and generation `last` at file offset
- * `place`; type 2, index `last` within decoded object stream `place`.
+ * `place`; type 2, object `number` at index `last` within decoded object
+ * stream `place`.
  */
 type Resolves = (kind: 1 | 2, place: number, last: number, number: number) => boolean;
 
@@ -361,11 +376,12 @@ function streamEntriesResolve(data: Buffer, dict: PdfDict, work: Work, resolves:
  * Refuses a stream whose indirect `/Length`, defined at `definitions`, is
  * not one non-negative integer, or places its `endstream` other than where
  * the check framed it, as a reader resolving it frames the data there. A
- * length defined nowhere passes: a reader then searches for `endstream`,
- * as the check did.
+ * length defined nowhere refuses when the check decodes or inflates the
+ * data (`framed`), as readers differ on how they frame it then; else it
+ * passes, as the raw sweep read those bytes whatever the framing.
  */
-function checkIndirectLength(stream: Stream, definitions: readonly Located[], work: Work): Refusal | undefined {
-  if (definitions.length === 0) return undefined;
+function checkIndirectLength(stream: Stream, definitions: readonly Located[], framed: boolean, work: Work): Refusal | undefined {
+  if (definitions.length === 0) return framed ? MALFORMED : undefined;
   const values = new Set(definitions.map(({ text, at }) => {
     const value = parseObject(text, at, work)?.value;
     return value?.kind === "number" && Number.isInteger(value.value) && value.value >= 0 ? value.value : -1;
@@ -373,10 +389,10 @@ function checkIndirectLength(stream: Stream, definitions: readonly Located[], wo
   const [length = -1] = values;
   if (values.size !== 1 || length < 0) return MALFORMED;
   const start = dataStart(stream.text, stream.at + "stream".length);
-  const framed = start === undefined ? undefined : dataEnd(stream, start);
-  if (start === undefined || framed === undefined) return MALFORMED;
+  const end = start === undefined ? undefined : dataEnd(stream, start);
+  if (start === undefined || end === undefined) return MALFORMED;
   const resolved = endstreamAt(stream.text, start + length);
-  return resolved === undefined || resolved !== endstreamAt(stream.text, framed) ? MALFORMED : undefined;
+  return resolved === undefined || resolved !== endstreamAt(stream.text, end) ? MALFORMED : undefined;
 }
 
 /** An object's dictionary directly before a `stream` keyword, its object number, and its reference key `N G`. */
@@ -470,15 +486,16 @@ function isFontOrImage(dict: PdfDict): boolean {
  * past the budget, past MAX_LAYERS declared filters, or once the work
  * budget is spent. Every byte sliced or inflated, and INFLATE_CALL_WORK
  * per inflate call, is charged to `work`; no inflated layer outlives its
- * scan.
+ * scan. Calls `inflating` once the data is found to start with zlib.
  */
-function scanLoose(stream: Stream, budget: Budget, uris: Set<string>, work: Work): Refusal | undefined {
+function scanLoose(stream: Stream, budget: Budget, uris: Set<string>, work: Work, inflating: () => void): Refusal | undefined {
   const { text, at, owner } = stream;
   if ((filterNames(owner.dict.entries.get("Filter") ?? owner.dict.entries.get("F"))?.length ?? 0) > MAX_LAYERS) return DEEP;
   const start = dataStart(text, at + "stream".length);
   if (start === undefined) return undefined;
   work.remaining -= 2;
   if (!isZlib(Buffer.from(text.slice(start, start + 2), "latin1"))) return undefined;
+  inflating();
   const end = dataEnd(stream, start);
   if (end === undefined) return DAMAGED;
   work.remaining -= end - start;
