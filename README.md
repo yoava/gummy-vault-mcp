@@ -303,12 +303,18 @@ with that reason, never the content.
   listeners, scripts and `vnd.sun.star.script:` links. An OpenDocument
   svg member follows the svg rule and the script check, and so does any
   XML member (`.xml`, `.rdf`) holding an svg start tag (any prefix or
-  case), since readers sniff content. Any other member must be empty, the
+  case), since readers sniff content. Any other member (`.rels` included:
+  OpenDocument has no relationship parts) must be empty, the
   `mimetype`, or a PNG, JPEG, GIF, BMP, TIFF, WebP, EMF, WMF or StarView
-  metafile by its signature; one `META-INF/manifest.xml` declares
+  metafile by its signature, and so must inline image data
+  (`office:binary-data`, canonical base64 once XML white space goes,
+  decoded within the budget below); one `META-INF/manifest.xml` declares
   `image/svg+xml` without an `.svg` name refuses. In OOXML, a
   part declared `image/svg+xml` without an `.svg` name refuses, and an
-  image, thumbnail or hdphoto relationship may not target an XML part. Every
+  image, thumbnail or hdphoto relationship may not target an XML part.
+  Only a `.rels` part in a `_rels` folder is a relationship part: it must
+  declare the relationships type and have a `Relationships` root; any
+  other `.rels` part is checked by its declared type. Every
   OpenDocument member and every OOXML part read inflates within four
   times the largest upload, `min(uploadBytes, fileBytes)`.
 - PDF: dictionaries live in the file body or in object streams, so the
