@@ -243,34 +243,75 @@ function urlRefusal(text: string): string | undefined {
 
 /**
  * The css of every style element, refused by `cssRefusal` raw or with
- * references decoded. A style element holds no markup: the first `<` after
- * its start must begin its own end tag, `</` and its name as written then
- * `>` after optional white space (for an unprefixed one, HTML's `</style`
- * then white space, `/` or `>` too), and a `<` followed by anything but
- * white space, a digit or `=` refuses, so no comment, processing
- * instruction, CDATA section or element can split or hide css, and every
- * reader ends the element where the check does. One with no `<` after it
- * runs to the end of the text.
+ * references decoded. A style element holds no markup: its start tag runs
+ * to its `>` (see `startTagEnd`; one holding `<` or `>` in an attribute
+ * refuses), and the first `<` after it must begin its own end tag, `</`
+ * and its name as written then `>` after optional white space (for an
+ * unprefixed one, HTML's `</style` then white space, `/` or `>` too), so
+ * no comment, processing instruction, CDATA section or element can split
+ * or hide css, and every reader ends the element where the check does.
+ * One with no `<` after it runs to the end of the text. A prefixed one
+ * closed by `/>` is empty. Every character is scanned once.
  */
 function styleElementRefusal(text: string): string | undefined {
-  for (const match of text.matchAll(STYLE_START)) {
-    const from = match.index + match[0].length;
+  const starts = new RegExp(STYLE_START.source, STYLE_START.flags);
+  for (let match = starts.exec(text); match !== null; match = starts.exec(text)) {
     const name = match[0].slice(1);
-    let end = text.length;
-    for (let at = text.indexOf("<", from); at !== -1; at = text.indexOf("<", at + 1)) {
-      if (/^[\s\d=]/u.test(text.charAt(at + 1))) continue;
-      if (!closesStyle(text, at, name)) return MARKUP_IN_STYLE;
-      end = at;
-      break;
+    const tagEnd = startTagEnd(text, match.index + match[0].length);
+    if (tagEnd === undefined) return MARKUP_IN_STYLE;
+    const from = tagEnd + 1;
+    if (name.includes(":") && text[tagEnd - 1] === "/") {
+      starts.lastIndex = from;
+      continue;
     }
+    const at = text.indexOf("<", from);
+    if (at !== -1 && !closesStyle(text, at, name)) return MARKUP_IN_STYLE;
+    const end = at === -1 ? text.length : at;
     const css = text.slice(from, end);
     const refusal = cssRefusal(css) ?? cssRefusal(decodeHtml(css));
     if (refusal !== undefined) return refusal;
+    // The end tag holds no style start, so the next search begins past it.
+    starts.lastIndex = end + 1;
   }
   return undefined;
 }
 
 const MARKUP_IN_STYLE = "a style element holding markup";
+
+/**
+ * The index of the `>` that ends a start tag whose attributes begin at
+ * `at`, or undefined when it has none or an attribute could be read two
+ * ways: a `<` anywhere, a `>` or `<` in a quoted value, a quote outside a
+ * value, or a quote, `<` or backquote in an unquoted one.
+ */
+function startTagEnd(text: string, at: number): number | undefined {
+  let i = at;
+  while (i < text.length) {
+    const c = text.charAt(i);
+    if (c === ">") return i;
+    if (c === "<" || c === '"' || c === "'") return undefined;
+    if (c !== "=") {
+      i += 1;
+      continue;
+    }
+    i += 1;
+    while (/\s/u.test(text.charAt(i))) i += 1;
+    const quote = text.charAt(i);
+    if (quote === '"' || quote === "'") {
+      const close = text.indexOf(quote, i + 1);
+      if (close === -1) return undefined;
+      const value = text.slice(i + 1, close);
+      if (value.includes("<") || value.includes(">")) return undefined;
+      i = close + 1;
+      continue;
+    }
+    while (i < text.length && !/[\s>]/u.test(text.charAt(i))) {
+      if ("<\"'`".includes(text.charAt(i))) return undefined;
+      i += 1;
+    }
+  }
+  return undefined;
+}
 
 /** Whether the `<` at `at` begins the end tag of a style element named `name` as written. */
 function closesStyle(text: string, at: number, name: string): boolean {
