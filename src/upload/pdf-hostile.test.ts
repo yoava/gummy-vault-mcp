@@ -966,12 +966,12 @@ describe("PRD-001.R65 codex recheck: a linearized file's first-page cross-refere
    * right. The last `startxref` names the main table, or the first-page
    * table when `lastToFirst`, as writers place it.
    */
-  const linearized = ({ firstPage = 5, inline = false, lastToFirst = false, pad = 0 } = {}): Buffer => {
+  const linearized = ({ firstPage = 5, inline = false, lastToFirst = false, pad = 0, header = "10 0 obj", key = "Linearized" } = {}): Buffer => {
     const build = (known: ReadonlyMap<string, number>): { bytes: Buffer; found: Map<string, number> } => {
-      const at = (key: string): string => String(known.get(key) ?? 0).padStart(10, "0");
-      const lin = `<< /Linearized 1 /L ${at("L")} /O 3 /E 0 /N 1 /T 0 /H [1 1] /Pad (${"x".repeat(pad)}) >>`;
-      const writer = new PdfWriter(inline ? `1.7 10 0 obj ${lin} endobj` : "1.7");
-      if (!inline) writer.object(10, lin);
+      const at = (name: string): string => String(known.get(name) ?? 0).padStart(10, "0");
+      const lin = `<< /${key} 1 /L ${at("L")} /O 3 /E 0 /N 1 /T 0 /H [1 1] /Pad (${"x".repeat(pad)}) >>`;
+      const writer = new PdfWriter(inline ? `1.7 ${header} ${lin} endobj` : "1.7");
+      if (!inline) writer.push(`${header}\n${lin}\nendobj\n`);
       const first = writer.table([[5, 1]], `<< /Size 11 /Prev ${at("main")} >>`, () => `${at(`o${String(firstPage)}`)} 00000 n \n`);
       writer.object(1, "<< /Type /Catalog /Pages 2 0 R >>");
       writer.object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
@@ -997,6 +997,17 @@ describe("PRD-001.R65 codex recheck: a linearized file's first-page cross-refere
     // PDF.js reads the object after the header version, here on the header line itself.
     expect(check(linearized({ firstPage: 9, inline: true }))).toBe(NO_XREF);
     expect(check(linearized({ firstPage: 9, lastToFirst: true }))).toBe(NO_XREF);
+  });
+
+  it("PRD-001.R65 security review: a linearization dictionary is found whatever form its header or key takes (TASK-007 AC-3)", () => {
+    // PDF.js reads the header's numbers with its general number parser, and decodes name escapes.
+    for (const header of ["+10 0 obj", "10 0.0 obj", "10.0 +0 obj"]) {
+      expect(check(linearized({ firstPage: 9, header })), header).toBe(NO_XREF);
+      expect(check(linearized({ firstPage: 9, header, inline: true })), header).toBe(NO_XREF);
+      expect(check(linearized({ header })), header).toBeUndefined();
+    }
+    expect(check(linearized({ firstPage: 9, key: "Lineariz#65d" }))).toBe(NO_XREF);
+    expect(check(linearized({ key: "Lineariz#65d" }))).toBeUndefined();
   });
 
   it("PRD-001.R65 codex recheck: refuses a linearized file with no endobj in its first 1024 bytes, where PDF.js reads from the start", () => {

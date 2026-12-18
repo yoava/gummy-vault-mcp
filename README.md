@@ -362,7 +362,8 @@ with that reason, never the content.
   inflating stays within four times the largest upload. The file must
   have a cross-reference chain from its last `startxref` (classic tables
   or cross-reference streams, through `/Prev` and `/XRefStm`), and a
-  linearized file (a first object with `/Linearized`) one from its
+  linearized file (one naming `/Linearized` anywhere, escapes decoded,
+  whatever its header's form) one from its
   first-page section too, where PDF.js starts (past the first `endobj`;
   none in the first 1024 bytes refuses), whose
   in-use entries all resolve to a header of that number and generation
