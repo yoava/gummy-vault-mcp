@@ -92,6 +92,17 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     expect(check("svg", SVG(`<s:style xmlns:s="http://www.w3.org/2000/svg">p { color: red }</s:style ><text>behavior: a talk</text>`))).toBeUndefined();
   });
 
+  it("PRD-001.R65 codex final recheck: css hidden by a prefixed range, a commented or CDATA end tag, or a nested style is checked (C5)", () => {
+    const OPEN = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:s="http://www.w3.org/2000/svg">';
+    const refused = "svg contains css that runs script (behavior:)";
+    // An XML-only range of a prefixed style holds an unprefixed one that HTML ends later.
+    expect(check("html", "<s:style><style></s:style>x{behavior:url(x.htc)}</style>")).toBe("html contains css that runs script (behavior:)");
+    for (const hidden of ["<!-- </s:style> -->", "<![CDATA[ </s:style> ]]>", "<?pi </s:style> ?>", "<s:style></s:style>"]) {
+      expect(check("svg", `${OPEN}<s:style>${hidden}x{behavior:url(x.htc)}</s:style></svg>`), hidden).toBe(refused);
+    }
+    expect(check("svg", `${OPEN}<s:style><![CDATA[ a{} ]]></s:style><text>Notes on behavior: a talk</text></svg>`)).toBeUndefined();
+  });
+
   it("PRD-001.R65 review: refuses svg scripts, handlers, foreignObject, handler elements and animated links", () => {
     const refused: readonly [string, string][] = [
       [SVG("<script>alert(1)</script>"), "svg contains a script element"],
