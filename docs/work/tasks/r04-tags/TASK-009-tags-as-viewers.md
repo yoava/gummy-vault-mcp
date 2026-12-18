@@ -153,7 +153,8 @@ Acceptance:
   title give maybe tags, and a fence line as its destination makes every
   later tag maybe (Codex review of 3d846fd, findings 1 and 3). A link
   title holding `)`, on one line or two, and indented code in a nested
-  list item give maybe tags (finding 3).
+  list item give maybe tags (finding 3), as does an indented list marker,
+  heading or break short of the last list item's content column.
 - AC-4: Frontmatter as in Spec: `tags` list and one-tag string sure;
   multi-word strings, leading `#`, digits-only items, `tag` and other
   spellings maybe; non-text values unknown. A `---`-prefixed YAML line,
@@ -247,6 +248,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | FR2-3 | fences after task boxes, `fix(policy): read a fence after a task box as a list item's fence` | done |
 | FR2-4 | open angle destinations, `fix(policy): run an angle-bracket destination to its closing bracket` | done |
 | FR2-5 | escaped backticks, `fix(policy): carry a code span an escaped backtick may leave open` | done |
+| FR2-1b | markers short of an item's content, `fix(policy): read a marker short of an item's content as maybe code` | done |
 | FR2-6 | nested wikilink openers, `fix(policy): run a wikilink holding another opener to the line end` | done |
 | T13 | backtick info strings, `fix(policy): treat a backtick run with a backtick info as uncertain` | done |
 
@@ -434,6 +436,14 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       rule of T15 applied only to a `[[]]` the first `[[` paired with.
       A wikilink holding another `[[` now runs to the line end. 1 test
       failed before, passes after.
+    - FR2-1b: the list fuzzer at Fable's size (2 seeds x 500,000) then
+      found 10 false sures of one cause: `10.   a\n     * #x` is code
+      in Obsidian, since an indented line that may interrupt a
+      paragraph (list marker, heading, break) and falls short of the
+      item's content column starts code there. The scanner now keeps
+      the last list item's content column and makes such a line
+      possible code. 8 tests failed before, pass after; lines at or
+      past the column, and plain text short of it, stay sure.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without

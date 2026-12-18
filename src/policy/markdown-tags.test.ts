@@ -356,6 +356,23 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expectMaybeX(`${text}\n`);
   });
 
+  it.each([
+    ["after an empty list item", "+ \na\n\t- \t#x"],
+    ["a list marker short of the item's content", "10.   a\n     * #x"],
+    ["a list marker short of a wide item's content", "  +   a\n    - #x"],
+    ["a heading short of the item's content", "  +   a\n    # #x"],
+    ["a list marker short of a nested item's content", "  +   * a\n     - #x"],
+    ["a line after such a code line", "  1. a\n    * a\n    #x"],
+    ["a list marker short of a tab-indented item's content", " 1)  a\n\t10. #x"],
+    ["a list marker after a task box", "1.   [ ] a\n    + #x"],
+  ])("TASK-009 AC-3 (PRD-001.R7): an indented line %s may be code", (_, text) => {
+    expectMaybeX(`${text}\n`);
+  });
+
+  it("TASK-009 AC-3 (PRD-001.R62): lines at or past an item's content column, or plain text short of it, stay prose", () => {
+    expect(read("10. a\n    * #y\n\n  +   b\n    c #z\n\n- d\n    - e #w\n")).toEqual({ sure: ["w", "y", "z"], maybe: [] });
+  });
+
   it("TASK-009 AC-3 (PRD-001.R62): an indented list marker continuing a plain paragraph stays prose", () => {
     expect(read("a\n    -     #y\n\n- b\n    - c #z\n")).toEqual({ sure: ["y", "z"], maybe: [] });
   });

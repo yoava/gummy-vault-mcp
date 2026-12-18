@@ -165,6 +165,8 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
   let quoteSeen = false;
   /** Whether a list marker came before: list items continue past empty lines, so it never resets. */
   let listSeen = false;
+  /** The content column of the last list item seen. */
+  let itemContent = -1;
   let reference: Reference | undefined;
   const poison = (from: number): void => {
     state.poisoned = true;
@@ -181,9 +183,11 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
     // Every line, whichever branch reads it: a list marker in a fence or definition line still opens an item.
     const listBefore = listSeen;
     const quoteBefore = quoteSeen;
+    const contentBefore = itemContent;
     const containers = indentedCode(line);
     listSeen ||= containers.listed;
     quoteSeen ||= containers.quoted;
+    if (containers.listed) itemContent = containers.content;
     if (reference !== undefined) {
       const step = referenceStep(reference, line);
       reference = step.next;
@@ -272,7 +276,9 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
     const code = containers;
     // Indentation alone cannot interrupt a paragraph, but a list item or quote marker on the line can,
     // and Obsidian reads an indented line after a quote line and its lazy lines as code.
-    const indented: boolean = code.code && (!paragraph || code.marker || quoteBefore || (listBefore && code.nested));
+    const shortOfItem = code.block && code.indent < contentBefore;
+    const indented: boolean =
+      code.code && (!paragraph || code.marker || quoteBefore || (listBefore && (code.nested || shortOfItem)));
     const spans = codeSpans(line);
     const wasOpen = open.size > 0;
     const htmlBlock = !wasOpen && found.includes("html");
@@ -612,6 +618,8 @@ const QUOTE_MARKER = / {0,3}> ?/uy;
  * gap is the item's, and the box may be indented code.
  */
 const LIST_MARKER = / {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}\[[^\]]\])?([ \t]+)(?=\S)/uy;
+/** A list marker with nothing after it: an empty item, whose content starts one column past the marker. */
+const EMPTY_ITEM = / {0,3}(?:[-+*]|[0-9]{1,9}[.)])[ \t]*$/uy;
 
 interface IndentedCode {
   /** A viewer may read the line as indented code. */
@@ -624,6 +632,15 @@ interface IndentedCode {
   readonly listed: boolean;
   /** After plain indentation, the line's own markers lead to code: in a list item it is code. */
   readonly nested: boolean;
+  /** The column where the innermost list item on the line starts its content; -1 without one. */
+  readonly content: number;
+  /** The plain indentation's width, in columns. */
+  readonly indent: number;
+  /**
+   * After plain indentation, the line starts a block that may interrupt a paragraph (a list item, a
+   * heading, a break): Obsidian reads it as code when it falls short of a list item's content column.
+   */
+  readonly block: boolean;
 }
 
 /**
@@ -632,17 +649,29 @@ interface IndentedCode {
  * at any nesting, also after plain indentation that a list item takes.
  */
 function indentedCode(line: string): IndentedCode {
-  const walk = markerWalk(line);
-  if (!walk.code || walk.marker) return { ...walk, nested: false };
-  const inner = markerWalk(line.trimStart());
-  return { code: true, marker: false, quoted: inner.quoted, listed: inner.listed, nested: inner.code };
+  const walk = markerWalk(line, 0);
+  if (!walk.code || walk.marker) return { ...walk, nested: false, indent: 0, block: false };
+  const lead = line.length - line.trimStart().length;
+  const inner = markerWalk(line, lead);
+  const rest = line.slice(lead);
+  return {
+    code: true,
+    marker: false,
+    quoted: inner.quoted,
+    listed: inner.listed,
+    nested: inner.code,
+    content: inner.content,
+    indent: columns(line),
+    block: inner.listed || !paragraphLike(rest),
+  };
 }
 
-/** The container markers at a line's start, and whether code indentation follows them. */
-function markerWalk(line: string): Omit<IndentedCode, "nested"> {
-  let at = 0;
+/** The container markers from `start`, and whether code indentation follows them. */
+function markerWalk(line: string, start: number): Pick<IndentedCode, "code" | "marker" | "quoted" | "listed" | "content"> {
+  let at = start;
   let quoted = false;
   let listed = false;
+  let content = -1;
   for (;;) {
     QUOTE_MARKER.lastIndex = at;
     const quote = QUOTE_MARKER.exec(line);
@@ -651,16 +680,32 @@ function markerWalk(line: string): Omit<IndentedCode, "nested"> {
       quoted = true;
       continue;
     }
-    const marker = at > 0;
-    if (columns(line.slice(at, at + 4)) >= 4) return { code: true, marker, quoted, listed };
+    const marker = at > start;
+    if (columns(line.slice(at, at + 4)) >= 4) return { code: true, marker, quoted, listed, content };
     LIST_MARKER.lastIndex = at;
     const item = LIST_MARKER.exec(line);
-    if (item === null) return { code: false, marker, quoted, listed };
+    if (item === null) {
+      EMPTY_ITEM.lastIndex = at;
+      if (EMPTY_ITEM.test(line)) {
+        listed = true;
+        content = width(line.trimEnd()) + 1;
+      }
+      return { code: false, marker, quoted, listed, content };
+    }
     listed = true;
     const gap = item[1] ?? "";
-    if (gap.includes("\t") || gap.length >= 5) return { code: true, marker: true, quoted, listed };
+    // A tab or five spaces make code: the content column is then one past the marker; any wider is fail-closed.
+    content = width(line.slice(0, at + item[0].length));
+    if (gap.includes("\t") || gap.length >= 5) return { code: true, marker: true, quoted, listed, content };
     at += item[0].length;
   }
+}
+
+/** The columns `text` spans, a tab reaching the next multiple of four. */
+function width(text: string): number {
+  let total = 0;
+  for (const char of text) total = char === "\t" ? total + 4 - (total % 4) : total + 1;
+  return total;
 }
 
 /** Leading whitespace width, a tab reaching the next multiple of four. */
