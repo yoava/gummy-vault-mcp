@@ -237,7 +237,10 @@ const EXTERNAL_DOCUMENT = /'\s*#/u;
  * pairs alone, and by one left-to-right read where a `'` quoted name is
  * kept (a `"` inside it starts no string) and a `"` literal goes, each to
  * its closing quote (doubled quotes escape) or the end; EXTERNAL_DOCUMENT
- * is tested on the second.
+ * is tested on the second. A formula holding `[` is also tested as
+ * written, literals kept: a bracketed name (an Excel column name, an
+ * OpenDocument reference) may hold a `"` that starts no string, so no
+ * reading that removes literals is sure to find the code.
  */
 function isExternalFormula(formula: string): boolean {
   const parts: string[] = [];
@@ -260,7 +263,8 @@ function isExternalFormula(formula: string): boolean {
   parts.push(formula.slice(copied));
   const code = parts.join("").toUpperCase();
   const literals = formula.replace(/"(?:[^"]|"")*"?/gu, '""').toUpperCase();
-  return EXTERNAL_DOCUMENT.test(code) || [code, literals].some((form) => form.includes("|") || EXTERNAL_FUNCTION.test(form));
+  const written = formula.includes("[") ? [formula.toUpperCase()] : [];
+  return [code, ...written].some((form) => EXTERNAL_DOCUMENT.test(form)) || [code, literals, ...written].some((form) => form.includes("|") || EXTERNAL_FUNCTION.test(form));
 }
 
 /** The refusal for a tag holding an external formula: OOXML by its text up to the next tag, OpenDocument by its formula attributes. */

@@ -69,6 +69,8 @@ wider and needs no grammar).
 
 ## Run log
 
+- AC-1: finding confirmed; `T[a"b]&WEBSERVICE(A1)&T[c"d]` passed both
+  string readings before the fix.
 ## Independent review
 
 Pending
