@@ -120,6 +120,8 @@ their prefix (README says so).
     each charged 8 work before it is read; 2292 system PDFs unchanged.
   - C2: table calculated-column and totals-row formulas, `cfvo` values
     and form control `fmla*` links get the external-formula check.
+  - C5: a style element's css runs to the later of its HTML and XML end
+    tags; `</styles>` or `</x:style>` no longer ends it early.
 
 ## Independent review
 
