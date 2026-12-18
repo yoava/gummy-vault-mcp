@@ -180,6 +180,7 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
         // for a reader that sees no definition.
         const opens =
           fenceRun(stripContainers(line)) !== undefined ||
+          fenceAfterLabel(line) ||
           [...markers(line)].some((kind) => kind !== "span") ||
           codeSpans(line).open ||
           carries(line);
@@ -269,7 +270,7 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
     const definition = wasOpen || open.size > 0 ? undefined : referenceStart(stripped);
     if (definition !== undefined) {
       // A reader that sees no definition reads the line as paragraph text, where a code span or link may go on.
-      if (spans.open || carries(line)) {
+      if (spans.open || carries(line) || fenceAfterLabel(stripped)) {
         poison(i);
         continue;
       }
@@ -301,6 +302,12 @@ function referenceStart(stripped: string): { next: Reference | undefined } | und
   if (end < 0) return { next: { part: "label" } };
   const colon = stripped.indexOf("]:");
   return colon < 0 ? undefined : { next: afterColon(stripped.slice(colon + 2)) };
+}
+
+/** Whether a fence follows a label's `]:`: a footnote's content, where Obsidian opens a code block. */
+function fenceAfterLabel(line: string): boolean {
+  const colon = line.indexOf("]:");
+  return colon >= 0 && fenceRun(line.slice(colon + 2).trimStart()) !== undefined;
 }
 
 /** One line read while a definition may go on: whether it is part of it, and what may follow. */
