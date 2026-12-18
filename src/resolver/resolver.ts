@@ -63,9 +63,11 @@ export class LinuxResolver implements StatusResolver {
     private readonly hooks: ResolverHooks,
   ) {}
 
-  /** Pins `root` (realpath'd); throws on any platform but Linux. */
+  /** Pins `root` (realpath'd); throws on any platform but Linux, or naming an open flag the platform lacks. */
   static async create(root: string, hooks: ResolverHooks = {}): Promise<LinuxResolver> {
     if (process.platform !== "linux") throw new Error("unsupported platform");
+    // Checked here, so a missing flag stops the start by name instead of turning every read into "unparseable".
+    fileFlags();
     const { real, handle } = await openRoot(root);
     return new LinuxResolver(real, handle, hooks);
   }
@@ -84,6 +86,7 @@ export class LinuxResolver implements StatusResolver {
     if (segments === undefined || !Number.isSafeInteger(maxBytes) || maxBytes < 0) {
       return { ok: false, reason: "outside-root" };
     }
+    const flags = fileFlags();
     let parent: FileHandle | undefined;
     let handle: FileHandle | undefined;
     try {
@@ -94,7 +97,7 @@ export class LinuxResolver implements StatusResolver {
         parent = next;
         await this.hooks.afterSegment?.(rel, depth);
       }
-      handle = await open(procPath(parent, segments[segments.length - 1]), fileFlags());
+      handle = await open(procPath(parent, segments[segments.length - 1]), flags);
       return await readChecked(handle, `${this.root}/${rel}`, rel, maxBytes);
     } catch (error) {
       return { ok: false, reason: failureOf(error) };

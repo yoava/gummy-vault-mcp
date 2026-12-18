@@ -19,7 +19,8 @@ export const REFUSED_SEGMENT_RULES = {
   dotDotPrefix: /^\.\./u,
   stream: /:/u,
   trailingDotOrSpace: /[. ]$/u,
-  reservedDevice: /^(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(?:\..*)?$/iu,
+  // The stem before the first dot: `.` would miss an extension holding U+2028 or U+2029.
+  reservedDevice: /^(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(?:\.|$)/iu,
   shortName: /^(?=[^.]*~)(?=[^.]*[0-9])[^.]{1,8}(?:\.[^.]{1,3})?$/u,
 } as const satisfies Record<string, RegExp>;
 

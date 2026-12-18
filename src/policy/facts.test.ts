@@ -551,6 +551,17 @@ describe("ADR-003 review fixes: coverage", () => {
     expect(await store.probe()).toBeUndefined();
   });
 
+  it("TASK-006 AC-2 (PRD-001.R2): without a repository, a .gitattributes in a folder with a refused name is never read, as the resolver never walks it", async () => {
+    const dir = await freshDir("copy-refused");
+    for (const folder of ["CON", "a:b", "PROGRA~1"]) {
+      await mkdir(join(dir, folder), { recursive: true });
+      await writeFile(join(dir, folder, ".gitattributes"), "* filter=git-crypt\n");
+    }
+    const store = new FactStore({ root: dir, maxContentBytes: BOUND, git: scratch.git });
+    expect(await store.coverage(["a.md"])).toEqual({ covered: new Map([["a.md", false]]), probeError: undefined });
+    expect(await store.probe()).toBeUndefined();
+  });
+
   it("ADR-003 review F9 (AC-19): coverage is not cached while an attribute file is under 2 s old", async () => {
     const top = await freshDir("racy-attributes");
     git(top, "init", "-q");
