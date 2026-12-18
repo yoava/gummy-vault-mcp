@@ -71,15 +71,17 @@ export function bodyTags(body: string): BodyTags | undefined {
   const loneCr = /\r(?!\n)/u.test(body);
   const sure = new Set<string>();
   const maybe = new Set<string>();
-  /** Per distinct tag, and whether a double underscore came before it: whether its characters allow a sure reading. */
-  const shape = new Map<string, boolean>();
+  /** Per distinct tag, without and with a double underscore before it: whether its characters allow a sure reading. */
+  const shapes = [new Map<string, boolean>(), new Map<string, boolean>()] as const;
+  // Most notes hold no double underscore: skip looking for one line by line.
+  const anyStrong = body.includes("__");
   /** Whether a run of two or more underscores came since the last empty line. */
   let strongSeen = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
     const kind = classes[i];
     const strongBefore = strongSeen;
-    const firstStrong = line.indexOf("__");
+    const firstStrong = anyStrong ? line.indexOf("__") : -1;
     strongSeen = line === "" ? false : strongSeen || firstStrong >= 0;
     // Under the other line-ending reading a code line may be prose: its tags stay maybe.
     if (!line.includes("#") || (kind === "code" && !loneCr)) continue;
@@ -88,8 +90,8 @@ export function bodyTags(body: string): BodyTags | undefined {
       const tag = match[1] ?? "";
       // Obsidian may close a strong run opened before the tag at any double underscore in it.
       const strong = strongBefore || (firstStrong >= 0 && firstStrong < match.index);
-      const key = `${strong ? "1" : "0"}${tag}`;
-      let sureShape = shape.get(key);
+      const shape = shapes[strong ? 1 : 0];
+      let sureShape = shape.get(tag);
       if (sureShape === undefined) {
         if (isDigits(tag)) continue;
         // A match holds only tag characters, so isSureTagBody reduces to these two tests.
@@ -97,7 +99,7 @@ export function bodyTags(body: string): BodyTags | undefined {
         const emphasis = emphasisEnds(tag, strong);
         if (emphasis === undefined) return undefined;
         sureShape = prefix === undefined && emphasis.length === 0 && !/^\p{N}+$/u.test(tag) && isSureTagBody(tag);
-        shape.set(key, sureShape);
+        shape.set(tag, sureShape);
         for (const part of [prefix, ...emphasis]) if (part !== undefined && part !== "" && !isDigits(part)) maybe.add(part);
       }
       const at = match.index;
@@ -200,7 +202,7 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
     const quoteBefore = quoteSeen;
     const contentBefore = itemContent;
     const openerBefore = openerSeen;
-    openerSeen ||= INLINE_OPENER.test(line);
+    if (!openerSeen && line !== "") openerSeen = INLINE_OPENER.test(line);
     const containers = indentedCode(line);
     listSeen ||= containers.listed;
     quoteSeen ||= containers.quoted;
@@ -593,6 +595,7 @@ function spanMayStayOpen(line: string, openerBefore: boolean, spans = codeSpans(
  * paragraph, or on the line) and the span holds one that may close it.
  */
 function straddled(line: string, spans: readonly (readonly [number, number])[], openerBefore: boolean): boolean {
+  if (spans.length === 0) return false;
   const first = line.search(INLINE_OPENER);
   return spans.some(
     ([from, to]) => (openerBefore || (first >= 0 && first < from)) && INLINE_CLOSER.test(line.slice(from, to)),

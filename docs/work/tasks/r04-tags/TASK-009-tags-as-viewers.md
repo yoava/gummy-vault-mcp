@@ -511,6 +511,12 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       empty item's column. An empty item now takes the column past its
       trailing whitespace when that is wider. 2 tests failed before,
       pass after; list2 seeds 1 to 6 and list seeds 4, 42, 55: 0.
+    - The Linux suite on 7f97e9a failed two AC-6 rows (blank lines
+      1,040 ms, nested list items 1,132 ms; limit 1,000 ms): the round
+      added per-line work. Skipping it where a note or line cannot need
+      it (no `__` in the note, no code span on the line, a shape cache
+      without key strings) brings local times back to d62b3c2's (blank
+      lines 63 ms against 65 ms, nested items 60 ms against 60 ms).
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without
