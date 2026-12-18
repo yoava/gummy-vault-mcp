@@ -229,10 +229,13 @@ const EXTERNAL_DOCUMENT = /'\s*#/u;
 /**
  * Whether a formula, string literals removed, calls an EXTERNAL_FUNCTION,
  * uses DDE's `app|topic!item` form, or names another document
- * (EXTERNAL_DOCUMENT, any quote, so no pairing hides one). One
- * left-to-right read: a `'` quoted name is kept (a `"` inside it starts no
- * string, so it hides nothing), a `"` string literal goes, each to its
- * closing quote (doubled quotes escape) or the end.
+ * (EXTERNAL_DOCUMENT, any quote, so no pairing hides one). Literals are
+ * removed two ways and either match refuses, as a `'` escape in a
+ * structured reference can move where a reader's string starts: by `"`
+ * pairs alone, and by one left-to-right read where a `'` quoted name is
+ * kept (a `"` inside it starts no string) and a `"` literal goes, each to
+ * its closing quote (doubled quotes escape) or the end; EXTERNAL_DOCUMENT
+ * is tested on the second.
  */
 function isExternalFormula(formula: string): boolean {
   const parts: string[] = [];
@@ -254,7 +257,8 @@ function isExternalFormula(formula: string): boolean {
   }
   parts.push(formula.slice(copied));
   const code = parts.join("").toUpperCase();
-  return code.includes("|") || EXTERNAL_DOCUMENT.test(code) || EXTERNAL_FUNCTION.test(code);
+  const literals = formula.replace(/"(?:[^"]|"")*"?/gu, '""').toUpperCase();
+  return EXTERNAL_DOCUMENT.test(code) || [code, literals].some((form) => form.includes("|") || EXTERNAL_FUNCTION.test(form));
 }
 
 /** The refusal for a tag holding an external formula: OOXML by its text up to the next tag, OpenDocument by its formula attributes. */
