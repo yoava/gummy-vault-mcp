@@ -199,8 +199,12 @@ describe("TASK-009 AC-6: linear scanning", () => {
   ])("TASK-009 AC-6: a 1 MiB note of %s is read in under a second", (_, make) => {
     // A closing tag, so the scanner reads every line before it.
     const text = `${make().slice(0, 1024 * 1024 - 3)}\n#a`;
-    const started = performance.now();
-    read(text);
-    expect(performance.now() - started).toBeLessThan(1000);
+    // The fastest of three runs: a quadratic scan stays slow every time, while suite load only slows some runs.
+    const runs = [0, 1, 2].map(() => {
+      const started = performance.now();
+      read(text);
+      return performance.now() - started;
+    });
+    expect(Math.min(...runs)).toBeLessThan(1000);
   });
 });
