@@ -441,7 +441,7 @@ export async function loadConfig(path: string, identityOf: IdentityOf = statIden
   let root: string;
   let rootId: Identity;
   try {
-    root = await realpath(config.root);
+    root = await exactRealpath(config.root);
     const info = await stat(root, { bigint: true });
     if (!info.isDirectory()) throw new Error("not a folder");
     rootId = info;
@@ -455,9 +455,9 @@ export async function loadConfig(path: string, identityOf: IdentityOf = statIden
   const keyFile = await leafOutside(rootId, config.audit.keyFile, "audit.keyFile", identityOf, problems);
   if (file !== undefined && file === keyFile) problems.push("audit.keyFile: must differ from audit.file");
   const stateDir = config.stateDir === undefined ? undefined : await outside(rootId, config.stateDir, "stateDir", identityOf, problems);
-  if (problems.length > 0) throw new ConfigError(problems);
-  // The state folder is used where it was checked; a later lexical join cannot move it back into the root.
-  return { ...config, root, ...(stateDir === undefined ? {} : { stateDir }) };
+  if (problems.length > 0 || file === undefined || keyFile === undefined) throw new ConfigError(problems);
+  // Each file is used where it was checked: a lexical join or a link retargeted later cannot move it into the root.
+  return { ...config, root, audit: { file, keyFile }, ...(stateDir === undefined ? {} : { stateDir }) };
 }
 
 /**
@@ -475,7 +475,7 @@ export async function placementProblem(
   let real: string;
   let now: Identity;
   try {
-    real = await realpath(read.path);
+    real = await exactRealpath(read.path);
     now = await stat(real, { bigint: true });
   } catch {
     return "changed while it was read";
@@ -510,7 +510,7 @@ async function outside(
   problems: string[],
 ): Promise<string | undefined> {
   try {
-    const location = await kernelPath(path);
+    const location = await kernelPath(path, identityOf);
     if (!(await insideRoot(root, location, identityOf))) return location;
     problems.push(`${field}: must be outside root`);
   } catch (error) {
@@ -564,21 +564,26 @@ async function insideRoot(root: Identity, location: string, identityOf: Identity
  * not exist, its nearest existing prefix realpath'd plus the missing rest.
  * No lexical normalization: `link/..` is the parent of link's target, as
  * for open. Throws a PlacementError for any other failure, a dangling
- * symlink, or a missing rest holding `.`, `..` or an empty name.
+ * symlink, a missing rest holding `.`, `..` or an empty name, or an
+ * existing part that opens another place than its realpath names (a procfs
+ * magic link such as `/proc/<pid>/root`).
  */
-async function kernelPath(path: string): Promise<string> {
+async function kernelPath(path: string, identityOf: IdentityOf): Promise<string> {
   const absolute = isAbsolute(path) ? path : `${process.cwd()}${sep}${path}`;
   try {
-    return await realpath(absolute);
+    return await sameIdentity(absolute, await exactRealpath(absolute), identityOf);
   } catch (error) {
+    if (error instanceof PlacementError) throw error;
     if (errorCode(error) !== "ENOENT") throw unresolvable(error);
   }
   const parts = absolute.split(sep);
   for (let end = parts.length - 1; end >= 1; end--) {
+    const existing = parts.slice(0, end).join(sep) || sep;
     let real: string;
     try {
-      real = await realpath(parts.slice(0, end).join(sep) || sep);
+      real = await sameIdentity(existing, await exactRealpath(existing), identityOf);
     } catch (error) {
+      if (error instanceof PlacementError) throw error;
       if (errorCode(error) === "ENOENT") continue;
       throw unresolvable(error);
     }
@@ -599,6 +604,31 @@ async function kernelPath(path: string): Promise<string> {
     return join(real, ...missing);
   }
   throw new PlacementError("cannot be resolved (ENOENT)");
+}
+
+/** `real`, once `path` and `real` open the same file; the stat errors pass through. */
+async function sameIdentity(path: string, real: string, identityOf: IdentityOf): Promise<string> {
+  const [opened, named] = await Promise.all([identityOf(path), identityOf(real)]);
+  if (opened.dev !== named.dev || opened.ino !== named.ino) {
+    throw new PlacementError("opens another place than its resolved path names");
+  }
+  return real;
+}
+
+/**
+ * `realpath` without lossy decoding: a name that is not UTF-8 would come
+ * back with U+FFFD in place of its bytes, a path naming another place.
+ */
+async function exactRealpath(path: string): Promise<string> {
+  const bytes = await realpath(path, { encoding: "buffer" });
+  let text: string | undefined;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    text = undefined;
+  }
+  if (text === undefined || !Buffer.from(text, "utf8").equals(bytes)) throw new PlacementError("cannot be resolved (not UTF-8)");
+  return text;
 }
 
 function unresolvable(error: unknown): PlacementError {

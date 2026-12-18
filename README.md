@@ -385,12 +385,15 @@ them, or any folder above it, is the root's own folder (same device and
 inode), so another spelling of the root (other letter case on a
 case-insensitive mount, a symlink, a bind mount of the whole root) is
 refused too. Paths resolve as the system opens them (`link/..` is the
-parent of the link's target); a dangling or looping symlink on the way
-refuses the start. The audit log and key are never followed through a
-symlink at their last name, and refuse a file with more than one link.
-This check runs once at start: it misses a folder or file inside the root
-reached through an outside bind mount, a configuration or accepted state
-file hard-linked to an outside name, and a change after the start. [examples/config.example.yaml](examples/config.example.yaml)
+parent of the link's target), and the audit log, key and `stateDir` are
+then used at the resolved place. A dangling or looping symlink on the
+way, a resolved name that is not UTF-8, or a link that opens another
+place than it reads as (`/proc/<pid>/root`) refuses the start. The audit
+log and key are never followed through a symlink at their last name, and
+refuse a file with more than one link. This check runs once at start: it
+misses a folder or file inside the root reached through an outside bind
+mount, a configuration or accepted state file hard-linked to an outside
+name, and a change after the start. [examples/config.example.yaml](examples/config.example.yaml)
 documents every option. Access is set by rules
 ([ADR-003](docs/current/adr/ADR-003-access-rules.md)):
 
