@@ -237,13 +237,33 @@ last closes this task.
 
 | Key | Scope | Status |
 | --- | --- | --- |
-| H1 neutral | `fix(resolver)`: AC-1 to AC-3; `flags.ts`, `fd.ts`, flag users, segment rules, folder check, fork tests, README | planned |
+| H1 neutral | `fix(resolver)`: AC-1 to AC-3; `flags.ts`, `fd.ts`, flag users, segment rules, folder check, fork tests, README | landed; other-family review pending |
 | H2 config owner | `fix(config)`: AC-4; `config.ts`, `owner.ts`, `accepted.ts`, `cli.ts` tests, README, runbook | planned (after W29, W30) |
 | H3 listener | `fix(http)`: AC-5; `listen.ts`, `config.ts` warning, `cli.ts` warnings, tests, example, runbook | planned (after W29, W31) |
 
 ## Run log
 
 - 2026-12-18: plan gate passed under the standing yes (AGENTS.md section 6): the decision process ran, the planner (Claude) and the other-family reviewer (Codex, session 01a28766-ba92-7133-a29a-4c3007cba031) agree, and a plan is cheap to undo within a week. Codex cleared this plan at 9ebe3f8 (fourth review); H2 and H3 land only after the owner answers W29 to W31.
+- 2026-12-18: H1 landed (AC-1 to AC-3). Each TASK-006 test failed on
+  11c8e61 (11 of 11 run, `flags.test.ts` with no module) and passes on the
+  H1 tree; the full suite passes on Linux. The other-family security review
+  of H1 was not run in this session and is owed before the release PR.
+  Deviations, each the narrowest safe reading:
+  - `accepted.ts`: the temporary state file opens with `createFlags()`
+    (`O_NOFOLLOW` added, `O_TRUNC` dropped beside `O_EXCL`), and the state
+    read with `privateReadFlags()` (`O_NONBLOCK` added); a separate flag set
+    for each would duplicate one.
+  - AC-1 has a guard test beyond the plan: no module but `flags.ts`
+    imports `constants` from `node:fs` or opens by an `x` flag string.
+  - The 8.3 rule reads AC-2 literally: the base holds a `~` and a digit,
+    anywhere.
+  - The shared recorder (`src/resolver/testing.ts`) records `stat`,
+    `readdir`, `readlink`, `realpath`, `readFile`, `mkdir`, `link` and
+    `rename` besides `open`, `lstat` and `opendir`.
+  - `read` gets its own AC-2 test (`tools.test.ts`): `TypeVault` refuses
+    before the resolver is asked.
+  - `vault.test.ts`: `a/trailing.` was a `type` denial and is now
+    `outside-root`; the assertion moved to the invalid-path test.
 
 ## Independent review
 

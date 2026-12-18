@@ -3,7 +3,6 @@ import type { OpenedFile, Resolver, RuleType } from "../contracts.js";
 import {
   closeQuietly,
   errorCode,
-  FILE_FLAGS,
   heldEntries,
   openFolder,
   openRoot,
@@ -11,6 +10,7 @@ import {
   readBounded,
   segmentsOf,
 } from "./fd.js";
+import { fileFlags } from "../fs/flags.js";
 
 export { segmentsOf, validSegment } from "./fd.js";
 
@@ -94,7 +94,7 @@ export class LinuxResolver implements StatusResolver {
         parent = next;
         await this.hooks.afterSegment?.(rel, depth);
       }
-      handle = await open(procPath(parent, segments[segments.length - 1]), FILE_FLAGS);
+      handle = await open(procPath(parent, segments[segments.length - 1]), fileFlags());
       return await readChecked(handle, `${this.root}/${rel}`, rel, maxBytes);
     } catch (error) {
       return { ok: false, reason: failureOf(error) };

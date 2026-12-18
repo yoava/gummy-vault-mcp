@@ -1,4 +1,4 @@
-/** Test support: an in-memory resolver. Not used by the server. */
+/** Test support: an in-memory resolver and an fs call recorder. Not used by the server. */
 import type { FileStat, OpenedFile } from "../contracts.js";
 import type { OpenStatus, StatusResolver, WalkEntry } from "./resolver.js";
 
@@ -27,5 +27,42 @@ export class FakeResolver implements StatusResolver {
       if (rel.split("/").some((s) => s.startsWith(".")) && !includeDot(rel)) continue;
       yield { rel, kind: "file" };
     }
+  }
+}
+
+/** What `recordingFsPromises` noted while `armed`: one "name path" line per call. */
+export const fsCalls: { armed: boolean; readonly seen: string[] } = { armed: false, seen: [] };
+
+/** Every node:fs/promises call that looks up, opens or changes a path. */
+const RECORDED = ["open", "lstat", "stat", "opendir", "readdir", "readlink", "realpath", "readFile", "mkdir", "link", "rename"];
+
+/**
+ * A passthrough node:fs/promises that notes each RECORDED call in `fsCalls`
+ * while armed, shared by the resolver and writer attack tests:
+ * `vi.mock("node:fs/promises", async (actual) => (await import("../resolver/testing.js")).recordingFsPromises(await actual()))`.
+ */
+export function recordingFsPromises<T extends object>(actual: T): T {
+  const wrapped: Record<string, unknown> = { ...(actual as Record<string, unknown>) };
+  for (const name of RECORDED) {
+    const real = wrapped[name];
+    if (typeof real !== "function") throw new Error(`node:fs/promises has no ${name}`);
+    wrapped[name] = (...args: unknown[]): unknown => {
+      if (fsCalls.armed) fsCalls.seen.push(`${name} ${String(args[0])}`);
+      const result: unknown = Reflect.apply(real, undefined, args);
+      return result;
+    };
+  }
+  return wrapped as T;
+}
+
+/** The fs/promises calls `action` makes, recorded from its start to its end. */
+export async function fsCallsDuring<T>(action: () => Promise<T>): Promise<{ readonly result: T; readonly calls: string[] }> {
+  fsCalls.seen.length = 0;
+  fsCalls.armed = true;
+  try {
+    const result = await action();
+    return { result, calls: [...fsCalls.seen] };
+  } finally {
+    fsCalls.armed = false;
   }
 }

@@ -5,11 +5,12 @@
  * server's user, no one else can write them, and the file is no symlink.
  */
 import { randomBytes } from "node:crypto";
-import { constants, type Stats } from "node:fs";
+import type { Stats } from "node:fs";
 import { type FileHandle, mkdir, open, rename, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { Config } from "../contracts.js";
+import { createFlags, privateReadFlags } from "../fs/flags.js";
 import { requireOwner } from "../fs/owner.js";
 import { type AcceptedConfig, canonicalJson, normalizeConfig } from "../policy/diff.js";
 import { loadRules } from "../policy/rules.js";
@@ -49,7 +50,7 @@ export async function readAccepted(stateDir: string): Promise<AcceptedConfig | u
   const path = join(stateDir, ACCEPTED_FILE);
   let handle: FileHandle;
   try {
-    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    handle = await open(path, privateReadFlags());
   } catch (error) {
     if (errorCode(error) === "ENOENT") return undefined;
     if (errorCode(error) === "ELOOP") throw new Error(`${path} is a symlink`, { cause: error });
@@ -81,7 +82,7 @@ export async function writeAccepted(stateDir: string, config: AcceptedConfig): P
   requireFolder(await stat(stateDir), stateDir);
   const path = join(stateDir, ACCEPTED_FILE);
   const tmp = join(stateDir, `.${ACCEPTED_FILE}.${randomBytes(8).toString("hex")}.tmp`);
-  const handle = await open(tmp, "wx", 0o600);
+  const handle = await open(tmp, createFlags(), 0o600);
   try {
     try {
       await handle.writeFile(`${canonicalJson(normalizeConfig(config))}\n`);

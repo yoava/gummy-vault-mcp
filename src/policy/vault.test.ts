@@ -30,7 +30,6 @@ describe("type vault", () => {
     const vault = new TypeVault({ types }, new FakeResolver({}));
     expect(vault.pathRule("a/b.exe")).toBe("type");
     expect(vault.pathRule("a/README")).toBe("type");
-    expect(vault.pathRule("a/trailing.")).toBe("type");
     expect(vault.pathRule("a/x.constructor")).toBe("type");
     expect(vault.pathRule("a/B.MD")).toBeUndefined();
   });
@@ -39,6 +38,8 @@ describe("type vault", () => {
     const vault = new TypeVault({ types }, new FakeResolver({}));
     expect(vault.pathRule("../a.md")).toBe("outside-root");
     expect(vault.pathRule("/a.md")).toBe("outside-root");
+    // TASK-006 AC-2: a trailing dot is refused before the type check, which saw no extension.
+    expect(vault.pathRule("a/trailing.")).toBe("outside-root");
   });
 
   it("PRD-001.R3: serves text types as strict UTF-8 text and others as bytes", async () => {

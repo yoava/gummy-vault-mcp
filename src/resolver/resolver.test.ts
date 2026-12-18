@@ -3,14 +3,46 @@ import { link, lstat, mkdir, mkdtemp, open, realpath, rename, rm, symlink, utime
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { LinuxResolver, readChecked, type WalkEntry } from "./resolver.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { REFUSED_SEGMENT_RULES } from "./fd.js";
+import { LinuxResolver, readChecked, segmentsOf, validSegment, type WalkEntry } from "./resolver.js";
+import { fsCallsDuring } from "./testing.js";
+
+vi.mock("node:fs/promises", async (actual) => (await import("./testing.js")).recordingFsPromises(await actual()));
 
 const linux = process.platform === "linux";
 
 describe.skipIf(linux)("resolver off Linux", () => {
   it("PRD-001.R1: refuses to start on an unsupported platform", async () => {
     await expect(LinuxResolver.create(tmpdir())).rejects.toThrow("unsupported platform");
+  });
+});
+
+/** Per rule: names it refuses, and near misses every rule accepts (ADR-004 Breaks 5). */
+const SEGMENT_CASES: [keyof typeof REFUSED_SEGMENT_RULES, string[], string[]][] = [
+  ["dotDotPrefix", ["..namedfork", "..x.md", "..."], [".hidden", "a..b.md"]],
+  ["stream", ["a:b.md", "note.md:Zone.Identifier", ":"], ["a-b.md"]],
+  ["trailingDotOrSpace", ["note.", "note ", "note.md.", "x.md "], ["note.md", " lead.md"]],
+  [
+    "reservedDevice",
+    ["CON", "con", "Nul.md", "nul.tar.gz", "PRN", "AUX.txt", "COM0", "com9.md", "LPT0", "lpt9.log", "COM¹", "LPT².md", "com³"],
+    ["CONTACTS.md", "console.md", "nul-notes.md", "COM10.md", "LPT.md", "NULL", "aux-notes.md"],
+  ],
+  ["shortName", ["PROGRA~1", "NOTES~1.MD", "ab~12.txt", "~1", "A~1.B", "x1~"], ["~tmp.md", "notes~.md", "LONGNAME~1.md", "AB~1.markdown", "a.b~1"]],
+];
+
+describe("TASK-006 AC-2 (PRD-001.R2): segments refused on every platform", () => {
+  it.each(SEGMENT_CASES)("TASK-006 AC-2: the %s rule refuses its names and accepts near misses", (rule, refused, accepted) => {
+    for (const name of refused) {
+      expect(REFUSED_SEGMENT_RULES[rule].test(name), name).toBe(true);
+      expect(validSegment(name), name).toBe(false);
+      expect(segmentsOf(`notes/${name}`), name).toBeUndefined();
+      expect(segmentsOf(`${name}/x.md`), name).toBeUndefined();
+    }
+    for (const name of accepted) {
+      expect(validSegment(name), name).toBe(true);
+      expect(segmentsOf(`notes/${name}`), name).toEqual(["notes", name]);
+    }
   });
 });
 
@@ -225,5 +257,37 @@ describe.skipIf(!linux)("resolver on Linux", () => {
     for await (const entry of r.entries(() => false)) entries.push(entry);
     expect(entries.filter((e) => e.kind === "file").map((e) => e.rel)).toEqual(["a/b/deep.md", "note.md"]);
     expect(entries.filter((e) => e.kind === "special")).toHaveLength(4);
+  });
+
+  it("TASK-006 AC-2 (PRD-001.R2): the walk skips an unadmitted fork like any dot entry and reports a refused or admitted fork name as special", async () => {
+    await mkdir(join(root, "fork.md", "..namedfork"), { recursive: true });
+    await writeFile(join(root, "fork.md", "..namedfork", "rsrc"), "fork");
+    await writeFile(join(root, "a:b.md"), "x");
+    const r = await make();
+    const walked = async (includeDot: (rel: string) => boolean): Promise<WalkEntry[]> => {
+      const entries: WalkEntry[] = [];
+      for await (const entry of r.entries(includeDot)) entries.push(entry);
+      return entries;
+    };
+    expect(await walked(() => false)).toEqual([
+      { rel: "a/b/deep.md", kind: "file" },
+      { rel: "a:b.md", kind: "special" },
+      { rel: "note.md", kind: "file" },
+    ]);
+    expect(await walked((rel) => rel === "fork.md/..namedfork")).toEqual([
+      { rel: "a/b/deep.md", kind: "file" },
+      { rel: "a:b.md", kind: "special" },
+      { rel: "fork.md/..namedfork", kind: "special" },
+      { rel: "note.md", kind: "file" },
+    ]);
+  });
+
+  it("TASK-006 AC-3 (ADR-004 F8): a read of the fork path under a real folder is refused before any segment is opened", async () => {
+    await mkdir(join(root, "fork.md", "..namedfork"), { recursive: true });
+    await writeFile(join(root, "fork.md", "..namedfork", "rsrc"), "fork");
+    const r = await make();
+    const { result, calls } = await fsCallsDuring(() => r.openStatus("fork.md/..namedfork/rsrc", 100));
+    expect(result).toEqual({ ok: false, reason: "outside-root" });
+    expect(calls).toEqual([]);
   });
 });
