@@ -25,9 +25,10 @@ is ambiguous, the check refuses.
   namespace exemption: it holds only in a style sheet before its first
   `{`, never in a style attribute (`active.ts`).
 - AC-4: a quoted URL from elsewhere refuses wherever a reader may take
-  the string as a URL (after `(`, `,`, `:`, `)`, a comment, `@import`,
-  `ltr`, `rtl`), so one defined in a custom property and used through
-  `var()` in an image function refuses, in a css file, a style element
+  the string as a URL (after anything but a name, a number, `=` or a
+  comment's start; `@import`, `ltr`, `rtl` count), so one defined in a
+  custom property and used through `var()` or `if()` in an image
+  function refuses, in a css file, a style element
   and across html `style` attributes (`active.ts`).
 - AC-5: the create and move routes check an upload type's content
   against its configured media type too, so a markup type configured as
@@ -62,9 +63,9 @@ Confirm each finding with a failing test first, then fix; one
 route AC-5, device stems AC-6, coverage AC-7), each with `Task: 012`.
 
 - css: one rule replaces the image-function string rule: every quote in
-  css (escapes undone, comments kept) that follows what may stand before
-  a URL string in the grammar (`(`, `,`, `:`, `)`, a comment end,
-  `@import`, `ltr`, `rtl`) and starts a URL from elsewhere refuses, read
+  css (escapes undone, comments kept) that follows anything but a name,
+  a number, `=` or a comment's start (`@import`, `ltr`, `rtl` count) and
+  starts a URL from elsewhere refuses, read
   as a URL parser reads a string (leading controls and spaces dropped,
   tab and line breaks removed). Quotes are never paired, so no comment
   or string can hide one; a quote closing an attribute inside an inline
@@ -108,6 +109,13 @@ strings (one misread `url(` token shifts every later string).
   segments. Leading spaces (` NUL.md`) are left as they were: not shown
   to reach a device.
 - AC-7: confirmed; `coverage(["NUL.md"])` resolved and ran git.
+- Security review (Medium): the first AC-4 rule listed the characters a
+  URL string follows, so one after `{`, `;` or `[` (a custom property
+  value, an `if()` branch) passed; the test failed on it. The rule now
+  lists what a URL string never follows instead. The sweep then refused
+  one more file (a comment `/* "top: 0; ..." */` in a stock style
+  sheet); a comment's start joined the list, and the sweep matches the
+  earlier result again.
 - Not covered: `attr()` in an image function or `src()` reads a markup
   attribute this check does not read as css; CSS Values 5 forbids an
   `attr()` value as a URL, so the check relies on the browser there.
