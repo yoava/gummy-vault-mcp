@@ -49,14 +49,21 @@ Highest first. An item leaves in the commit that does it.
    reads (TASK-005 AC-5's boundary), then an ADR-004 revision for the
    native addon (M2, W2) and CI on all three. Development on macOS also fails `make verify` in the
    scaffold's gate scripts (upstream).
-2. Link scrubbing (R8) and attachment visibility (R49): denied targets
+2. Upload checks, the four Codex Medium findings open at 0.2.0 (owner,
+   W26 A: fix rounds until a Codex recheck passes): an Excel table column
+   name with `"` can hide a function from both string readings
+   (`office.ts`); `.xhtml` configured as text/css gets only the CSS scan
+   (`active.ts`); a linearized PDF's first-page xref entry is not
+   validated (`pdf.ts`); external style sheets and resource-loading
+   attributes in markup still pass (`active.ts`).
+3. Link scrubbing (R8) and attachment visibility (R49): denied targets
    leak through links once access rules hide files.
-3. Writes under git-crypt paths: require `filter.git-crypt.required` or
+4. Writes under git-crypt paths: require `filter.git-crypt.required` or
    refuse (ADR-003 open item; a clear-text commit is possible).
-4. Tags as viewers read them: an inline `#tag` inside fenced code counts
+5. Tags as viewers read them: an inline `#tag` inside fenced code counts
    today, so a restriction over `not` a tag misses a note whose tag sits
    only in code (0.2.0 Codex review A6).
-5. Resolver hardening: an `openat2`/`renameat2` helper and directory
+6. Resolver hardening: an `openat2`/`renameat2` helper and directory
    anchors (ADR-001, ADR-002 residual risks); `fsync` of new folders'
    ancestors (TASK-002 W5). Also from the 0.2.0 Codex review: a
    folder move or delete racing a concurrent sync (A1, ADR-002
@@ -66,7 +73,7 @@ Highest first. An item leaves in the commit that does it.
    realpath and stat after it is opened, so a path swapped between them
    can pass; kept, as only the local operator starting the server can
    race it, outside the MCP threat model.
-6. Request limits: concurrency limit and refusal auditing; cache growth
+7. Request limits: concurrency limit and refusal auditing; cache growth
    and enumeration bounds (0.1 reviews); rate limits (R31). From the
    0.2.0 Codex review: cancel the vault walk, git subprocesses and upload
    checks when a request ends or times out (F28, A4; upload checks are
@@ -74,7 +81,7 @@ Highest first. An item leaves in the commit that does it.
    stay quadratic (F21). Glob-cache memory grows with the number of
    `path:`/`name:` selectors, each matcher capped on its own (N2); a
    shared budget would bound the total.
-7. Full-scan search speed (owner: optimize later): fold each path once
+8. Full-scan search speed (owner: optimize later): fold each path once
    per request; check the whole text before line-by-line matching; skip
    the EOF read when the post-read stat matches; a file found only by
    name with every decision final by path is read whole just for the
@@ -90,7 +97,7 @@ Highest first. An item leaves in the commit that does it.
    that these timing and size signals tell denied from missing, against
    the constitution's rule that the two look the same; the next
    access-rules task decides it.
-8. Content type check (R50). Codex final recheck partials, each
+9. Content type check (R50). Codex final recheck partials, each
    harmless or bounded today: PDF inflate work after a failed layer (F32;
    bounded at a few times the budget, and a damaged content stream must
    still pass), tokens before `/First` and duplicate object stream members
@@ -105,9 +112,9 @@ Highest first. An item leaves in the commit that does it.
    (macOS textutil's ODT, refused before too). Word field attributes are looked up by local
    name, conservative since duplicate local names are refused;
    namespace-aware lookup is open (Codex final recheck, F7).
-9. Other ways in: stdio (R18), OIDC issuers (R26), static tokens (R28).
-10. Packaging for publish (D-03): `bin`, `files` allowlist, tarball smoke
+10. Other ways in: stdio (R18), OIDC issuers (R26), static tokens (R28).
+11. Packaging for publish (D-03): `bin`, `files` allowlist, tarball smoke
    test, npm and container image.
-11. Community files and README template (D-04).
-12. Further evidence (R54); also a recorded read and write from the
+12. Community files and README template (D-04).
+13. Further evidence (R54); also a recorded read and write from the
    ChatGPT and Claude mobile apps (the 0.1.0 record covers web only).

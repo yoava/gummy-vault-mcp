@@ -258,7 +258,7 @@ closed, and makes G1-G5 release gates (Decision).
   in-vault folder moved after G4 takes the write with it; an update can
   overwrite a change made after the revision check) (inferred until the
   release gates pass).
-- Same addon can carry Linux `openat2` (plan item 5). Floor macOS 15.4
+- Same addon can carry Linux `openat2` (plan backlog: resolver hardening). Floor macOS 15.4
   (`O_RESOLVE_BENEATH`, F5); acceptance on `macos-15`, `macos-26` and
   `xcode-27` (F15), with roots on each side of the system/Data firmlink
   boundary (F17); `F_FULLFSYNC` on an APFS folder fd is an unverified
