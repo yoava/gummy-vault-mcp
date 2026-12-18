@@ -9,6 +9,8 @@ import type { Refusal } from "./refusal.js";
 const MARKUP_EXTENSIONS: ReadonlySet<string> = new Set(["svg", "html", "htm", "xht", "xhtml", "xml"]);
 /** Media types a browser renders as markup: html, xml and any `+xml` type (xhtml, svg, feeds). */
 const isMarkupType = (mediaType: string): boolean => mediaType === "text/html" || mediaType === "text/xml" || mediaType === "application/xml" || mediaType.endsWith("+xml");
+/** Whether `activeContent` checks text of this configured media type whatever its extension: markup or css. */
+export const isActiveType = (mediaType: string): boolean => isMarkupType(mediaType) || mediaType === "text/css";
 
 /** Elements (local name, any prefix, any case) that run script, load a frame or plugin, or rebase links. */
 const ELEMENT = /<(?:[^\s/>:<]*:)?(script|iframe|frame|frameset|object|embed|applet|base|foreignobject|handler|portal)(?=[\s/>]|$)/iu;
