@@ -1,9 +1,9 @@
 import { markupRefusal } from "./active.js";
 import { ADD_IN, EXTERNAL_DATA, isSafeLink, OBJECT_TYPES, readRelationships, resolveInside, sourceOf, unsafeReference } from "./relationships.js";
-import { blankDoctype, hasSvgRoot } from "./svg.js";
+import { blankDoctype, hasSvgRoot, mentionsSvg } from "./svg.js";
 import type { Refusal } from "./refusal.js";
 import { UPLOAD_TYPES, type UploadType } from "./types.js";
-import { attribute, decodeXml, localName, repeatsLocal, type Tag, tags, xmlText } from "./xml.js";
+import { attribute, decodeXml, localName, repeatsLocal, startTags, type Tag, tags, xmlText } from "./xml.js";
 import { listZip, readEntry, type ZipEntry } from "./zip.js";
 
 /** Largest `[Content_Types].xml` read. */
@@ -40,6 +40,12 @@ const OUTSIDE: Refusal = { code: "external-link", message: "links a target outsi
 const PART_TYPE: Refusal = { code: "part-type", message: "holds a part that is neither XML, an image, printer settings nor a font" };
 const UNDECLARED: Refusal = { code: "part-type", message: "holds a part with no declared content type" };
 const BAD_IMAGE: Refusal = { code: "part-type", message: "holds an image part its content does not match" };
+const TYPE_CONFLICT: Refusal = { code: "part-type", message: "holds a part whose name and declared content type disagree" };
+const GZIP: Refusal = { code: "part-type", message: "holds a gzip-compressed part the check cannot read" };
+/** A declared svg content type, parameters allowed. */
+const SVG_TYPE = /^image\/svg\+xml(?:\s*;|$)/u;
+/** Relationship types (last segment, lowercase) whose target a reader renders as an image, so generic XML does not fit them. */
+const IMAGE_LINKS: ReadonlySet<string> = new Set(["image", "thumbnail", "hdphoto"]);
 
 /**
  * How a part is checked: scanned as XML (svg also by its root, VML with
@@ -272,7 +278,19 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
   }
   const declared = odf ? checkMimetype(bytes, extension, type, entries) : checkContentTypes(bytes, extension, type, entries);
   if (declared !== undefined && "code" in declared) return declared;
-  // How each part is checked: in OOXML by its declared content type and place; in ODF, XML or raster by extension.
+  const read = (entry: ZipEntry): Uint8Array | Refusal => {
+    const content = readEntry(bytes, entry, budget.remaining);
+    if (!content.ok) {
+      return content.problem === "too-large"
+        ? { code: "inflate-limit", message: `${extension} expands past the check limit` }
+        : { code: "malformed-package", message: `${extension} has a damaged part` };
+    }
+    budget.remaining -= content.bytes.length;
+    return content.bytes;
+  };
+  const manifest = odf ? odfManifest(entries, read) : new Map<string, string>();
+  if (!(manifest instanceof Map)) return manifest.message.startsWith(`${extension} `) ? manifest : named(manifest);
+  // How each part is checked: in OOXML by its declared content type and place; in ODF, XML or raster by extension, then by content (see below).
   const parts = new Map<string, { readonly entry: ZipEntry; readonly kind: PartKind | undefined; readonly type: string | undefined }>();
   for (const entry of entries) {
     const part = partOf(entry);
@@ -284,21 +302,15 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
     if (declared !== undefined && name !== "[content_types].xml") {
       type = declared.overrides.get(`/${name}`) ?? declared.defaults.get(part.ext);
       if (type === undefined) return named(part.embedded ? NOT_RASTER : UNDECLARED);
+      // A reader renders a part by its declared type, so svg under another name would skip the svg check.
+      if (SVG_TYPE.test(type) && part.ext !== "svg") return named(TYPE_CONFLICT);
       kind = ooxmlKind(name, part.ext, type, part.embedded);
       if (kind === undefined) return named(part.embedded ? NOT_RASTER : PART_TYPE);
     }
+    // Likewise an ODF member the manifest declares svg.
+    if (SVG_TYPE.test(manifest.get(name) ?? "") && part.ext !== "svg") return named(TYPE_CONFLICT);
     parts.set(name, { entry, kind, type });
   }
-  const read = (entry: ZipEntry): Uint8Array | Refusal => {
-    const content = readEntry(bytes, entry, budget.remaining);
-    if (!content.ok) {
-      return content.problem === "too-large"
-        ? { code: "inflate-limit", message: `${extension} expands past the check limit` }
-        : { code: "malformed-package", message: `${extension} has a damaged part` };
-    }
-    budget.remaining -= content.bytes.length;
-    return content.bytes;
-  };
   // Relationships first, so each part knows which of its ids name external hyperlinks.
   const mains: string[] = [];
   const hyperlinks = new Map<string, ReadonlySet<string>>();
@@ -334,13 +346,9 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
     }
     if (source !== "" && ids.size > 0) hyperlinks.set(source, ids);
   }
-  for (const [name, { entry, kind, type }] of parts) {
+  for (const [name, { entry, kind: listedKind, type }] of parts) {
+    let kind = listedKind;
     if (kind === "printer" || kind === "font") continue;
-    if (kind === undefined) {
-      const content = read(entry);
-      if (!(content instanceof Uint8Array)) return content;
-      continue;
-    }
     if (kind === "origin") {
       if (entry.size !== 0) return named(PART_TYPE);
       continue;
@@ -349,6 +357,12 @@ function checkPackage(bytes: Uint8Array, extension: string, type: UploadType, bu
     if (kind === "package" && depth >= MAX_PACKAGE_DEPTH) return named(NESTED_PACKAGE);
     const content = read(entry);
     if (!(content instanceof Uint8Array)) return content;
+    // A reader sniffs an ODF member's content, so one holding an svg start tag is checked as svg, and a gzip one (svgz) cannot be read.
+    if (odf && (kind === undefined || kind === "xml")) {
+      if (content[0] === 0x1f && content[1] === 0x8b) return named(GZIP);
+      if (mentionsSvg(Buffer.from(content).toString("utf8"))) kind = "svg";
+    }
+    if (kind === undefined) continue;
     const part = partOf(entry);
     if (kind === "package") {
       const packageType = UPLOAD_TYPES[part.ext];
@@ -661,7 +675,7 @@ function fitsLink(kind: PartKind | undefined, link: string): boolean {
   if (kind === undefined) return false;
   // An embedded package is opened as one, so a package relationship fits nothing else.
   if (link === "package") return kind === "package";
-  if (kind === "xml" || kind === "vml") return true;
+  if (kind === "xml" || kind === "vml") return !IMAGE_LINKS.has(link);
   return LINK_KINDS.get(kind)?.has(link) === true;
 }
 
@@ -833,6 +847,25 @@ function checkContentTypes(bytes: Uint8Array, extension: string, type: UploadTyp
   }
   return { defaults, overrides };
 }
+
+/** Lowercase member paths to the lowercase media types `META-INF/manifest.xml` declares for them; empty with no manifest; the refusal when it does not read. */
+function odfManifest(entries: readonly ZipEntry[], read: (entry: ZipEntry) => Uint8Array | Refusal): Map<string, string> | Refusal {
+  const listed = new Map<string, string>();
+  const entry = entries.find((e) => e.name === "META-INF/manifest.xml");
+  if (entry === undefined) return listed;
+  const content = read(entry);
+  if (!(content instanceof Uint8Array)) return content;
+  const text = xmlText(content);
+  const found = text === undefined ? undefined : startTags(text, "file-entry");
+  if (found === undefined) return UNREADABLE;
+  for (const attributes of found) {
+    if (repeatsLocal(attributes, MANIFEST_ATTRIBUTES)) return TWO_NAMES;
+    listed.set((attribute(attributes, "full-path") ?? "").toLowerCase(), (attribute(attributes, "media-type") ?? "").trim().toLowerCase());
+  }
+  return listed;
+}
+
+const MANIFEST_ATTRIBUTES: ReadonlySet<string> = new Set(["full-path", "media-type"]);
 
 function checkMimetype(bytes: Uint8Array, extension: string, type: UploadType, entries: readonly ZipEntry[]): Refusal | undefined {
   const text = entryText(bytes, entries, "mimetype", MAX_MIMETYPE_BYTES, false);

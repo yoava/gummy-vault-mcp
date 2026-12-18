@@ -298,7 +298,12 @@ with that reason, never the content.
   may also climb above it or be a `file:///` URL with no host), Basic or
   Scripts folders at any depth, event
   listeners, scripts and `vnd.sun.star.script:` links. An OpenDocument
-  svg member follows the svg rule and the script check. Every
+  svg member follows the svg rule and the script check, and so does any
+  XML or unchecked member holding an svg start tag (any prefix or case),
+  since readers sniff content; a gzip member, or one `META-INF/manifest.xml`
+  declares `image/svg+xml` without an `.svg` name, refuses. In OOXML, a
+  part declared `image/svg+xml` without an `.svg` name refuses, and an
+  image, thumbnail or hdphoto relationship may not target an XML part. Every
   OpenDocument member and every OOXML part read inflates within four
   times the largest upload, `min(uploadBytes, fileBytes)`.
 - PDF: dictionaries live in the file body or in object streams, so the
