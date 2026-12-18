@@ -471,13 +471,14 @@ function destinations(line: string): { ranges: [number, number][]; open: boolean
   return { ranges, open: false };
 }
 
-/** Wikilinks, link destinations, image texts and reference labels, unclosed or uncertain ones to the line end. */
+/** Wikilinks, link destinations, image texts and reference labels, unclosed, empty or uncertain ones to the line end. */
 function linkTargets(line: string): [number, number][] {
   const found: [number, number][] = [];
   let from = line.indexOf("[[");
   while (from >= 0) {
     const end = line.indexOf("]]", from + 2);
-    const to = end < 0 ? line.length : end + 2;
+    // Obsidian reads no link in `[[]]` and may pair its `[[` with a later `]]`.
+    const to = end < 0 || end === from + 2 ? line.length : end + 2;
     found.push([from, to]);
     from = line.indexOf("[[", to);
   }
