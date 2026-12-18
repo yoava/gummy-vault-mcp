@@ -140,8 +140,14 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
       const step = referenceStep(reference, line);
       reference = step.next;
       if (step.part) {
-        // Its lines are maybe; a fence or block marker in them may open a construct for a reader that sees no definition.
-        if (fenceRun(stripContainers(line)) !== undefined || [...markers(line)].some((kind) => kind !== "span")) poison(i);
+        // Its lines are maybe; a fence, block marker, open code span or carry in them may open a construct
+        // for a reader that sees no definition.
+        const opens =
+          fenceRun(stripContainers(line)) !== undefined ||
+          [...markers(line)].some((kind) => kind !== "span") ||
+          codeSpans(line).open ||
+          carries(line);
+        if (opens) poison(i);
         paragraph = false;
         continue;
       }
@@ -221,6 +227,11 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
     }
     const definition = wasOpen || open.size > 0 ? undefined : referenceStart(stripped);
     if (definition !== undefined) {
+      // A reader that sees no definition reads the line as paragraph text, where a code span or link may go on.
+      if (spans.open || carries(line)) {
+        poison(i);
+        continue;
+      }
       reference = definition.next;
       paragraph = false;
       continue;

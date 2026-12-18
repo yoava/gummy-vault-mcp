@@ -224,6 +224,15 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     });
   });
 
+  it.each([
+    ["a destination", "[a]:\n\n`\n#x\n`"],
+    ["a definition after a paragraph line", "p\n[a]: `\n#x\n`"],
+    ["a label that closes without a colon", "[a\nb] `c\n#x\n`"],
+    ["text after a title", '[a]: b "t" `x\n#x\n`'],
+  ])("TASK-009 AC-3 (PRD-001.R7): a code span left open in %s of a reference definition carries", (_, text) => {
+    expectMaybeX(`${text}\n`);
+  });
+
   it("TASK-009 AC-3 (PRD-001.R62): an empty line still ends an HTML block", () => {
     expect(read("<div>\n#x\n\n#y\n")).toEqual({ sure: ["y"], maybe: ["x"] });
   });

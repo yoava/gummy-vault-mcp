@@ -89,7 +89,8 @@ where the sources are silent, each fail closed:
   ending it (Obsidian): the rest of its label, a destination on a later
   line, and a title opening on the next non-empty line until its closing
   quote or parenthesis or an empty line. A fence or block marker on those
-  lines makes every later tag maybe.
+  lines, or a code span or construct left open there, makes every later
+  tag maybe.
 - Tags in headings, lists, block quotes and tables, after a space, are
   sure; `# Title` is a heading and `#123` is not a tag.
 - Frontmatter: the exact key `tags`, as a list of one-tag strings or one
@@ -203,6 +204,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T5a | uncertain link titles, `fix(policy): carry every uncertain link title to the next line` | done |
 | T7 | blank-line ends, `fix(policy): end carried constructs only at an empty line` | done |
 | T8 | reference definitions, `fix(policy): follow reference definitions past empty lines` | done |
+| T8a | open spans in definitions, `fix(policy): carry open spans from reference definition lines` | done |
 | T9 | indented code in containers, `fix(policy): find indented code in containers after a paragraph` | done |
 
 ## Run log
@@ -275,6 +277,12 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       was sure. 6 tests failed before, pass after; guards that a
       definition ends at an unrelated line, that a footnote starts none,
       and an escaped `\]` in a label, pass both.
+    - T8a (security review of T8): definition lines skipped the code
+      span and carry checks, so a backtick left open there, which a
+      reader seeing no definition takes as an open code span, left a
+      later tag sure. 4 tests failed before, pass after. `paragraph`
+      stays false on definition lines: it only exempts indented lines
+      from the code check, so false is the fail-closed value.
     - T9: after a paragraph line the scanner never looked for indented
       code, though a list item or quote marker interrupts the
       paragraph (`a\n- -     #x`), Obsidian reads an indented line
