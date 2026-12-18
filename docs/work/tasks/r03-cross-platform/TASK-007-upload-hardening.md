@@ -71,6 +71,8 @@ wider and needs no grammar).
 
 - AC-1: finding confirmed; `T[a"b]&WEBSERVICE(A1)&T[c"d]` passed both
   string readings before the fix.
+- AC-2: finding confirmed; `activeContent` returned the css result alone
+  whenever the type was `text/css`, so `.xhtml` with a script passed.
 ## Independent review
 
 Pending

@@ -98,12 +98,13 @@ const REFERENCE_AT = /&(#[xX][0-9a-fA-F]+|#[0-9]+|[A-Za-z][A-Za-z0-9]*)(;?)/uy;
  * Why a file of `extension`, configured as `mediaType`, would run script
  * when opened from the vault or served, or undefined: markup by extension
  * (MARKUP_EXTENSIONS) or media type (`isMarkupType`), see `markupRefusal`;
- * css by extension or `text/css`, see `cssRefusal`. Others pass.
+ * css by extension or `text/css`, see `cssRefusal`. A reader may go by
+ * either, so a file that either selects gets both checks. Others pass.
  */
 export function activeContent(extension: string, text: string, mediaType = ""): Refusal | undefined {
-  if (extension === "css" || mediaType === "text/css") return named(extension, cssRefusal(text));
-  if (MARKUP_EXTENSIONS.has(extension) || isMarkupType(mediaType)) return named(extension, markupRefusal(text));
-  return undefined;
+  const markup = MARKUP_EXTENSIONS.has(extension) || isMarkupType(mediaType);
+  const css = extension === "css" || mediaType === "text/css";
+  return named(extension, (markup ? markupRefusal(text) : undefined) ?? (css ? cssRefusal(text) : undefined));
 }
 
 function named(extension: string, problem: string | undefined): Refusal | undefined {
