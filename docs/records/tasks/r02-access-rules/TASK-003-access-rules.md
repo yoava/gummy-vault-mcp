@@ -231,6 +231,8 @@ last.
   - A2: the configuration and --prev-config are read through one handle and that file's identity is placement-checked. c88dcd8
   - A3: the searchBytes size signal from name-only files goes to plan backlog item 7, unfixed: the open is needed for list's UTF-8 check.
   - F7 (partly): namespace-aware Word field lookup goes to plan backlog item 8.
+- Codex final recheck 2 (1530cc8..e915a66), round D fixes (r02-fix-d):
+  - D3: a move to another extension needs `read` on the file, and its content check runs after every access decision.
 
 ## Independent review
 
