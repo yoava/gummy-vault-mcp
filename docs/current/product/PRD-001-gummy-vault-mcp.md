@@ -430,8 +430,10 @@ the gummy-vault-mcp system.
     an XML part over 1,000,000 tags, or an OpenDocument event listener,
     script, macro folder, OLE object, applet, plugin or DDE link, THEN the
     server shall refuse the create.
-  - IF a PDF upload names, outside strings and font and image data,
-    JavaScript, a launch, remote or embedded go-to, submit-form or
+  - IF a PDF upload names, anywhere in its raw bytes or in any decoded
+    object or cross-reference stream (strings and comments included), or
+    in the decodable leading Flate layers of any other stream that is not
+    image or font program data, JavaScript, a launch, remote or embedded go-to, submit-form or
     import-data action, additional actions, embedded files, rich media,
     XFA or a `javascript:` URI, holds a URI value the check cannot read,
     is encrypted, has an object or cross-reference stream that does not
