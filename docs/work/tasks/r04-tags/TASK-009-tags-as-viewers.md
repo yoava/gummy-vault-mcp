@@ -80,11 +80,13 @@ where the sources are silent, each fail closed:
   empty line (Obsidian continues it, and an HTML block, past a line of
   spaces or tabs); after a comment, math or HTML block closes, an indented
   line may be code.
-- A line that may belong to a link reference definition (one holding
-  `]:`, or opening a `[` label it does not close, where an escaped `\]`
-  does not close it) has maybe tags, and so do the lines after it up to
-  a blank line, where its label, destination or title may continue; a
-  fence line there makes every later tag maybe.
+- A link reference definition (a line starting with `[` that holds `]:`
+  or leaves its label open, where an escaped `\]` does not close it) has
+  maybe tags, and so do the lines that may continue it, empty lines not
+  ending it (Obsidian): the rest of its label, a destination on a later
+  line, and a title opening on the next non-empty line until its closing
+  quote or parenthesis or an empty line. A fence or block marker on those
+  lines makes every later tag maybe.
 - Tags in headings, lists, block quotes and tables, after a space, are
   sure; `# Title` is a heading and `#123` is not a tag.
 - Frontmatter: the exact key `tags`, as a list of one-tag strings or one
@@ -197,6 +199,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | T6 | linear time, `fix(policy): scan tags in linear time for every input` | done |
 | T5a | uncertain link titles, `fix(policy): carry every uncertain link title to the next line` | done |
 | T7 | blank-line ends, `fix(policy): end carried constructs only at an empty line` | done |
+| T8 | reference definitions, `fix(policy): follow reference definitions past empty lines` | done |
 
 ## Run log
 
@@ -262,6 +265,12 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       spaces or tabs, where Obsidian continues it: a fence after it hid
       `#x`, or a tag inside it was sure. 4 tests failed before, pass
       after; an empty line still ends an HTML block.
+    - T8: a reference definition's carry ended at the next blank line,
+      but Obsidian takes its destination, title and label across empty
+      lines: a fence there hid `#x`, and a tag in a later title or label
+      was sure. 6 tests failed before, pass after; guards that a
+      definition ends at an unrelated line, that a footnote starts none,
+      and an escaped `\]` in a label, pass both.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without

@@ -188,6 +188,24 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expectMaybeX(`${text}\n`);
   });
 
+  it.each([
+    ["a destination after an empty line, a fence line", "[a]:\n\n~~~\n#x\n~~~"],
+    ["a destination after empty lines, a fence line", "[a]:\n\n\n\n~~~\n#x\n~~~"],
+    ["a label over an empty line, holding a fence line", "[\n\n~~~\n]: b\n#x\n~~~"],
+    ["a destination after an empty line", "[a]:\n\n#x"],
+    ["a title after an empty line", '[a]: b\n\n"quoted #x"'],
+    ["a title past a line of spaces", '[a]: b "\n \n#x"'],
+    ["a label over an empty line", "[a\n\n#x\n]: b"],
+    ["a label holding an escaped bracket on its own line", "[a\n\\]\n#x\n]: b"],
+  ])("TASK-009 AC-3 (PRD-001.R7): a reference definition with %s", (_, text) => {
+    expectMaybeX(`${text}\n`);
+  });
+
+  it("TASK-009 AC-3 (PRD-001.R62): a reference definition ends at a line that is no part of it", () => {
+    expect(read('[a]: b\n\nc #y\n\n[d]: e "t"\n\n"u #z"\n')).toEqual({ sure: ["y", "z"], maybe: [] });
+    expect(read("[^1]: note\n\n#y\n")).toEqual({ sure: ["y"], maybe: [] });
+  });
+
   it("TASK-009 AC-3 (PRD-001.R62): an empty line still ends an HTML block", () => {
     expect(read("<div>\n#x\n\n#y\n")).toEqual({ sure: ["y"], maybe: ["x"] });
   });

@@ -40,10 +40,15 @@ const RAW_HTML = /^<(pre|script|style|textarea)(?:[\s>]|$)/iu;
 const ATX_HEADING = /^#{1,6}(?:[ \t]|$)/u;
 const BREAK_OR_UNDERLINE = /^(?:[-*_=][ \t]*)+$/u;
 /**
- * A line that may be part of a link reference definition: its label's end,
- * or a label left open, where an escaped bracket does not close it.
+ * Where a link reference definition stands after a line: inside its label,
+ * waiting for its destination or a title, or inside a title ended by
+ * `close`. Obsidian lets each part follow after empty lines.
  */
-const REFERENCE_PART = /\]:|^\[(?:\\[^]|\\$|[^\]\\])*$/u;
+type Reference =
+  | { readonly part: "label" }
+  | { readonly part: "destination" }
+  | { readonly part: "title?" }
+  | { readonly part: "title"; readonly close: string };
 
 /** Sure and maybe inline tag bodies of a note body (the text after frontmatter), each distinct. */
 export function bodyTags(body: string): BodyTags {
@@ -116,6 +121,7 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
   let loose: Fence | undefined;
   const state = { poisoned: false };
   let paragraph = false;
+  let reference: Reference | undefined;
   const poison = (from: number): void => {
     state.poisoned = true;
     for (let j = from; j < classes.length; j++) {
@@ -128,6 +134,16 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
     const line = lines[i] ?? "";
     classes.push("maybe");
     if (state.poisoned) continue;
+    if (reference !== undefined) {
+      const step = referenceStep(reference, line);
+      reference = step.next;
+      if (step.part) {
+        // Its lines are maybe; a fence or block marker in them may open a construct for a reader that sees no definition.
+        if (fenceRun(stripContainers(line)) !== undefined || [...markers(line)].some((kind) => kind !== "span")) poison(i);
+        paragraph = false;
+        continue;
+      }
+    }
     if (strict === undefined && loose === undefined && BLANK.test(line)) {
       // A blank line holds no tag and ends a paragraph. Only an empty line ends an HTML block or a
       // construct carried to the next line: Obsidian continues both past a line of spaces or tabs.
@@ -186,8 +202,6 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
     const indented: boolean = indentedCode(line) && !paragraph;
     const spans = codeSpans(line);
     const wasOpen = open.size > 0;
-    // A reference definition's destination and title may sit on the following lines.
-    const reference = REFERENCE_PART.test(stripped);
     const htmlBlock = !wasOpen && found.includes("html");
     const ambiguous =
       (indented && found.length > 0) ||
@@ -199,7 +213,13 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
       poison(i);
       continue;
     }
-    if ((spans.open || reference || carries(line)) && open.size === 0) open.add("span");
+    const definition = wasOpen || open.size > 0 ? undefined : referenceStart(stripped);
+    if (definition !== undefined) {
+      reference = definition.next;
+      paragraph = false;
+      continue;
+    }
+    if ((spans.open || carries(line)) && open.size === 0) open.add("span");
     // After a block that just closed (comment, math, HTML) an indented line may start code.
     paragraph = !wasOpen && found.length === 0 && !htmlBlock && !indented && paragraphLike(stripped);
     if (wasOpen || open.size > 0 || indented || htmlBlock || inlineUnsure(line)) continue;
@@ -209,6 +229,70 @@ function classify(lines: readonly string[]): { classes: LineClass[]; ranges: Map
   }
   if (strict !== undefined && !state.poisoned) poison(strict.start);
   return { classes, ranges };
+}
+
+/**
+ * A line starting a link reference definition, `[` then a label, and what
+ * of it may follow (`next` undefined when it ends on this line); undefined
+ * when the line starts none. A line starting with `[` that holds `]:` or
+ * leaves its label open counts, even where a reader would see a paragraph.
+ */
+function referenceStart(stripped: string): { next: Reference | undefined } | undefined {
+  if (!stripped.startsWith("[")) return undefined;
+  const end = unescaped(stripped, "]", 1);
+  if (end < 0) return { next: { part: "label" } };
+  const colon = stripped.indexOf("]:");
+  return colon < 0 ? undefined : { next: afterColon(stripped.slice(colon + 2)) };
+}
+
+/** One line read while a definition may go on: whether it is part of it, and what may follow. */
+function referenceStep(reference: Reference, line: string): { part: boolean; next: Reference | undefined } {
+  const text = line.trimStart();
+  switch (reference.part) {
+    case "label": {
+      const end = unescaped(line, "]", 0);
+      if (end < 0) return { part: true, next: reference };
+      return { part: true, next: line.charAt(end + 1) === ":" ? afterColon(line.slice(end + 2)) : undefined };
+    }
+    case "destination":
+      return { part: true, next: text === "" ? reference : afterColon(text) };
+    case "title?":
+      if (text === "") return { part: true, next: reference };
+      return /^["'(]/u.test(text) ? { part: true, next: afterDestination(text) } : { part: false, next: undefined };
+    case "title":
+      // An empty line breaks the title, and with it the definition.
+      if (line === "") return { part: true, next: undefined };
+      return { part: true, next: unescaped(line, reference.close, 0) < 0 ? reference : undefined };
+  }
+}
+
+/** What of a definition may follow the text after its `]:`. */
+function afterColon(rest: string): Reference | undefined {
+  const text = rest.trimStart();
+  if (text === "") return { part: "destination" };
+  const end = text.startsWith("<") ? text.indexOf(">") + 1 : text.search(/[ \t]/u);
+  return end <= 0 ? { part: "title?" } : afterDestination(text.slice(end).trimStart());
+}
+
+/** What of a definition may follow the text after its destination. */
+function afterDestination(rest: string): Reference | undefined {
+  if (rest === "") return { part: "title?" };
+  const open = rest.charAt(0);
+  if (open !== '"' && open !== "'" && open !== "(") return undefined;
+  const close = open === "(" ? ")" : open;
+  return unescaped(rest, close, 1) < 0 ? { part: "title", close } : undefined;
+}
+
+/** The index of the first `char` at or after `from` that no backslash escapes; -1 when none. */
+function unescaped(text: string, char: string, from: number): number {
+  let escaped = false;
+  for (let at = from; at < text.length; at++) {
+    const here = text.charAt(at);
+    if (escaped) escaped = false;
+    else if (here === "\\") escaped = true;
+    else if (here === char) return at;
+  }
+  return -1;
 }
 
 /** The state-changing markers on a line: `%%`, `$$`, HTML comment ends, an HTML block start, a backtick. */
