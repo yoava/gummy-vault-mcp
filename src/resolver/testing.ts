@@ -30,8 +30,15 @@ export class FakeResolver implements StatusResolver {
   }
 }
 
-/** What `recordingFsPromises` noted while `armed`: one "name path" line per call. */
-export const fsCalls: { armed: boolean; readonly seen: string[] } = { armed: false, seen: [] };
+type FsCalls = { armed: boolean; readonly seen: string[] };
+
+/**
+ * What `recordingFsPromises` noted while `armed`: one "name path" line per
+ * call. Kept on globalThis, so a copy of this module loaded after
+ * `vi.resetModules()` records into the same place.
+ */
+const holder = globalThis as unknown as Record<symbol, FsCalls | undefined>;
+export const fsCalls: FsCalls = (holder[Symbol.for("gvm.fsCalls")] ??= { armed: false, seen: [] });
 
 /** Every node:fs/promises call that looks up, opens or changes a path. */
 const RECORDED = ["open", "lstat", "stat", "opendir", "readdir", "readlink", "realpath", "readFile", "mkdir", "link", "rename"];

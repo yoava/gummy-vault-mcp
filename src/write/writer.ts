@@ -172,6 +172,9 @@ export class LinuxWriter {
   /** Pins `root` and finds an mv that refuses to replace or copy; throws when none does. */
   static async create(root: string, options: WriterOptions = {}): Promise<LinuxWriter> {
     if (process.platform !== "linux") throw new Error("unsupported platform");
+    // Checked here, so a missing flag stops the start by name instead of failing each write.
+    fileFlags();
+    createFlags();
     const mv = await findMv(options.mv ?? DEFAULT_MV);
     const newMode = 0o666 & ~(await processUmask());
     const hooks = options.hooks ?? {};

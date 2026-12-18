@@ -25,7 +25,7 @@ const SEGMENT_CASES: [keyof typeof REFUSED_SEGMENT_RULES, string[], string[]][] 
   ["trailingDotOrSpace", ["note.", "note ", "note.md.", "x.md "], ["note.md", " lead.md"]],
   [
     "reservedDevice",
-    ["CON", "con", "Nul.md", "nul.tar.gz", "PRN", "AUX.txt", "COM0", "com9.md", "LPT0", "lpt9.log", "COM¹", "LPT².md", "com³"],
+    ["CON", "con", "Nul.md", "nul.tar.gz", "PRN", "AUX.txt", "COM0", "com9.md", "LPT0", "lpt9.log", "COM¹", "LPT².md", "com³", "NUL.a\u2028b", "CON.\u2029md"],
     ["CONTACTS.md", "console.md", "nul-notes.md", "COM10.md", "LPT.md", "NULL", "aux-notes.md"],
   ],
   ["shortName", ["PROGRA~1", "NOTES~1.MD", "ab~12.txt", "~1", "A~1.B", "x1~"], ["~tmp.md", "notes~.md", "LONGNAME~1.md", "AB~1.markdown", "a.b~1"]],

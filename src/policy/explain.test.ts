@@ -1,7 +1,7 @@
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { Config, Identity, ToolName } from "../contracts.js";
 import { FakeResolver } from "../resolver/testing.js";
@@ -281,5 +281,26 @@ describe("PRD-001.R64 TASK-003 AC-10: audit counts files per action and per rest
     expect(lines.slice(at, at + 3)).toEqual(["create: 2", "  drafts/d.md", "  notes/a.md"]);
     expect(lines).toContain("  vault.md");
     expect(lines.join("\n")).not.toMatch(/SECRET/u);
+  });
+});
+
+describe("TASK-006 AC-2 (PRD-001.R2): explain on a refused spelling", () => {
+  it("TASK-006 AC-2: explain refuses a refused --path or --to before the vault or git coverage is probed", async () => {
+    for (const [path, to, flag] of [
+      ["CON.md", undefined, "--path"],
+      ["notes/a:b.md", undefined, "--path"],
+      ["notes/a.md", "PROGRA~1/x.md", "--to"],
+      ["notes/a.md", "fork.md/..namedfork/rsrc", "--to"],
+    ] as const) {
+      const checked = inspection(true);
+      const coverage = vi.spyOn(checked.access, "coverage");
+      const get = vi.spyOn(checked.vault, "get");
+      await expect(
+        explain(checked, { caller: owner, action: to === undefined ? "read" : "move", path, ...(to === undefined ? {} : { to }) }),
+        path,
+      ).rejects.toThrow(`${flag}: ${JSON.stringify(to ?? path)} is not a vault path`);
+      expect(coverage, path).not.toHaveBeenCalled();
+      expect(get, path).not.toHaveBeenCalled();
+    }
   });
 });

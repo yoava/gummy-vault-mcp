@@ -48,9 +48,11 @@ export async function readAccepted(stateDir: string): Promise<AcceptedConfig | u
   if (folder === undefined) return undefined;
   requireFolder(folder, stateDir);
   const path = join(stateDir, ACCEPTED_FILE);
+  // Outside the try, so a missing open flag is reported by name, not as "cannot read".
+  const flags = privateReadFlags();
   let handle: FileHandle;
   try {
-    handle = await open(path, privateReadFlags());
+    handle = await open(path, flags);
   } catch (error) {
     if (errorCode(error) === "ENOENT") return undefined;
     if (errorCode(error) === "ELOOP") throw new Error(`${path} is a symlink`, { cause: error });

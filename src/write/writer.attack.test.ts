@@ -562,21 +562,20 @@ describe.skipIf(!linux)("writer under attack on Linux", () => {
     expect(await snapshot()).toEqual(before);
   });
 
-  it("TASK-006 AC-3 (ADR-004 F8): a create at, and a move from or to, the fork path under a real folder are refused before any segment is opened", async () => {
+  const FORK = "fork.md/..namedfork/rsrc";
+
+  it.each([
+    ["a create at", (w: LinuxWriter) => w.create(FORK, bytes("x"))],
+    ["a move from", (w: LinuxWriter) => w.move(FORK, "moved.md", allow)],
+    ["a move to", (w: LinuxWriter) => w.move("notes/a.md", FORK, allow)],
+  ] as const)("TASK-006 AC-3 (ADR-004 F8): %s the fork path under a real folder is refused before any segment is opened", async (_, write) => {
     await mkdir(join(root, "fork.md", "..namedfork"), { recursive: true });
     await writeFile(join(root, "fork.md", "..namedfork", "rsrc"), "fork");
     const w = await make();
     const before = await snapshot();
-    const fork = "fork.md/..namedfork/rsrc";
-    for (const [label, write] of [
-      ["create", () => w.create(fork, bytes("x"))],
-      ["move from", () => w.move(fork, "moved.md", allow)],
-      ["move to", () => w.move("notes/a.md", fork, allow)],
-    ] as const) {
-      const { result, calls } = await fsCallsDuring(write);
-      expect(result, label).toEqual({ ok: false, reason: "outside-root" });
-      expect(calls, label).toEqual([]);
-    }
+    const { result, calls } = await fsCallsDuring(() => write(w));
+    expect(result).toEqual({ ok: false, reason: "outside-root" });
+    expect(calls).toEqual([]);
     expect(await snapshot()).toEqual(before);
   });
 

@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { type Document, isMap, isScalar, parseDocument, visit } from "yaml";
 
 import type { FileFacts, Tri } from "../contracts.js";
-import { closeQuietly, errorCode } from "../resolver/fd.js";
+import { closeQuietly, errorCode, validSegment } from "../resolver/fd.js";
 import { fileFlags } from "../fs/flags.js";
 import { fold } from "../view/fold.js";
 import { parseRel } from "../view/path.js";
@@ -323,7 +323,7 @@ function ancestors(rel: string): string[] {
 
 /**
  * The first .gitattributes under `root` that mentions git-crypt, walking as
- * the resolver does: dot folders skipped, symlinks never followed. Each
+ * the resolver does: dot folders and refused names skipped, symlinks never followed. Each
  * file's stat key goes into `keys` before it is read, and its racy state
  * into `racy`.
  */
@@ -345,7 +345,8 @@ async function gitCryptMention(root: string, keys: Map<string, string>, now: big
         keys.set(join(root, path), key.key);
         if (key.racy) racy.value = true;
         if (await mentionsGitCrypt(join(root, path))) return path;
-      } else if (child.isDirectory() && !child.name.startsWith(".")) {
+      } else if (child.isDirectory() && !child.name.startsWith(".") && validSegment(child.name)) {
+        // A folder the resolver refuses (TASK-006 AC-2) holds nothing it serves, so its attributes are never read.
         pending.push(path);
       }
     }

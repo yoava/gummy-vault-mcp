@@ -237,7 +237,7 @@ last closes this task.
 
 | Key | Scope | Status |
 | --- | --- | --- |
-| H1 neutral | `fix(resolver)`: AC-1 to AC-3; `flags.ts`, `fd.ts`, flag users, segment rules, folder check, fork tests, README | landed; other-family review pending |
+| H1 neutral | `fix(resolver)`: AC-1 to AC-3; `flags.ts`, `fd.ts`, flag users, segment rules, folder check, fork tests, README | landed; Codex review findings fixed |
 | H2 config owner | `fix(config)`: AC-4; `config.ts`, `owner.ts`, `accepted.ts`, `cli.ts` tests, README, runbook | planned (after W29, W30) |
 | H3 listener | `fix(http)`: AC-5; `listen.ts`, `config.ts` warning, `cli.ts` warnings, tests, example, runbook | planned (after W29, W31) |
 
@@ -246,8 +246,7 @@ last closes this task.
 - 2026-12-18: plan gate passed under the standing yes (AGENTS.md section 6): the decision process ran, the planner (Claude) and the other-family reviewer (Codex, session 01a28766-ba92-7133-a29a-4c3007cba031) agree, and a plan is cheap to undo within a week. Codex cleared this plan at 9ebe3f8 (fourth review); H2 and H3 land only after the owner answers W29 to W31.
 - 2026-12-18: H1 landed (AC-1 to AC-3). Each TASK-006 test failed on
   11c8e61 (11 of 11 run, `flags.test.ts` with no module) and passes on the
-  H1 tree; the full suite passes on Linux. The other-family security review
-  of H1 was not run in this session and is owed before the release PR.
+  H1 tree; the full suite passes on Linux.
   Deviations, each the narrowest safe reading:
   - `accepted.ts`: the temporary state file opens with `createFlags()`
     (`O_NOFOLLOW` added, `O_TRUNC` dropped beside `O_EXCL`), and the state
@@ -264,6 +263,22 @@ last closes this task.
     before the resolver is asked.
   - `vault.test.ts`: `a/trailing.` was a `type` denial and is now
     `outside-root`; the assertion moved to the invalid-path test.
+- 2026-12-18: H1 review (Codex, session
+  01a2878e-5900-7283-84f1-821c0b2119a0), no High; each finding checked in
+  the code and fixed forward, each new test red on its parent:
+  - Medium: the device-name rule's `.*` missed an extension holding U+2028
+    or U+2029; it now matches the stem before the first dot.
+  - Medium: `explain` probed git coverage for refused spellings, and the
+    no-repository walk read `.gitattributes` in refused folders; `explain`
+    now validates `--path` and `--to` before any probe, and the walk skips
+    a folder `validSegment` refuses.
+  - Low: a missing flag lost its name (resolver reads became
+    `unparseable`, the accepted state `cannot read`); the resolver and
+    writer check their flag sets at create and the accepted-state read
+    computes its flags outside the mapping catch. The CLI tests assert
+    that the configuration is the only file opened.
+  - Low: the writer's fork test is one case per operation; on 11c8e61 the
+    move from the fork path succeeded.
 
 ## Independent review
 
@@ -283,6 +298,9 @@ open (`resolver.ts:91-95`), and `heldEntries` skips dot names before the
 special check (`fd.ts:136-138`); `validateConfig` calls `listenTarget`
 on every parse (`config.ts:326`). Addressed in AC-2, AC-3, AC-5 and the
 Approach.
+
+H1 review, Codex (session 01a2878e-5900-7283-84f1-821c0b2119a0), at
+a95b79b: no High, two Medium, two Low, all checked and fixed (Run log).
 
 ## Outcome
 
