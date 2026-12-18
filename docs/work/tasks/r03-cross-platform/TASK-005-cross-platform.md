@@ -195,8 +195,11 @@ proceeds on A plus B (Q1).
   writer create on `/proc/self/fd/<root fd>` with Node's
   `fs.promises.statfs` (no dependency). `wiring.test.ts` drives both
   checks through the real wiring with an injected `statfs`: a refused
-  path (no audit file), and an allowed path followed by a refused
-  descriptor (root descriptor closed, audit log closed). The existing
+  path (no audit file); an allowed path followed by a refused resolver
+  descriptor (its root handle and the audit log closed); and, with
+  `writes: true`, path and resolver descriptor allowed and the writer's
+  held descriptor refused (`wiring.ts:46-60` creates the resolver first),
+  both root handles and the audit log closed. The existing
   `unsupported platform` throws stay as defense in depth.
 - CI patch: on `macos-26` and `windows-2025`, `npm ci --ignore-scripts`,
   `npm run build`, then the four vault commands with a configuration
@@ -271,9 +274,9 @@ proceeds on A plus B (Q1).
 
 ## Slices
 
-No tracker, so `S1` to `S3` are local labels. Landed in order, each
-trailed `Task: 005` and `Refs: S<n>`; TASK-006 lands between S1 and S2
-(S1 is independent and can also land after it):
+No tracker, so `S1` to `S3` are plan labels only; each slice's commit
+carries the `Task: 005` trailer. Landed in order; TASK-006 H1 lands
+between S1 and S2 (S1 is independent and can also land after it):
 
 | Key | Scope | Status |
 | --- | --- | --- |
@@ -306,6 +309,11 @@ claims were checked at c93d106 and hold:
 
 Not checkable here: the `WSLInterop-late` name (cited Microsoft WSL
 issue 13449); S3 records which name the tested host shows.
+
+Plan re-review, same session, at 7a9862c: hold. The S2 descriptor test
+could pass without the writer, since `wiring.ts:46-60` creates the
+resolver first (checked): a writes-enabled writer-refusal case is added.
+`Refs:` trailers for local labels are dropped.
 
 ## Outcome
 
