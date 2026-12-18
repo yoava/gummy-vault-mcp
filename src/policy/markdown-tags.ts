@@ -452,7 +452,8 @@ function inlineUnsure(line: string): boolean {
 /**
  * True when a line ends inside an inline construct that may continue on
  * the next line: an HTML tag, a link destination or title, a wikilink, an
- * image's text or reference label, or `$` math.
+ * image's text or reference label, `$` math, or a code span that an
+ * escaped backtick leaves open for a reader that honors the escape.
  */
 function carries(line: string): boolean {
   const count = (char: string): number => line.split(char).length - 1;
@@ -463,7 +464,8 @@ function carries(line: string): boolean {
     line.lastIndexOf("]]") < line.lastIndexOf("[[") ||
     count("$") % 2 === 1 ||
     destinations(line).open ||
-    labels(line).open
+    labels(line).open ||
+    line.includes("\\`")
   );
 }
 

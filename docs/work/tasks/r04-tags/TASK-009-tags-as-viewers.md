@@ -92,7 +92,7 @@ where the sources are silent, each fail closed:
   lone CR has unknown properties and tags.
 - A line ending inside an inline construct that may continue (an HTML
   tag or attribute, a link destination or title, a reference definition
-  title, a wikilink, odd `$`) makes the following lines maybe up to an
+  title, a wikilink, odd `$`, a `\` before a backtick) makes the following lines maybe up to an
   empty line (Obsidian continues it, and an HTML block, past a line of
   spaces or tabs); after a comment, math or HTML block closes, an indented
   line may be code. A raw HTML start (`<pre`, `<script`, `<style`,
@@ -246,6 +246,7 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 | FR2-2 | indented lines after lazy quote lines, `fix(policy): keep a quote's hold on indented lines to a blank line` | done |
 | FR2-3 | fences after task boxes, `fix(policy): read a fence after a task box as a list item's fence` | done |
 | FR2-4 | open angle destinations, `fix(policy): run an angle-bracket destination to its closing bracket` | done |
+| FR2-5 | escaped backticks, `fix(policy): carry a code span an escaped backtick may leave open` | done |
 | T13 | backtick info strings, `fix(policy): treat a backtick run with a backtick info as uncertain` | done |
 
 ## Run log
@@ -423,6 +424,11 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       title on the next line and called `#x` sure. An open angle
       bracket now keeps the definition's lines maybe to its `>`. 3
       tests failed before, pass after; a closed one ends at its line.
+    - FR2-5: in `a \` b ` c` the escaped backtick is no run, so the
+      later one opens a code span over the next lines; the scanner
+      paired the two and carried nothing. A line with an escaped
+      backtick now carries. 1 test failed before, passes after (a
+      second, with a longer later run, passed both).
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without
