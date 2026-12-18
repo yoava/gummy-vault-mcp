@@ -1,13 +1,10 @@
 import { spawn, execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { constants } from "node:fs";
 import { link, lstat, mkdir, open, readFile, readlink, rename, rmdir, unlink, type FileHandle } from "node:fs/promises";
 import { promisify } from "node:util";
 import {
   closeQuietly,
-  DIR_FLAGS,
   errorCode,
-  FILE_FLAGS,
   heldEntries,
   mountId,
   openFolder,
@@ -15,6 +12,7 @@ import {
   procPath,
   segmentsOf,
 } from "../resolver/fd.js";
+import { createFlags, dirFlags, fileFlags } from "../fs/flags.js";
 import type { FileFacts } from "../contracts.js";
 import { readChecked, type OpenStatus } from "../resolver/resolver.js";
 import { revisionOf } from "./revision.js";
@@ -107,7 +105,6 @@ export interface WriterOptions {
 const DEFAULT_MV = ["/usr/bin/mv", "/bin/mv"];
 /** Never replace, never fall back to copying across file systems, the target is never a folder to move into. */
 const MV_FLAGS = ["--update=none-fail", "--no-copy", "-T"];
-const TEMP_FLAGS = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW;
 const run = promisify(execFile);
 const allowAll: ApproveFolders = () => Promise.resolve(undefined);
 
@@ -420,7 +417,7 @@ export class LinuxWriter {
 
   /** Index of the first of `folders` beneath `base` that does not exist, or its length when all do. */
   async #firstMissing(base: FileHandle, folders: readonly string[]): Promise<number> {
-    let current = await open(procPath(base, "."), DIR_FLAGS);
+    let current = await open(procPath(base, "."), dirFlags());
     try {
       for (const [index, segment] of folders.entries()) {
         let next: FileHandle;
@@ -450,7 +447,7 @@ export class LinuxWriter {
     makeFrom = Infinity,
     made: Made[] = [],
   ): Promise<FileHandle> {
-    let current = await open(procPath(base, "."), DIR_FLAGS);
+    let current = await open(procPath(base, "."), dirFlags());
     try {
       await this.#sameMount(current);
       for (const [index, segment] of folders.entries()) {
@@ -491,7 +488,7 @@ export class LinuxWriter {
     rel: string,
     maxBytes: number,
   ): Promise<{ bytes: Uint8Array; mode: number }> {
-    const handle = await open(procPath(parent, name), FILE_FLAGS);
+    const handle = await open(procPath(parent, name), fileFlags());
     try {
       await this.#sameMount(handle);
       const status = await readChecked(handle, `${this.root}/${rel}`, rel, maxBytes);
@@ -512,7 +509,7 @@ export class LinuxWriter {
   async #inspect(parent: FileHandle, name: string, rel: string, inspection: Inspection): Promise<Inspected> {
     const { hold, judge, maxEntries = Infinity, maxHeldBytes = MAX_HELD_BYTES, checkpoint, source } = inspection;
     checkpoint?.();
-    const handle = await open(procPath(parent, name), FILE_FLAGS);
+    const handle = await open(procPath(parent, name), fileFlags());
     try {
       await this.#sameMount(handle);
       const { dev, ino } = await handle.stat({ bigint: true });
@@ -546,7 +543,7 @@ export class LinuxWriter {
         if (entry.kind === "folder" && entry.handle !== undefined) {
           await this.#sameMount(entry.handle);
         } else {
-          const file = await open(procPath(entry.parent, entry.name), FILE_FLAGS);
+          const file = await open(procPath(entry.parent, entry.name), fileFlags());
           try {
             await this.#sameMount(file);
             if (!(await this.#isFile(file))) throw new Refusal("special");
@@ -639,7 +636,7 @@ async function unmake(made: Made[]): Promise<void> {
     if (name === undefined) continue;
     let parent: FileHandle | undefined;
     try {
-      parent = await open(procPath(folder.base, "."), DIR_FLAGS);
+      parent = await open(procPath(folder.base, "."), dirFlags());
       for (const segment of parentSegments) {
         const next = await openFolder(parent, segment);
         await closeQuietly(parent);
@@ -703,7 +700,7 @@ async function writeTemp(
   written?: (path: string) => Promise<void>,
 ): Promise<string> {
   const name = `.gvm-${randomBytes(8).toString("hex")}`;
-  const handle = await open(procPath(parent, name), TEMP_FLAGS, 0o600);
+  const handle = await open(procPath(parent, name), createFlags(), 0o600);
   try {
     await handle.writeFile(bytes);
     await written?.(procPath(parent, name));

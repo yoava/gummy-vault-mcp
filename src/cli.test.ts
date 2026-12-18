@@ -1,10 +1,24 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import type * as Fs from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Config } from "./contracts.js";
 import { run, USAGE } from "./cli.js";
 import type { Wiring } from "./wiring.js";
+
+/** `fs.constants.O_NOFOLLOW` as the platform reports it, or absent, as on Windows, while `present` is false. */
+const noFollow = vi.hoisted(() => ({ present: true }));
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof Fs>();
+  const constants = { ...actual.constants };
+  Object.defineProperty(constants, "O_NOFOLLOW", {
+    enumerable: true,
+    get: () => (noFollow.present ? actual.constants.O_NOFOLLOW : undefined),
+  });
+  return { ...actual, constants };
+});
 
 const OFF_WARNING = "warning: no stateDir, so widening checks are off; set stateDir or pass --prev-config";
 
@@ -97,6 +111,62 @@ describe("cli", () => {
       expect(closed).toEqual(["view", "audit"]);
       expect(existsSync(socket)).toBe(false);
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("TASK-006 AC-1 (PRD-001.R9): a platform without an open flag", () => {
+  it("TASK-006 AC-1: without O_NOFOLLOW every module imports, --version, diff and migrate-config run as usual, and serve stops at its first open naming the flag", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gvm-cli-flags-"));
+    mkdirSync(join(dir, "vault"));
+    const head = [
+      `root: ${join(dir, "vault")}`,
+      "audit:",
+      `  file: ${join(dir, "audit.jsonl")}`,
+      `  keyFile: ${join(dir, "audit.key")}`,
+      "cloudflare:",
+      "  teamDomain: https://example.cloudflareaccess.com",
+      "  audience: example-audience",
+      "http:",
+      `  socket: ${join(dir, "mcp.sock")}`,
+      "",
+    ].join("\n");
+    const rules = join(dir, "rules.yaml");
+    writeFileSync(
+      rules,
+      `${head}principals:\n  owner: { issuer: https://example.cloudflareaccess.com, email: owner@example.com }\nrules:\n  - { id: owner-all, files: { path: ["**"] }, allow: { owner: [list] } }\n`,
+    );
+    const grants = join(dir, "grants.yaml");
+    writeFileSync(
+      grants,
+      `${head}grants:\n  - issuer: https://example.cloudflareaccess.com\n    email: owner@example.com\n    tools: ["*"]\n    paths: ["**"]\n`,
+    );
+    /** Each command through freshly imported modules, so their import runs with the flags as they are now. */
+    const commands = async (): Promise<Record<string, { code: number; out: string[]; err: string[] }>> => {
+      vi.resetModules();
+      const cli = await import("./cli.js");
+      const { wiring } = await import("./wiring.js");
+      const results: Record<string, { code: number; out: string[]; err: string[] }> = {};
+      for (const args of [["--version"], ["diff", "--config", rules], ["migrate-config", "--config", grants], ["serve", "--config", rules]]) {
+        const out: string[] = [];
+        const err: string[] = [];
+        const code = await cli.run(args, { out: (l) => out.push(l), err: (l) => err.push(l) }, { wiring, untilStopped: () => Promise.resolve() });
+        results[args[0] ?? ""] = { code, out, err };
+      }
+      return results;
+    };
+    try {
+      const usual = await commands();
+      noFollow.present = false;
+      const absent = await commands();
+      for (const name of ["--version", "diff", "migrate-config"]) expect(absent[name], name).toEqual(usual[name]);
+      expect(absent["diff"]?.code).toBe(3);
+      expect(absent["migrate-config"]?.code).toBe(0);
+      expect(absent["serve"]).toEqual({ code: 1, out: [], err: [OFF_WARNING, "serve: open flag O_NOFOLLOW is missing on this platform"] });
+    } finally {
+      noFollow.present = true;
+      vi.resetModules();
       rmSync(dir, { recursive: true, force: true });
     }
   });

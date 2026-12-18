@@ -19,6 +19,7 @@ import { fold } from "./fold.js";
 import { InOrder } from "./ahead.js";
 import { FACTS_BATCH, HeldBatch } from "./held.js";
 import { revisionOf } from "../write/revision.js";
+import { segmentsOf } from "../resolver/resolver.js";
 import { comparePaths, parseFolder, parseRel, within } from "./path.js";
 
 export const NOT_FOUND = "not found";
@@ -99,7 +100,7 @@ export class CallerView {
     args: { readonly path?: unknown; readonly cursor?: unknown },
     signal: AbortSignal,
   ): Promise<Handled<ListValue>> {
-    const folder = parseFolder(args.path);
+    const folder = folderOf(args.path);
     if (folder === undefined) return unavailable({ reason: "invalid-path" });
     let after: string | undefined;
     if (args.cursor !== undefined) {
@@ -224,7 +225,7 @@ export class CallerView {
     if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > MAX_SEARCH_LIMIT) {
       return invalid({ reason: "invalid-limit" });
     }
-    const folder = parseFolder(args.path);
+    const folder = folderOf(args.path);
     if (folder === undefined) return unavailable({ reason: "invalid-path" });
 
     const needle = fold(query);
@@ -398,6 +399,12 @@ function snippet(line: string): string {
   return Array.from(line.trim().slice(0, SNIPPET_CHARS * 2))
     .slice(0, SNIPPET_CHARS)
     .join("");
+}
+
+/** A list or search folder: the root (""), or a path every segment of which the resolver could open (R2); undefined otherwise, before any walk. */
+function folderOf(input: unknown): string | undefined {
+  const folder = parseFolder(input);
+  return folder === "" || (folder !== undefined && segmentsOf(folder) !== undefined) ? folder : undefined;
 }
 
 export function unavailable<T>(trail: Trail): Handled<T> {

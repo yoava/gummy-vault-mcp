@@ -21,11 +21,14 @@ import {
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mountId, procPath } from "../resolver/fd.js";
+import { fsCallsDuring } from "../resolver/testing.js";
 import { LinuxWriter, type Approve, type WriterOptions } from "./writer.js";
 
 // Independent adversarial tests for the writer (ADR-002); writer.test.ts holds the author's own cases.
+
+vi.mock("node:fs/promises", async (actual) => (await import("../resolver/testing.js")).recordingFsPromises(await actual()));
 
 const linux = process.platform === "linux";
 const strace = linux && existsSync("/usr/bin/strace");
@@ -555,6 +558,24 @@ describe.skipIf(!linux)("writer under attack on Linux", () => {
       expect(await w.move(rel, "x.md", allow), JSON.stringify(rel)).toEqual(outsideRoot);
       expect(await w.move("notes/a.md", rel, allow), JSON.stringify(rel)).toEqual(outsideRoot);
       expect(await w.trash(rel, allow), JSON.stringify(rel)).toEqual(outsideRoot);
+    }
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("TASK-006 AC-3 (ADR-004 F8): a create at, and a move from or to, the fork path under a real folder are refused before any segment is opened", async () => {
+    await mkdir(join(root, "fork.md", "..namedfork"), { recursive: true });
+    await writeFile(join(root, "fork.md", "..namedfork", "rsrc"), "fork");
+    const w = await make();
+    const before = await snapshot();
+    const fork = "fork.md/..namedfork/rsrc";
+    for (const [label, write] of [
+      ["create", () => w.create(fork, bytes("x"))],
+      ["move from", () => w.move(fork, "moved.md", allow)],
+      ["move to", () => w.move("notes/a.md", fork, allow)],
+    ] as const) {
+      const { result, calls } = await fsCallsDuring(write);
+      expect(result, label).toEqual({ ok: false, reason: "outside-root" });
+      expect(calls, label).toEqual([]);
     }
     expect(await snapshot()).toEqual(before);
   });

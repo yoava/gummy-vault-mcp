@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { chmod, mkdtemp, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type {
   AccessRules,
@@ -1061,5 +1061,36 @@ describe("ADR-003 codex fixes: the read tools over the type vault", () => {
     expect(await tools.list(alice, { path: "vault" })).toMatchObject({ ok: true, value: { entries: [{ path: "vault/secret.md" }] } });
     expect(await tools.read(alice, { path: "vault/secret.md" })).toEqual(NOT_FOUND);
     expect(audit.records.at(-1)).toMatchObject({ rule: "git-crypt", reason: "denied" });
+  });
+});
+
+describe("TASK-006 AC-2 (PRD-001.R2): refused segments in the read tools", () => {
+  const REFUSED_FOLDERS = ["fork.md/..namedfork", "a:b", "garden/CON", "PROGRA~1", "garden."];
+
+  it("TASK-006 AC-2: list and search refuse an explicit folder with a refused segment before the vault walk", async () => {
+    const { tools, vault, audit } = setup(PUBLIC_FILES);
+    vault.candidates = () => {
+      throw new Error("the vault was walked");
+    };
+    for (const path of REFUSED_FOLDERS) {
+      expect(await tools.list(alice, { path }), path).toEqual(NOT_FOUND);
+      expect(await tools.list(alice, { path: `${path}/` }), path).toEqual(NOT_FOUND);
+      expect(await tools.search(alice, { query: "garden", path }), path).toEqual(NOT_FOUND);
+    }
+    expect(audit.records.map((record) => record.reason)).toEqual(REFUSED_FOLDERS.flatMap(() => Array<string>(3).fill("invalid-path")));
+  });
+
+  it("TASK-006 AC-2: read refuses a path with a refused segment before the resolver is asked", async () => {
+    const paths = ["a:b.md", "CON.md", "garden/PROGRA~1.md", "garden./x.md", "fork.md/..namedfork/rsrc.md", "x.md "];
+    const resolver = new FakeResolver(Object.fromEntries(paths.map((path) => [path, new TextEncoder().encode("x")])));
+    const openStatus = vi.spyOn(resolver, "openStatus");
+    const tools = createTools({
+      vault: new TypeVault({ types: { md: "text/markdown" } }, resolver),
+      audit: new FakeAudit(),
+      access: rulesFromGrants([ALL]),
+      bounds: BOUNDS,
+    });
+    for (const path of paths) expect(await tools.read(alice, { path }), path).toEqual(NOT_FOUND);
+    expect(openStatus).not.toHaveBeenCalled();
   });
 });

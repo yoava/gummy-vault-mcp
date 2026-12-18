@@ -26,8 +26,8 @@ ADR-004 M0 and W0.
 | --- | --- | --- | --- |
 | 1 Requirements | backlog item 1, owner priority 2026-12-17; no PRD change | owner priority | done |
 | 2 Design | ADR-004 M0 and W0 | human ADR approval | done (2026-12-17) |
-| 3 Plan | TASK-006 hardening (H1 before TASK-005 S2), TASK-005 cross-platform interim | plan review by another model family | in progress |
-| 4 Build | slices with evidence and independent review | per-slice acceptance | planned |
+| 3 Plan | TASK-006 hardening (H1 before TASK-005 S2), TASK-005 cross-platform interim | plan review by another model family | done (Codex) |
+| 4 Build | slices with evidence and independent review | per-slice acceptance | in progress |
 | 5 Ship | recorded WSL 2 run, release PR into protected `main`, tag | WSL 2 run and the `macos-26` and `windows-2025` jobs pass; owner merge or standing yes | planned |
 
 ## Backlog
@@ -43,8 +43,9 @@ Highest first. An item leaves in the commit that does it.
    stateDir against the root by file identity, closing the
    case-insensitive mount gap (WSL drvfs `/mnt/c`: realpath keeps the
    given case, so a differently cased path inside the root passes).
-   TASK-006 (planned) lands ADR-004 Order of work step 1
-   (platform-neutral fail-closed fixes) before TASK-005's platform slice.
+   TASK-006 slice H1 landed ADR-004 Order of work step 1
+   (platform-neutral fail-closed fixes); its H2 (configuration owner and
+   mode check) and H3 (socket mode bound) wait for W29 to W31.
    After them: a one-link check on the configuration and accepted-state
    reads (TASK-005 AC-5's boundary), then an ADR-004 revision for the
    native addon (M2, W2) and CI on all three. Development on macOS also fails `make verify` in the

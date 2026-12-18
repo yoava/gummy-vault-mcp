@@ -6,7 +6,8 @@ import { promisify } from "node:util";
 import { type Document, isMap, isScalar, parseDocument, visit } from "yaml";
 
 import type { FileFacts, Tri } from "../contracts.js";
-import { closeQuietly, errorCode, FILE_FLAGS } from "../resolver/fd.js";
+import { closeQuietly, errorCode } from "../resolver/fd.js";
+import { fileFlags } from "../fs/flags.js";
 import { fold } from "../view/fold.js";
 import { parseRel } from "../view/path.js";
 import { INLINE_TAG, normalizeTag } from "./tags.js";
@@ -366,7 +367,7 @@ function noRepoError(repo: NoRepo): string | undefined {
 
 /** True when the file names git-crypt, or is too large to read whole: unknown counts as a mention. */
 async function mentionsGitCrypt(path: string): Promise<boolean> {
-  const handle = await open(path, FILE_FLAGS);
+  const handle = await open(path, fileFlags());
   try {
     const buffer = Buffer.alloc(MAX_ATTRIBUTES_BYTES + 1);
     let length = 0;
