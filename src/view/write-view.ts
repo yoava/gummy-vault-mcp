@@ -8,7 +8,7 @@ import { extensionOf } from "../policy/vault.js";
 import { base64Length, decodeBase64 } from "../upload/base64.js";
 import { activeContent } from "../upload/active.js";
 import { checkUpload, type Refusal } from "../upload/check.js";
-import { CODE_BUNDLES, NEVER_WRITE } from "../upload/types.js";
+import { CODE_BUNDLES, NEVER_WRITE, UPLOAD_TYPES } from "../upload/types.js";
 import { hasBidiControl, parseRel, within } from "./path.js";
 
 export const EXISTS = "already exists";
@@ -17,6 +17,7 @@ export const FILE_LIMIT = "file limit reached";
 export const OLD_ABSENT = "old text not found";
 export const OLD_SEVERAL = "old text occurs more than once";
 export const TYPE_CHANGE = "a moved file keeps its file type";
+export const MOVED_CONTENT = "a moved file must pass the content check of its new type";
 export const BAD_BASE64 = "bytes must be standard base64 with padding";
 
 /** An upload check may inflate this many times the largest upload. */
@@ -25,6 +26,8 @@ const INFLATE_FACTOR = 4;
 const REVISION = /^[0-9a-f]{64}$/u;
 /** The writer refusal code for an access-rule or built-in denial whose answer the view already built. */
 const DENIED = "denied";
+/** The writer refusal code for a move whose file fails its new extension's content check. */
+const MOVED = "moved-content";
 /** The audit reason of a write refused because it would shed a restriction (R63). */
 const SHEDS = "sheds-restriction";
 /** The audit reason of a move refused because it would give its caller an action it lacked at the source (G7). */
@@ -109,13 +112,8 @@ export class WriteView {
         if (denial !== undefined) return refusedBy(rel, denial);
       }
       // The caller's own bytes or text: the reason reveals nothing it did not send.
-      if (upload) {
-        const refusal = checkUpload(this.#extension(rel), bytes, { inflateBytes: INFLATE_FACTOR * this.#largestUpload() });
-        if (refusal !== undefined) return contentRefused(rel, refusal, `upload-${refusal.code}`);
-      } else {
-        const refusal = activeContent(this.#extension(rel), Buffer.from(bytes).toString("utf8"));
-        if (refusal !== undefined) return contentRefused(rel, refusal, refusal.code);
-      }
+      const refusal = this.#contentRefusal(rel, bytes, upload);
+      if (refusal !== undefined) return contentRefused(rel, refusal, upload ? `upload-${refusal.code}` : refusal.code);
       let denial: Handled<WriteValue> | undefined;
       const written = await this.#writer.create(rel, bytes, async (made) => {
         denial = await this.#approveFolders(caller, rel, made);
@@ -263,15 +261,20 @@ export class WriteView {
       if (from === undefined || to === undefined || hasBidiControl(to)) return unavailable({ reason: "invalid-path" });
       if (within(from, to)) return invalid({ hidden: from, toHidden: to, reason: "into-itself" });
       let denied: Denied | undefined;
+      // A file moved to another extension must pass that extension's content check, as a create there would.
+      let moved: Refusal | undefined;
+      const recheck = this.#extension(from) === this.#extension(to) ? undefined : (bytes: Uint8Array): void => void (moved = this.#contentRefusal(to, bytes, UPLOAD_TYPES[this.#extension(to)] !== undefined));
       const written = await this.#writer.move(
         from,
         to,
         async (touched) => {
           const outcome = await this.#approve(caller, "move", touched, from, to, signal);
           if (typeof outcome === "object") denied = outcome;
-          return typeof outcome === "object" ? DENIED : outcome;
+          if (typeof outcome === "object") return DENIED;
+          // Checked after every other decision, so only a caller who may move the file learns of it.
+          return outcome ?? (moved === undefined || touched.kind !== "file" ? undefined : MOVED);
         },
-        this.#inspection(caller, "move", from, signal, (decision) => (denied = { decision })),
+        this.#inspection(caller, "move", from, signal, (decision) => (denied = { decision }), recheck),
       );
       if (!written.ok) return denied === undefined ? refused(written, from, to) : deniedAnswer(denied, from, to);
       return {
@@ -337,6 +340,13 @@ export class WriteView {
     return segments.some((segment, i) => (kind === "file" && i === segments.length - 1 ? NEVER_WRITE : CODE_BUNDLES).includes(extensionOf(segment) ?? ""));
   }
 
+  /** What the content check of `rel`'s extension refuses in `bytes`: the upload check for bytes, the script check for text. */
+  #contentRefusal(rel: string, bytes: Uint8Array, upload: boolean): Refusal | undefined {
+    const extension = this.#extension(rel);
+    if (upload) return checkUpload(extension, bytes, { inflateBytes: INFLATE_FACTOR * this.#largestUpload() });
+    return activeContent(extension, Buffer.from(bytes).toString("utf8"));
+  }
+
   /** Lowercase extension of a path's last segment, "" for none. */
   #extension(rel: string): string {
     return extensionOf(rel.slice(rel.lastIndexOf("/") + 1)) ?? "";
@@ -359,8 +369,9 @@ export class WriteView {
    * from its path alone, by the built-in restrictions or a final access-rule
    * denial (given to `deny`) for the kind it is, before anything beneath it
    * is read; otherwise every source file is judged as it is read, keeping
-   * its servability and content facts but not its bytes, the walk bounded
-   * in entries and stopped at the deadline.
+   * its servability and content facts but not its bytes (a file source's
+   * bytes go to `held` first), the walk bounded in entries and stopped at
+   * the deadline.
    */
   #inspection(
     caller: Identity,
@@ -368,12 +379,14 @@ export class WriteView {
     from: string,
     signal: AbortSignal,
     deny: (decision: AccessDecision) => void,
+    held?: (bytes: Uint8Array) => void,
   ): Inspection {
     return {
       hold: this.#bounds.fileBytes,
       judge: (status) => {
         const verdict = status.ok ? this.#vault.judge(status.file) : undefined;
         if (verdict?.servable !== true) return { servable: false };
+        if (verdict.rel === from) held?.(verdict.bytes);
         // Coverage, a path fact, is probed once for every file in `approve`.
         return { servable: true, facts: this.#access.ofBytes(verdict.rel, verdict.mediaType, verdict.bytes, undefined) };
       },
@@ -601,6 +614,8 @@ function refused(written: Exclude<Written<object>, { ok: true }>, rel: string, t
       if (written.refusal === "type-change") {
         return { ok: false, outcome: "invalid", message: TYPE_CHANGE, trail: trail("type-change") };
       }
+      // The file's content is not echoed: the mover may lack read on it.
+      if (written.refusal === MOVED) return { ok: false, outcome: "invalid", message: MOVED_CONTENT, trail: trail(MOVED) };
       return unavailable(trail(written.refusal));
     default:
       return unavailable(trail(written.reason));
