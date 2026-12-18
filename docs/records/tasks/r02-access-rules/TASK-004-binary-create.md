@@ -140,6 +140,9 @@ their prefix (README says so).
   - C4: an svg type on a non-svg name refuses (OOXML content type, ODF
     manifest), image relationships may not target XML, ODF members are
     sniffed for svg and gzip members refuse; calibration samples pass.
+  - C4 follow-up (coordinator): an ODF member of no checked kind must be
+    empty, the mimetype, or a known raster or metafile by signature, so
+    UTF-16, NUL-interleaved or compressed svg refuses; `.rdf` reads as XML.
 
 ## Independent review
 

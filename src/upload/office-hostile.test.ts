@@ -1,3 +1,4 @@
+import { deflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_BOUNDS } from "../config/config.js";
 import { checkUpload } from "./check.js";
@@ -458,14 +459,27 @@ describe("PRD-001.R65 review: real Office content passes", () => {
       data: `<manifest:manifest><manifest:file-entry manifest:full-path="/" manifest:media-type="${ODT}"/><manifest:file-entry manifest:full-path="${path}" manifest:media-type="${type}"/></manifest:manifest>`,
     });
     expect(check("odt", odf(ODT, [manifest("Pictures/image1.png", "image/svg+xml"), { name: "Pictures/image1.png", data: plain }]))).toBe("odt holds a part whose name and declared content type disagree");
-    // A reader sniffs an OpenDocument picture's content, so a member with an svg root is checked as svg whatever its suffix.
-    for (const name of ["Pictures/image1", "Pictures/image1.xml", "Pictures/image1.dat"]) {
-      expect(check("odt", odf(ODT, [{ name, data: active }])), name).toBe("odt has an svg part that contains an event handler attribute");
-    }
-    expect(check("odt", odf(ODT, [{ name: "Pictures/image1", data: '<s:svg xmlns:s="http://www.w3.org/2000/svg"/>' }]))).toBe("odt holds an image part its content does not match");
-    expect(check("odt", odf(ODT, [{ name: "Pictures/image1.svgz", data: Buffer.from([0x1f, 0x8b, 8, 0, 0, 0, 0, 0]) }]))).toBe("odt holds a gzip-compressed part the check cannot read");
-    expect(check("odt", odf(ODT, [manifest("Pictures/image1.svg", "image/svg+xml"), { name: "Pictures/image1.svg", data: plain }, { name: "Pictures/image1", data: plain }]))).toBeUndefined();
+    // A reader sniffs an OpenDocument picture's content: an XML member with an svg start tag is checked as svg, any other member must be a known picture.
+    expect(check("odt", odf(ODT, [{ name: "Pictures/image1.xml", data: active }]))).toBe("odt has an svg part that contains an event handler attribute");
+    expect(check("odt", odf(ODT, [{ name: "Pictures/image1.xml", data: '<s:svg xmlns:s="http://www.w3.org/2000/svg"/>' }]))).toBe("odt holds an image part its content does not match");
+    const opaque = "odt holds a member that is not XML, a known image or a metafile";
+    for (const name of ["Pictures/image1", "Pictures/image1.dat"]) expect(check("odt", odf(ODT, [{ name, data: active }])), name).toBe(opaque);
+    expect(check("odt", odf(ODT, [{ name: "Pictures/image1.svgz", data: Buffer.from([0x1f, 0x8b, 8, 0, 0, 0, 0, 0]) }]))).toBe(opaque);
+    expect(check("odt", odf(ODT, [manifest("Pictures/image1.svg", "image/svg+xml"), { name: "Pictures/image1.svg", data: plain }, { name: "Pictures/image1.xml", data: plain }]))).toBeUndefined();
     expect(check("odt", odf(ODT, [{ name: "manifest.rdf", data: '<?xml version="1.0" encoding="utf-8"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"/>' }, { name: "Pictures/image1.svm", data: "VCLMTF\x01\x00" }]))).toBeUndefined();
+  });
+
+  it("PRD-001.R65 codex final recheck: an OpenDocument member of no checked kind passes only as a known image or metafile (C4)", () => {
+    const OPAQUE = "odt holds a member that is not XML, a known image or a metafile";
+    const active = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>';
+    const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(active, "utf16le")]);
+    expect(check("odt", odf(ODT, [{ name: "Pictures/image1", data: utf16 }]))).toBe(OPAQUE);
+    expect(check("odt", odf(ODT, [{ name: "Pictures/image1.dat", data: Buffer.from(active, "utf16le") }]))).toBe(OPAQUE);
+    expect(check("odt", odf(ODT, [{ name: "Pictures/image1", data: deflateSync(Buffer.from(active)) }]))).toBe(OPAQUE);
+    expect(check("odt", odf(ODT, [{ name: "Pictures/image1.xml", data: utf16 }]))).toBe("odt has an unreadable XML part");
+    for (const data of ["\x89PNG\r\n\x1a\n-sample", "\xff\xd8\xff\xe0-sample", "GIF89a-sample", "\xd7\xcd\xc6\x9a-sample", "VCLMTF\x01\x00", ""]) {
+      expect(check("odt", odf(ODT, [{ name: "ObjectReplacements/Object 1", data: Buffer.from(data, "latin1") }])), JSON.stringify(data)).toBeUndefined();
+    }
   });
 
   it("PRD-001.R65 review: a signed document: an empty signature origin and a scanned signature part", () => {
