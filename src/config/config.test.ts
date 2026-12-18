@@ -1,9 +1,11 @@
-import { mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, realpath, rm, rmdir, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ConfigError, DEFAULT_BOUNDS, DEFAULT_TYPES, loadConfig, openConfig, parseConfig, placementProblem } from "./config.js";
 import { facts } from "../policy/testing.js";
+import { openFileAudit } from "../audit/file-audit.js";
+import { ACCEPTED_FILE, acceptedOf, writeAccepted } from "./accepted.js";
 import { CONVERTED_WARNING } from "./migrate.js";
 
 const minimal = `
@@ -503,6 +505,59 @@ describe("TASK-005 AC-5: outside-root checks by file identity", () => {
     expect(
       await load({ file: join(base, "vault2", "audit.jsonl"), keyFile: join(base, "vault2", "audit.key"), stateDir: join(base, "vault2") }),
     ).toEqual([]);
+  });
+
+  it("TASK-005 AC-5 (PRD-001.R19): a folder that opens elsewhere than its resolved path names is refused", async () => {
+    // A procfs magic link (/proc/<pid>/root, /proc/<pid>/cwd) reads as one path and opens another:
+    // the injected stat makes magic open the root while realpath names real.
+    await mkdir(join(base, "real"));
+    await symlink(join(base, "real"), join(base, "magic"));
+    const rootId = await stat(vault, { bigint: true });
+    const identityOf: IdentityOf = (path) => (path === join(base, "magic") ? Promise.resolve(rootId) : stat(path, { bigint: true }));
+    const path = join(base, "config.yaml");
+    await writeFile(path, configWith({ file: join(base, "magic", "audit.jsonl"), stateDir: join(base, "magic", "state") }));
+    expect(await problemsOf(path, identityOf)).toEqual([
+      "audit.file: opens another place than its resolved path names",
+      "stateDir: opens another place than its resolved path names",
+    ]);
+    expect(await problemsOf(path)).toEqual([]);
+  });
+
+  it("TASK-005 AC-5 (PRD-001.R19): audit and state are used where they were checked, also through an outward link/..", async () => {
+    await mkdir(join(base, "far", "sub"), { recursive: true });
+    await symlink(join(base, "far", "sub"), join(vault, "up"));
+    // Lexically inside the root; the kernel follows up out of it first, so these are base/far/...
+    const up = join(vault, "up");
+    const path = join(base, "config.yaml");
+    await writeFile(path, configWith({ file: `${up}/../audit.jsonl`, keyFile: `${up}/../audit.key`, stateDir: `${up}/../state` }));
+    const config = await loadConfig(path);
+    expect([config.audit.file, config.audit.keyFile, config.stateDir]).toEqual([
+      join(base, "far", "audit.jsonl"),
+      join(base, "far", "audit.key"),
+      join(base, "far", "state"),
+    ]);
+    // Retargeting the link after the start cannot move them into the root.
+    await rm(up);
+    await symlink(join(vault, "sub"), up);
+    await mkdir(join(vault, "sub"));
+    await writeAccepted(config.stateDir ?? "", acceptedOf(config));
+    await (await openFileAudit({ file: config.audit.file, keyFile: config.audit.keyFile, root: config.root })).close();
+    for (const name of ["audit.jsonl", "audit.key", join("state", ACCEPTED_FILE)]) await access(join(base, "far", name));
+    await expect(access(join(vault, "state"))).rejects.toThrow("ENOENT");
+    await expect(access(join(vault, "audit.jsonl"))).rejects.toThrow("ENOENT");
+  });
+
+  it.skipIf(process.platform !== "linux")("TASK-005 AC-5 (PRD-001.R9): a resolved path that is not UTF-8 is refused", async () => {
+    // A string realpath would turn the 0xff byte into U+FFFD, a path naming another place.
+    const odd = Buffer.concat([Buffer.from(`${base}/f`), Buffer.from([0xff])]);
+    await mkdir(odd);
+    try {
+      await symlink(odd, join(base, "named"));
+      expect(await load({ stateDir: join(base, "named", "state") })).toEqual(["stateDir: cannot be resolved (not UTF-8)"]);
+      expect(await load({ file: join(base, "named", "audit.jsonl") })).toEqual(["audit.file: cannot be resolved (not UTF-8)"]);
+    } finally {
+      await rmdir(odd);
+    }
   });
 
   it("TASK-005 AC-5 (PRD-001.R9): a location the kernel cannot resolve refuses, naming the field", async () => {
