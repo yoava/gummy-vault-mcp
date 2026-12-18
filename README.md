@@ -361,7 +361,10 @@ with that reason, never the content.
   decode is let through, charged for the output it produced. All
   inflating stays within four times the largest upload. The file must
   have a cross-reference chain from its last `startxref` (classic tables
-  or cross-reference streams, through `/Prev` and `/XRefStm`) whose
+  or cross-reference streams, through `/Prev` and `/XRefStm`), and a
+  linearized file (a first object with `/Linearized`) one from its
+  first-page section too, where PDF.js starts (past the first `endobj`;
+  none in the first 1024 bytes refuses), whose
   in-use entries all resolve to a header of that number and generation
   (at most 10 and 5 digits, as the sweep reads headers), or to the member
   of a decoded object stream at that index, which must be that object

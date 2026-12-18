@@ -1,5 +1,5 @@
 import { inflateSync } from "node:zlib";
-import { decodeName, headerAt, isRegular, objectHeaders, parseObject, skipSpace, spaceSkipper, type ObjectStart, type PdfDict, type PdfValue, type Work } from "./pdf-object.js";
+import { decodeName, headerAt, isRegular, objectHeaders, parseObject, skipSpace, spaceSkipper, type Header, type ObjectStart, type PdfDict, type PdfValue, type Work } from "./pdf-object.js";
 import { unpredict } from "./predictor.js";
 import { tooLarge, type Refusal } from "./refusal.js";
 
@@ -225,7 +225,7 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
   }
   const unresolved = uris.size === 0 ? undefined : resolveUris(uris, objects(), compressed, work);
   const rebuildable = (): boolean => decoded.size === 0 && headers.length > 0 && new Set(headers.map(({ number, generation }) => `${String(number)} ${String(generation)}`)).size === headers.length;
-  return unresolved ?? checkXref(text, xrefData, memberNumbers, work, rebuildable);
+  return unresolved ?? checkXref(text, xrefData, memberNumbers, work, rebuildable, headers[0]);
 }
 
 /**
@@ -240,19 +240,23 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
  * number. So every object an entry selects is one of the definitions
  * `resolveUris` checks under its number. The names are checked elsewhere, by the physical sweep; this
  * only proves a reader has one well-formed revision chain to follow.
- * One exception: when no `xref` keyword or object header starts at the
- * `startxref` offset, a reader rebuilds the table by scanning for
- * headers, so a file passes if its body has objects, defines each once
- * and has no object or cross-reference stream (`rebuildable`).
+ * A linearized file is read from its first-page section too
+ * (`linearizedEntries`), each chain under the same rules.
+ * One exception: when no `xref` keyword or object header starts at an
+ * entry offset, a reader rebuilds the table by scanning for headers, so
+ * that entry passes if the body has objects, defines each once and has
+ * no object or cross-reference stream (`rebuildable`).
  */
-function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberNumbers: ReadonlyMap<number, readonly number[]>, work: Work, rebuildable: () => boolean): Refusal | undefined {
+function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberNumbers: ReadonlyMap<number, readonly number[]>, work: Work, rebuildable: () => boolean, firstHeader: Header | undefined): Refusal | undefined {
   const last = text.lastIndexOf("startxref");
   if (last === -1) return NO_XREF;
   const first = parseObject(text, last + "startxref".length, work)?.value;
   if (first?.kind !== "number") return NO_XREF;
-  const at = Number.isInteger(first.value) && first.value >= 0 && first.value < text.length ? skipSpace(text, first.value, work) : undefined;
-  if (at === undefined || (!(text.startsWith("xref", at) && !isRegular(text.charCodeAt(at + "xref".length))) && headerAt(text, at, work) === undefined)) {
-    return rebuildable() ? undefined : NO_XREF;
+  const pending: number[] = [];
+  for (const entry of [first.value, ...linearizedEntries(text, firstHeader, work)]) {
+    const at = Number.isInteger(entry) && entry >= 0 && entry < text.length ? skipSpace(text, entry, work) : undefined;
+    if (at !== undefined && ((text.startsWith("xref", at) && !isRegular(text.charCodeAt(at + "xref".length))) || headerAt(text, at, work) !== undefined)) pending.push(entry);
+    else if (!rebuildable()) return NO_XREF;
   }
   // Each entry is judged as it is read, and nothing is kept per entry, so memory stays flat however many rows a section has.
   const resolves: Resolves = (kind, place, last, number) => {
@@ -264,7 +268,6 @@ function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberNu
     return header !== undefined && header.number === number && header.generation === last;
   };
   const seen = new Set<number>();
-  const pending = [first.value];
   for (let offset = pending.pop(); offset !== undefined; offset = pending.pop()) {
     if (seen.has(offset)) continue;
     seen.add(offset);
@@ -279,6 +282,35 @@ function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberNu
     }
   }
   return undefined;
+}
+
+/** The bytes PDF.js searches for the first `endobj` of a linearized file. */
+const LINEARIZED_WINDOW = 1024;
+
+/**
+ * Where readers of a linearized file start its cross-reference chain,
+ * beside the last `startxref`: PDF.js just past the first `endobj` that
+ * ends within the first LINEARIZED_WINDOW bytes (else at offset 0, which
+ * then refuses unless rebuildable), others past the linearization
+ * object's own `endobj`. A file counts as linearized when the object
+ * PDF.js reads first (just past the header's version, up to seven
+ * characters, and the byte after it) or the first object header in the
+ * file is a dictionary with a `/Linearized` key, whatever its value or
+ * `/L`, so this reads wider than any reader. Empty otherwise.
+ */
+function linearizedEntries(text: string, firstHeader: Header | undefined, work: Work): number[] {
+  let version = "%PDF-".length;
+  while (version < "%PDF-".length + 7 && version < text.length && text.charCodeAt(version) > 0x20) version += 1;
+  const entries: number[] = [];
+  for (const header of [headerAt(text, skipSpace(text, version + 1, work), work), firstHeader]) {
+    const parsed = header === undefined ? undefined : parseObject(text, header.at, work);
+    if (parsed?.value.kind !== "dict" || !parsed.value.entries.has("Linearized")) continue;
+    const firstEnd = text.slice(0, LINEARIZED_WINDOW).indexOf("endobj");
+    entries.push(firstEnd === -1 ? 0 : firstEnd + "endobj".length);
+    const own = skipSpace(text, parsed.end, work);
+    if (text.startsWith("endobj", own)) entries.push(own + "endobj".length);
+  }
+  return entries;
 }
 
 /**

@@ -73,6 +73,9 @@ wider and needs no grammar).
   string readings before the fix.
 - AC-2: finding confirmed; `activeContent` returned the css result alone
   whenever the type was `text/css`, so `.xhtml` with a script passed.
+- AC-3: finding confirmed; a first-page table naming the wrong object
+  passed while the last `startxref` named the main table. PDF calibration
+  unchanged (2292 files, 183 linearized).
 ## Independent review
 
 Pending
