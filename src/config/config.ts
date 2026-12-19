@@ -1,9 +1,11 @@
-import { lstat, open, realpath, stat } from "node:fs/promises";
+import type { Stats } from "node:fs";
+import { type FileHandle, lstat, open, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, sep } from "node:path";
 import { parseDocument } from "yaml";
 import type { AccessRules, Bounds, Config, Grant, Permission, RulesDocument } from "../contracts.js";
 import { listenTarget } from "../http/listen.js";
 import { loadRules } from "../policy/rules.js";
+import { GROUP_OTHER_WRITE, requireOwner } from "../fs/owner.js";
 import { hostRootType, type RootType } from "../fs/root-type.js";
 import { uploadProblem } from "../upload/types.js";
 import { errorCode } from "../resolver/fd.js";
@@ -389,8 +391,18 @@ export interface ConfigFile {
   readonly ino: bigint;
 }
 
-/** Reads a configuration file: a regular file of bounded size, valid UTF-8, through one handle. */
-export async function openConfig(path: string): Promise<ConfigFile> {
+/** Stats an opened configuration file for its owner check; a test injects one to give the file another owner. */
+export type DescriptorStat = (handle: FileHandle) => Promise<Stats>;
+
+export const descriptorStat: DescriptorStat = (handle) => handle.stat();
+
+/**
+ * Reads a configuration file: a regular file of bounded size, valid UTF-8,
+ * through one handle. With `owned`, a file another user owns, or that group
+ * or other may write, is refused on that handle (R9, R47): a file someone
+ * else can change could change the server's access.
+ */
+export async function openConfig(path: string, owned: DescriptorStat | false): Promise<ConfigFile> {
   const handle = await open(path, "r").catch(() => {
     throw new ConfigError([`${path}: cannot open`]);
   });
@@ -399,6 +411,7 @@ export async function openConfig(path: string): Promise<ConfigFile> {
     if (!info.isFile() || info.size > BigInt(MAX_CONFIG_BYTES)) {
       throw new ConfigError([`${path}: must be a regular file of at most ${String(MAX_CONFIG_BYTES)} bytes`]);
     }
+    if (owned !== false) await requireOwnedFile(handle, path, owned);
     const text = new TextDecoder("utf-8", { fatal: true }).decode(await handle.readFile());
     return { path, text, dev: info.dev, ino: info.ino };
   } catch (error) {
@@ -409,9 +422,18 @@ export async function openConfig(path: string): Promise<ConfigFile> {
   }
 }
 
-/** The configuration file's text (`migrate`). */
+async function requireOwnedFile(handle: FileHandle, path: string, statOf: DescriptorStat): Promise<void> {
+  const info = await statOf(handle);
+  try {
+    requireOwner(info, path, GROUP_OTHER_WRITE, "writable by group or other; set mode 0600");
+  } catch (error) {
+    throw new ConfigError([error instanceof Error ? error.message : `${path}: not owned by the server's user`]);
+  }
+}
+
+/** The configuration file's text, read without the owner check (`diff`, `migrate-config`). */
 export async function readConfigText(path: string): Promise<string> {
-  return (await openConfig(path)).text;
+  return (await openConfig(path, false)).text;
 }
 
 /** `config` with the root realpath'd when it exists, so a comparison sees the root a start would serve (R64). */
@@ -437,14 +459,16 @@ export const statIdentity: IdentityOf = (path) => stat(path, { bigint: true });
 
 /**
  * Reads the configuration file at start (R47); refuses on any problem (R9),
- * a root on a filesystem `rootType` refuses included.
+ * a file another user owns or may write and a root on a filesystem
+ * `rootType` refuses included.
  */
 export async function loadConfig(
   path: string,
   identityOf: IdentityOf = statIdentity,
   rootType: RootType = hostRootType,
+  ownerStat: DescriptorStat = descriptorStat,
 ): Promise<Config> {
-  const read = await openConfig(path);
+  const read = await openConfig(path, ownerStat);
   const config = parseConfig(read.text);
   let root: string;
   let rootId: Identity;

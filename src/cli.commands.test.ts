@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Config } from "./contracts.js";
 import { run, WIDENED } from "./cli.js";
 import { ACCEPTED_FILE, acceptedOf } from "./config/accepted.js";
-import { DEFAULT_BOUNDS, DEFAULT_TYPES, parseConfig } from "./config/config.js";
+import { DEFAULT_BOUNDS, DEFAULT_TYPES, type DescriptorStat, parseConfig } from "./config/config.js";
 import { CONVERTED_WARNING, migrateGrants } from "./config/migrate.js";
 import { normalizeRules } from "./policy/diff.js";
 import { uploadExtensions } from "./upload/types.js";
@@ -64,7 +64,7 @@ afterEach(() => {
 
 function file(name: string, text: string): string {
   const path = join(dir, name);
-  writeFileSync(path, text);
+  writeFileSync(path, text, { mode: 0o600 });
   return path;
 }
 
@@ -340,7 +340,7 @@ describe("PRD-001.R64: start warnings and ack (AC-11, AC-15, AC-20)", () => {
     mkdirSync(vault);
     const own = (text: string): string => text.replace("root: /srv/vault", `root: ${vault}`);
     const inside = join(vault, "prev.yaml");
-    writeFileSync(inside, own(configText(wide)));
+    writeFileSync(inside, own(configText(wide)), { mode: 0o600 });
     symlinkSync(inside, join(dir, "link.yaml"));
     for (const prev of [inside, join(dir, "link.yaml")]) {
       const result = await serve(own(configText(wide)), ["--prev-config", prev]);
@@ -357,7 +357,7 @@ describe("PRD-001.R64: start warnings and ack (AC-11, AC-15, AC-20)", () => {
     mkdirSync(other);
     const text = configText(wide).replace("root: /srv/vault", `root: ${vault}`);
     const prev = join(other, "prev.yaml");
-    writeFileSync(prev, text);
+    writeFileSync(prev, text, { mode: 0o600 });
     // spelling stands for another spelling of the root (other case, bind mount).
     const rootId = statSync(vault, { bigint: true });
     const identityOf = (path: string) => (path === other ? Promise.resolve(rootId) : stat(path, { bigint: true }));
@@ -530,5 +530,68 @@ describe("ADR-003 codex F13: a failed start keeps the accepted state", () => {
     expect(failed.code).toBe(1);
     expect(readFileSync(join(state, ACCEPTED_FILE), "utf8")).toBe(before);
     expect((await serve(configText(narrow, extra))).code).toBe(0);
+  });
+});
+
+describe("TASK-006 AC-4 (PRD-001.R9, R47): --prev-config's owner and mode", () => {
+  let vault: string;
+  let config: string;
+  beforeEach(() => {
+    vault = join(realpathSync(dir), "vault");
+    mkdirSync(vault);
+    config = configText(wide).replace("root: /srv/vault", `root: ${vault}`);
+  });
+
+  /** `serve` with `prev` as --prev-config, the descriptor stat `ownerStat` when given. */
+  async function serveWith(prev: string, ownerStat?: DescriptorStat) {
+    const { wiring, calls } = fake(config);
+    const result = await capture(["serve", "--config", "c.yaml", "--prev-config", prev], {
+      wiring,
+      untilStopped: () => Promise.resolve(),
+      ...(ownerStat === undefined ? {} : { ownerStat }),
+    });
+    return { ...result, calls };
+  }
+
+  it.each([0o664, 0o646].map((m) => [m.toString(8), m] as const))("TASK-006 AC-4: a --prev-config file with mode %s is refused before the start, naming the file and the fix", async (_octal, mode) => {
+    const prev = file("prev.yaml", config);
+    chmodSync(prev, mode);
+    const result = await serveWith(prev);
+    expect([result.code, result.out, result.err, result.calls]).toEqual([
+      1,
+      [],
+      [`serve: invalid configuration:\n${prev} is writable by group or other; set mode 0600`],
+      [],
+    ]);
+  });
+
+  it.each([0o600, 0o644].map((m) => [m.toString(8), m] as const))("TASK-006 AC-4: a --prev-config file with mode %s is compared", async (_octal, mode) => {
+    const prev = file("prev.yaml", config);
+    chmodSync(prev, mode);
+    expect((await serveWith(prev)).code).toBe(0);
+  });
+
+  it("TASK-006 AC-4: a --prev-config file another user owns, or root, is refused, checked on its descriptor", async () => {
+    const prev = file("prev.yaml", config);
+    chmodSync(prev, 0o600);
+    const me = process.getuid?.() ?? 0;
+    const ownedBy =
+      (uid: number): DescriptorStat =>
+      async (handle) =>
+        Object.assign(await handle.stat(), { uid });
+    const line = `serve: invalid configuration:\n${prev} is not owned by the server's user; chown it to that user`;
+    for (const uid of me === 0 ? [1] : [me + 1, 0]) {
+      const result = await serveWith(prev, ownedBy(uid));
+      expect([result.code, result.err, result.calls], String(uid)).toEqual([1, [line], []]);
+    }
+    expect((await serveWith(prev, ownedBy(me))).code).toBe(0);
+  });
+
+  it("TASK-006 AC-4: diff reads a group-writable file without the check", async () => {
+    const old = file("old.yaml", configText(narrow));
+    const now = file("new.yaml", configText(wide));
+    chmodSync(old, 0o666);
+    chmodSync(now, 0o666);
+    expect((await capture(["diff", "--config", old, now])).code).toBe(WIDENED);
   });
 });
