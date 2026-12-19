@@ -109,9 +109,8 @@ Commit messages follow Conventional Commits and drive SemVer:
   `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`,
   `style`, `revert`. Scope is optional.
 - `fix` and `perf` bump patch, `feat` bumps minor, `!` plus a
-  `BREAKING CHANGE:` footer bumps major; other types do not bump. Before
-  1.0, `!` and the footer still record the break but bump minor. Tags are
-  `vMAJOR.MINOR.PATCH`.
+  `BREAKING CHANGE:` footer bumps major (minor before 1.0); other types do
+  not bump. Tags are `vMAJOR.MINOR.PATCH`.
 - Release tooling trusts the type. A change that is both `feat` and `fix` is
   two commits; an unclear type or breaking status is asked, not guessed.
   Renames, moves, and formatting are `refactor` or `style`.
