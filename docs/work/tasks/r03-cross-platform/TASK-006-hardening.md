@@ -324,6 +324,9 @@ last closes this task.
   - Two tests that loaded a symlinked configuration or `--prev-config`
     to show the placement check now expect the symlink refusal, and
     show placement through a symlinked folder instead.
+  - Four placement tests failed on Linux after 437ac71: under umask 002
+    their `mkdir` folders were 0775, which the folder check refuses; a
+    follow-up commit creates them 0755.
 
 ## Independent review
 

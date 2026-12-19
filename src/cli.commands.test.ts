@@ -337,7 +337,8 @@ describe("PRD-001.R64: start warnings and ack (AC-11, AC-15, AC-20)", () => {
 
   it("ADR-003 fix A2 R4b (PRD-001.R64): --prev-config inside the root is refused, also through a symlink", async () => {
     const vault = join(realpathSync(dir), "vault");
-    mkdirSync(vault);
+    // 0755 under any umask: --prev-config's folder may not be group-writable (TASK-006 AC-4).
+    mkdirSync(vault, { mode: 0o755 });
     const own = (text: string): string => text.replace("root: /srv/vault", `root: ${vault}`);
     const inside = join(vault, "prev.yaml");
     writeFileSync(inside, own(configText(wide)), { mode: 0o600 });
@@ -359,7 +360,7 @@ describe("PRD-001.R64: start warnings and ack (AC-11, AC-15, AC-20)", () => {
     const vault = join(realpathSync(dir), "vault");
     const other = join(realpathSync(dir), "spelling");
     mkdirSync(vault);
-    mkdirSync(other);
+    mkdirSync(other, { mode: 0o755 });
     const text = configText(wide).replace("root: /srv/vault", `root: ${vault}`);
     const prev = join(other, "prev.yaml");
     writeFileSync(prev, text, { mode: 0o600 });

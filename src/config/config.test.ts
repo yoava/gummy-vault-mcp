@@ -399,7 +399,8 @@ describe("ADR-003 codex F2: the configuration file lies outside the vault", () =
   let base: string;
   beforeEach(async () => {
     base = await realpath(await mkdtemp(join(tmpdir(), "config-")));
-    await mkdir(join(base, "vault"));
+    // 0755 under any umask: the configuration's folder may not be group-writable (TASK-006 AC-4).
+    await mkdir(join(base, "vault"), { mode: 0o755 });
   });
   afterEach(async () => {
     await rm(base, { recursive: true, force: true });
@@ -477,7 +478,7 @@ describe("TASK-005 AC-5: outside-root checks by file identity", () => {
   it("TASK-005 AC-5 (PRD-001.R19, PRD-001.R47): a second spelling of the root is refused for all five files", async () => {
     // spelling stands for another spelling of the root (other case, bind mount): the injected stat gives it the root's identity.
     const other = join(base, "spelling");
-    await mkdir(other);
+    await mkdir(other, { mode: 0o755 });
     const rootId = await stat(vault, { bigint: true });
     const identityOf: IdentityOf = async (path) => (path === other ? rootId : stat(path, { bigint: true }));
     const path = join(other, "config.yaml");
