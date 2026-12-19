@@ -332,40 +332,44 @@ describe("TASK-005 AC-1, AC-2, AC-4 (PRD-001.R45): hosts the vault commands refu
   });
 });
 
-describe("TASK-006 AC-4 (PRD-001.R9, R47): the configuration file's mode through the commands", () => {
+describe("TASK-006 AC-4, AC-5 (PRD-001.R9, R47): configuration files through the commands", () => {
+  const SOCKET_WARNING = "http.socketMode: gives other users access to the socket, which serve refuses; set 0o600, or 0o660 for a group";
   let dir: string;
   let rules: string;
   let grants: string;
+  let wideRules: string;
+  let wideGrants: string;
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "gvm-cli-mode-"));
     mkdirSync(join(dir, "vault"));
-    const head = [
-      `root: ${join(dir, "vault")}`,
-      "audit:",
-      `  file: ${join(dir, "audit.jsonl")}`,
-      `  keyFile: ${join(dir, "audit.key")}`,
-      "cloudflare:",
-      "  teamDomain: https://example.cloudflareaccess.com",
-      "  audience: example-audience",
-      "http:",
-      `  socket: ${join(dir, "mcp.sock")}`,
-      "",
-    ].join("\n");
-    rules = join(dir, "rules.yaml");
-    writeFileSync(
-      rules,
-      `${head}principals:\n  owner: { issuer: https://example.cloudflareaccess.com, email: owner@example.com }\nrules:\n  - { id: owner-all, files: { path: ["**"] }, allow: { owner: [list] } }\n`,
-      { mode: 0o600 },
-    );
-    grants = join(dir, "grants.yaml");
-    writeFileSync(
-      grants,
-      `${head}grants:\n  - issuer: https://example.cloudflareaccess.com\n    email: owner@example.com\n    tools: ["*"]\n    paths: ["**"]\n`,
-      { mode: 0o600 },
-    );
-    chmodSync(rules, 0o664);
-    chmodSync(grants, 0o664);
+    const head = (socketMode: string): string =>
+      [
+        `root: ${join(dir, "vault")}`,
+        "audit:",
+        `  file: ${join(dir, "audit.jsonl")}`,
+        `  keyFile: ${join(dir, "audit.key")}`,
+        "cloudflare:",
+        "  teamDomain: https://example.cloudflareaccess.com",
+        "  audience: example-audience",
+        "http:",
+        `  socket: ${join(dir, "mcp.sock")}`,
+        `  socketMode: ${socketMode}`,
+        "",
+      ].join("\n");
+    const access =
+      'principals:\n  owner: { issuer: https://example.cloudflareaccess.com, email: owner@example.com }\nrules:\n  - { id: owner-all, files: { path: ["**"] }, allow: { owner: [list] } }\n';
+    const legacy = 'grants:\n  - issuer: https://example.cloudflareaccess.com\n    email: owner@example.com\n    tools: ["*"]\n    paths: ["**"]\n';
+    const write = (name: string, text: string, mode: number): string => {
+      const path = join(dir, name);
+      writeFileSync(path, text, { mode: 0o600 });
+      chmodSync(path, mode);
+      return path;
+    };
+    rules = write("rules.yaml", `${head("0o600")}${access}`, 0o664);
+    grants = write("grants.yaml", `${head("0o600")}${legacy}`, 0o664);
+    wideRules = write("wide-rules.yaml", `${head("0o666")}${access}`, 0o600);
+    wideGrants = write("wide-grants.yaml", `${head("0o604")}${legacy}`, 0o600);
   });
 
   afterEach(() => {
@@ -406,5 +410,28 @@ describe("TASK-006 AC-4 (PRD-001.R9, R47): the configuration file's mode through
     expect((await runReal(["diff", "--config", rules, rules])).out).toEqual(["no widenings"]);
     const migrated = await runReal(["migrate-config", "--config", grants]);
     expect([migrated.code, migrated.err]).toEqual([0, []]);
+  });
+
+  it("TASK-006 AC-5: serve, dry-run, explain and audit refuse a socket other users may use, as a configuration error", async () => {
+    for (const args of [
+      ["serve", "--config", wideRules],
+      ["dry-run", "--config", wideRules],
+      ["explain", "--config", wideRules, "--as", "owner", "--action", "list", "--path", "a.md"],
+      ["audit", "--config", wideRules, "--as", "owner"],
+    ]) {
+      const name = args[0] ?? "";
+      expect(await runReal(args), name).toEqual({ code: 1, out: [], err: [`${name}: invalid configuration:\n${SOCKET_WARNING}`] });
+    }
+    expect(existsSync(join(dir, "mcp.sock"))).toBe(false);
+  });
+
+  it("TASK-006 AC-5: diff and migrate-config read such a file as before and warn that serve refuses it", async () => {
+    const diffed = await runReal(["diff", "--config", wideRules]);
+    expect([diffed.code, diffed.err]).toEqual([3, [`warning: ${SOCKET_WARNING}`]]);
+    expect(diffed.out.at(-1)).toMatch(/^ack: "[0-9a-f]{64}"$/u);
+    expect(await runReal(["diff", "--config", wideRules, wideRules])).toEqual({ code: 0, out: ["no widenings"], err: [`warning: ${SOCKET_WARNING}`] });
+    const migrated = await runReal(["migrate-config", "--config", wideGrants]);
+    expect([migrated.code, migrated.err]).toEqual([0, [`warning: ${SOCKET_WARNING}`]]);
+    expect(migrated.out[0]).toContain("socketMode: 0o604");
   });
 });

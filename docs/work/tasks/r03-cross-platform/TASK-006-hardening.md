@@ -83,7 +83,7 @@ Acceptance:
   one line naming the file and the fix; that error passes through the
   read's catch unchanged. `diff` and `migrate-config` read without the
   check (R9, R47; owner auth review 2026-12-18).
-- AC-5: A listener change starts only as W31 decided (option B):
+- AC-5: A listener change starts only as W31 A decided:
   one predicate, `socketModeTooOpen` in `listen.ts` (any bit for
   other, 0o007), decides the socket mode everywhere: `loadConfig` refuses
   it as a configuration error and `startServer` refuses it on a supplied
@@ -127,7 +127,7 @@ Negative scope:
   it): out of scope by design (owner auth review 2026-12-18).
 - Listener widenings in `diff` and the ack (Q3 option A): PRD-001.R64 and
   ADR-003 list the widenings, so they need an owner-approved CHG and
-  ADR-003 rewrite first; not here (W31 chose B).
+  ADR-003 rewrite first; not here (W31 A chose the refusal).
 - Exact Windows short-name aliases, case folding and exact on-disk names
   (Breaks 5 on disk, Breaks 6), git environment (Breaks 7), owner checks
   on Windows (Breaks 8): they wait for ADR-004's revision (W2).
@@ -169,7 +169,7 @@ Negative scope:
   `chmod` fixtures (0o664 and 0o646 refused, 0o600 and 0o644 accepted),
   each for the configuration and for `--prev-config` separately, and
   `diff` unaffected.
-- H3 (B, W31): `socketModeTooOpen` in `listen.ts`; `loadConfig` and
+- H3 (W31 A): `socketModeTooOpen` in `listen.ts`; `loadConfig` and
   `startServer` refuse on it; `validateConfig` adds a warning on it;
   `listenTarget` keeps its address checks and 0..0o777 range; `diff` and
   `migrate-config` print configuration warnings to stderr. Tests: 0o660 accepted, 0o604 and 0o666 refused,
@@ -224,8 +224,8 @@ Answered 2026-12-19 (W27-W31); H2 and H3 may land.
   footer, since they refuse configurations that start today (W29).
 - Configuration owned by root is refused: the server's user owns its
   configuration, as with the audit and state files (W30).
-- Socket bits: option B, refuse any bit for other (0o007); a 0o660 group
-  socket stays allowed (W31).
+- Socket bits: refuse any bit for other (0o007); a 0o660 group socket
+  stays allowed (W31 A).
 
 ## Slices
 
@@ -238,7 +238,7 @@ last closes this task.
 | --- | --- | --- |
 | H1 neutral | `fix(resolver)`: AC-1 to AC-3; `flags.ts`, `fd.ts`, flag users, segment rules, folder check, fork tests, README | landed; Codex review findings fixed |
 | H2 config owner | `fix(config)`: AC-4; `config.ts`, `owner.ts`, `accepted.ts`, `cli.ts` tests, README, runbook | landed |
-| H3 listener | `fix(http)`: AC-5; `listen.ts`, `config.ts` warning, `cli.ts` warnings, tests, example, runbook | planned |
+| H3 listener | `fix(http)`: AC-5; `listen.ts`, `config.ts` warning, `cli.ts` warnings, tests, example, runbook | landed |
 
 ## Run log
 
@@ -290,6 +290,17 @@ last closes this task.
   - `CliDeps.ownerStat` injects the `--prev-config` descriptor stat.
   - Every test fixture a load reads is written 0600: under umask 002 (the
     Linux test host) it was 0664, which the check refuses.
+- 2026-12-19: H3 landed (AC-5). Its 18 refusal and predicate tests
+  failed on c2fe7b3 and pass on the H3 tree; the 4 acceptance cases passed
+  on both. Deviations:
+  - `validateConfig` adds no warning to `config.warnings`; `diff` (for the
+    new file) and `migrate-config` call `socketModeTooOpen` and print its
+    line, so they print no other load warning (`migrate-config` would
+    otherwise tell the reader to run itself).
+  - `socketModeTooOpen` takes the `http` settings and is false without a
+    socket: a TCP listener has no mode to judge.
+  - The socket line is one constant, `SOCKET_MODE_TOO_OPEN`, shared by the
+    load problem, the `startServer` error and the warning.
 
 ## Independent review
 

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Config } from "../contracts.js";
-import { isLoopback, listen, listenTarget } from "./listen.js";
+import { isLoopback, listen, listenTarget, socketModeTooOpen } from "./listen.js";
 
 const cloudflare = { teamDomain: "https://example.cloudflareaccess.com", audience: "aud" };
 const http = (o: Partial<Config["http"]>): Config["http"] => ({
@@ -107,5 +107,24 @@ describe("PRD-001.R22 Unix socket", () => {
     const path = join(dir, "a.sock");
     await start(path);
     await expect(start(path)).rejects.toThrow(/in use/);
+  });
+});
+
+describe("TASK-006 AC-5 (PRD-001.R9, W31): the socket mode bound", () => {
+  it.each([0o600, 0o660, 0o640, 0o700, 0o000].map((m) => [m.toString(8), m] as const))("TASK-006 AC-5: socket mode %s has no bit for other and is allowed", (_octal, socketMode) => {
+    expect(socketModeTooOpen({ socket: "/run/x.sock", socketMode })).toBe(false);
+  });
+
+  it.each([0o604, 0o666, 0o601, 0o602, 0o607, 0o777].map((m) => [m.toString(8), m] as const))("TASK-006 AC-5: socket mode %s gives other users a bit and is too open", (_octal, socketMode) => {
+    expect(socketModeTooOpen({ socket: "/run/x.sock", socketMode })).toBe(true);
+  });
+
+  it("TASK-006 AC-5: a TCP listener has no socket mode to judge", () => {
+    expect(socketModeTooOpen({ socketMode: 0o666 })).toBe(false);
+  });
+
+  it("TASK-006 AC-5: listenTarget keeps only the address checks, so an older wide mode still parses", () => {
+    expect(listenTarget({ cloudflare, http: http({ socket: "/x.sock", socketMode: 0o666 }) })).toEqual({ kind: "socket", path: "/x.sock", mode: 0o666 });
+    expect(() => listenTarget({ cloudflare, http: http({ socket: "/x.sock", socketMode: 0o1000 }) })).toThrow("permission mode");
   });
 });
