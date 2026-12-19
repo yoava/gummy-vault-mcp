@@ -306,3 +306,71 @@ describe("TASK-015 (PRD-001.R9, R47): every folder on the audit key's path is ju
     await expect(access(join(bad, "audit.key"))).rejects.toThrow();
   });
 });
+
+describe("TASK-016 AC-2 (PRD-001.R9, R47): every folder on the audit log's path is judged", () => {
+  const folder = async (parent: string, name: string, mode: number): Promise<string> => {
+    const made = join(parent, name);
+    await mkdir(made);
+    await chmod(made, mode);
+    return made;
+  };
+
+  it("TASK-016 AC-2: a log folder others may write is refused, naming the folder and the fix, before the key or log exists", async () => {
+    const logs = await folder(await realpath(dir), "logs", 0o777);
+    const log = join(logs, "audit.jsonl");
+    await expect(openFileAudit({ file: log, keyFile, root: ROOT })).rejects.toThrow(
+      `audit log ${log}: its folder ${logs} is writable by group or other; move the log to a folder only its owner may write`,
+    );
+    await expect(access(log)).rejects.toThrow();
+    await expect(access(keyFile)).rejects.toThrow();
+  });
+
+  it("TASK-016 AC-2: a log under a folder others may write, or through a link in one, is refused at that folder", async () => {
+    const base = await realpath(dir);
+    const exposed = await folder(base, "exposed", 0o777);
+    const logs = await folder(exposed, "logs", 0o700);
+    const above = (log: string): string =>
+      `audit log ${log}: folder ${exposed} on its path is writable by group or other without the sticky bit; remove that access (chmod go-w) or move the log`;
+    await expect(openFileAudit({ file: join(logs, "audit.jsonl"), keyFile, root: ROOT })).rejects.toThrow(above(join(logs, "audit.jsonl")));
+    const mine = await folder(base, "mine", 0o700);
+    await symlink(mine, join(exposed, "link"));
+    const linked = join(exposed, "link", "audit.jsonl");
+    await expect(openFileAudit({ file: linked, keyFile, root: ROOT })).rejects.toThrow(above(linked));
+    await expect(access(join(mine, "audit.jsonl"))).rejects.toThrow();
+  });
+
+  it("TASK-016 AC-2: a log folder owned by another user is refused; root's is allowed", async () => {
+    const logs = await folder(await realpath(dir), "logs", 0o700);
+    const log = join(logs, "audit.jsonl");
+    const me = process.getuid?.() ?? 0;
+    const ownedBy =
+      (uid: number): FolderStat =>
+      async (path) =>
+        Object.assign(await lstat(path), path === logs ? { uid } : {});
+    await expect(openFileAudit({ file: log, keyFile, root: ROOT, folderStat: ownedBy(me === 0 ? 1 : me + 1) })).rejects.toThrow(
+      `audit log ${log}: its folder ${logs} is not owned by the server's user or root; chown it to that user`,
+    );
+    const audit = await openFileAudit({ file: log, keyFile, root: ROOT, folderStat: ownedBy(0) });
+    await audit.close();
+  });
+
+  it("TASK-016 AC-2: the log is opened in the real folder that was judged, not the path resolved again", async () => {
+    const base = await realpath(dir);
+    const good = await folder(base, "good", 0o700);
+    const bad = await folder(base, "bad", 0o700);
+    const link = join(base, "logs");
+    await symlink(good, link);
+    const retarget: FolderStat = async (path) => {
+      const info = await lstat(path);
+      if (path === good) {
+        await rm(link);
+        await symlink(bad, link);
+      }
+      return info;
+    };
+    const audit = await openFileAudit({ file: join(link, "audit.jsonl"), keyFile, root: ROOT, folderStat: retarget });
+    await audit.close();
+    await access(join(good, "audit.jsonl"));
+    await expect(access(join(bad, "audit.jsonl"))).rejects.toThrow();
+  });
+});

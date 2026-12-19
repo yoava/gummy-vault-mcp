@@ -178,7 +178,7 @@ export class LinuxWriter {
     // Checked here, so a missing flag stops the start by name instead of failing each write.
     fileFlags();
     createFlags();
-    const mv = await findMv(options.mv ?? DEFAULT_MV);
+    const mv = await findMv(options.mv);
     const newMode = 0o666 & ~(await processUmask());
     const hooks = options.hooks ?? {};
     const { real, handle } = await openRoot(root, options.rootType ?? hostRootType);
@@ -609,7 +609,7 @@ export class LinuxWriter {
 }
 
 /** The first candidate whose mv accepts --update=none-fail and --no-copy (GNU coreutils 9.5 or later). */
-async function findMv(candidates: readonly string[]): Promise<string> {
+export async function findMv(candidates: readonly string[] = DEFAULT_MV): Promise<string> {
   for (const candidate of candidates) {
     try {
       // GNU mv parses options in order, so one it lacks fails before --version exits 0.

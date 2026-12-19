@@ -86,7 +86,9 @@ read --path <file>` shows which rules decide one call.
 0.3 adds start refusals; fix each before restarting:
 
 1. Configuration: `chown` it to the server's user, `chmod 600` it, and pass
-   its own path, not a symbolic link.
+   its own path, not a symbolic link. If others could write it, replace it:
+   write a new file with mode 600, then `mv` it over the old one. `chmod`
+   alone leaves a write handle opened earlier able to write.
 2. Folders: `chmod go-w` on every folder above the configuration, `stateDir`
    and `audit.keyFile`, unless sticky (`namei -l <path>` lists them). A
    folder owned by another user (root allowed) is refused.

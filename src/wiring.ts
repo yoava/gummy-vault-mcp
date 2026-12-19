@@ -10,7 +10,7 @@ import { LinuxResolver } from "./resolver/resolver.js";
 import { uploadExtensions } from "./upload/types.js";
 import type { FactsSource } from "./view/access.js";
 import { createTools } from "./view/tools.js";
-import { LinuxWriter } from "./write/writer.js";
+import { findMv, LinuxWriter } from "./write/writer.js";
 
 /** A component holding open handles until closed. */
 export interface Closable {
@@ -21,6 +21,8 @@ export interface Closable {
 export interface Wiring {
   loadConfig(file: string): Promise<Config>;
   audit(config: Config): Promise<Audit & Closable>;
+  /** With writes on, fails when no mv refuses to replace or copy; run before `audit`, so a refusal leaves no audit file. */
+  checkWrites(config: Config): Promise<void>;
   /** The caller view over the vault; holds the pinned root open until closed. With writes on, fails without a no-replace mv. */
   tools(config: Config, audit: Audit): Promise<{ readonly tools: Tools } & Closable>;
   authenticate(config: Config): Authenticate;
@@ -39,10 +41,13 @@ async function factStore(config: Config): Promise<FactStore> {
   return facts;
 }
 
-/** The release components, with `rootType` checking the root at load and on each held root descriptor. */
-export function wiringWith(rootType: RootType): Wiring {
+/** The release components, with `rootType` checking the root at load and on each held root descriptor, and `mv` the candidates for the no-replace mv. */
+export function wiringWith(rootType: RootType, mv?: readonly string[]): Wiring {
   return {
     loadConfig: (file) => loadConfig(file, statIdentity, rootType),
+    checkWrites: async (config) => {
+      if (config.writes) await findMv(mv);
+    },
     audit: (config) =>
       openFileAudit({ file: config.audit.file, keyFile: config.audit.keyFile, root: config.root }),
     tools: async (config, audit) => {
@@ -56,7 +61,7 @@ export function wiringWith(rootType: RootType): Wiring {
         const textPath = (rel: string): boolean => isTextPath(config.types, rel);
         const mediaType = (rel: string): string | undefined => mediaTypeOf(config.types, rel);
         const facts = await factStore(config);
-        if (config.writes) writer = await LinuxWriter.create(config.root, { rootType });
+        if (config.writes) writer = await LinuxWriter.create(config.root, { rootType, ...(mv === undefined ? {} : { mv }) });
         const tools = createTools({
           vault: new TypeVault(config, resolver),
           audit,

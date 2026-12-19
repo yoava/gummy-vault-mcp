@@ -30,9 +30,13 @@ export interface FileAuditOptions {
 }
 
 export async function openFileAudit(options: FileAuditOptions): Promise<FileAudit> {
-  const { key, stat: keyStat } = await loadOrCreateKey(await keyPath(options.keyFile, options.folderStat ?? folderStat));
+  const statOf = options.folderStat ?? folderStat;
+  // Both folders are judged before either file is created.
+  const keyAt = await trustedFile(options.keyFile, `audit key ${options.keyFile}`, "the key", statOf);
+  const logAt = await trustedFile(options.file, `audit log ${options.file}`, "the log", statOf);
+  const { key, stat: keyStat } = await loadOrCreateKey(keyAt);
   const rootId = createHash("sha256").update(options.root).digest("hex");
-  const log = await open(options.file, appendFlags(), FILE_MODE);
+  const log = await open(logAt, appendFlags(), FILE_MODE);
   try {
     const logStat = await log.stat();
     requirePrivateFile(logStat, "audit log");
@@ -117,15 +121,14 @@ interface Key {
 }
 
 /**
- * The key's path in its real folder, every folder and symbolic link on its
+ * A file's path in its real folder, every folder and symbolic link on its
  * path judged (`walkTrusted`, PRD-001 R9), so another user cannot swap in
- * their own key; both the read and the creation open this path.
+ * their own key or log; the open takes this path. `noun` names what to move.
  */
-async function keyPath(keyFile: string, statOf: FolderStat): Promise<string> {
-  const what = `audit key ${keyFile}`;
-  const walk = await walkTrusted(dirname(keyFile), what, "the key", statOf, (cause) => new Error(`${what}: cannot look up its folder`, { cause }));
+async function trustedFile(file: string, what: string, noun: string, statOf: FolderStat): Promise<string> {
+  const walk = await walkTrusted(dirname(file), what, noun, statOf, (cause) => new Error(`${what}: cannot look up its folder`, { cause }));
   if ("missing" in walk) throw new Error(`${what}: cannot look up its folder`, { cause: walk.missing });
-  return join(walk.real, basename(keyFile));
+  return join(walk.real, basename(file));
 }
 
 async function loadOrCreateKey(keyFile: string): Promise<Key> {

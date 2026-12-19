@@ -11,7 +11,7 @@ import { uploadProblem } from "../upload/types.js";
 import { errorCode } from "../resolver/fd.js";
 import { privateReadFlags } from "../fs/flags.js";
 import { type FolderStat, folderStat, judgeSteps, lookupSteps, walkTrusted } from "../fs/trusted-path.js";
-import { stateFolderRule } from "./accepted.js";
+import { ACCEPTED_FILE, stateFolderRule } from "./accepted.js";
 import { patternProblem } from "../view/grants.js";
 import { CONVERTED_WARNING, migrateGrants } from "./migrate.js";
 
@@ -541,9 +541,19 @@ export async function loadConfig(
   if (placement !== undefined) problems.push(`configuration file: ${placement}`);
   const file = await leafOutside(rootId, config.audit.file, "audit.file", identityOf, problems);
   const keyFile = await leafOutside(rootId, config.audit.keyFile, "audit.keyFile", identityOf, problems);
-  if (file !== undefined && file === keyFile) problems.push("audit.keyFile: must differ from audit.file");
   const stateDir = config.stateDir === undefined ? undefined : await outside(rootId, config.stateDir, "stateDir", identityOf, problems);
+  problems.push(
+    ...coinciding([
+      ["the configuration file", await locationOf(read.path)],
+      ["audit.file", file],
+      ["audit.keyFile", keyFile],
+      [`stateDir's ${ACCEPTED_FILE}`, stateDir === undefined ? undefined : join(stateDir, ACCEPTED_FILE)],
+    ]),
+  );
   // The paths as configured: the realpaths above hide a link another user could plant in a folder they can write.
+  if (file !== undefined) {
+    await judgeConfigured(rootId, dirname(config.audit.file), dirname(file), "audit.file", "the log", folderOf, undefined, identityOf, problems);
+  }
   if (keyFile !== undefined) {
     await judgeConfigured(rootId, dirname(config.audit.keyFile), dirname(keyFile), "audit.keyFile", "the key", folderOf, undefined, identityOf, problems);
   }
@@ -553,6 +563,21 @@ export async function loadConfig(
   if (problems.length > 0 || file === undefined || keyFile === undefined) throw new ConfigError(problems);
   // Each file is used where it was checked: a lexical join or a link retargeted later cannot move it into the root.
   return { ...config, root, audit: { file, keyFile }, ...(stateDir === undefined ? {} : { stateDir }) };
+}
+
+/** The kernel location of an existing file, or undefined when it cannot be resolved (another check reports that). */
+export async function locationOf(path: string): Promise<string | undefined> {
+  return exactRealpath(path).catch(() => undefined);
+}
+
+/** A problem for each file that shares its location with an earlier one, naming both. */
+export function coinciding(files: readonly (readonly [name: string, location: string | undefined])[]): string[] {
+  const problems: string[] = [];
+  files.forEach(([name, location], at) => {
+    const first = location === undefined ? undefined : files.slice(0, at).find(([, other]) => other === location);
+    if (first !== undefined) problems.push(`${name}: must differ from ${first[0]}`);
+  });
+  return problems;
 }
 
 /**

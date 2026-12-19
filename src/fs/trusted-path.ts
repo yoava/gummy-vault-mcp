@@ -1,6 +1,6 @@
 import type { Stats } from "node:fs";
 import { lstat, readlink } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 
 import { GROUP_OTHER_WRITE, requireOwner } from "./owner.js";
 
@@ -13,6 +13,11 @@ export const folderStat: FolderStat = (path) => lstat(path);
 const MAX_LINKS = 40;
 
 const STICKY = 0o1000;
+
+/** Refuses a path that is not absolute: a lookup of it would start in the working folder, not at `/`. */
+function requireAbsolute(folder: string, what: string): void {
+  if (!isAbsolute(folder)) throw new Error(`${what} is not an absolute path`);
+}
 
 /** The steps a failed lookup passed before it failed, by its error. */
 const passed = new WeakMap<object, Step[]>();
@@ -34,6 +39,7 @@ export interface Step {
  * passed before it failed.
  */
 export async function lookupSteps(folder: string, statOf: FolderStat): Promise<Step[]> {
+  requireAbsolute(folder, folder);
   const steps: Step[] = [];
   const where = { real: "/", rest: [] as string[] };
   try {
@@ -154,6 +160,7 @@ export async function walkTrusted(
   fail: (error: unknown) => Error,
   judgeReal?: (real: string, info: Stats) => void,
 ): Promise<TrustedWalk> {
+  requireAbsolute(folder, `${what}: ${folder}`);
   let steps: Step[];
   try {
     steps = await lookupSteps(folder, statOf);
@@ -164,6 +171,8 @@ export async function walkTrusted(
     });
     const at = stoppedAt(error);
     const rest = (at?.rest ?? []).filter((name) => name !== "" && name !== ".");
+    // The kernel cannot resolve `..` after a folder that does not exist; folding it lexically would name another place.
+    if (rest.includes("..")) throw new Error(`${what}: ${folder} has .. after a missing folder`, { cause: error });
     const real = at?.real ?? "/";
     return { missing: error, location: join(real, ...rest), next: join(real, rest[0] ?? "") };
   }
