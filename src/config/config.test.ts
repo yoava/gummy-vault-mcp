@@ -1228,6 +1228,21 @@ describe("TASK-017 AC-1, AC-2 (PRD-001.R22, PRD-001.R9): the socket's folder is 
     for (const name of ["audit.jsonl", "audit.key"]) await expect(access(join(base, name))).rejects.toThrow("ENOENT");
   });
 
+  it("TASK-017 AC-1: a folder removed after the existence check, as the judging walk reaches its parent, is refused", async () => {
+    const sticky = await folder("tmp", 0o1777);
+    const late = join(sticky, "late");
+    await mkdir(late, { mode: 0o777 });
+    await chmod(late, 0o777);
+    const vanishing: FolderStat = async (path) => {
+      const info = await lstat(path);
+      if (path === sticky) await rmdir(late);
+      return info;
+    };
+    expect(await load(join(late, "mcp.sock"), vanishing)).toEqual([
+      `http.socket: folder ${late} does not exist; create it (systemd RuntimeDirectory= or tmpfiles) before start`,
+    ]);
+  });
+
   it("TASK-017 AC-1: a link on the socket's path as configured, owned by another user, is refused though its target is fine", async () => {
     const me = process.getuid?.() ?? 0;
     const dir = await folder("real", 0o700);

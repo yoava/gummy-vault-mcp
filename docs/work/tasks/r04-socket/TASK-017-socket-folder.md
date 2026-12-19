@@ -76,6 +76,16 @@ Fable round; recheck only if a fix touches security.
   vitest under a scratch HOME (985 passed, 137 skipped), name screen 0.
 - Gates: tsc, eslint, `make docs`, `git diff --check`, full vitest under a
   scratch HOME (983 passed, 137 skipped), name screen 0.
+- Fix round 2 (recheck of 39ea763): existence is decided by the walk that
+  judges (`judgeConfigured` takes `missingProblem`; only the socket passes
+  it, the key and stateDir still accept `missing`); `folderExists` removed.
+  A test removes the folder as the walk reaches its parent; accepting
+  `missing` again fails it. The no-chmod proof is a scan of listen.ts
+  (comments stripped: no `chmod`, no child process, fs imports exactly
+  `{ lstat, unlink }`), proven against `fs.chmodSync`, `fs.promises.chmod`,
+  `fsp.chmod`, a named import and a `chmod` child process. README and
+  CHANGELOG name tmpfiles.d for the runbook's user unit; `RuntimeDirectory=`
+  only for a system unit. The runbook already uses tmpfiles and is unchanged.
 
 ## Independent review
 
