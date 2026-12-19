@@ -191,12 +191,12 @@ describe("TASK-006 AC-1 (PRD-001.R9): a platform without an open flag", () => {
     for (const [name] of offline) expect(absent[name ?? ""], name).toEqual(usual[name ?? ""]);
     expect(absent["diff"]?.code).toBe(3);
     expect(absent["migrate-config"]?.code).toBe(0);
-    // The configuration's own read is the only open: the audit key and log, the vault and the state are never opened.
+    // Nothing is opened: the configuration's own read needs the flag, so the audit key and log, the vault and the state are never reached.
     expect(absent["serve"]).toEqual({
       code: 1,
       out: [],
-      err: [OFF_WARNING, "serve: open flag O_NOFOLLOW is missing on this platform"],
-      opens: [`open ${rules}`],
+      err: ["serve: open flag O_NOFOLLOW is missing on this platform"],
+      opens: [],
     });
   });
 
@@ -204,7 +204,7 @@ describe("TASK-006 AC-1 (PRD-001.R9): a platform without an open flag", () => {
     mkdirSync(join(dir, "state"), { mode: 0o700 });
     writeFileSync(join(dir, "state", "accepted-rules.json"), "{}\n", { mode: 0o600 });
     const { serve } = await commands(["O_NOFOLLOW"], [["serve", "--config", stated]]);
-    expect(serve).toEqual({ code: 1, out: [], err: ["serve: open flag O_NOFOLLOW is missing on this platform"], opens: [`open ${stated}`] });
+    expect(serve).toEqual({ code: 1, out: [], err: ["serve: open flag O_NOFOLLOW is missing on this platform"], opens: [] });
   });
 
   it.skipIf(process.platform !== "linux")(

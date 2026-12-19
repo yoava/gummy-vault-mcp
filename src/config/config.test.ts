@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { closeSync, constants as fsConstants, openSync } from "node:fs";
 import { access, chmod, mkdir, mkdtemp, realpath, rm, rmdir, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +10,7 @@ import {
   DEFAULT_TYPES,
   type DescriptorStat,
   descriptorStat,
+  type FolderStat,
   loadConfig,
   openConfig,
   parseConfig,
@@ -415,7 +418,8 @@ describe("ADR-003 codex F2: the configuration file lies outside the vault", () =
   let base: string;
   beforeEach(async () => {
     base = await realpath(await mkdtemp(join(tmpdir(), "config-")));
-    await mkdir(join(base, "vault"));
+    // 0755 under any umask: the configuration's folder may not be group-writable (TASK-006 AC-4).
+    await mkdir(join(base, "vault"), { mode: 0o755 });
   });
   afterEach(async () => {
     await rm(base, { recursive: true, force: true });
@@ -429,9 +433,9 @@ describe("ADR-003 codex F2: the configuration file lies outside the vault", () =
       await writePrivate(path, text);
       await expect(loadConfig(path)).rejects.toThrow("configuration file: must be outside root");
     }
-    // A symlink outside the root to a file inside it is the file inside it.
+    // A symlink as the last component is refused before the placement check (TASK-006 AC-4).
     await symlink(join(vault, "config.yaml"), join(base, "link.yaml"));
-    await expect(loadConfig(join(base, "link.yaml"))).rejects.toThrow("configuration file: must be outside root");
+    await expect(loadConfig(join(base, "link.yaml"))).rejects.toThrow(`${join(base, "link.yaml")} is a symbolic link; give the path of the file itself`);
     await writePrivate(join(base, "config.yaml"), text);
     expect((await loadConfig(join(base, "config.yaml"))).root).toBe(vault);
   });
@@ -493,7 +497,7 @@ describe("TASK-005 AC-5: outside-root checks by file identity", () => {
   it("TASK-005 AC-5 (PRD-001.R19, PRD-001.R47): a second spelling of the root is refused for all five files", async () => {
     // spelling stands for another spelling of the root (other case, bind mount): the injected stat gives it the root's identity.
     const other = join(base, "spelling");
-    await mkdir(other);
+    await mkdir(other, { mode: 0o755 });
     const rootId = await stat(vault, { bigint: true });
     const identityOf: IdentityOf = async (path) => (path === other ? rootId : stat(path, { bigint: true }));
     const path = join(other, "config.yaml");
@@ -677,6 +681,65 @@ describe("TASK-006 AC-4 (PRD-001.R9, R47): the configuration file's owner and mo
     expect((await openConfig(path, false)).text).toContain("principals:");
     expect((await readConfigResolved(path)).root).toBe(join(base, "vault"));
     await expect(openConfig(path, descriptorStat)).rejects.toThrow(`${path} is writable by group or other; set mode 0600`);
+  });
+
+  it("TASK-006 AC-4 (adversary F1): a symbolic link as the last component is refused with one line, even to a file that would load", async () => {
+    const link = join(base, "link.yaml");
+    await symlink(path, link);
+    expect(await problemsOfLoad(loadConfig(link))).toEqual([`${link} is a symbolic link; give the path of the file itself`]);
+    expect(await problemsOfLoad(loadConfig(path))).toBe("loaded");
+  });
+
+  it("TASK-006 AC-4 (adversary F1): a note in the served vault that names another root is refused through a symlink to it", async () => {
+    await mkdir(join(base, "other"));
+    const note = join(base, "vault", "note.md");
+    await writeFile(note, rulesMinimal.replace("/srv/vault", join(base, "other")), { mode: 0o644 });
+    const link = join(base, "config.yaml");
+    await rm(link);
+    await symlink(note, link);
+    expect(await problemsOfLoad(loadConfig(link))).toEqual([`${link} is a symbolic link; give the path of the file itself`]);
+  });
+
+  it.each([0o775, 0o757, 0o1777].map((m) => [m.toString(8), m] as const))("TASK-006 AC-4 (adversary F1): a folder with mode %s, writable by group or other, is refused with one line naming the file and the fix", async (_octal, mode) => {
+    await chmod(base, mode);
+    try {
+      expect(await problemsOfLoad(loadConfig(path))).toEqual([`${path}: its folder ${base} is writable by group or other; move the file to a folder only its owner may write`]);
+    } finally {
+      await chmod(base, 0o700);
+    }
+  });
+
+  it("TASK-006 AC-4 (adversary F1): a folder another user owns is refused; one the server's user or root owns loads", async () => {
+    const me = process.getuid?.() ?? 0;
+    const folderOwnedBy =
+      (uid: number): FolderStat =>
+      async (folder) =>
+        Object.assign(await stat(folder), { uid });
+    const load = (uid: number) => problemsOfLoad(loadConfig(path, statIdentity, hostRootType, descriptorStat, folderOwnedBy(uid)));
+    expect(await load(me === 0 ? 1 : me + 1)).toEqual([`${path}: its folder ${base} is not owned by the server's user or root; chown it to that user`]);
+    expect(await load(me)).toBe("loaded");
+    expect(await load(0)).toBe("loaded");
+  });
+
+  it("TASK-006 AC-4 (adversary F2): a FIFO is refused as not a regular file, without waiting for a writer", async () => {
+    const fifo = join(base, "fifo.yaml");
+    execFileSync("mkfifo", ["-m", "600", fifo]);
+    const hang = new Promise<string>((resolve) => setTimeout(() => { resolve("still waiting after 2 s"); }, 2000));
+    const result = await Promise.race([problemsOfLoad(loadConfig(fifo)), hang]);
+    // A blocked open would pin a pool thread: a writer that comes and goes releases it.
+    if (result === "still waiting after 2 s") closeSync(openSync(fifo, fsConstants.O_WRONLY | fsConstants.O_NONBLOCK));
+    expect(result).toEqual([`${fifo}: must be a regular file of at most 1048576 bytes`]);
+  });
+
+  it("TASK-006 AC-4: diff's read follows a symlink in an exposed folder without the checks", async () => {
+    const link = join(base, "link.yaml");
+    await symlink(path, link);
+    await chmod(base, 0o777);
+    try {
+      expect((await readConfigResolved(link)).root).toBe(join(base, "vault"));
+    } finally {
+      await chmod(base, 0o700);
+    }
   });
 });
 

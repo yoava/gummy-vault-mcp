@@ -9,6 +9,7 @@ import { GROUP_OTHER_WRITE, requireOwner } from "../fs/owner.js";
 import { hostRootType, type RootType } from "../fs/root-type.js";
 import { uploadProblem } from "../upload/types.js";
 import { errorCode } from "../resolver/fd.js";
+import { privateReadFlags } from "../fs/flags.js";
 import { patternProblem } from "../view/grants.js";
 import { CONVERTED_WARNING, migrateGrants } from "./migrate.js";
 
@@ -407,14 +408,30 @@ export type DescriptorStat = (handle: FileHandle) => Promise<Stats>;
 
 export const descriptorStat: DescriptorStat = (handle) => handle.stat();
 
+/** Stats the folder of a configuration path; a test injects one to give the folder another owner. */
+export type FolderStat = (path: string) => Promise<Stats>;
+
+export const folderStat: FolderStat = (path) => stat(path);
+
 /**
  * Reads a configuration file: a regular file of bounded size, valid UTF-8,
- * through one handle. With `owned`, a file another user owns, or that group
- * or other may write, is refused on that handle (R9, R47): a file someone
- * else can change could change the server's access.
+ * through one handle. With `owned` (R9, R47), a symlink as the last
+ * component, a folder of the path as given that is not owned by the
+ * server's user or root or that group or other may write, and a file
+ * another user owns or group or other may write are refused, the file on
+ * the handle its text is read from: a file someone else can change or
+ * replace could change the server's access, and a note the server writes
+ * for a caller is a file the server's user owns.
  */
-export async function openConfig(path: string, owned: DescriptorStat | false): Promise<ConfigFile> {
-  const handle = await open(path, "r").catch(() => {
+export async function openConfig(path: string, owned: DescriptorStat | false, folderOf: FolderStat = folderStat): Promise<ConfigFile> {
+  // Outside the catch, so a missing open flag is reported by name, not as "cannot open".
+  const flags = owned === false ? "r" : privateReadFlags();
+  if (owned !== false) await requireSafeFolder(path, folderOf);
+  const handle = await open(path, flags).catch((error: unknown) => {
+    const code = errorCode(error);
+    if (owned !== false && (code === "ELOOP" || code === "EMLINK")) {
+      throw new ConfigError([`${path} is a symbolic link; give the path of the file itself`]);
+    }
     throw new ConfigError([`${path}: cannot open`]);
   });
   try {
@@ -422,7 +439,12 @@ export async function openConfig(path: string, owned: DescriptorStat | false): P
     if (!info.isFile() || info.size > BigInt(MAX_CONFIG_BYTES)) {
       throw new ConfigError([`${path}: must be a regular file of at most ${String(MAX_CONFIG_BYTES)} bytes`]);
     }
-    if (owned !== false) await requireOwnedFile(handle, path, owned);
+    if (owned !== false) {
+      const owner = await owned(handle);
+      ownerCheck(() => {
+        requireOwner(owner, path, GROUP_OTHER_WRITE, "writable by group or other; set mode 0600");
+      });
+    }
     const text = new TextDecoder("utf-8", { fatal: true }).decode(await handle.readFile());
     return { path, text, dev: info.dev, ino: info.ino };
   } catch (error) {
@@ -433,12 +455,23 @@ export async function openConfig(path: string, owned: DescriptorStat | false): P
   }
 }
 
-async function requireOwnedFile(handle: FileHandle, path: string, statOf: DescriptorStat): Promise<void> {
-  const info = await statOf(handle);
+/** Refuses a configuration whose folder, as given, someone other than the server's user or root could change. */
+async function requireSafeFolder(path: string, folderOf: FolderStat): Promise<void> {
+  const folder = dirname(path);
+  const info = await folderOf(folder).catch(() => {
+    throw new ConfigError([`${path}: cannot open`]);
+  });
+  ownerCheck(() => {
+    requireOwner(info, `${path}: its folder ${folder}`, GROUP_OTHER_WRITE, "writable by group or other; move the file to a folder only its owner may write", "user or root");
+  });
+}
+
+/** Runs an owner check, its refusal turned into a one-line configuration error. */
+function ownerCheck(check: () => void): void {
   try {
-    requireOwner(info, path, GROUP_OTHER_WRITE, "writable by group or other; set mode 0600");
+    check();
   } catch (error) {
-    throw new ConfigError([error instanceof Error ? error.message : `${path}: not owned by the server's user`]);
+    throw new ConfigError([error instanceof Error ? error.message : String(error)]);
   }
 }
 
@@ -470,16 +503,17 @@ export const statIdentity: IdentityOf = (path) => stat(path, { bigint: true });
 
 /**
  * Reads the configuration file at start (R47); refuses on any problem (R9),
- * a file another user owns or may write and a root on a filesystem
- * `rootType` refuses included.
+ * every `openConfig` owner refusal and a root on a filesystem `rootType`
+ * refuses included.
  */
 export async function loadConfig(
   path: string,
   identityOf: IdentityOf = statIdentity,
   rootType: RootType = hostRootType,
   ownerStat: DescriptorStat = descriptorStat,
+  folderOf: FolderStat = folderStat,
 ): Promise<Config> {
-  const read = await openConfig(path, ownerStat);
+  const read = await openConfig(path, ownerStat, folderOf);
   const config = parseConfig(read.text);
   let root: string;
   let rootId: Identity;
