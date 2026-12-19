@@ -1,5 +1,5 @@
 ---
-status: active
+status: closed
 release: r04-start-checks
 number: 016
 size: M
@@ -102,6 +102,40 @@ recheck only if a fix touches security.
 
 ## Independent review
 
+Adversarial review, Claude Fable 5.2, at 5b8d3c6: broken. High: AC-4
+compared path strings, so another spelling or a hard link of one file
+loaded (audit lines appended to the configuration, the configuration as
+the key). Medium: a hard-linked audit log left the key behind; stock
+Ubuntu's `/var/log` (`root:syslog` 0775) refuses the example log path
+(owner W91, default A taken: the log moves to `/var/lib`). Lows: dry-run
+order, dead code, a Linux-only test. All fixed in 1faac54; CI green on
+Ubuntu, macos-26 and windows-2025 (run 50548123362).
+
+Security recheck, Claude Fable 5.2, at 1faac54: accepted; no Blocker, High
+or Medium; 11 of 15 mutations caught. Follow-ups, not another round:
+not-yet-existing files compared by spelling only (README and CHANGELOG
+now say so; the code check is in plan backlog item 13), the `baseline`
+identity tests and descriptor (backlog item 13), a long CHANGELOG line
+(rewrapped).
+
+Reviewer: Claude Fable 5.2, same family as the author: an adversarial
+review and one security recheck, accepted. Other-family review is owed:
+Codex is capped.
+Verdict: accepted
+
 ## Outcome
 
-Pending.
+- [x] AC-1: `src/cli.test.ts:333` "the four vault commands refuse %s as
+  unsupported before reading any file".
+- [x] AC-2: `src/audit/file-audit.test.ts:318-357` and
+  `src/config/config.test.ts:1025-1039` (refusals before the key or log
+  exists; the log opened in the judged real folder).
+- [x] AC-3: `src/cli.commands.test.ts:684` and `:389`,
+  `src/wiring.test.ts:194-209`.
+- [x] AC-4: the identity and spelling tests in `src/config/config.test.ts`
+  and `src/cli.commands.test.ts` (hard links, case spelling, accepted
+  state); boundary: files not created yet compare by spelling.
+- [x] AC-5: `src/fs/trusted-path.test.ts` (relative path, `..` after a
+  missing folder, links, sticky folders).
+- [x] AC-6: README "Configuration" and the Cloudflare runbook: replace the
+  configuration, do not only `chmod` it.

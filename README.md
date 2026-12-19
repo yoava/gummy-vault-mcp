@@ -510,8 +510,9 @@ The configuration, `--prev-config`, `audit.file`, `audit.keyFile` and the
 accepted state file under `stateDir` must be five distinct files; a start
 given two that coincide, by their real location or their device and inode (a
 hard link, another spelling on a case-insensitive volume), exits 1 naming
-both. The check runs at start; a change between it and the open is not
-covered. A
+both. Files that do not exist yet are compared by spelling only, so on a
+case-insensitive volume give them names that differ in more than case. The
+check runs at start; a change between it and the open is not covered. A
 path must be absolute, and `..` after a folder that does not exist is
 refused.
 `serve`, `dry-run`, `explain` and `audit` refuse the file otherwise, as
