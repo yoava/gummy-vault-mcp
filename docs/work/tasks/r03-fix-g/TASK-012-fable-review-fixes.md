@@ -243,6 +243,11 @@ owner; other-family: owed, to be rerun with Codex when its cap resets.
 - Round I: N1-N3 closed; no new bypass in 148 probes (vertical tab,
   NUL, form feed and every `\s` left wide checked in the less-refusing
   direction).
+- Codex (2026-12-19, after the cap reset), on `9c9e130..9ed9ae0`: four
+  Low, no bypass named. One benign relaxation (a quote inside a comment)
+  now has a test; plan item 8 now names suffix keywords, C0 and DEL
+  only, and the configured-type refusal. Codex declined the bypass
+  question (Q2), so the other-family review of these rounds is partial.
 
 ## Outcome
 

@@ -112,11 +112,15 @@ Highest first. An item leaves in the commit that does it.
    a file naming `/Linearized` whose first `endobj` is not followed by a
    cross-reference section. Accepted with TASK-012: a css string starting
    like a scheme or host after anything but a name, a number, `=` or a
-   comment's start (`content: "Note: "`, such a quoted URL in a comment,
+   comment's start, where a name ending in `ltr` or `rtl` (`myrtl`)
+   counts as those keywords (`content: "Note: "`, such a quoted URL in a
+   comment,
    a quote closing an inline svg attribute after `)`); a `url()` after
    `@namespace` past a style sheet's first `{`, where a reader ignores
-   it; a css file holding a control character other than tab, line
-   feed, form feed or carriage return; such a string in any markup
+   it; a css file holding a C0 control character other than tab, line
+   feed, form feed or carriage return, or DEL (C1 controls such as
+   U+0085 pass); a non-text type configured as markup or css, whose
+   bytes are then refused as invalid UTF-8; such a string in any markup
    attribute value (`title="Source: 'https://example.com/'"`). Word field attributes are looked up by local
    name, conservative since duplicate local names are refused;
    namespace-aware lookup is open (Codex final recheck, F7); white space
