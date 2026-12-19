@@ -21,6 +21,18 @@ described in their
   only in a system unit, since a user unit's lands in `/run/user/<uid>`), and a socket inside the vault
   root, where callers could list it.
 
+### Changed
+
+- Upload checks. An svg, html or xml upload is now refused when an `href` or
+  `xlink:href` off an `a` or `area` holds a `data:` URL (an svg `use` or `image`
+  of `data:image/svg+xml`), or when a `<meta http-equiv>` names anything but
+  content-type, content-language, x-ua-compatible or content-security-policy.
+  The markup check also covers the shtml, shtm, xsl, xslt, rss, atom, rdf and
+  mml extensions and the `text/xsl`, `text/x-server-parsed-html` and
+  `text/xml-external-parsed-entity` media types. Inline `data:` images in
+  `src` still pass; an svg that embeds an image through `href="data:image/..."`
+  must link a file instead.
+
 ## 0.3.0
 
 Breaking changes are marked, each with its migration.

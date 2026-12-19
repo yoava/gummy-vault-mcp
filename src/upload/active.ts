@@ -2,13 +2,23 @@ import type { Refusal } from "./refusal.js";
 
 /**
  * Extensions whose text a browser runs when the file is opened from the
- * vault: markup (svg, html, htm, xht, xhtml, xml), checked by
+ * vault: markup (svg, html, htm, shtml, shtm, xht, xhtml, xml, xsl, xslt,
+ * rss, atom, rdf, mml), checked by
  * `markupRefusal`, and style sheets (css), by `cssRefusal`. Every write
  * route checks them with `activeContent`.
  */
-const MARKUP_EXTENSIONS: ReadonlySet<string> = new Set(["svg", "html", "htm", "xht", "xhtml", "xml"]);
-/** Media types a browser renders as markup: html, xml and any `+xml` type (xhtml, svg, feeds). */
-const isMarkupType = (mediaType: string): boolean => mediaType === "text/html" || mediaType === "text/xml" || mediaType === "application/xml" || mediaType.endsWith("+xml");
+const MARKUP_EXTENSIONS: ReadonlySet<string> = new Set(["svg", "html", "htm", "shtml", "shtm", "xht", "xhtml", "xml", "xsl", "xslt", "rss", "atom", "rdf", "mml"]);
+/** Media types a browser or a server's preview renders as markup, besides any `+xml` type (xhtml, svg, feeds, xslt). */
+const MARKUP_TYPES: ReadonlySet<string> = new Set([
+  "text/html",
+  "text/xml",
+  "application/xml",
+  "text/xsl",
+  "text/x-server-parsed-html",
+  "text/xml-external-parsed-entity",
+  "application/xml-external-parsed-entity",
+]);
+const isMarkupType = (mediaType: string): boolean => MARKUP_TYPES.has(mediaType) || mediaType.endsWith("+xml");
 /** Whether `activeContent` checks text of this configured media type whatever its extension: markup or css. */
 export const isActiveType = (mediaType: string): boolean => isMarkupType(mediaType) || mediaType === "text/css";
 
@@ -54,6 +64,8 @@ const TAG_START = /<([A-Za-z_:\u0080-\uffff][^\t-\r /<>]*)/gu;
  * host from a file of another scheme.
  */
 const ELSEWHERE = /[\\/]{2}|[a-z][a-z0-9+.-]*:/uy;
+/** HTML `<meta http-equiv>` values (trimmed, lowercased) that set no header a page acts on: the rest refuse, so an unknown one fails closed. */
+const INERT_HTTP_EQUIV: ReadonlySet<string> = new Set(["content-type", "content-language", "x-ua-compatible", "content-security-policy"]);
 /** Inline data a browser renders as an image, font or media, never as a document or style sheet. */
 const INLINE_DATA = /data:(?:image|font|audio|video)\/|data:application\/(?:x-)?font/uy;
 /** In css with white space removed: a `url(`, `src(` or `@import`, then an optional quote. */
@@ -249,8 +261,9 @@ function attributeRefusal(text: string, hrefs: number[]): string | undefined {
     if (value.quote === "") checkedTo = value.plainTo;
     if (local === "http-equiv" && decoded.includes("refresh")) return "a refresh";
     if (local === "http-equiv" && decoded.includes("link")) return "a Link header";
+    if (local === "http-equiv" && !INERT_HTTP_EQUIV.has(decoded.trim())) return "an http-equiv value that is not inert";
     if (LOADING.has(local) && (URL_LISTS.has(local) ? decoded.split(/[\s,]+/u) : [decoded]).some(loadsElsewhere)) return `an external resource (${local})`;
-    if (local === "href" && loadsElsewhere(decoded)) hrefs.push(match.index);
+    if (local === "href" && (loadsElsewhere(decoded) || isDataUrl(decoded))) hrefs.push(match.index);
     if (local === "attributename" && (decoded.includes("href") || /(?:^|[^a-z0-9-])on[a-z]/u.test(decoded))) return "an animated link or event handler";
     if (local === "style") {
       const css = cssRefusal(raw, true) ?? cssRefusal(decoded, true);
@@ -294,6 +307,9 @@ function loadsElsewhere(value: string): boolean {
   const url = value.replace(/[\0-\x20]+/gu, "");
   return startsElsewhere(url, 0);
 }
+
+/** Whether a URL, as an attribute value with references decoded and lowercased, is inline `data:` of any type, which an `href` off an anchor (`use`, `image`) may load as a document. */
+const isDataUrl = (value: string): boolean => value.replace(/[\0-\x20]+/gu, "").startsWith("data:");
 
 /** Whether ELSEWHERE matches at `at` in lowercased `text` and INLINE_DATA does not. */
 function startsElsewhere(text: string, at: number): boolean {

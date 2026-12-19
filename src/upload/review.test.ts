@@ -1054,7 +1054,7 @@ describe("PRD-001.R65 review: custom XML, link attributes and svg fragments", ()
     const svg = (body: string): string =>
       `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><defs><linearGradient id="grad1"/></defs>${body}</svg>`;
     const inside =
-      '<rect fill="url(#grad1)" href="#grad1"/><use xlink:href="#a"/><image href="data:image/png;base64,iVBORw0KGgo="/><image xlink:href="data:image/png;base64,iVBORw0KGgo="/>';
+      '<rect fill="url(#grad1)" href="#grad1"/><use xlink:href="#a"/><image href="p.png"/><image xlink:href="p.png"/>';
     const docxSvg = (body: string): Buffer =>
       zip([
         { name: "[Content_Types].xml", data: contentTypes(DOCX_MAIN).replace("</Types>", '<Default Extension="svg" ContentType="image/svg+xml"/></Types>') },

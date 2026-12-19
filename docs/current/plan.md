@@ -145,9 +145,6 @@ Highest first. An item leaves in the commit that does it.
       (`src/config/config.ts:714`), `socketMode: 0660`
       (`src/config/config.ts:274`), and an `http.origins` trailing slash,
       which never matches (`src/config/config.ts:136`).
-    - Low: upload accepts `use href="data:image/svg+xml..."`, `.xsl` and
-      `.shtml` types, and a dns-prefetch meta (`src/upload/active.ts:58`,
-      `:9`, `:250`).
     - Low: running as root passes the owner checks
       (`src/fs/owner.ts:14`); a `close()` rejection hides the refusal
       (`src/config/config.ts:452`); a missing descendant is reported

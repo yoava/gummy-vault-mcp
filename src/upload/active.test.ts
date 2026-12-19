@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_BOUNDS } from "../config/config.js";
-import { activeContent } from "./active.js";
+import { activeContent, isActiveType } from "./active.js";
 import { checkUpload } from "./check.js";
 import { CEILING_MS, contentTypes, LINEAR_RATIO, packageRels, scaling, zip } from "./testing.js";
 
@@ -196,7 +196,7 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       '<!-- Created with an editor (https://example.com/) -->',
       SVG(
         '<defs><linearGradient id="g"><stop offset="0" style="stop-color:#fff;stop-opacity:1"/></linearGradient><style>.a { fill: url(#g); }</style></defs>' +
-          '<rect class="a" width="10" height="10" style="fill:url(#g)"/><image xlink:href="data:image/png;base64,iVBORw0KGgo=" width="1" height="1"/>' +
+          '<rect class="a" width="10" height="10" style="fill:url(#g)"/><image xlink:href="p.png" width="1" height="1"/>' +
           '<a href="https://example.com/docs?a=1&amp;b=2"><text>JavaScript: the guide, on one page</text></a><animate attributeName="opacity" values="0;1" dur="1s"/>',
         ' width="10" height="10" viewBox="0 0 10 10" version="1.1"',
       ),
@@ -269,7 +269,7 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       ["html", '<meta x="y attributename=z"http-equiv=refresh content=0>', "html contains a refresh"],
       ["html", "<p> style=a<meta/http-equiv=refresh content=0;url=https://example.com/>", "html contains a refresh"],
       ["svg", SVG('<set x="y style=z"attributeName=href to=https://example.com/ />'), "svg contains an animated link or event handler"],
-      ["svg", SVG("<set x='y http-equiv=z'attributeName=onclick to=alert(1) />"), "svg contains an animated link or event handler"],
+      ["svg", SVG("<set x='y title=z'attributeName=onclick to=alert(1) />"), "svg contains an animated link or event handler"],
       ["html", '<p x="y http-equiv=z"style=width:expression(alert(1))>x</p>', "html contains css that runs script (expression()"],
       ["html", '<p x="y style=a/*"style=width:expr/**/ession(alert(1))>x</p>', "html contains css that runs script (expression()"],
     ];
@@ -319,7 +319,7 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       ["html", '<p title="x"><a href="https://example.com/">x</a> <a href=//example.com/b>b</a></p><map><area href="https://example.com/" shape=rect coords="0,0,1,1"></map>'],
       ["html", '<p title="a > b">x</p><a href="#top">top</a>'],
       ["html", '<link rel="stylesheet" href="style.css"><img src="images/p.png" srcset="images/p2.png 2x" alt=""><img src="data:image/png;base64,iVBORw0KGgo="><a href="#top">top</a>'],
-      ["svg", SVG('<a xlink:href="https://example.com/"><text>x</text></a><use href="#icon"/><image href="data:image/png;base64,iVBORw0KGgo=" width="1" height="1"/><rect fill="url(#g)"/>')],
+      ["svg", SVG('<a xlink:href="https://example.com/"><text>x</text></a><use href="#icon"/><image href="p.png" width="1" height="1"/><rect fill="url(#g)"/>')],
       ["css", '@namespace svg url(http://www.w3.org/2000/svg);\n@font-face { font-family: f; src: url(data:font/woff2;base64,AAAA) }\na[href^="http://"]::after { content: " (" attr(href) ")" }'],
     ];
     for (const [extension, text] of passed) expect(check(extension, text), text).toBeUndefined();
@@ -522,6 +522,53 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     expect(check("svg", SVG('<style>@namespace svg "http://www.w3.org/2000/svg";</style><rect/>'))).toBeUndefined();
   });
 
+  it("TASK-019 AC-1: a data: href off an anchor refuses whatever its type, a fragment, https: anchor or data: image src passes", () => {
+    const data = "data:image/svg+xml;base64,PHN2Zy8+";
+    const refused = [
+      SVG(`<use href="${data}#x"/>`),
+      SVG(`<use xlink:href="${data}#x"/>`),
+      SVG(`<image href="${data}"/>`),
+      SVG(`<image xlink:href="${data}" width="1" height="1"/>`),
+      SVG('<use href="data:image/png;base64,iVBORw0KGgo="/>'),
+      SVG('<use href="&#100;ata:image/png;base64,AA"/>'),
+      SVG('<use href=" D\tATA:image/png;base64,AA"/>'),
+    ];
+    for (const text of refused) {
+      expect(check("svg", text), text).toBe("svg contains an external resource (href)");
+      expect(check("html", text), text).toBe("html contains an external resource (href)");
+    }
+    expect(check("html", `<link rel=icon href="${data}">`)).toBe("html contains an external resource (href)");
+    for (const text of [SVG('<use href="#x"/><a href="https://example.com/"><text>x</text></a><a href="data:image/png;base64,AA">x</a>'), SVG('<use href="icons.svg#x"/>')]) {
+      expect(check("svg", text), text).toBeUndefined();
+    }
+    expect(check("html", '<img src="data:image/png;base64,iVBORw0KGgo=" alt="x"><a href="https://example.com/">x</a>')).toBeUndefined();
+  });
+
+  it("TASK-019 AC-2: every extension and media type a browser or preview renders as markup gets the markup check", () => {
+    const script = "<p onclick=alert(1)>x</p>";
+    for (const extension of ["svg", "html", "htm", "shtml", "shtm", "xht", "xhtml", "xml", "xsl", "xslt", "rss", "atom", "rdf", "mml"]) {
+      expect(activeContent(extension, script)?.message, extension).toBe(`${extension} contains an event handler attribute`);
+    }
+    for (const mediaType of ["text/html", "text/xml", "application/xml", "text/xsl", "text/x-server-parsed-html", "text/xml-external-parsed-entity", "application/xml-external-parsed-entity", "application/xslt+xml", "application/atom+xml"]) {
+      expect(activeContent("txt", script, mediaType)?.message, mediaType).toBe("txt contains an event handler attribute");
+      expect(isActiveType(mediaType), mediaType).toBe(true);
+    }
+    expect(activeContent("txt", script, "text/plain")).toBeUndefined();
+    expect(activeContent("xsl", "<p>plain</p>")).toBeUndefined();
+    expect(activeContent("shtml", "<p>plain</p>", "text/x-server-parsed-html")).toBeUndefined();
+  });
+
+  it("TASK-019 AC-3: http-equiv passes only for an inert value", () => {
+    for (const value of ["x-dns-prefetch-control", "set-cookie", "default-style", "X-DNS-Prefetch-Control", "", "content-type x"]) {
+      expect(check("html", `<meta http-equiv="${value}" content="on">`), value).toBe("html contains an http-equiv value that is not inert");
+    }
+    expect(check("html", '<meta http-equiv="x-dns-prefetch-control" content="on">')).toBe("html contains an http-equiv value that is not inert");
+    expect(check("html", "<meta http-equiv=x-dns-prefetch-control content=on>")).toBe("html contains an http-equiv value that is not inert");
+    for (const value of ["content-type", "Content-Type", " content-type ", "content-language", "x-ua-compatible", "content-security-policy"]) {
+      expect(check("html", `<meta http-equiv="${value}" content="text/html; charset=utf-8">`), value).toBeUndefined();
+    }
+  });
+
   it("PRD-001.R65 review: the markup check scales linearly on hostile shapes", ({ annotate }) => {
     const shapes: readonly [string, (n: number) => string][] = [
       ["tag starts", (n) => "<a ".repeat(n)],
@@ -543,6 +590,7 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       ["long names", (n) => ` ${"x".repeat(n)}`],
       ["doctype starts", (n) => "<!doctype x".repeat(n)],
       ["external links in tags never closed", (n) => "<a href=//x ".repeat(n)],
+      ["data links in tags never closed", (n) => "<a href=data:x ".repeat(n)],
       ["external links in anchors", (n) => '<a href="https://example.com/">x</a>'.repeat(n)],
       ["css urls", (n) => `<p style="${"url(".repeat(n)}">`],
       ["css strings after an image function", (n) => `<style>p{background:image-set(${'"a'.repeat(n)}`],
