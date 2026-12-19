@@ -1,0 +1,54 @@
+# Changelog
+
+Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
+versions follow [SemVer](https://semver.org/). Releases 0.1.0 and 0.2.0 are
+described in their
+[GitHub releases](https://github.com/yoava/gummy-vault-mcp/releases).
+
+## [0.3.0]
+
+Breaking changes are marked, each with its migration.
+
+### Changed (breaking)
+
+- Start refusals. `serve`, `dry-run`, `explain`, `audit` and `--prev-config`
+  refuse a configuration file not owned by the server's user or writable by
+  group or other; a configuration whose last component is a symbolic link; a
+  folder or link on the path to the configuration, `stateDir` or
+  `audit.keyFile` owned by another user (root allowed) or writable by group
+  or other without the sticky bit; and an `http.socketMode` with any bit for
+  other users.
+  Migration: `chown` the configuration to the server's user and `chmod 600`
+  it; `chmod go-w` every folder above it, `stateDir` and the key (`namei -l`
+  lists them); set `socketMode: 0o660` with the socket folder
+  `2750 <user> cloudflared` (setgid) in place of `0o666`.
+- File and folder names. Names with `:`, a `..` prefix, a trailing dot or
+  space, a device stem (such as `con`), or an 8.3 shape (`notes~1.md`) are no
+  longer listed, read or written, on Linux too.
+  Migration: rename those files and folders, or they disappear from every
+  tool.
+- Platforms. macOS, native Windows, WSL 1, an unknown WSL kernel and a WSL
+  vault outside ext4, btrfs and xfs (such as `/mnt/c`) exit 1 before reading
+  any file; 0.2.0 ran them as Linux. `diff`, `migrate-config` and
+  `--version` run everywhere.
+  Migration: run on Linux, or in WSL 2 with the vault in the distro's own
+  filesystem.
+- MCP paths match the raw request target. An absolute-form target, dot
+  segments or a fragment that 0.2.0 answered at `/mcp` now get 404.
+  Migration: send the plain path.
+
+### Added
+
+- `http.paths`: the exact paths that serve MCP, default `[/mcp]`. A 0.2.0
+  server refuses the key as unknown, so remove it to downgrade.
+- Windows through WSL 2.
+- `diff` and `migrate-config` warn about a socket mode `serve` refuses.
+
+### Changed
+
+- Uploads refuse more markup, css, svg, PDF and Office content: the
+  configured media type decides the check, css with control characters
+  refuses, and a quoted css URL refuses in any attribute. Files 0.2.0
+  accepted may now refuse.
+- Configuration, audit files and `stateDir` refuse under any spelling or
+  bind mount of the vault root, and with non-UTF-8 path bytes.
