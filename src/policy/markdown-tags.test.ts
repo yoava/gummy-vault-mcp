@@ -757,6 +757,52 @@ describe("TASK-009 sure only where the scanner is proven (Fable adversary 5, fin
   });
 });
 
+describe("TASK-009 frontmatter time (Fable adversary 5, finding 11)", () => {
+  /** Distinct one- to three-letter keys, one per line, up to `limit` characters. */
+  function keys(limit: number): string {
+    const letters = Array.from("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    let text = "";
+    for (const a of ["", ...letters]) {
+      for (const b of ["", ...letters]) {
+        for (const c of letters) {
+          const line = `${a}${b}${c}:\n`;
+          if (text.length + line.length > limit) return text;
+          text += line;
+        }
+      }
+    }
+    return text;
+  }
+
+  /** The fastest of three runs, in milliseconds. */
+  function fastest(text: string): number {
+    return Math.min(
+      ...[0, 1, 2].map(() => {
+        const started = performance.now();
+        read(text);
+        return performance.now() - started;
+      }),
+    );
+  }
+
+  it("TASK-009 AC-6: 64 KiB of distinct frontmatter keys is parsed in linear time", () => {
+    expect(read(`---\n${keys(1000)}---\n#x\n`)).toEqual({ sure: ["x"], maybe: [] });
+    // Four times the keys take at most about four times as long; a quadratic parse took nine times.
+    const quarter = fastest(`---\n${keys(16_000)}---\n#x\n`);
+    const whole = fastest(`---\n${keys(65_000)}---\n#x\n`);
+    expect(whole).toBeLessThan(4 * quarter + 50);
+    expect(whole).toBeLessThan(1000);
+    expect(fastest(`---\n---x: 1\n${keys(64_000)}---\n#x\n`)).toBeLessThan(1000);
+  });
+
+  it("TASK-009 AC-4 (PRD-001.R62): a duplicate frontmatter key at any depth still makes tags unknown", () => {
+    expect(read("---\na: 1\na: 2\n---\n#x\n")).toBe("unknown");
+    expect(read("---\na:\n  b: 1\n  b: 2\n---\n#x\n")).toBe("unknown");
+    expect(read("---\na: 1\n'a': 2\n---\n#x\n")).toBe("unknown");
+    expect(read("---\na:\n  1: b\n  '1': c\n---\n#x\n")).toEqual({ sure: ["x"], maybe: [] });
+  });
+});
+
 describe("TASK-009 tag alphabet (Codex review of 3d846fd, other checks)", () => {
   it("TASK-009 AC-2 (PRD-001.R62): a flag no selector can name gives no tag, and a tag nested above one stays maybe", () => {
     expect(read("#🇫🇷\n")).toEqual({ sure: [], maybe: [] });

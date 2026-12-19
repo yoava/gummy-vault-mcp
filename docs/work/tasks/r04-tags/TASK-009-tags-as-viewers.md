@@ -215,7 +215,10 @@ Acceptance:
   list items, image texts and labels, escaped reference labels, or list
   markers or task boxes on one line is
   classified in under a second; so are a fence run before U+2028, a
-  frontmatter tag of repeated U+FE0F, and a tag of 96,000 combining marks. No pattern can match a
+  frontmatter tag of repeated U+FE0F, and a tag of 96,000 combining marks.
+  Frontmatter up to the 64 KiB cap parses in time linear in its keys
+  (duplicate keys found with one set per mapping, not the parser's
+  pairwise check). No pattern can match a
   character two ways. A tag or frontmatter key with more than 30
   (`MAX_MARK_RUN`, the UAX #15 stream-safe bound) combining marks in a
   row makes tags unknown without being folded (Codex review of 3d846fd,

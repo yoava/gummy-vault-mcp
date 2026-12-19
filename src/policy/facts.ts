@@ -235,13 +235,14 @@ function plainLower(raw: string): string {
 function parseProperties(yaml: string): ReadonlyMap<string, unknown> | undefined {
   if (yaml.trim() === "") return EMPTY_PROPERTIES;
   try {
-    const doc = parseDocument(yaml, { uniqueKeys: true, prettyErrors: false });
+    // The parser's own duplicate check compares every key with every earlier one; hasDuplicateKey is linear.
+    const doc = parseDocument(yaml, { uniqueKeys: false, prettyErrors: false });
     if (doc.errors.length > 0 || doc.warnings.length > 0) return undefined;
     if (doc.contents === null) return EMPTY_PROPERTIES;
     if (!isMap(doc.contents)) return undefined;
     if (!doc.contents.items.every(({ key }) => isScalar(key) && typeof key.value === "string")) return undefined;
     // YAML 1.2 keeps `<<` as a plain key, but YAML 1.1 readers such as Obsidian's merge it: the facts would differ.
-    if (hasAmbiguousKey(doc)) return undefined;
+    if (hasAmbiguousKey(doc) || hasDuplicateKey(doc)) return undefined;
     const js: unknown = doc.toJS({ maxAliasCount: 100 });
     if (typeof js !== "object" || js === null) return undefined;
     return new Map(Object.entries(js));
@@ -261,6 +262,29 @@ function hasAmbiguousKey(doc: Document): boolean {
       if (isScalar(pair.key) && (pair.key.value !== "<<" || pair.key.type !== "PLAIN")) return undefined;
       found = true;
       return visit.BREAK;
+    },
+  });
+  return found;
+}
+
+/**
+ * True when a mapping at any depth holds two keys the parser's `uniqueKeys`
+ * check calls equal: the same node, or scalars with the same value.
+ */
+function hasDuplicateKey(doc: Document): boolean {
+  let found = false;
+  visit(doc, {
+    Map(_, map) {
+      const seen = new Set<unknown>();
+      for (const { key } of map.items) {
+        const value: unknown = isScalar(key) ? key.value : key;
+        if (seen.has(value)) {
+          found = true;
+          return visit.BREAK;
+        }
+        seen.add(value);
+      }
+      return undefined;
     },
   });
   return found;
