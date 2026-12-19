@@ -83,8 +83,8 @@ Acceptance:
   one line naming the file and the fix; that error passes through the
   read's catch unchanged. `diff` and `migrate-config` read without the
   check (R9, R47; owner auth review 2026-12-18).
-- AC-5: A listener change starts only as W31 (Q3) decides. On the
-  default, one predicate, `socketModeTooOpen` in `listen.ts` (any bit for
+- AC-5: A listener change starts only as W31 decided (option B):
+  one predicate, `socketModeTooOpen` in `listen.ts` (any bit for
   other, 0o007), decides the socket mode everywhere: `loadConfig` refuses
   it as a configuration error and `startServer` refuses it on a supplied
   `Config`; `listenTarget` keeps only the shared address checks, so
@@ -127,7 +127,7 @@ Negative scope:
   it): out of scope by design (owner auth review 2026-12-18).
 - Listener widenings in `diff` and the ack (Q3 option A): PRD-001.R64 and
   ADR-003 list the widenings, so they need an owner-approved CHG and
-  ADR-003 rewrite first; not here unless W31 says so.
+  ADR-003 rewrite first; not here (W31 chose B).
 - Exact Windows short-name aliases, case folding and exact on-disk names
   (Breaks 5 on disk, Breaks 6), git environment (Breaks 7), owner checks
   on Windows (Breaks 8): they wait for ADR-004's revision (W2).
@@ -169,7 +169,7 @@ Negative scope:
   `chmod` fixtures (0o664 and 0o646 refused, 0o600 and 0o644 accepted),
   each for the configuration and for `--prev-config` separately, and
   `diff` unaffected.
-- H3 (default B): `socketModeTooOpen` in `listen.ts`; `loadConfig` and
+- H3 (B, W31): `socketModeTooOpen` in `listen.ts`; `loadConfig` and
   `startServer` refuse on it; `validateConfig` adds a warning on it;
   `listenTarget` keeps its address checks and 0..0o777 range; `diff` and
   `migrate-config` print configuration warnings to stderr. Tests: 0o660 accepted, 0o604 and 0o666 refused,
@@ -214,32 +214,31 @@ the complete fix and can follow as a CHG if the owner wants it.
   (`config.ts:326`), so `diff` and `migrate-config` would reject older
   configurations.
 
-### Open questions for the owner
+### Owner decisions
 
-H1 proceeds on the defaults. H2 and H3 land only after the owner answers
-W29, W30 and W31.
+Answered 2026-12-19 (W27-W31); H2 and H3 may land.
 
-- Q1 (W29) Commit types: H1 `fix`; H2 and H3 `fix!` with a
-  `BREAKING CHANGE:` footer, since they refuse configurations that start
-  today (recommended); or all three `fix`.
-- Q2 (W30) Configuration owned by root: refused like any other owner, as
-  the review states (recommended: the server's user owns its
-  configuration, as with the audit and state files); or accepted too, as
-  sshd's StrictModes accepts root.
-- Q3 (W31) Socket bits: B (recommended), A, C, or B now and A as a CHG.
+- The two auth-review gaps (configuration owner check, socket mode) are
+  fixed here, before the cross-platform change (W27).
+- Commit types: H1 `fix`; H2 and H3 `fix!` with a `BREAKING CHANGE:`
+  footer, since they refuse configurations that start today (W29).
+- Configuration owned by root is refused: the server's user owns its
+  configuration, as with the audit and state files (W30).
+- Socket bits: option B, refuse any bit for other (0o007); a 0o660 group
+  socket stays allowed (W31).
 
 ## Slices
 
 No tracker, so `H1` to `H3` are plan labels only; each slice's commit
 carries the `Task: 006` trailer. H1 lands before TASK-005 S2; H2 and H3
-land in this release in either order, after W29-W31, and whichever lands
+land in this release in either order, and whichever lands
 last closes this task.
 
 | Key | Scope | Status |
 | --- | --- | --- |
 | H1 neutral | `fix(resolver)`: AC-1 to AC-3; `flags.ts`, `fd.ts`, flag users, segment rules, folder check, fork tests, README | landed; Codex review findings fixed |
-| H2 config owner | `fix(config)`: AC-4; `config.ts`, `owner.ts`, `accepted.ts`, `cli.ts` tests, README, runbook | planned (after W29, W30) |
-| H3 listener | `fix(http)`: AC-5; `listen.ts`, `config.ts` warning, `cli.ts` warnings, tests, example, runbook | planned (after W29, W31) |
+| H2 config owner | `fix(config)`: AC-4; `config.ts`, `owner.ts`, `accepted.ts`, `cli.ts` tests, README, runbook | planned |
+| H3 listener | `fix(http)`: AC-5; `listen.ts`, `config.ts` warning, `cli.ts` warnings, tests, example, runbook | planned |
 
 ## Run log
 
