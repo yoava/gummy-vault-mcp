@@ -18,6 +18,24 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     },
   };
 });
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    chmodSync: (...args: Parameters<typeof actual.chmodSync>) => {
+      chmodCalls.count++;
+      actual.chmodSync(...args);
+    },
+    fchmodSync: (...args: Parameters<typeof actual.fchmodSync>) => {
+      chmodCalls.count++;
+      actual.fchmodSync(...args);
+    },
+    chmod: (...args: Parameters<typeof actual.chmod>) => {
+      chmodCalls.count++;
+      actual.chmod(...args);
+    },
+  };
+});
 
 const cloudflare = { teamDomain: "https://example.cloudflareaccess.com", audience: "aud" };
 const http = (o: Partial<Config["http"]>): Config["http"] => ({

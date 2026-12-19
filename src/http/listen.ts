@@ -66,7 +66,10 @@ export function listenTarget(config: Pick<Config, "http" | "cloudflare">): Liste
 /**
  * Starts `server` on `target`; a socket is replaced only if stale and is
  * created at its mode: the umask removes every bit the mode lacks for the
- * bind only, so no chmod follows and the socket is never wider.
+ * bind only, so no chmod follows and the socket is never wider. While the
+ * umask is set, a file another call creates concurrently can gain group bits
+ * the ambient umask would have removed, never other bits (a mode with other
+ * bits is refused at load); the start path creates no file concurrently.
  */
 export async function listen(server: Server, target: ListenTarget): Promise<void> {
   if (target.kind === "tcp") {

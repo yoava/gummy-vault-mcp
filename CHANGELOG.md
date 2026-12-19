@@ -16,7 +16,9 @@ described in their
   `http.socketMode` in the real folder judged; no `chmod` follows the bind.
   Migration: `chmod go-w` the socket's folder, or move the socket into a
   folder only the server's user may write, such as `2750 <user> cloudflared`
-  (setgid) from the runbook.
+  (setgid) from the runbook. A start also refuses a socket folder that does
+  not exist (create it with systemd `RuntimeDirectory=` or tmpfiles before
+  the start), and a socket inside the vault root, where callers could list it.
 
 ## 0.3.0
 

@@ -574,8 +574,23 @@ async function socketPlace(
   const before = problems.length;
   const place = await leafOutside(root, socket, "http.socket", identityOf, problems);
   if (place === undefined) return undefined;
+  // A folder made after this judgment would be unjudged: another user could make or link it before the bind.
+  if (!(await folderExists(dirname(place), identityOf))) {
+    problems.push(`http.socket: folder ${dirname(socket)} does not exist; create it (systemd RuntimeDirectory= or tmpfiles) before start`);
+    return undefined;
+  }
   await judgeConfigured(root, dirname(socket), dirname(place), "http.socket", "the socket", folderOf, undefined, identityOf, problems);
   return problems.length === before ? place : undefined;
+}
+
+async function folderExists(folder: string, identityOf: IdentityOf): Promise<boolean> {
+  try {
+    await identityOf(folder);
+    return true;
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return false;
+    throw unresolvable(error);
+  }
 }
 
 /**
