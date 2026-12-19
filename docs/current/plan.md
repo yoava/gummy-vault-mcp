@@ -27,23 +27,14 @@ of the release PR.
 
 Highest first. An item leaves in the commit that does it.
 
-1. Runs on macOS, Linux and Windows (owner priority 2026-12-17: a
-   working product before another feature). ADR-004 accepted 2026-12-17:
-   macOS unsupported until a native addon (M0), Windows through WSL 2
-   (W0). TASK-005 (planned, next release W19) refuses macOS and native
-   Windows at start, adds the WSL root allowlist and the recorded WSL 2
-   run, and checks the configuration, `--prev-config`, audit files and
-   stateDir against the root by file identity, closing the
-   case-insensitive mount gap (WSL drvfs `/mnt/c`: realpath keeps the
-   given case, so a differently cased path inside the root passes).
-   TASK-006 landed ADR-004 Order of work step 1 (platform-neutral
-   fail-closed fixes), the configuration owner, mode and path check, and
-   the socket mode bound; TASK-015 extended that folder walk to
-   `stateDir` and the audit key. After it: a one-link check on the
-   configuration and accepted-state reads (TASK-005 AC-5's boundary), then an ADR-004 revision for the
-   native addon (M2, W2) and CI on all three; a stateDir or key path spelled in another case or Unicode form than on
-   disk is refused, where it could compare by file identity; Windows parity of a leading
-   space before a device name (` NUL.md`, which Windows strips). Development on macOS also fails `make verify` in the
+1. Platform follow-ups (ADR-004; Linux and WSL 2 landed in 0.3.0, TASK-005
+   and TASK-006, folder walk TASK-015): a one-link check on the
+   configuration and accepted-state reads (TASK-005 AC-5's boundary); an
+   ADR-004 revision for the native addon (M2, W2) and CI on all three; a
+   stateDir or key path spelled in another case or Unicode form than on
+   disk is refused, where it could compare by file identity; Windows
+   parity of a leading space before a device name (` NUL.md`, which
+   Windows strips). Development on macOS also fails `make verify` in the
    scaffold's gate scripts (upstream).
 2. Link scrubbing (R8) and attachment visibility (R49): denied targets
    leak through links once access rules hide files.

@@ -1,5 +1,5 @@
 ---
-status: active
+status: closed
 release: r03-cross-platform
 number: 005
 size: M
@@ -291,7 +291,7 @@ between S1 and S2 (S1 is independent and can also land after it):
 | --- | --- | --- |
 | S1 identity | `fix(config)`: AC-5; `config.ts`, `cli.ts` `--prev-config`, tests, case-insensitive record | done |
 | S2 platforms | `feat`: AC-1 to AC-4, AC-7; `host.ts`, `root-type.ts`, `cli.ts`, resolver, writer, wiring test, README, runbook, CI patch | done; CI patch awaits the owner |
-| S3 evidence | `test`: AC-6 and AC-8, on the final release code; plan backlog; close this task | AC-6 recorded (steps 1 to 3 pass; step 4 not possible on the stock kernel); AC-8 passed on PR #13; close pending the release pass |
+| S3 evidence | `test`: AC-6 and AC-8, on the final release code; plan backlog; close this task | done |
 
 ## Run log
 
@@ -307,8 +307,8 @@ between S1 and S2 (S1 is independent and can also land after it):
   Each new test failed on 15e3fe2 (production code there, final tests and
   test support). The CI job for AC-8 is
   `tmp/patches/TASK-005-ci-refusal.patch`, for the owner to apply; its
-  steps ran by hand on macOS and passed. Other-family and security review
-  of S2: pending.
+  steps ran by hand on macOS and passed. Security review of S2: the
+  split release pass (below).
 
 ## Deviations
 
@@ -383,6 +383,31 @@ could pass without the writer, since `wiring.ts:46-60` creates the
 resolver first (checked): a writes-enabled writer-refusal case is added.
 `Refs:` trailers for local labels are dropped.
 
+S2 review: the 0.3.0 split release pass at 57ec942, fresh Claude Fable 5.2
+reviewers on the entry-point and file-system slices plus an integration
+pass. No blocker in S2's code. Findings: `hostRefusal` passes FreeBSD and
+the like, which then leave audit files before "unsupported platform"
+(backlog); the new platform and name refusals needed changelog entries
+(CHANGELOG.md 0.3.0); the README WSL distro shipped coreutils 9.4 (fixed,
+Ubuntu-26.04). Codex is capped, so other-family review is owed.
+
+Reviewer: Codex (plan, S1) and Claude Fable 5.2 (S2, same family as the
+author; other-family review owed).
+Verdict: accepted
+
 ## Outcome
 
-Pending.
+- [x] AC-1: `src/cli.test.ts` "hosts the vault commands refuse" (macOS).
+- [x] AC-2: the same suite (native Windows); CI `platform-refusal
+  (windows-2025)`.
+- [x] AC-3: `src/fs/root-type.test.ts` "the WSL root allowlist"; WSL 2
+  run step 3 (`/mnt/c` refused, no audit file).
+- [x] AC-4: `src/fs/host.test.ts` "host facts" and `src/cli.test.ts`
+  "the stock WSL 2 kernel and native Linux run the vault commands".
+- [x] AC-5: S1's identity tests and `TASK-005-case-insensitive.md`; the
+  Linux case-folding run is impossible on the stock kernel (AC-6).
+- [x] AC-6: `docs/records/verification/TASK-005-wsl2.md`, steps 1 to 3
+  pass on ef5b8ce.
+- [x] AC-7: README "Platforms", the Cloudflare runbook's WSL 2 section.
+- [x] AC-8: PR #13 CI, `platform-refusal (macos-26)` and
+  `platform-refusal (windows-2025)` pass on 8103622.
