@@ -19,13 +19,15 @@ described in their
   after a folder that does not exist. `dry-run` with `writes: true` now
   refuses without a GNU `mv`, as `serve` does, and `serve` checks `mv`
   before it creates the audit log or key.
-  Files are compared by device and inode too, so a hard link or another
-  spelling of one file on a case-insensitive volume counts as the same file.
+  Files that exist are compared by device and inode too, so a hard link or
+  another spelling of one file on a case-insensitive volume counts as the
+  same file; files not created yet are compared by spelling only.
   Migration: move an audit log out of `/var/log` (stock Ubuntu has it
   `root:syslog` 0775; use `/var/lib/<name>`, or `StateDirectory=` under
   systemd) and never `chmod go-w /var/log`, which breaks rsyslog; `chmod
-  go-w` any other folder above the log; give each file its own path; fix a configuration others could write by replacing it (new file,
-  mode 600, `mv` over the old), not by `chmod` alone.
+  go-w` any other folder above the log; give each file its own path; fix a
+  configuration others could write by replacing it (new file, mode 600,
+  `mv` over the old), not by `chmod` alone.
 
 ## 0.3.0
 

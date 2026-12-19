@@ -133,6 +133,11 @@ Highest first. An item leaves in the commit that does it.
     - Low: upload accepts `use href="data:image/svg+xml..."`, `.xsl` and
       `.shtml` types, and a dns-prefetch meta (`src/upload/active.ts:58`,
       `:9`, `:250`).
+    - Low: two start files that do not exist yet are compared by spelling
+      only (`src/config/config.ts:574`); refuse names in one folder equal
+      after NFC and case folding. Tests for the `baseline` identities of the
+      configuration and `audit.keyFile` (`src/cli.ts:299-301`), and take the
+      configuration's identity there from the read descriptor.
     - Low: running as root passes the owner checks
       (`src/fs/owner.ts:14`); a `close()` rejection hides the refusal
       (`src/config/config.ts:452`); a missing descendant is reported
