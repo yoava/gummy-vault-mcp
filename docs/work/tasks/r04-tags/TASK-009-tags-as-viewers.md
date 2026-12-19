@@ -574,6 +574,36 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       54, 74; list 4, 42, 55, 75; list2 1, 5, 61, 62, 76; tick 2, 3,
       63, 77. Regress against d62b3c2 and 8274d20 (seeds 11, 56, 78,
       body and fm): 0 worse. Linux suite: 1210 passed, exit 0.
+  - Fable adversary 5 (same family; other-family owed), 12 findings
+    against 6659861: three dropped tags (a table delimiter row, a
+    second byte order mark, a fence after `$$` in a list), seven false
+    sures (odd whitespace or a tab after a marker, footnote and HTML
+    blocks, list fences, comments, quoted attributes), quadratic
+    frontmatter keys, and `#public` with U+FE0F read as `public`.
+    Fixed by construction, not per finding. Against 6659861, 40 of
+    the 42 new finding tests failed, and so did the property test
+    (seed 72, 20,000 line-built notes).
+    - Guarantee 1 (ae8657e): every `HASH_TAG` candidate and its parts
+      are at least maybe; a second byte order mark makes properties
+      unknown.
+    - Guarantee 2 (336dcec): a note holding a construct from its list
+      has no sure body tag; 17 finding notes and 13 construct cases.
+    - Finding 11 (2ef3cf4): duplicate keys found with one set per
+      mapping; 64 KiB of keys 670 ms before (test failed), 35 ms after.
+    - Finding 12 (a655d76): a tag holding U+FE0F is maybe; 2 tests
+      failed before.
+    - Verified at a655d76, 0 hits: repro.mjs 22 of 22; fuzz5 modes ws,
+      html, ent, table, obs, deep, mix, fm at seeds 1 (60,000), 2 and
+      3 (300,000), 11 (400,000, drops) and 12 (300,000, false sures);
+      the round 5 seeds of fuzz.mjs and linkfuzz.mjs at their sizes.
+      Regress against 6659861, seeds 11, 56, 78, body and fm: 0 worse,
+      0 more unknown. perf, perf2, perf3, perf5, perf5-fm: every row
+      linear (last doubling at most x2.5 on sub-millisecond rows).
+    - Precision, appending `#probe` after a blank line to each note:
+      sample vault 3 of 3 sure before and after; repository Markdown
+      42 of 45 sure before, 19 after (tables 16, inline HTML with a
+      quote 5, comment 1); package READMEs 174 of 206 before, 56
+      after (reference definitions 50, comments 25, tables 19).
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without
@@ -581,9 +611,9 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
 
 ## Independent review
 
-Pending: the sub-agent review in the Run log is same-family; the
-other-family review AGENTS.md asks for on a security-sensitive diff is
-the owner's to run.
+- Adversaries 1 to 5: Fable, same family as the implementer.
+- Other-family review: owed, the owner's to run (AGENTS.md asks for it
+  on a security-sensitive diff).
 
 ## Outcome
 
