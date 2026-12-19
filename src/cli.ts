@@ -21,6 +21,7 @@ import { auditAccess, callerOf, explain, explainOperands, formatAudit, formatExp
 import { uploadExtensions } from "./upload/types.js";
 import { ACTIONS } from "./policy/rules.js";
 import { FileAccess } from "./view/access.js";
+import { SOCKET_MODE_TOO_OPEN, socketModeTooOpen } from "./http/listen.js";
 import { startServer } from "./server.js";
 import { wiring, type Wiring } from "./wiring.js";
 import { packageVersion } from "./version.js";
@@ -201,8 +202,9 @@ export async function run(
  */
 async function diff(oldFile: string | undefined, newFile: string, io: Output): Promise<number> {
   const before = oldFile === undefined ? EMPTY_CONFIG : acceptedOf(await readConfigResolved(oldFile));
-  const after = acceptedOf(await readConfigResolved(newFile));
-  const result = diffConfigs(before, after);
+  const config = await readConfigResolved(newFile);
+  warnServeRefuses(config, io);
+  const result = diffConfigs(before, acceptedOf(config));
   if (result.widenings.length === 0) {
     io.out("no widenings");
     return 0;
@@ -215,10 +217,17 @@ async function diff(oldFile: string | undefined, newFile: string, io: Output): P
 /** Prints a 0.1 file rewritten in the access rules format, and nothing else on stdout (R30). */
 async function migrate(file: string, io: Output): Promise<number> {
   const text = await readConfigText(file);
-  const { legacyGrants } = parseConfig(text);
+  const config = parseConfig(text);
+  warnServeRefuses(config, io);
+  const { legacyGrants } = config;
   if (legacyGrants === undefined) throw new Error("grants: absent; the file already uses access rules");
   io.out(migrateConfigText(text, legacyGrants).replace(/\n$/u, ""));
   return 0;
+}
+
+/** Warns, for a command that reads without starting, about a setting `serve` refuses (W31). */
+function warnServeRefuses(config: Config, io: Output): void {
+  if (socketModeTooOpen(config.http)) io.err(`warning: ${SOCKET_MODE_TOO_OPEN}`);
 }
 
 /**

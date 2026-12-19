@@ -8,6 +8,23 @@ export type ListenTarget =
   | { readonly kind: "socket"; readonly path: string; readonly mode: number }
   | { readonly kind: "tcp"; readonly host: string; readonly port: number };
 
+/** What `serve` says of a socket other users may use (W31). */
+export const SOCKET_MODE_TOO_OPEN =
+  "http.socketMode: gives other users access to the socket, which serve refuses; set 0o600, or 0o660 for a group";
+
+/** Mode bits for other users: any of them lets every local user connect to the socket. */
+const OTHER_BITS = 0o007;
+
+/**
+ * True when the configured Unix socket would give other users any access
+ * (W31); a group socket such as 0o660 stays allowed. The one decision on
+ * the socket mode: a load and a start refuse it, `diff` and
+ * `migrate-config` warn.
+ */
+export function socketModeTooOpen(http: Pick<Config["http"], "socket" | "socketMode">): boolean {
+  return http.socket !== undefined && (http.socketMode & OTHER_BITS) !== 0;
+}
+
 /** True for a literal loopback address; host names are not resolved, so never loopback. */
 export function isLoopback(host: string): boolean {
   if (isIP(host) === 4) return host.split(".")[0] === "127";
