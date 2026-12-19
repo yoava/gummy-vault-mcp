@@ -599,6 +599,11 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       Regress against 6659861, seeds 11, 56, 78, body and fm: 0 worse,
       0 more unknown. perf, perf2, perf3, perf5, perf5-fm: every row
       linear (last doubling at most x2.5 on sub-millisecond rows).
+    - The Linux suite on 33eee58 failed two AC-6 rows (nested list
+      items 1,190 ms, list markers on one line 1,125 ms; limit
+      1,000 ms). 467f60a skips per-line work a line cannot need:
+      local times 59 and 50 ms against 6659861's 65 and 58 ms, and
+      2.4 million generated notes read the same as at a655d76.
     - Precision, appending `#probe` after a blank line to each note:
       sample vault 3 of 3 sure before and after; repository Markdown
       42 of 45 sure before, 19 after (tables 16, inline HTML with a
