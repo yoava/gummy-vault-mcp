@@ -423,6 +423,15 @@ others write under mode 0700; Linux is the supported server platform,
 so the README says ACLs are not checked. G3: no test proved the release
 wiring uses the real folder stat; a wiring test now does.
 
+H2 recheck 3, Fable adversary (same family; other-family owed), at
+e1b3ded: not broken; no path built loads a file through a folder or link
+another user could change. Three Low, fixed: a relative path from a
+deleted working folder escaped the configuration error mapping (H1); four
+of the walk's guarantees had no test (an unsafe `/`, a link loop, `..`
+after a relative link; H2); a file system that ignores ownership passes
+the walk, now in the README (H3). Not attacked here: the `stateDir` and
+audit key folder checks, one level by path (`accepted.ts`).
+
 ## Outcome
 
 Pending.
