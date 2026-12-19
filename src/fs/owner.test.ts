@@ -13,7 +13,7 @@ describe("requireOwner", () => {
   it("PRD-001.R64: refuses another user's file", () => {
     expect(() => {
       requireOwner(stats(me + 1, 0o100600), "f", 0o022, "writable");
-    }).toThrow("f is not owned by the server's user");
+    }).toThrow("f is not owned by the server's user; chown it to that user");
   });
 
   it("PRD-001.R64: refuses any of the given mode bits and accepts the rest", () => {
