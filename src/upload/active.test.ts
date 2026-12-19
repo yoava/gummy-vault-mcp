@@ -567,6 +567,38 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     expect(check("html", '<link rel="icon" href="data:image/png;base64,AA"><img src="data:image/png;base64,iVBORw0KGgo=" alt="x"><a href="https://example.com/">x</a>')).toBeUndefined();
   });
 
+  it("TASK-019 AC-1: a raster data: URL passes only on an element that just shows an image", () => {
+    const png = "data:image/png;base64,AA";
+    const INLINE = (extension: string, what: string): string => `${extension} contains an inline data URL that is not a raster image (${what})`;
+    const refusedHref: readonly string[] = [
+      SVG(`<use href="${png}#x"/>`),
+      SVG(`<use xlink:href="${png}#x"/>`),
+      SVG(`<pattern href="${png}"/>`),
+      SVG(`<filter href="${png}"/>`),
+      SVG(`<a><use href="${png}#x"/></a>`),
+      `<link rel="stylesheet" href="${png}">`,
+      `<link rel="preload" href="${png}" as="image">`,
+      `<link rel="prefetch" href="${png}">`,
+      `<link rel="manifest" href="${png}">`,
+      `<link href="${png}">`,
+      `<link rel="icon stylesheet" href="${png}">`,
+      `<link title=" rel=icon" rel=stylesheet href="${png}">`,
+      `<link rel=icon rel=stylesheet href="${png}">`,
+    ];
+    for (const text of refusedHref) expect(check("html", text), text).toBe(INLINE("html", "href"));
+    const refusedSrc: readonly string[] = [`<a src="${png}">x</a>`, `<video poster="${png}"></video>`, `<img src="x.png"><div background="${png}"></div>`];
+    for (const text of refusedSrc) expect(check("html", text), text).toMatch(/inline data URL that is not a raster image/u);
+    const passed: readonly string[] = [
+      `<img src="${png}" srcset="${png} 2x">`,
+      `<link rel="icon" href="${png}">`,
+      `<link rel="Shortcut  Icon" href="${png}">`,
+      `<link rel="apple-touch-icon" href="${png}">`,
+      SVG(`<image href="${png}"/><image xlink:href="${png}"/><filter><feImage href="${png}"/></filter>`),
+      `<a href="${png}">x</a>`,
+    ];
+    for (const text of passed) expect(check("html", text), text).toBeUndefined();
+  });
+
   it("TASK-019 AC-2: every extension and media type a browser or preview renders as markup gets the markup check", () => {
     const script = "<p onclick=alert(1)>x</p>";
     for (const extension of ["svg", "html", "htm", "shtml", "shtm", "xht", "xhtml", "xml", "xsl", "xslt", "rss", "atom", "rdf", "mml", "xhtm", "mathml", "xbl", "xul"]) {

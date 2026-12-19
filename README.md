@@ -286,7 +286,9 @@ with that reason, never the content.
 - svg, html and css are also refused when a browser would fetch something
   from elsewhere on open: a URL with a scheme or host (`https:`,
   `http:host`, `//`, `\\`, any scheme but an inline `data:` raster image: png,
-  jpeg, gif or webp) in `src`, `srcset`, `poster`, `background`, `data`, `manifest`
+  jpeg, gif or webp, which passes only where an element just shows it: an
+  svg `image` or `feImage`, an html `img` (`src`, `srcset`), a `link`
+  whose `rel` is icon, shortcut icon or apple-touch-icon, and css) in `src`, `srcset`, `poster`, `background`, `data`, `manifest`
   and the like on any element; in an `href` anywhere but an `a` or `area`
   start tag (so a style sheet `link`, an svg `image` or `use` refuse);
   inline `data:` of any other type, or of none (`data:,x`), refuses in the
@@ -306,8 +308,8 @@ with that reason, never the content.
   an `xml:base` attribute; `http-equiv` naming Link. css URLs are read as
   a URL parser reads them (escapes undone, leading controls and spaces
   dropped). Relative references, fragments and inline `data:` raster
-  images (png, jpeg, gif, webp: in `src`, css, an `image` or `link` href
-  and the like) pass; an anchor's `data:` href is judged as before. An
+  images (png, jpeg, gif, webp, on those elements and in css) pass; an
+  anchor's `data:` href is judged as before. An
   external link passes only where every tag up to it ends one
   way: no `<` in a tag and no `>` in a quoted value, else it refuses.
 - docx, xlsx, pptx, odt, ods and odp must be strictly structured ZIP files:

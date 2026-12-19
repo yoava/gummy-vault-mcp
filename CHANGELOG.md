@@ -25,9 +25,11 @@ described in their
 
 - Upload checks, on every write route (content, bytes, edit, move) and on
   the svg parts of Office files. Inline `data:` passes only as a raster image
-  (png, jpeg, gif, webp); any other type, or none, is refused in an `href` or
-  `xlink:href` off an `a` or `area`, in `src` and the other loading
-  attributes, and in css (`url()`, in `style` elements and attributes and in
+  (png, jpeg, gif, webp), and only where an element just shows an image (svg
+  `image` and `feImage`, html `img`, an icon `link`, css); any other type,
+  or none, and a raster image on any other element (`use`, a stylesheet or
+  preload `link`, `pattern`), is refused in an `href` or `xlink:href` off an
+  `a` or `area`, in `src` and the other loading attributes, and in css (`url()`, in `style` elements and attributes and in
   presentation attributes such as `filter` and `mask`). An svg that embeds a
   png still passes; an inline svg or font no longer does. A `<meta
   http-equiv>` naming anything but content-type, content-language,

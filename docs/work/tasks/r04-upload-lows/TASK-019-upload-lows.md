@@ -21,7 +21,11 @@ every write route). Where a reading is ambiguous, the check refuses.
   resource) in an `href` or `xlink:href` off an `a` or `area`, in `src` and
   the other loading attributes, and in css (`url()` in `style` elements and
   attributes and in presentation attributes). An anchor's `data:` href is
-  judged as before. A `use` with an `https:` href refuses, as before; a
+  judged as before. A raster image passes only where the element just shows
+  it: svg `image` and `feImage`, html `img` (`src`, `srcset`), a `link` whose
+  `rel` is exactly icon, shortcut icon or apple-touch-icon, and css (not
+  told apart by property); `use`, `pattern`, other `link` rels and every
+  other element refuse it. A `use` with an `https:` href refuses, as before; a
   fragment-only `use` href and an anchor pass.
 - AC-2: every extension and media type a browser or a server's preview may
   render as markup gets the markup check. Extensions: svg, html, htm, shtml,
@@ -76,6 +80,10 @@ adversarial round.
   NEVER_WRITE; `multipart/related` and `message/rfc822` are judged as
   markup. ehtml and `text/rdf` are left out: no primary source found that
   a browser renders them as markup.
+
+- Second fix round (security review of RASTER_DATA): a raster data URL in
+  an `href` or `src` now passes only on the elements above, decided once
+  the start tag is known (`hrefRefusal`); css still passes any raster `url()`.
 
 ## Independent review
 

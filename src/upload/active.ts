@@ -266,14 +266,20 @@ function attributeRefusal(text: string, hrefs: HrefRefusal[]): string | undefine
     if (local === "http-equiv" && decoded.includes("link")) return "a Link header";
     if (local === "http-equiv" && !INERT_HTTP_EQUIV.has(decoded.trim())) return "an http-equiv value that is not inert";
     if (LOADING.has(local)) {
+      let raster = false;
       for (const url of URL_LISTS.has(local) ? decoded.split(/[\s,]+/u) : [decoded]) {
         const refusal = valueUrlRefusal(url, local);
         if (refusal !== undefined) return refusal;
+        raster ||= isRasterData(url);
       }
+      // A raster image passes only in an `img` (checked once the element is known), and nowhere else it is loaded.
+      if (raster && local !== "src" && local !== "srcset") return inlineRefusal(local);
+      if (raster) hrefs.push({ at: match.index, refusal: inlineRefusal(local), image: "src" });
     }
     if (local === "href") {
       const refusal = valueUrlRefusal(decoded, "href");
       if (refusal !== undefined) hrefs.push({ at: match.index, refusal });
+      else if (isRasterData(decoded)) hrefs.push({ at: match.index, refusal: inlineRefusal("href"), image: "href" });
     }
     if (local === "attributename" && (decoded.includes("href") || /(?:^|[^a-z0-9-])on[a-z]/u.test(decoded))) return "an animated link or event handler";
     if (local === "style") {
@@ -302,19 +308,52 @@ function hrefRefusal(text: string, hrefs: readonly HrefRefusal[]): string | unde
     const end = startTagEnd(text, tag.index + tag[0].length);
     if (end === undefined) return first.refusal;
     const name = (tag[1] ?? "").toLowerCase();
-    const anchor = ANCHORS.has(name.slice(name.lastIndexOf(":") + 1));
+    const local = name.slice(name.lastIndexOf(":") + 1);
+    const anchor = ANCHORS.has(local);
     for (let href = hrefs[next]; href !== undefined && href.at < end; href = hrefs[next]) {
-      if (!anchor) return href.refusal;
+      const shown = href.image === "href" ? IMAGE_HREF.has(local) || (local === "link" && isIconLink(text.slice(tag.index, end))) : href.image === "src" && local === "img";
+      if (!(shown || (anchor && href.image !== "src"))) return href.refusal;
       next += 1;
     }
   }
   return hrefs[next]?.refusal;
 }
 
-/** An `href` that loads from elsewhere or is inline data that is not a raster image: its offset and what to refuse it with off an anchor. */
+/**
+ * An `href` that loads from elsewhere or is inline data that is not a
+ * raster image, or an `href` or `src` of an inline raster image (`image`):
+ * its offset and what to refuse it with. It passes in an anchor (not a
+ * raster `src`), and a raster image only where the element just shows
+ * one: IMAGE_HREF or an icon `link` for an `href`, an `img` for a `src`.
+ */
 interface HrefRefusal {
   readonly at: number;
   readonly refusal: string;
+  readonly image?: "href" | "src";
+}
+
+/** Elements (local name) whose `href` only displays an image. */
+const IMAGE_HREF: ReadonlySet<string> = new Set(["image", "feimage"]);
+const ICON_RELS: ReadonlySet<string> = new Set(["icon", "shortcut icon", "apple-touch-icon"]);
+const REL = /[\s/"']rel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*))/giu;
+
+/** Whether every `rel` that a start tag's text holds (one in another attribute's value counts) is an icon, and there is one. */
+function isIconLink(tag: string): boolean {
+  let any = false;
+  for (const match of tag.matchAll(REL)) {
+    const rel = decodeHtml(match[1] ?? match[2] ?? match[3] ?? "").toLowerCase().trim().replace(/\s+/gu, " ");
+    if (!ICON_RELS.has(rel)) return false;
+    any = true;
+  }
+  return any;
+}
+
+const inlineRefusal = (place: string): string => `an inline data URL that is not a raster image (${place})`;
+
+/** Whether a URL, as an attribute value with references decoded and lowercased, is an inline raster image. */
+function isRasterData(value: string): boolean {
+  RASTER_DATA.lastIndex = 0;
+  return RASTER_DATA.test(value.replace(/[\0-\x20]+/gu, ""));
 }
 
 /** What a URL, as an attribute value with references decoded and lowercased, is refused for at `place`: see `elsewhereRefusal`, once white space and controls go. */
@@ -332,7 +371,7 @@ function elsewhereRefusal(text: string, at: number, place: string): string | und
   DATA_SCHEME.lastIndex = at;
   if (!DATA_SCHEME.test(text)) return `an external resource (${place})`;
   RASTER_DATA.lastIndex = at;
-  return RASTER_DATA.test(text) ? undefined : `an inline data URL that is not a raster image (${place})`;
+  return RASTER_DATA.test(text) ? undefined : inlineRefusal(place);
 }
 
 /**
