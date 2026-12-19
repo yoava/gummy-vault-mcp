@@ -24,4 +24,13 @@ describe("requireOwner", () => {
       requireOwner(stats(me, 0o100644), "f", 0o022, "writable");
     }).not.toThrow();
   });
+
+  it("TASK-006 AC-4: with root allowed, refuses another user's folder and accepts root's", () => {
+    expect(() => {
+      requireOwner(stats(me + 1, 0o040755), "d", 0o022, "writable", "user or root");
+    }).toThrow("d is not owned by the server's user or root; chown it to that user");
+    expect(() => {
+      requireOwner(stats(0, 0o040755), "d", 0o022, "writable", "user or root");
+    }).not.toThrow();
+  });
 });

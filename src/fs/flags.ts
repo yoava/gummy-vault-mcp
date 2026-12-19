@@ -39,7 +39,7 @@ export const dirFlags = (table: FlagTable = constants): number => combine(["O_RD
 export const fileFlags = (table: FlagTable = constants): number =>
   combine(["O_RDONLY", "O_NOFOLLOW", "O_NONBLOCK", "O_NOCTTY"], table);
 
-/** A private file the server owns (audit key, accepted state): never through a symlink, never blocking. */
+/** A file the server's user owns (audit key, accepted state, configuration): never through a symlink, never blocking. */
 export const privateReadFlags = (table: FlagTable = constants): number =>
   combine(["O_RDONLY", "O_NOFOLLOW", "O_NONBLOCK"], table);
 
