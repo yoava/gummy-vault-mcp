@@ -10,7 +10,8 @@ import { hostRootType, type RootType } from "../fs/root-type.js";
 import { uploadProblem } from "../upload/types.js";
 import { errorCode } from "../resolver/fd.js";
 import { privateReadFlags } from "../fs/flags.js";
-import { type FolderStat, folderStat, judgeSteps, lookupSteps } from "../fs/trusted-path.js";
+import { type FolderStat, folderStat, judgeSteps, lookupSteps, walkTrusted } from "../fs/trusted-path.js";
+import { stateFolderRule } from "./accepted.js";
 import { patternProblem } from "../view/grants.js";
 import { CONVERTED_WARNING, migrateGrants } from "./migrate.js";
 
@@ -542,9 +543,43 @@ export async function loadConfig(
   const keyFile = await leafOutside(rootId, config.audit.keyFile, "audit.keyFile", identityOf, problems);
   if (file !== undefined && file === keyFile) problems.push("audit.keyFile: must differ from audit.file");
   const stateDir = config.stateDir === undefined ? undefined : await outside(rootId, config.stateDir, "stateDir", identityOf, problems);
+  // The paths as configured: the realpaths above hide a link another user could plant in a folder they can write.
+  if (keyFile !== undefined) {
+    await judgeConfigured(rootId, dirname(config.audit.keyFile), dirname(keyFile), "audit.keyFile", "the key", folderOf, undefined, identityOf, problems);
+  }
+  if (stateDir !== undefined && config.stateDir !== undefined) {
+    await judgeConfigured(rootId, config.stateDir, stateDir, "stateDir", "stateDir", folderOf, stateFolderRule(config.stateDir), identityOf, problems);
+  }
   if (problems.length > 0 || file === undefined || keyFile === undefined) throw new ConfigError(problems);
   // Each file is used where it was checked: a lexical join or a link retargeted later cannot move it into the root.
   return { ...config, root, audit: { file, keyFile }, ...(stateDir === undefined ? {} : { stateDir }) };
+}
+
+/**
+ * Adds a problem naming `field` when a folder on the configured path may
+ * not be trusted (`walkTrusted`), when the location the walk judged lies in
+ * the root, or when it is not `resolved`, the location `kernelPath` gave:
+ * a link planted and removed between the two. Later walks open that location.
+ */
+async function judgeConfigured(
+  root: Identity,
+  folder: string,
+  resolved: string,
+  field: string,
+  noun: string,
+  statOf: FolderStat,
+  judgeReal: ((real: string, info: Stats) => void) | undefined,
+  identityOf: IdentityOf,
+  problems: string[],
+): Promise<void> {
+  try {
+    const walk = await walkTrusted(folder, field, noun, statOf, () => new Error(`${field}: cannot look up its path`), judgeReal);
+    if (await insideRoot(root, walk.location, identityOf)) problems.push(`${field}: must be outside root`);
+    else if (walk.location !== resolved) problems.push(`${field}: changed while it was checked, or is spelled in another case or Unicode form than on disk; spell it as on disk`);
+  } catch (error) {
+    if (error instanceof PlacementError) problems.push(`${field}: ${error.message}`);
+    else problems.push(error instanceof Error ? error.message : String(error));
+  }
 }
 
 /**

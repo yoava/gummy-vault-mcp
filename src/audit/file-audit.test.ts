@@ -1,10 +1,11 @@
 import { createHash, createHmac } from "node:crypto";
-import { chmod, link, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { access, chmod, link, lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { AuditRecord } from "../contracts.js";
+import type { FolderStat } from "../fs/trusted-path.js";
 import { JsonlAudit, openFileAudit, type LogHandle } from "./file-audit.js";
 
 const ROOT = "/srv/example-vault";
@@ -220,5 +221,88 @@ describe("PRD-001.R19: path hash key", () => {
   it("PRD-001.R19: refuses a key shorter than 32 bytes", async () => {
     await writeFile(keyFile, Buffer.alloc(16, 7), { mode: 0o600 });
     await expect(openFileAudit({ file, keyFile, root: ROOT })).rejects.toThrow(/32/);
+  });
+});
+
+describe("TASK-015 (PRD-001.R9, R47): every folder on the audit key's path is judged", () => {
+  /** A folder `name` in `parent`, with `mode` whatever the umask. */
+  const folder = async (parent: string, name: string, mode: number): Promise<string> => {
+    const made = join(parent, name);
+    await mkdir(made);
+    await chmod(made, mode);
+    return made;
+  };
+  const ABOVE_EXPOSED = "is writable by group or other without the sticky bit; remove that access (chmod go-w) or move the key";
+
+  it("TASK-015 AC-2, AC-3: a key folder under a folder others may write is refused at creation and at load", async () => {
+    const open = await folder(await realpath(dir), "open", 0o777);
+    const key = join(await folder(open, "keys", 0o700), "audit.key");
+    const refusal = `audit key ${key}: folder ${open} on its path ${ABOVE_EXPOSED}`;
+    await expect(openFileAudit({ file, keyFile: key, root: ROOT })).rejects.toThrow(refusal);
+    await expect(access(key)).rejects.toThrow();
+    await writeFile(key, Buffer.alloc(32, 1), { mode: 0o600 });
+    await expect(openFileAudit({ file, keyFile: key, root: ROOT })).rejects.toThrow(refusal);
+  });
+
+  it("TASK-015 AC-2, AC-3: a key folder others may write is refused, naming the folder and the fix", async () => {
+    const keys = await folder(await realpath(dir), "keys", 0o777);
+    const key = join(keys, "audit.key");
+    await expect(openFileAudit({ file, keyFile: key, root: ROOT })).rejects.toThrow(
+      `audit key ${key}: its folder ${keys} is writable by group or other; move the key to a folder only its owner may write`,
+    );
+    await expect(access(key)).rejects.toThrow();
+  });
+
+  it("TASK-015 AC-2: a key folder reached through a folder symlink in an exposed folder is refused at that folder", async () => {
+    const base = await realpath(dir);
+    const keys = await folder(base, "keys", 0o700);
+    await writeFile(join(keys, "audit.key"), Buffer.alloc(32, 1), { mode: 0o600 });
+    const exposed = await folder(base, "exposed", 0o777);
+    await symlink(keys, join(exposed, "keys"));
+    const key = join(exposed, "keys", "audit.key");
+    await expect(openFileAudit({ file, keyFile: key, root: ROOT })).rejects.toThrow(`audit key ${key}: folder ${exposed} on its path ${ABOVE_EXPOSED}`);
+  });
+
+  it("TASK-015 AC-2: a key under a sticky folder such as /tmp loads; a folder on its path another user owns is refused", async () => {
+    const tmp = await mkdtemp("/tmp/audit-sticky-");
+    try {
+      await chmod(tmp, 0o700);
+      const audit = await openFileAudit({ file, keyFile: join(tmp, "audit.key"), root: ROOT });
+      await audit.close();
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+    const keys = await folder(await realpath(dir), "keys", 0o700);
+    const key = join(keys, "audit.key");
+    const me = process.getuid?.() ?? 0;
+    const ownedBy =
+      (uid: number): FolderStat =>
+      async (path) =>
+        Object.assign(await lstat(path), path === keys ? { uid } : {});
+    await expect(openFileAudit({ file, keyFile: key, root: ROOT, folderStat: ownedBy(me === 0 ? 1 : me + 1) })).rejects.toThrow(
+      `audit key ${key}: its folder ${keys} is not owned by the server's user or root; chown it to that user`,
+    );
+    const audit = await openFileAudit({ file, keyFile: key, root: ROOT, folderStat: ownedBy(0) });
+    await audit.close();
+  });
+
+  it("TASK-015 AC-2: the key is created and read in the real folder that was judged, not the path resolved again", async () => {
+    const base = await realpath(dir);
+    const good = await folder(base, "good", 0o700);
+    const bad = await folder(base, "bad", 0o700);
+    const link = join(base, "keys");
+    await symlink(good, link);
+    const retarget: FolderStat = async (path) => {
+      const info = await lstat(path);
+      if (path === good) {
+        await rm(link);
+        await symlink(bad, link);
+      }
+      return info;
+    };
+    const audit = await openFileAudit({ file, keyFile: join(link, "audit.key"), root: ROOT, folderStat: retarget });
+    await audit.close();
+    expect(await readFile(join(good, "audit.key"))).toHaveLength(32);
+    await expect(access(join(bad, "audit.key"))).rejects.toThrow();
   });
 });

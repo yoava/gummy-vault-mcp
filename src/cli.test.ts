@@ -1,5 +1,5 @@
 import type * as Fs from "node:fs";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -205,6 +205,22 @@ describe("TASK-006 AC-1 (PRD-001.R9): a platform without an open flag", () => {
     writeFileSync(join(dir, "state", "accepted-rules.json"), "{}\n", { mode: 0o600 });
     const { serve } = await commands(["O_NOFOLLOW"], [["serve", "--config", stated]]);
     expect(serve).toEqual({ code: 1, out: [], err: ["serve: open flag O_NOFOLLOW is missing on this platform"], opens: [] });
+  });
+
+  it("TASK-015 AC-1: a start whose stateDir is a link in a folder others may write is refused before the accepted state is read or recorded", async () => {
+    const exposed = join(realpathSync(dir), "exposed");
+    mkdirSync(exposed);
+    chmodSync(exposed, 0o777);
+    mkdirSync(join(dir, "elsewhere"), { mode: 0o700 });
+    symlinkSync(join(dir, "elsewhere"), join(exposed, "state"));
+    const linked = join(dir, "linked.yaml");
+    writeFileSync(linked, readFileSync(stated, "utf8").replace(join(dir, "state"), join(exposed, "state")), { mode: 0o600 });
+    const { serve, "dry-run": dryRun } = await commands([], [["serve", "--config", linked], ["dry-run", "--config", linked]]);
+    for (const result of [serve, dryRun]) {
+      expect(result?.code).toBe(1);
+      expect(result?.err.join("\n")).toContain(`stateDir: folder ${exposed} on its path is writable by group or other without the sticky bit`);
+    }
+    expect(existsSync(join(dir, "elsewhere", "accepted-rules.json"))).toBe(false);
   });
 
   it.skipIf(process.platform !== "linux")(

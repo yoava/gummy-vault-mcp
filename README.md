@@ -482,6 +482,14 @@ owns, so a link or a folder another user could change could point the
 start at one. ACLs are not checked, so keep these folders free of them,
 and off a file system that ignores ownership (FAT, a mount without
 owners), which reports every folder as the user's own.
+The same folder checks apply to `audit.keyFile`'s folder, when the key is
+read and when it is created, and to `stateDir` and every folder above it;
+each is then opened in the real folder that was checked. These setups
+are refused, since every folder above them must not be writable by group
+or other unless sticky: a folder created 0775 under umask 002 (such as
+`~/.local/state` on distributions with user-private groups), and a
+Kubernetes `emptyDir` or `fsGroup` volume above `stateDir` or the key.
+Fix them with `chmod go-w` on that folder, or make it sticky.
 `serve`, `dry-run`, `explain` and `audit` refuse the file otherwise, as
 does a start given such a `--prev-config` file, the file checked as
 opened; a FIFO is refused as not a regular file. `diff` and
@@ -531,7 +539,8 @@ documents every option. Access is set by rules
   a start refuses such a mode, and `diff` and `migrate-config` warn about it.
 - `uploadTypes` narrows the types `create` may write from bytes; see
   Uploads.
-- `stateDir` (outside the root, writable only by the server's user) keeps
+- `stateDir` (outside the root, owned and writable only by the server's
+  user, every folder above it checked as the configuration's) keeps
   the last accepted configuration; `ack` accepts a change that widens
   access, turns on writes, adds a type, makes a type uploadable, raises
   `bounds.fileBytes` or the upload bound (`min(uploadBytes, fileBytes)`),

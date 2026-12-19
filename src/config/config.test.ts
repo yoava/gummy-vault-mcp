@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { closeSync, constants as fsConstants, openSync } from "node:fs";
-import { access, chmod, lstat, mkdir, mkdtemp, realpath, rename, rm, rmdir, stat, symlink, writeFile } from "node:fs/promises";
+import { access, chmod, lstat, mkdir, mkdtemp, realpath, rename, rm, rmdir, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import type { Stats } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -468,7 +469,8 @@ describe("TASK-005 AC-5: outside-root checks by file identity", () => {
   beforeEach(async () => {
     base = await realpath(await mkdtemp(join(tmpdir(), "config-")));
     vault = join(base, "vault");
-    await mkdir(vault);
+    // 0700 whatever the umask: a folder holding a link or the state or key is judged (TASK-015).
+    await mkdir(vault, { mode: 0o700 });
   });
   afterEach(async () => {
     await rm(base, { recursive: true, force: true });
@@ -551,7 +553,7 @@ describe("TASK-005 AC-5: outside-root checks by file identity", () => {
   });
 
   it("TASK-005 AC-5 (PRD-001.R19): an outside sibling whose name extends the root's is outside", async () => {
-    await mkdir(join(base, "vault2"));
+    await mkdir(join(base, "vault2"), { mode: 0o700 });
     expect(
       await load({ file: join(base, "vault2", "audit.jsonl"), keyFile: join(base, "vault2", "audit.key"), stateDir: join(base, "vault2") }),
     ).toEqual([]);
@@ -560,7 +562,7 @@ describe("TASK-005 AC-5: outside-root checks by file identity", () => {
   it("TASK-005 AC-5 (PRD-001.R19): a folder that opens elsewhere than its resolved path names is refused", async () => {
     // A procfs magic link (/proc/<pid>/root, /proc/<pid>/cwd) reads as one path and opens another:
     // the injected stat makes magic open the root while realpath names real.
-    await mkdir(join(base, "real"));
+    await mkdir(join(base, "real"), { mode: 0o700 });
     await symlink(join(base, "real"), join(base, "magic"));
     const rootId = await stat(vault, { bigint: true });
     const identityOf: IdentityOf = (path) => (path === join(base, "magic") ? Promise.resolve(rootId) : stat(path, { bigint: true }));
@@ -573,8 +575,38 @@ describe("TASK-005 AC-5: outside-root checks by file identity", () => {
     expect(await problemsOf(path)).toEqual([]);
   });
 
+  it.each([
+    ["stateDir missing directly in a sticky folder", ["state"], ["keys", "audit.key"], "stateDir"],
+    ["a folder above stateDir missing in a sticky folder", ["a", "state"], ["keys", "audit.key"], "stateDir"],
+    ["the key's folder missing in a sticky folder", ["state"], ["keys", "audit.key"], "audit.keyFile"],
+  ] as const)("TASK-015 recheck 2 (PRD-001.R9): %s, a link planted before the realpath and removed before the walk, is refused", async (_name, stateRel, keyRel, field) => {
+    // A sticky folder, as /tmp: another user may plant a link in it. The link leads to the user's own folder.
+    const sticky = join(base, "tmp");
+    await mkdir(sticky);
+    await chmod(sticky, 0o1777);
+    const elsewhere = join(base, "elsewhere");
+    await mkdir(elsewhere, { mode: 0o700 });
+    const stateDir = join(sticky, ...stateRel);
+    const keyFile = field === "audit.keyFile" ? join(sticky, ...keyRel) : join(base, "audit.key");
+    const planted = join(sticky, field === "stateDir" ? stateRel[0] : keyRel[0]);
+    await symlink(elsewhere, planted);
+    const path = join(base, "config.yaml");
+    await writePrivate(path, configWith({ keyFile, stateDir }));
+    // The walk follows the realpaths: the link is gone when it looks at the name.
+    const racing = async (at: string): Promise<Stats> => {
+      if (at === planted) await unlink(at).catch(() => undefined);
+      return lstat(at);
+    };
+    const problems = await loadConfig(path, statIdentity, hostRootType, descriptorStat, racing).then(
+      () => [],
+      (error: unknown) => (error instanceof ConfigError ? error.problems : [String(error)]),
+    );
+    expect(problems).toEqual([`${field}: changed while it was checked, or is spelled in another case or Unicode form than on disk; spell it as on disk`]);
+  });
+
   it("TASK-005 AC-5 (PRD-001.R19): audit and state are used where they were checked, also through an outward link/..", async () => {
-    await mkdir(join(base, "far", "sub"), { recursive: true });
+    // 0700 whatever the umask: the audit key and stateDir refuse a folder above them that others may write (TASK-015).
+    await mkdir(join(base, "far", "sub"), { recursive: true, mode: 0o700 });
     await symlink(join(base, "far", "sub"), join(vault, "up"));
     // Lexically inside the root; the kernel follows up out of it first, so these are base/far/...
     const up = join(vault, "up");
@@ -939,5 +971,63 @@ describe("TASK-006 AC-5 (PRD-001.R9, W31): the socket mode at load", () => {
 
   it("TASK-006 AC-5: parsing, which diff and migrate-config use, accepts the older wide mode", () => {
     expect(parseConfig(withMode("0o666")).http.socketMode).toBe(0o666);
+  });
+});
+
+describe("TASK-015 (PRD-001.R9, R47): stateDir and the audit key are judged as configured", () => {
+  let base: string;
+  let exposed: string;
+  let path: string;
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), "config-")));
+    await mkdir(join(base, "vault"));
+    exposed = join(base, "exposed");
+    await mkdir(exposed);
+    await chmod(exposed, 0o777);
+    await mkdir(join(base, "elsewhere"), { mode: 0o700 });
+    path = join(base, "config.yaml");
+  });
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  const write = (fields: { keyFile?: string; stateDir?: string }): Promise<void> =>
+    writePrivate(
+      path,
+      `${rulesMinimal
+        .replace("/srv/vault", join(base, "vault"))
+        .replace(/^ {2}file: .*$/mu, `  file: ${join(base, "audit.jsonl")}`)
+        .replace(/^ {2}keyFile: .*$/mu, `  keyFile: ${fields.keyFile ?? join(base, "audit.key")}`)}${
+        fields.stateDir === undefined ? "" : `stateDir: ${fields.stateDir}\n`
+      }`,
+    );
+
+  const problems = (): Promise<readonly string[]> =>
+    loadConfig(path).then(
+      () => [],
+      (error: unknown) => (error instanceof ConfigError ? error.problems : [String(error)]),
+    );
+
+  it("TASK-015 AC-1: a link in a folder others may write is refused where the configuration names it, not where it leads", async () => {
+    await symlink(join(base, "elsewhere"), join(exposed, "state"));
+    await symlink(join(base, "elsewhere"), join(exposed, "keys"));
+    await write({ stateDir: join(exposed, "state"), keyFile: join(exposed, "keys", "audit.key") });
+    const above = `folder ${exposed} on its path is writable by group or other without the sticky bit; remove that access (chmod go-w) or move`;
+    expect(await problems()).toEqual([`audit.keyFile: ${above} the key`, `stateDir: ${above} stateDir`]);
+  });
+
+  it("TASK-015 AC-1: a stateDir or key folder that does not exist yet is judged by the folders that do", async () => {
+    await write({ stateDir: join(exposed, "a", "state"), keyFile: join(exposed, "b", "audit.key") });
+    const above = `folder ${exposed} on its path is writable by group or other without the sticky bit; remove that access (chmod go-w) or move`;
+    expect(await problems()).toEqual([`audit.keyFile: ${above} the key`, `stateDir: ${above} stateDir`]);
+  });
+
+  it("TASK-015 AC-1: a stateDir and key under folders only their owner may write, existing or not, load", async () => {
+    await chmod(exposed, 0o755);
+    await mkdir(join(exposed, "state"), { mode: 0o700 });
+    await write({ stateDir: join(exposed, "state"), keyFile: join(exposed, "keys", "audit.key") });
+    expect(await problems()).toEqual([]);
+    await write({ stateDir: join(exposed, "later", "state") });
+    expect(await problems()).toEqual([]);
   });
 });

@@ -45,11 +45,11 @@ Highest first. An item leaves in the commit that does it.
    given case, so a differently cased path inside the root passes).
    TASK-006 landed ADR-004 Order of work step 1 (platform-neutral
    fail-closed fixes), the configuration owner, mode and path check, and
-   the socket mode bound. After it: the same full-path folder walk for
-   `stateDir` and the audit key, still checked one level by path
-   (`accepted.ts`); a one-link check on the configuration and accepted-state
-   reads (TASK-005 AC-5's boundary), then an ADR-004 revision for the
-   native addon (M2, W2) and CI on all three; Windows parity of a leading
+   the socket mode bound; TASK-015 extended that folder walk to
+   `stateDir` and the audit key. After it: a one-link check on the
+   configuration and accepted-state reads (TASK-005 AC-5's boundary), then an ADR-004 revision for the
+   native addon (M2, W2) and CI on all three; a stateDir or key path spelled in another case or Unicode form than on
+   disk is refused, where it could compare by file identity; Windows parity of a leading
    space before a device name (` NUL.md`, which Windows strips). Development on macOS also fails `make verify` in the
    scaffold's gate scripts (upstream).
 2. Link scrubbing (R8) and attachment visibility (R49): denied targets
