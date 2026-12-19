@@ -141,12 +141,19 @@ describe("TASK-017 AC-2 (PRD-001.R22): the socket is created at its mode", () =>
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("TASK-017 AC-2: listen.ts has no chmod in any form: it imports only lstat and unlink from the file system and starts no process", () => {
+  it("TASK-017 AC-2: listen.ts makes no path call after the bind: its whole import list is fixed, with no dynamic import, require or builtin lookup", () => {
     const code = readFileSync(new URL("./listen.ts", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//gu, "").replace(/^\s*\/\/.*$/gmu, "");
     expect(code).not.toMatch(/chmod/iu);
-    expect(code).not.toMatch(/child_process|\bspawn|\bexec/u);
-    const fsImports = [...code.matchAll(/^import\s+(.*?)\s+from\s+"(node:fs[^"]*|fs[^"]*)"/gmu)].map((m) => `${m[1] ?? ""} from ${m[2] ?? ""}`);
-    expect(fsImports).toEqual(["{ lstat, unlink } from node:fs/promises"]);
+    expect(code).not.toMatch(/child_process|\bspawn|\bexec|\bimport\s*\(|\brequire\b|getBuiltinModule|\bprocess\s*\[/u);
+    const imports = [...code.matchAll(/\bimport\b([^;]*?)\bfrom\s*(["'])([^"']*)\2/gu)].map((m) => `${(m[1] ?? "").replace(/\s+/gu, " ").trim()} from ${m[3] ?? ""}`);
+    expect(imports).toEqual([
+      "{ lstat, unlink } from node:fs/promises",
+      "type { Server } from node:http",
+      "{ connect, isIP } from node:net",
+      "{ isAbsolute } from node:path",
+      "type { Config } from ../contracts.js",
+    ]);
+    expect(code.match(/\bimport\b/gu)).toHaveLength(imports.length);
   });
 
   it.each([0o600, 0o660, 0o640, 0o700])("TASK-017 AC-2: mode %o is the mode right after the bind", async (mode) => {

@@ -1,5 +1,5 @@
 ---
-status: active
+status: closed
 release: r04-socket
 number: 017
 size: M
@@ -22,8 +22,8 @@ TASK-006 AC-4 and TASK-015 extends to `http.socket`.
   the audit log or key is created. A setgid folder that is not group
   writable (the runbook's `2750 <user> cloudflared`) passes. A socket
   folder that does not exist is refused at load: `http.socket: folder
-  <path> does not exist; create it (systemd RuntimeDirectory= or tmpfiles)
-  before start`, so no unjudged folder can be made or linked before the bind.
+  <path> does not exist; create it before start (tmpfiles.d, or
+  RuntimeDirectory= in a system unit)`, so no unjudged folder can be made or linked before the bind.
 - AC-2: the socket is bound in the real folder judged, and is created at
   `http.socketMode` directly (umask `0o777 & ~mode` around the bind, then
   restored); no `chmod` follows the bind. A test shows the mode after bind
@@ -89,6 +89,16 @@ Fable round; recheck only if a fix touches security.
 
 ## Independent review
 
+Reviewer: Claude Fable 5.2 (tier 1, adversarial; other-family review owed while Codex is capped).
+Verdict: accepted
+Accepted on a727ac9, after three rounds.
+
+- Round 1 on 6a80d69 found it broken. High: a missing socket folder passed load and was never judged before the bind. Medium: the walk of the path as configured was untested. Low: the umask claim, a gap in the no-chmod proof, and a changelog omission. All were fixed in 39ea763.
+- The recheck on 39ea763 found a blocker. A separate existence check let a folder that vanished before the walk pass, in about 14% of racing loads. Fixed in a727ac9: the walk that judges now decides existence.
+- Recheck 2 on a727ac9 accepted it: 0 of 20000 racing loads passed. Its last Low (the import check missed multi-line, single-quoted and dynamic imports) and its Nit (the refusal named `RuntimeDirectory=` without the system-unit limit) were fixed in the closing commit. Each named bypass fails the test, by mutation.
+
 ## Outcome
 
-Pending.
+- [x] AC-1: the socket's folders are judged at load by the TASK-015 walk, which also decides existence; a missing folder is refused; the runbook's `2750` folder loads.
+- [x] AC-2: the socket binds in the real folder judged, at its mode, with no path call after the bind; the umask is restored on success and failure.
+- [x] AC-3: README, CHANGELOG and the runbook state the folder rule; tmpfiles.d for a user unit, `RuntimeDirectory=` only in a system unit.

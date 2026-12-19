@@ -576,7 +576,7 @@ async function socketPlace(
   if (place === undefined) return undefined;
   // A folder made after this judgment would be unjudged: another user could make or link it before the bind.
   // The walk that judges decides existence, so a folder removed between two lookups is refused too.
-  const missing = `http.socket: folder ${dirname(socket)} does not exist; create it (systemd RuntimeDirectory= or tmpfiles) before start`;
+  const missing = `http.socket: folder ${dirname(socket)} does not exist; create it before start (tmpfiles.d, or RuntimeDirectory= in a system unit)`;
   await judgeConfigured(root, dirname(socket), dirname(place), "http.socket", "the socket", folderOf, undefined, identityOf, problems, missing);
   return problems.length === before ? place : undefined;
 }

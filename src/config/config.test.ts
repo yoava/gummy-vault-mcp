@@ -1100,7 +1100,7 @@ describe("TASK-017 AC-1, AC-2 (PRD-001.R22, PRD-001.R9): the socket's folder is 
     const sticky = await folder("tmp", 0o1777);
     const missing = join(sticky, "late");
     expect(await load(join(missing, "mcp.sock"))).toEqual([
-      `http.socket: folder ${missing} does not exist; create it (systemd RuntimeDirectory= or tmpfiles) before start`,
+      `http.socket: folder ${missing} does not exist; create it before start (tmpfiles.d, or RuntimeDirectory= in a system unit)`,
     ]);
     for (const name of ["audit.jsonl", "audit.key"]) await expect(access(join(base, name))).rejects.toThrow("ENOENT");
   });
@@ -1116,7 +1116,7 @@ describe("TASK-017 AC-1, AC-2 (PRD-001.R22, PRD-001.R9): the socket's folder is 
       return info;
     };
     expect(await load(join(late, "mcp.sock"), vanishing)).toEqual([
-      `http.socket: folder ${late} does not exist; create it (systemd RuntimeDirectory= or tmpfiles) before start`,
+      `http.socket: folder ${late} does not exist; create it before start (tmpfiles.d, or RuntimeDirectory= in a system unit)`,
     ]);
   });
 
