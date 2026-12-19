@@ -53,9 +53,10 @@ Guarantees, which bound every choice below (W88 default; the choices
 alone did not converge over six review rounds):
 
 1. No dropped tag. A separate pass reads every `#` run in the body,
-   ignoring context (code, HTML, math, comments, links): its tag
-   characters, and each shorter tag a viewer may end it at (the choices on
-   punctuation and underscores below). Each one the scanner does not call
+   ignoring context (code, HTML, math, comments, links) and emphasis: its
+   tag characters, the part before its first unsure character (the choice
+   on punctuation below), and the part before each underscore, whatever
+   surrounds it (emphasis may end the tag there). Each one the scanner does not call
    sure is maybe. A note that still starts with a byte order mark after
    decoding strips one (Obsidian strips a second) has unknown properties
    and tags.
@@ -79,8 +80,12 @@ alone did not converge over six review rounds):
      after a line, since the last blank one, with a list or quote marker
      (findings 3, 6, 7, FR2-3, FR3-4);
    - `$$` and `%%` anywhere (finding 3, T10, T10a, FR4-1);
+   - an underscore beside a non-ASCII character: Obsidian's flanking test
+     takes it for no letter or number, CommonMark may not (Codex review of
+     4fcf9b7, finding 1);
    - a tab, or whitespace other than a space or tab, after a list or quote
-     marker (findings 4 and 10, FR3-5).
+     marker or a task box (findings 4 and 10, FR3-5; Codex review of
+     4fcf9b7, finding 3).
 
 Choices made where the sources are silent, each fail closed:
 
@@ -105,9 +110,10 @@ Choices made where the sources are silent, each fail closed:
   `\` before its first `)` may hold a title that `)` does not close: it
   runs to the line end, and the lines after it up to an empty line are
   maybe (quote counts cannot tell where a title ends).
-- An underscore run in a tag at its end or before a character that is no
-  letter, number or mark may close emphasis, where Obsidian ends the tag
-  (`_a #x_` tags `x`): the tag and the part before the run are maybe.
+- An underscore run in a tag at its end or before a character other than
+  an ASCII letter or digit may close emphasis, where Obsidian ends the tag
+  (`_a #x_` and `_ #x_é` tag `x`): the tag is maybe (and, by guarantee 1,
+  the part before every underscore).
   After two or more underscores earlier in the paragraph, Obsidian may
   end a tag inside any run of two or more (`__ #x__a` tags `x`): the tag
   and each such part are maybe.
@@ -134,7 +140,8 @@ Choices made where the sources are silent, each fail closed:
   lone CR has unknown properties and tags.
 - A line ending inside an inline construct that may continue (an HTML
   tag or attribute, a link destination or title, a reference definition
-  title, a wikilink, odd or escaped `$`, a `\` before a backtick, a code span
+  title, a wikilink, any `$` (inline math may span lines whatever the
+  line's count: `$ $`, `#x`, `$`), a `\` before a backtick, a code span
   holding a delimiter that opened before it in the paragraph) makes the following lines maybe up to an
   empty line (Obsidian continues it, and an HTML block, past a line of
   spaces or tabs); after a comment, math or HTML block closes, an indented
@@ -168,8 +175,12 @@ Choices made where the sources are silent, each fail closed:
   markers) and as frontmatter from the first line to the next line
   starting with `---`, the body after those three characters (Obsidian's
   metadata parser). A tag is sure only when every reading makes it sure;
-  a reading whose YAML is unparseable, over 64 KiB or holds a non-text
-  tag value makes the note's tags unknown.
+  a reading whose YAML is unparseable, over 64 KiB, holds more than 100
+  aliases (`MAX_ALIASES`; the parser resolves each against every earlier
+  node) or holds a non-text tag value makes the note's tags unknown. An
+  explicit YAML tag on any node of a reading's YAML (`!!binary x`, which
+  Obsidian rejects and the parser accepts) leaves its declared tags
+  maybe.
 - When the scanner cannot tell where a construct ends (a fence line
   inside another open construct, a fence line less indented than its
   opener, `%%`, `$$` or `<!--` inside a code span, a `%%` or `$$` line
@@ -206,8 +217,9 @@ Acceptance:
 - AC-4: Frontmatter as in Spec: `tags` list and one-tag string sure;
   multi-word strings, leading `#`, digits-only items, `tag` and other
   spellings maybe; non-text values unknown. A `---`-prefixed YAML line,
-  a marker with trailing blanks or more after it, and two keys folding to
-  `tags` leave no declared tag sure, and a tag after a `---` prefix line
+  a marker with trailing blanks or more after it, two keys folding to
+  `tags`, and an explicit YAML tag anywhere in the frontmatter leave no
+  declared tag sure, and a tag after a `---` prefix line
   is maybe (Codex review of 3d846fd, finding 2).
 - AC-5: `explain` prints maybe tags; README and ADR-003 state how tags
   are read; plan backlog item 4 is removed.
@@ -224,8 +236,10 @@ Acceptance:
   (`MAX_MARK_RUN`, the UAX #15 stream-safe bound) combining marks in a
   row makes tags unknown without being folded (Codex review of 3d846fd,
   finding 4); so does a tag with more than 30 (`MAX_EMPHASIS_ENDS`)
-  underscore runs that may close emphasis, and a 1 MiB tag of such runs
-  is read in under a second.
+  underscores, a 1 MiB tag of underscore runs is read in under a
+  second, and distinct tags of 30 underscores in time linear in their
+  count. Frontmatter aliases resolve in linear time: more than 100
+  (`MAX_ALIASES`) make properties and tags unknown.
 
 ## Scope
 
@@ -609,6 +623,32 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       42 of 45 sure before, 19 after (tables 16, inline HTML with a
       quote 5, comment 1); package READMEs 174 of 206 before, 56
       after (reference definitions 50, comments 25, tables 19).
+  - Round 7, Codex review of 4fcf9b7 (other family), four High, one
+    Medium, one Low, each reproduced in code and against Obsidian
+    1.15.1's metadata worker. Fixed by class: the candidate pass
+    ignores emphasis and keeps the part before every underscore
+    (`_ #x_é` dropped `x`); the sure test's flanking check is ASCII,
+    as Obsidian's is, and an underscore beside a non-ASCII character
+    joins the construct list; any `$` carries to the next line up to
+    an empty line (`$ $`, `#x`, `$` was sure); the container check
+    reads a task box and the whitespace after it
+    (`- [ ]     \f #x` was sure); an explicit YAML tag leaves declared
+    tags maybe (`a: !!binary x`, which Obsidian rejects); more than
+    100 aliases make frontmatter unparseable (7,500 alias pairs took
+    476 ms, now 26 ms). `#🇺🇸` (Low) recorded, not fixed: no selector
+    can name it. 18 tests failed before (17 new, plus the property
+    test extended to underscore parts), pass after; a timing test for
+    distinct tags of 30 underscores (4,000 against 1,000 tags) failed
+    against a quadratic filter found in this round (1,303 ms against a
+    921 ms bound) and passes. Fuzzers at 0 hits: an
+    extended fuzz5 (task boxes, non-ASCII underscores, `$ $`, YAML
+    tags, aliases), which found each class against 4fcf9b7; fuzz.mjs
+    fence 5, body 2, fm 7; linkfuzz link 0, list 4, list2 1, tick 2;
+    regress against 4fcf9b7, seed 11, body and fm: 0 worse, 0 more
+    unknown. Precision against 4fcf9b7 unchanged: `#probe` sure in
+    3 of 3, 19 of 45 and 56 of 206 notes, and on 385 of 1,279 and
+    556 of 6,082 sampled lines; the cost is a maybe tag for the part
+    before each underscore.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without

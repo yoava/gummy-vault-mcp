@@ -488,20 +488,23 @@ documents every option. Access is set by rules
   body, one inside a closed fenced code block included, is maybe, so a
   misread never drops a tag. A note holding a table, a footnote or link
   reference definition, an HTML block or comment, inline HTML with a
-  quote, a fence in a list item, `$$`, `%%`, or a tab or odd whitespace
-  after a list or quote marker has no sure body tag: readers disagree
-  there. A tag a viewer might read differently (inline code, comments,
-  HTML, math, links and reference definitions, a `#` after punctuation,
-  the legacy `tag` key, frontmatter whose markers or keys readers may
-  take another way) makes a `tag` selector naming it unknown,
-  so a limit or deny using it matches whether or not it sits under `not`.
-  A tag ending in an underscore run that may close emphasis (`_a #x_`)
-  is maybe, and so is the part before the run; after `__` earlier in
-  its paragraph, so is a tag holding `__` (`__ #x__a`) and each part
-  before such a run. A tag or frontmatter key
-  with more than 30 combining marks in a row, or a tag with more than 30
-  such underscore runs, makes the note's tags unknown; so does a second
-  byte order mark at the note's start.
+  quote, a fence in a list item, `$$`, `%%`, an underscore beside a
+  non-ASCII character, or a tab or odd whitespace after a list or quote
+  marker or a task box has no sure body tag: readers disagree there. A
+  tag a viewer might read differently (inline code, comments, HTML, math,
+  lines after a `$` up to an empty line, links and reference definitions,
+  a `#` after punctuation, the legacy `tag` key, frontmatter whose
+  markers or keys readers may take another way, frontmatter holding an
+  explicit YAML tag such as `!!binary`) makes a `tag` selector naming it
+  unknown, so a limit or deny using it matches whether or not it sits
+  under `not`. The part of a tag before each underscore is maybe, since
+  emphasis may end the tag there (`_a #x_`); a tag ending in an
+  underscore run that may close emphasis is maybe too, and so, after
+  `__` earlier in its paragraph, is a tag holding `__` (`__ #x__a`). A
+  tag or frontmatter key with more than 30 combining marks in a row, a
+  tag with more than 30 underscores makes the note's tags unknown;
+  frontmatter with more than 100 aliases or a second byte order mark at
+  the note's start makes its properties and tags unknown.
   A selector nests at most 32 deep and expands to at most 10,000 tests,
   counting named selectors as written out; a `property` value must be a
   finite number, a string, a boolean or null.

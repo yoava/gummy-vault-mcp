@@ -305,11 +305,12 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
   });
 
   it("TASK-009 AC-3 (PRD-001.R62): a double underscore between letters stays sure with none before it in the paragraph", () => {
-    expect(read("__\n\n#a__b _c\n")).toEqual({ sure: ["a__b"], maybe: [] });
+    // The parts before each underscore are maybe, as candidates (round 7, finding 1).
+    expect(read("__\n\n#a__b _c\n")).toEqual({ sure: ["a__b"], maybe: ["a", "a_"] });
   });
 
   it("TASK-009 AC-3 (PRD-001.R62): an underscore between letters or numbers keeps a tag sure", () => {
-    expect(read("#to_do #a_1 #a__b\n")).toEqual({ sure: ["a_1", "a__b", "to_do"], maybe: [] });
+    expect(read("#to_do #a_1 #a__b\n")).toEqual({ sure: ["a_1", "a__b", "to_do"], maybe: ["a", "a_", "to"] });
   });
 
   it.each([
@@ -502,8 +503,9 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expectMaybeX(`${text}\n`);
   });
 
-  it("TASK-009 AC-3 (PRD-001.R62): math closed on its line ends there", () => {
-    expect(read("$a$\n#y\n$\n")).toEqual({ sure: ["y"], maybe: [] });
+  it("TASK-009 AC-3 (PRD-001.R7): math may span lines after any dollar, up to an empty line", () => {
+    expect(read("$a$\n#y\n$\n")).toEqual({ sure: [], maybe: ["y"] });
+    expect(read("$a$\n\n#y\n")).toEqual({ sure: ["y"], maybe: [] });
   });
 
   it.each([
@@ -623,6 +625,15 @@ describe("TASK-009 AC-6: linear scanning", () => {
     );
   }
 
+  it("TASK-009 AC-6: distinct tags of 30 underscores are read in time linear in their count", () => {
+    const tags = (count: number): string => Array.from({ length: count }, (_, i) => `#t${String(i)}${"_a".repeat(30)}`).join(" ");
+    // Four times the tags allocate four times the parts: allow twice that for collection; matching each candidate against every sure tag took sixteen.
+    const quarter = fastest(tags(1000));
+    const whole = fastest(tags(4000));
+    expect(whole).toBeLessThan(8 * quarter + 50);
+    expect(whole).toBeLessThan(1000);
+  });
+
   it("TASK-009 AC-6: a fence opener whose info string holds U+2028 is one line, read in linear time", () => {
     expect(read("~~~\u2028\n~~~\n#x\n~~~\n")).toEqual({ sure: ["x"], maybe: [] });
     expect(fastest(`${"~".repeat(40_000)}\u2028\n~~~\n#x\n~~~\n`)).toBeLessThan(1000);
@@ -641,7 +652,7 @@ describe("TASK-009 AC-6: linear scanning", () => {
     expect(fastest(`#a${marks(48_000)}\n`)).toBeLessThan(1000);
   });
 
-  it("TASK-009 AC-6 (PRD-001.R46): a tag with more than 30 underscore runs that may close emphasis makes tags unknown", () => {
+  it("TASK-009 AC-6 (PRD-001.R46): a tag with more than 30 underscores makes tags unknown", () => {
     expect(read(`#a${"_-".repeat(30)} #b\n`)).not.toBe("unknown");
     expect(read(`#a${"_-".repeat(31)} #b\n`)).toBe("unknown");
     expect(fastest(`#a${"_-".repeat(500_000)}\n`)).toBeLessThan(1000);
@@ -693,7 +704,7 @@ describe("TASK-009 no dropped tag (Fable adversary 5, findings 1 to 3)", () => {
       ...["#x", " #x", "#y", " #y ", "#x_", "_a", "__", "\n", "\n", "\n\n", " ", "    ", "\t", "- ", "> ", "1. ", "2. "],
       ...["~~~", "```", "~~~~", "`", "``", "[a]", "[a]:", "[^1]:", "](", ")", '"', "'", "<", ">", "\\", "[[", "]]"],
       ...["%%", "$$", "$", "<!--", "-->", "<div>", "<b c=\"", "---", "|", "-|-", "a|b", "# ", "*", "\r\n", "\uFEFF"],
-      ...["\u00A0", "\f", "b", "c d"],
+      ...["\u00A0", "\f", "b", "c d", "#x_y", "_é", "é", "_\u0663", "#x__y_", "[ ] ", "$ $"],
     ];
     const missed: string[] = [];
     for (const note of notes(72, 20_000, parts)) {
@@ -702,7 +713,9 @@ describe("TASK-009 no dropped tag (Fable adversary 5, findings 1 to 3)", () => {
       const read = new Set([...found.sure, ...found.maybe]);
       for (const match of note.matchAll(HASH_TAG)) {
         const tag = match[1] ?? "";
-        if (!isDigits(tag) && !read.has(tag)) missed.push(`${JSON.stringify(note)}: ${tag}`);
+        // The tag and the part before each underscore, which may close emphasis (round 7, finding 1).
+        const parts = [tag, ...Array.from(tag.matchAll(/_/gu), (under) => tag.slice(0, under.index))];
+        for (const part of parts) if (part !== "" && !isDigits(part) && !read.has(part)) missed.push(`${JSON.stringify(note)}: ${part}`);
       }
     }
     expect(missed.slice(0, 5)).toEqual([]);
@@ -819,5 +832,74 @@ describe("TASK-009 tag alphabet (Codex review of 3d846fd, other checks)", () => 
     });
     expect(flag.ok).toBe(false);
     expect(refusing("#secret/🇫🇷\n")).toContain("secret");
+  });
+});
+
+describe("TASK-009 round 7 (Codex review of 4fcf9b7)", () => {
+  it.each([
+    ["an opener", "_ #x_é"],
+    ["an opener and a letter after it", "_a #x_ä"],
+    ["an opener, before a non-ASCII digit", "_ #x_\u0663"],
+    ["a strong opener", "__ #x_é"],
+  ])("TASK-009 AC-3 (PRD-001.R7): an underscore before a non-ASCII character after %s may end the tag", (_, text) => {
+    const [, tag = ""] = /#(\S+)/u.exec(text) ?? [];
+    expect(read(text)).toEqual({ sure: [], maybe: ["x", tag].sort() });
+  });
+
+  it("TASK-009 AC-1 (PRD-001.R7): the part before any underscore is a candidate, whatever follows it", () => {
+    expect(read("%%\n#x_y\n")).toEqual({ sure: [], maybe: ["x", "x_y"] });
+    expect(read("%%\n#a_b__c\n")).toEqual({ sure: [], maybe: ["a", "a_b", "a_b_", "a_b__c"] });
+  });
+
+  it.each([
+    ["multiline inline math after an even dollar count", "$ $\n#x\n$"],
+    ["multiline inline math after a closed pair", "$a$ $ $\n#x\n$"],
+    ["a form feed after a task box's gap", "- [ ]     \f #x"],
+    ["a no-break space right after a task box", "- [ ]\u00A0    #x"],
+    ["a form feed after an ordered task box", "1. [x]     \f #x"],
+  ])("TASK-009 AC-3 (PRD-001.R7): a tag after %s is never sure", (_, text) => {
+    expect(read(text)).toEqual({ sure: [], maybe: ["x"] });
+  });
+
+  it.each([
+    ["an underscore after a non-ASCII character", "a é_b\n"],
+    ["an underscore before a non-ASCII character", "a b_é\n"],
+  ])("TASK-009 AC-3 (PRD-001.R7): a note holding %s has no sure body tag", (_, text) => {
+    expect(read(`#real\n\n${text}`)).toEqual({ sure: [], maybe: ["real"] });
+  });
+
+  it.each([
+    ["an invalid binary value", "a: !!binary x"],
+    ["a valid binary value", "a: !!binary eA=="],
+    ["a string tag on the tags value", "tags: !!str z"],
+    ["a string tag on a key", "!!str k: b"],
+  ])("TASK-009 AC-4 (PRD-001.R7): frontmatter holding %s leaves no declared tag sure", (_, line) => {
+    const declared = line.startsWith("tags:") ? "" : "tags: [x]\n";
+    const found = read(`---\n${declared}${line}\n---\n#b\n`);
+    if (found === "unknown") throw new Error("tags unknown");
+    expect(found.sure).toEqual(["b"]);
+    expect(found.maybe.length).toBe(1);
+  });
+
+  /** The fastest of three runs, in milliseconds. */
+  function fastest(text: string): number {
+    return Math.min(
+      ...[0, 1, 2].map(() => {
+        const started = performance.now();
+        read(text);
+        return performance.now() - started;
+      }),
+    );
+  }
+
+  it("TASK-009 AC-6: frontmatter aliases are resolved in linear time; more than 100 make tags unknown", () => {
+    const aliases = (pairs: number): string => `---\ntags: [t]\na: [${"&a x,*a,".repeat(pairs)}]\n---\n#x\n`;
+    expect(read(aliases(100))).toEqual({ sure: ["t", "x"], maybe: [] });
+    expect(read(aliases(101))).toBe("unknown");
+    // Four times the aliases take at most about four times as long; resolving each against every earlier node took sixteen.
+    const quarter = fastest(aliases(2000));
+    const whole = fastest(aliases(8000));
+    expect(whole).toBeLessThan(4 * quarter + 50);
+    expect(whole).toBeLessThan(1000);
   });
 });

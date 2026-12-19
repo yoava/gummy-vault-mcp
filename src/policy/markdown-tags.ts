@@ -12,8 +12,9 @@
  * cannot tell where a construct ends, every later line is maybe.
  *
  * Guarantee: no dropped tag. A separate pass reads every "#" run in the
- * body, ignoring context; each one the scanner does not call sure is maybe,
- * so a misread construct can make a tag maybe but never absent.
+ * body, ignoring context and emphasis: the tag and the part before each
+ * underscore in it. Each one the scanner does not call sure is maybe, so a
+ * misread construct can make a tag maybe but never absent.
  *
  * Guarantee: sure only where the scanner is proven. A note holding any
  * construct the reviews kept finding misreads in (`unproven`) has no sure
@@ -30,9 +31,8 @@ export interface BodyTags {
 type LineClass = "prose" | "code" | "maybe";
 
 /**
- * The most underscore runs in one tag that may close emphasis; each adds a
- * maybe prefix, so more would cost quadratic time (AC-6) and make tags
- * unknown.
+ * The most underscores in one tag; each adds a maybe prefix, so more would
+ * cost quadratic time (AC-6) and make tags unknown.
  */
 export const MAX_EMPHASIS_ENDS = 30;
 
@@ -68,55 +68,46 @@ type Reference =
 
 /**
  * Sure and maybe inline tag bodies of a note body (the text after
- * frontmatter), each distinct; undefined when a tag has more than
- * MAX_EMPHASIS_ENDS possible ends.
+ * frontmatter), each distinct; undefined when a tag holds more than
+ * MAX_EMPHASIS_ENDS underscores.
  */
 export function bodyTags(body: string): BodyTags | undefined {
   if (!body.includes("#")) return { sure: [], maybe: [] };
-  const lines = body.split(/\r\n|\r|\n/u);
-  const candidates = tagCandidates(body, lines);
+  const candidates = tagCandidates(body);
   if (candidates === undefined) return undefined;
+  const lines = body.split(/\r\n|\r|\n/u);
   // The candidates hold every tag and part the scanner would give: without a sure reading, they are the answer.
   if (unproven(body, lines) !== undefined) return { sure: [], maybe: candidates };
-  const scanned = scanTags(body, lines);
-  if (scanned === undefined) return undefined;
-  const sure = new Set(scanned.sure);
-  const maybe = new Set(scanned.maybe);
-  for (const tag of candidates) if (!sure.has(tag)) maybe.add(tag);
-  return { sure: [...sure], maybe: [...maybe] };
+  const sure = new Set(scanTags(body, lines));
+  return { sure: [...sure], maybe: candidates.filter((tag) => !sure.has(tag)) };
 }
 
 /**
  * Every tag a viewer's tag syntax could read in `body`, wherever it sits:
- * each "#" run's tag characters and each shorter tag a viewer may end it
- * at. Undefined when a tag has more than MAX_EMPHASIS_ENDS possible ends.
+ * each "#" run's tag characters, the part before its first unsure
+ * character, and the part before each underscore (where emphasis may end
+ * it, whatever surrounds the underscore). Undefined when a tag holds more
+ * than MAX_EMPHASIS_ENDS underscores.
  */
-function tagCandidates(body: string, lines: readonly string[]): string[] | undefined {
+function tagCandidates(body: string): string[] | undefined {
   const found = new Set<string>();
-  /** Per distinct tag, without and with a double underscore before it: already read. */
-  const seen = [new Set<string>(), new Set<string>()] as const;
-  /** Whether a double underscore came since the last empty line, which ends every paragraph. */
-  let strongSeen = false;
-  // Most notes hold no double underscore: read them whole.
-  for (const line of body.includes("__") ? lines : [body]) {
-    const strongBefore = strongSeen;
-    const firstStrong = line.indexOf("__");
-    strongSeen = line === "" ? false : strongSeen || firstStrong >= 0;
-    if (!line.includes("#")) continue;
-    for (const match of line.matchAll(HASH_TAG)) {
-      const tag = match[1] ?? "";
-      const strong = strongBefore || (firstStrong >= 0 && firstStrong < match.index);
-      const done = seen[strong ? 1 : 0];
-      if (done.has(tag)) continue;
-      done.add(tag);
-      const ends = emphasisEnds(tag, strong);
-      if (ends === undefined) return undefined;
-      for (const part of [tag, unsurePrefix(tag), ...ends]) if (part !== undefined && part !== "" && !isDigits(part)) found.add(part);
+  const seen = new Set<string>();
+  for (const match of body.matchAll(HASH_TAG)) {
+    const tag = match[1] ?? "";
+    if (seen.has(tag)) continue;
+    seen.add(tag);
+    const parts = [tag, unsurePrefix(tag)];
+    for (let at = tag.indexOf("_"); at >= 0; at = tag.indexOf("_", at + 1)) {
+      if (parts.length === MAX_EMPHASIS_ENDS + 2) return undefined;
+      parts.push(tag.slice(0, at));
     }
+    for (const part of parts) if (part !== undefined && part !== "" && !isDigits(part)) found.add(part);
   }
   return [...found];
 }
 
+/** An underscore beside a non-ASCII character, which Obsidian takes for no letter or number and CommonMark may. */
+const UNICODE_FLANKED = /_\P{ASCII}|\P{ASCII}_/u;
 /** Whitespace other than a space or tab, which some readers take for a blank and Obsidian does not. */
 const ODD_SPACE = /[^\S \t]|[\u0085\u200B]/u;
 /** A line made only of table delimiter row characters, container markers and whitespace. */
@@ -128,11 +119,14 @@ const DELIMITER_ROW = /^[-|:>+*.)0-9\s\u0085\u200B]*$/u;
  * delimiter row, a footnote or link reference definition, an HTML block,
  * an HTML comment, inline HTML with a quote after it before an empty line,
  * a fence in a list item or, with no quote marker, right after a container
- * line, `$$`, `%%`, and a tab or odd whitespace after a list or quote
- * marker. Context is ignored: a construct inside code counts too.
+ * line, `$$`, `%%`, an underscore beside a non-ASCII character (readers
+ * disagree on whether it may close emphasis), and a tab or odd whitespace
+ * after a list or quote marker or a task box. Context is ignored: a
+ * construct inside code counts too.
  */
 function unproven(body: string, lines: readonly string[]): string | undefined {
   if (body.includes("$$")) return "math";
+  if (UNICODE_FLANKED.test(body)) return "underscore beside a non-ASCII character";
   if (body.includes("%%")) return "percent comment";
   if (body.includes("<!--")) return "HTML comment";
   let listEver = false;
@@ -161,7 +155,7 @@ function unproven(body: string, lines: readonly string[]): string | undefined {
     }
     const prefix = containerPrefix(line);
     if (prefix.odd !== undefined) return prefix.odd;
-    // Without a tab or odd whitespace, stripContainers stops where containerPrefix does, or at a task box's "[".
+    // Without a tab or odd whitespace, stripContainers stops where containerPrefix does.
     const stripped = prefix.end < line.length && "[<`~".includes(line.charAt(prefix.end)) ? stripContainers(line) : "";
     if (stripped.startsWith("[^")) return "footnote definition";
     if (referenceStart(stripped) !== undefined) return "reference definition";
@@ -183,27 +177,36 @@ function unproven(body: string, lines: readonly string[]): string | undefined {
 }
 
 /**
- * The container markers at a line's start: whether a list or quote marker
- * is among them, a tab or odd whitespace after one (`odd`, naming it), and
- * where they end. Indentation before the first marker may hold tabs.
+ * The container markers at a line's start, a task box after a list marker
+ * included: whether a list or quote marker is among them, a tab or odd
+ * whitespace after one (`odd`, naming it), and where they end. Indentation
+ * before the first marker may hold tabs.
  */
 function containerPrefix(line: string): { listed: boolean; quoted: boolean; odd: string | undefined; end: number } {
   let at = 0;
   let listed = false;
   let quoted = false;
+  /** Whether the last marker was a list marker, which a task box may follow. */
+  let item = false;
   while (line[at] === " " || line[at] === "\t") at++;
   for (;;) {
     const char = line.charAt(at);
     if (char === ">") {
       quoted = true;
+      item = false;
       at++;
     } else if ((char === "-" || char === "+" || char === "*") && (line.charAt(at + 1) === " " || at + 1 === line.length)) {
       listed = true;
+      item = true;
       at++;
+    } else if (item && char === "[" && line.charAt(at + 2) === "]" && AFTER_BOX.test(line.slice(at + 3, at + 4))) {
+      item = false;
+      at += 3;
     } else {
       PREFIX_MARKER.lastIndex = at;
       if (!PREFIX_MARKER.test(line)) return { listed, quoted, odd: undefined, end: at };
       listed = true;
+      item = true;
       at = PREFIX_MARKER.lastIndex;
     }
     for (; at < line.length; at++) {
@@ -216,16 +219,17 @@ function containerPrefix(line: string): { listed: boolean; quoted: boolean; odd:
   }
 }
 
+/** What may follow a task box: whitespace of any kind or the line end (empty). */
+const AFTER_BOX = /^(?:\s|[\u0085\u200B])?$/u;
 /** A list marker followed by whitespace of any kind or the line end. */
 const PREFIX_MARKER = /(?:[-+*]|[0-9]{1,9}[.)])(?=\s|[\u0085\u200B]|$)/uy;
 
-/** The line scanner's sure and maybe tags; undefined as for bodyTags. */
-function scanTags(body: string, lines: readonly string[]): BodyTags | undefined {
+/** The tags the line scanner calls sure; bodyTags adds the candidates as maybe. */
+function scanTags(body: string, lines: readonly string[]): string[] {
   const { classes, ranges } = classify(lines);
   // CommonMark ends a line at a lone CR; a viewer that does not would read other blocks.
   const loneCr = /\r(?!\n)/u.test(body);
   const sure = new Set<string>();
-  const maybe = new Set<string>();
   /** Per distinct tag, without and with a double underscore before it: whether its characters allow a sure reading. */
   const shapes = [new Map<string, boolean>(), new Map<string, boolean>()] as const;
   // Most notes hold no double underscore: skip looking for one line by line.
@@ -248,14 +252,8 @@ function scanTags(body: string, lines: readonly string[]): BodyTags | undefined 
       const shape = shapes[strong ? 1 : 0];
       let sureShape = shape.get(tag);
       if (sureShape === undefined) {
-        if (isDigits(tag)) continue;
-        // A match holds only tag characters, so isSureTagBody reduces to these two tests.
-        const prefix = unsurePrefix(tag);
-        const emphasis = emphasisEnds(tag, strong);
-        if (emphasis === undefined) return undefined;
-        sureShape = prefix === undefined && emphasis.length === 0 && !/^\p{N}+$/u.test(tag) && isSureTagBody(tag);
+        sureShape = !mayCloseEmphasis(tag, strong) && isSureTagBody(tag);
         shape.set(tag, sureShape);
-        for (const part of [prefix, ...emphasis]) if (part !== undefined && part !== "" && !isDigits(part)) maybe.add(part);
       }
       const at = match.index;
       const end = at + 1 + tag.length;
@@ -267,37 +265,25 @@ function scanTags(body: string, lines: readonly string[]): BodyTags | undefined 
         unsure[at] !== 1 &&
         (before === 32 || before === 9) &&
         (end >= line.length || sureEnd(line.charCodeAt(end)));
-      (certain ? sure : maybe).add(tag);
+      if (certain) sure.add(tag);
     }
   }
-  return { sure: [...sure], maybe: [...maybe] };
+  return [...sure];
 }
 
 /**
- * The prefixes of a tag that end at an underscore run that may close
- * emphasis: one at the tag's end or before a character that is no letter,
- * number or mark (CommonMark's right-flanking run). Obsidian then ends the
- * tag before the run (`_a #x_` tags `x`). With `strong` (a double
- * underscore came before the tag in its paragraph) Obsidian may also end
- * it inside any run of two or more, before its last two (`__ #x___a` tags
- * `x_`). Undefined past MAX_EMPHASIS_ENDS.
+ * Whether an underscore run in a tag may close emphasis, where Obsidian
+ * ends the tag: one at the tag's end or before a character other than an
+ * ASCII letter or digit (Obsidian's flanking test; `_a #x_` and `_ #x_é`
+ * tag `x`), or, with `strong` (a double underscore came before the tag in
+ * its paragraph), any run of two or more (`__ #x___a` tags `x_`).
  */
-function emphasisEnds(tag: string, strong: boolean): string[] | undefined {
-  const ends: string[] = [];
-  let at = tag.indexOf("_");
-  while (at >= 0) {
-    let end = at;
-    while (tag.charAt(end) === "_") end++;
-    const next = tag.codePointAt(end);
-    const flanking = next === undefined || !/[\p{L}\p{N}\p{M}]/u.test(String.fromCodePoint(next));
-    const last = strong && end - at >= 2 ? end - 2 : flanking ? at : at - 1;
-    for (let cut = at; cut <= last; cut++) {
-      if (ends.length === MAX_EMPHASIS_ENDS) return undefined;
-      ends.push(tag.slice(0, cut));
-    }
-    at = tag.indexOf("_", end);
+function mayCloseEmphasis(tag: string, strong: boolean): boolean {
+  for (const run of tag.matchAll(/_+/gu)) {
+    const end = run.index + run[0].length;
+    if ((strong && run[0].length >= 2) || !/[A-Za-z0-9]/u.test(tag.charAt(end))) return true;
   }
-  return ends;
+  return false;
 }
 
 /** Space, tab and ASCII punctuation end a tag for every reader. */
@@ -643,18 +629,17 @@ function inlineUnsure(line: string): boolean {
 /**
  * True when a line ends inside an inline construct that may continue on
  * the next line: an HTML tag, a link destination or title, a wikilink, an
- * image's text or reference label, `$` math, or a code span that an
- * escaped backtick leaves open for a reader that honors the escape.
+ * image's text or reference label, `$` math (any `$`), or a code span
+ * that an escaped backtick leaves open for a reader that honors the escape.
  */
 function carries(line: string): boolean {
-  const count = (char: string): number => line.split(char).length - 1;
   let tag = -1;
   if (line.includes("<")) for (const match of line.matchAll(/<[A-Za-z/!?]/gu)) tag = match.index;
   return (
     line.lastIndexOf(">") < tag ||
     line.lastIndexOf("]]") < line.lastIndexOf("[[") ||
-    // An escaped `$` opens no math, so it can leave another unpaired.
-    (line.includes("$") && (count("$") % 2 === 1 || line.includes("\\$"))) ||
+    // Inline math may span lines whatever the line's count (`$ $` then `#x` then `$`): no `$` proves it closed.
+    line.includes("$") ||
     destinations(line).open ||
     labels(line).open ||
     line.includes("\\`")

@@ -73,6 +73,11 @@ const PROBE_TIMEOUT_MS = 30_000;
 const RACY_NS = 2_000_000_000n;
 const GITCRYPT_HEADER = new Uint8Array([0, 0x47, 0x49, 0x54, 0x43, 0x52, 0x59, 0x50, 0x54, 0]);
 const EMPTY_PROPERTIES: ReadonlyMap<string, unknown> = new Map();
+/**
+ * Aliases beyond this make frontmatter unparseable: the parser resolves
+ * each against every node before it, so many cost quadratic time (AC-6).
+ */
+export const MAX_ALIASES = 100;
 
 /**
  * Frontmatter longer than this, in UTF-8 bytes, is not parsed: its
@@ -105,7 +110,9 @@ export function pathFacts(rel: string, kind: "file" | "folder"): Pick<FileFacts,
  * (`<<`) anywhere, frontmatter over MAX_FRONTMATTER_BYTES, and notes over
  * `maxBytes` make properties and tags unknown (ADR-003). Where readers may split frontmatter differently
  * (`otherSplits`), a tag is sure only when every split makes it sure, and
- * a split whose tags are unknown makes the note's tags unknown. A tag or
+ * a split whose tags are unknown makes the note's tags unknown. An explicit
+ * YAML tag in a split's frontmatter leaves its declared tags maybe, and more
+ * than MAX_ALIASES aliases make it unparseable. A tag or
  * frontmatter key with more than MAX_MARK_RUN combining marks in a row
  * makes tags unknown.
  */
@@ -125,17 +132,18 @@ export function contentFacts(bytes: Uint8Array | undefined, markdown: boolean, m
   if (text.startsWith("---") && /\r(?!\n)/u.test(text)) return { ...UNKNOWN, encrypted };
   const split = splitFrontmatter(text);
   if (split === undefined) return { ...UNKNOWN, encrypted };
-  const properties = splitProperties(split);
-  if (properties === undefined) return { ...UNKNOWN, encrypted };
+  const parsed = splitProperties(split);
+  if (parsed === undefined) return { ...UNKNOWN, encrypted };
+  const { properties } = parsed;
   const strictBody = bodyTags(split.body);
-  const strict = strictBody === undefined ? undefined : rawTags(properties, strictBody);
+  const strict = strictBody === undefined ? undefined : rawTags(parsed, strictBody);
   if (strict === undefined) return { properties, tags: "unknown", maybeTags: EMPTY_TAGS, encrypted };
   const readings = [strict];
   for (const other of otherSplits(text)) {
-    const otherProperties = splitProperties(other);
+    const otherParsed = splitProperties(other);
     // A split that moves only the frontmatter's end keeps the strict body: scan it once.
     const inline = other.body === split.body ? strictBody : bodyTags(other.body);
-    const found = otherProperties === undefined || inline === undefined ? undefined : rawTags(otherProperties, inline);
+    const found = otherParsed === undefined || inline === undefined ? undefined : rawTags(otherParsed, inline);
     if (found === undefined) return { properties, tags: "unknown", maybeTags: EMPTY_TAGS, encrypted };
     readings.push(found);
   }
@@ -209,21 +217,29 @@ function otherSplits(text: string): Split[] {
   return [whole, { yaml: rest.slice(0, close.index), body: blankRest === null ? after : after.slice(blankRest[0].length) }];
 }
 
-/** Properties of a split: empty without frontmatter, undefined when unknown. */
-function splitProperties(split: Split): ReadonlyMap<string, unknown> | undefined {
-  if (split.yaml === undefined) return EMPTY_PROPERTIES;
+/** A split's parsed frontmatter. */
+interface Parsed {
+  readonly properties: ReadonlyMap<string, unknown>;
+  /** Whether a viewer may reject YAML the parser accepts: it holds an explicit tag (`!!binary x`). */
+  readonly doubtful: boolean;
+}
+
+const NO_FRONTMATTER: Parsed = { properties: EMPTY_PROPERTIES, doubtful: false };
+
+/** Parsed frontmatter of a split: empty without frontmatter, undefined when unknown. */
+function splitProperties(split: Split): Parsed | undefined {
+  if (split.yaml === undefined) return NO_FRONTMATTER;
   if (Buffer.byteLength(split.yaml, "utf8") > MAX_FRONTMATTER_BYTES) return undefined;
   return parseProperties(split.yaml);
 }
 
-/** Raw declared and inline tags of one reading, not yet folded; undefined when unknown. */
-function rawTags(
-  properties: ReadonlyMap<string, unknown>,
-  inline: BodyTags,
-): { readonly sure: string[]; readonly maybe: string[] } | undefined {
-  const declared = declaredTags(properties);
+/** Raw declared and inline tags of one reading, not yet folded; undefined when unknown. Doubtful frontmatter declares only maybe tags. */
+function rawTags(parsed: Parsed, inline: BodyTags): { readonly sure: string[]; readonly maybe: string[] } | undefined {
+  const declared = declaredTags(parsed.properties);
   if (declared === undefined) return undefined;
-  return { sure: [...declared.sure, ...inline.sure], maybe: [...declared.maybe, ...inline.maybe] };
+  const declaredSure = parsed.doubtful ? [] : declared.sure;
+  const declaredMaybe = parsed.doubtful ? [...declared.sure, ...declared.maybe] : declared.maybe;
+  return { sure: [...declaredSure, ...inline.sure], maybe: [...declaredMaybe, ...inline.maybe] };
 }
 
 /** A tag as a viewer that only lowercases reads it, without "#". */
@@ -232,20 +248,22 @@ function plainLower(raw: string): string {
 }
 
 /** Top-level frontmatter keys to typed values, or undefined when unparseable or ambiguous. */
-function parseProperties(yaml: string): ReadonlyMap<string, unknown> | undefined {
-  if (yaml.trim() === "") return EMPTY_PROPERTIES;
+function parseProperties(yaml: string): Parsed | undefined {
+  if (yaml.trim() === "") return NO_FRONTMATTER;
   try {
     // The parser's own duplicate check compares every key with every earlier one; hasDuplicateKey is linear.
     const doc = parseDocument(yaml, { uniqueKeys: false, prettyErrors: false });
     if (doc.errors.length > 0 || doc.warnings.length > 0) return undefined;
-    if (doc.contents === null) return EMPTY_PROPERTIES;
+    if (doc.contents === null) return NO_FRONTMATTER;
     if (!isMap(doc.contents)) return undefined;
     if (!doc.contents.items.every(({ key }) => isScalar(key) && typeof key.value === "string")) return undefined;
     // YAML 1.2 keeps `<<` as a plain key, but YAML 1.1 readers such as Obsidian's merge it: the facts would differ.
     if (hasAmbiguousKey(doc) || hasDuplicateKey(doc)) return undefined;
+    const { tagged, aliases } = nodeMarks(doc);
+    if (aliases > MAX_ALIASES) return undefined;
     const js: unknown = doc.toJS({ maxAliasCount: 100 });
     if (typeof js !== "object" || js === null) return undefined;
-    return new Map(Object.entries(js));
+    return { properties: new Map(Object.entries(js)), doubtful: tagged };
   } catch {
     return undefined;
   }
@@ -265,6 +283,25 @@ function hasAmbiguousKey(doc: Document): boolean {
     },
   });
   return found;
+}
+
+/**
+ * Whether any node, key or value at any depth, carries an explicit tag
+ * (Obsidian rejects some the parser accepts, such as `!!binary x`), and how
+ * many aliases the document holds.
+ */
+function nodeMarks(doc: Document): { tagged: boolean; aliases: number } {
+  let tagged = false;
+  let aliases = 0;
+  visit(doc, {
+    Alias() {
+      aliases++;
+    },
+    Node(_, node) {
+      if (node.tag !== undefined) tagged = true;
+    },
+  });
+  return { tagged, aliases };
 }
 
 /**
