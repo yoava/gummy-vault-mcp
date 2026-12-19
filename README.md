@@ -545,6 +545,12 @@ documents every option. Access is set by rules
 - `http.socketMode` (default `0o600`) may give the socket's group access,
   such as `0o660` for the `cloudflared` group, but no bit for other users:
   a start refuses such a mode, and `diff` and `migrate-config` warn about it.
+  The socket is created at that mode, in the real folder of `http.socket`.
+  Every folder on its path is judged as the key's (owner the server's user
+  or root; not writable by group or other, except a sticky folder above the
+  socket's own), so a start refuses a socket folder others may write, such
+  as one created under umask 002 (`chmod go-w` it), and a socket directly in
+  `/tmp`; a setgid folder such as `2750 <user> cloudflared` passes.
 - `uploadTypes` narrows the types `create` may write from bytes; see
   Uploads.
 - `stateDir` (outside the root, owned and writable only by the server's

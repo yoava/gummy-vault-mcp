@@ -5,6 +5,19 @@ versions follow [SemVer](https://semver.org/). Releases 0.1.0 and 0.2.0 are
 described in their
 [GitHub releases](https://github.com/yoava/gummy-vault-mcp/releases).
 
+## Unreleased
+
+### Changed (breaking)
+
+- Socket folder. A start refuses an `http.socket` whose folder, or any folder
+  or link on its path, is owned by another user (root allowed) or writable by
+  group or other (a sticky folder above the socket's own excepted), such as a
+  folder created under umask 002 or `/tmp` itself. The socket is created at
+  `http.socketMode` in the real folder judged; no `chmod` follows the bind.
+  Migration: `chmod go-w` the socket's folder, or move the socket into a
+  folder only the server's user may write, such as `2750 <user> cloudflared`
+  (setgid) from the runbook.
+
 ## 0.3.0
 
 Breaking changes are marked, each with its migration.

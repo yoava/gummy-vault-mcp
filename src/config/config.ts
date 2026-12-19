@@ -550,9 +550,32 @@ export async function loadConfig(
   if (stateDir !== undefined && config.stateDir !== undefined) {
     await judgeConfigured(rootId, config.stateDir, stateDir, "stateDir", "stateDir", folderOf, stateFolderRule(config.stateDir), identityOf, problems);
   }
+  // The socket's folder is judged like the key's; the socket is then bound in the real folder judged.
+  const socket = config.http.socket === undefined ? undefined : await socketPlace(rootId, config.http.socket, folderOf, identityOf, problems);
   if (problems.length > 0 || file === undefined || keyFile === undefined) throw new ConfigError(problems);
   // Each file is used where it was checked: a lexical join or a link retargeted later cannot move it into the root.
-  return { ...config, root, audit: { file, keyFile }, ...(stateDir === undefined ? {} : { stateDir }) };
+  return {
+    ...config,
+    root,
+    audit: { file, keyFile },
+    ...(stateDir === undefined ? {} : { stateDir }),
+    ...(socket === undefined ? {} : { http: { ...config.http, socket } }),
+  };
+}
+
+/** The socket's path in the real folder judged (R22), or undefined after adding a problem naming `http.socket`. */
+async function socketPlace(
+  root: Identity,
+  socket: string,
+  folderOf: FolderStat,
+  identityOf: IdentityOf,
+  problems: string[],
+): Promise<string | undefined> {
+  const before = problems.length;
+  const place = await leafOutside(root, socket, "http.socket", identityOf, problems);
+  if (place === undefined) return undefined;
+  await judgeConfigured(root, dirname(socket), dirname(place), "http.socket", "the socket", folderOf, undefined, identityOf, problems);
+  return problems.length === before ? place : undefined;
 }
 
 /**
