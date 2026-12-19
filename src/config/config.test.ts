@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { closeSync, constants as fsConstants, openSync } from "node:fs";
-import { access, chmod, lstat, mkdir, mkdtemp, realpath, rename, rm, rmdir, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import { access, chmod, link, lstat, mkdir, mkdtemp, realpath, rename, rm, rmdir, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,7 +35,7 @@ const ANCESTOR_EXPOSED = "is writable by group or other without the sticky bit; 
 const minimal = `
 root: /srv/vault
 audit:
-  file: /var/log/gummy/audit.jsonl
+  file: /var/lib/gummy/audit.jsonl
   keyFile: /etc/gummy/audit.key
 http:
   socket: /run/gummy/mcp.sock
@@ -180,7 +180,7 @@ describe("configuration file", () => {
       path,
       minimal
         .replace("/srv/vault", vault)
-        .replace("/var/log/gummy/audit.jsonl", join(vault, "audit.md"))
+        .replace("/var/lib/gummy/audit.jsonl", join(vault, "audit.md"))
         .replace("/etc/gummy/audit.key", join(base, "alias", "audit.key")),
     );
     const problems = await loadConfig(path).then(
@@ -1121,5 +1121,36 @@ describe("TASK-016 AC-4 (PRD-001.R9, R47): the configuration, audit log, key and
     await symlink(base, join(base, "alias"));
     await write({ file: join(base, "x.log"), keyFile: join(base, "alias", "x.log") });
     expect(await problems()).toEqual(["audit.keyFile: must differ from audit.file"]);
+  });
+
+  it("TASK-016 AC-4: a hard link of the configuration as audit.file or audit.keyFile is refused at load, before any key exists", async () => {
+    await write({});
+    await link(path, join(base, "linked.log"));
+    await write({ file: join(base, "linked.log") });
+    expect(await problems()).toEqual(["audit.file: must differ from the configuration file"]);
+    await write({ keyFile: join(base, "linked.log") });
+    expect(await problems()).toEqual(["audit.keyFile: must differ from the configuration file"]);
+    expect(await access(join(base, "audit.key")).then(() => true, () => false)).toBe(false);
+  });
+
+  it("TASK-016 AC-4: a hard link of the configuration as the accepted state file is refused", async () => {
+    const state = join(base, "state");
+    await write({ stateDir: state });
+    await link(path, join(state, "accepted-rules.json"));
+    expect(await problems()).toEqual(["stateDir's accepted-rules.json: must differ from the configuration file"]);
+  });
+
+  it("TASK-016 AC-4: audit.keyFile hard-linked to audit.file is refused", async () => {
+    await writeFile(join(base, "audit.jsonl"), "", { mode: 0o600 });
+    await link(join(base, "audit.jsonl"), join(base, "audit.key"));
+    await write({});
+    expect(await problems()).toEqual(["audit.keyFile: must differ from audit.file"]);
+  });
+
+  it("TASK-016 AC-4: on a case-insensitive volume, CONFIG.yaml is the configuration file config.yaml", async (context) => {
+    await write({});
+    if (await access(join(base, "etc", "CONFIG.yaml")).then(() => false, () => true)) context.skip();
+    await write({ file: join(base, "etc", "CONFIG.yaml") });
+    expect(await problems()).toEqual(["audit.file: must differ from the configuration file"]);
   });
 });

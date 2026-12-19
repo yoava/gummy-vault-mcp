@@ -499,13 +499,19 @@ are refused, since every folder above them must not be writable by group
 or other unless sticky: a folder created 0775 under umask 002 (such as
 `~/.local/state` on distributions with user-private groups), and a
 Kubernetes `emptyDir` or `fsGroup` volume above `stateDir` or the key.
-Fix them with `chmod go-w` on that folder, or make it sticky. Fix a
+Stock Ubuntu's `/var/log` (`root:syslog` 0775) is refused too, so keep the
+audit log out of it (`/var/lib/<name>`, or `StateDirectory=` under systemd);
+never `chmod go-w /var/log`, which breaks rsyslog.
+Fix the others with `chmod go-w` on that folder, or make it sticky. Fix a
 configuration that others could write by replacing it, not by `chmod`
 alone: write a new file with mode 600, then `mv` it over the old one. A
 write handle opened before the `chmod` stays open and still writes.
 The configuration, `--prev-config`, `audit.file`, `audit.keyFile` and the
 accepted state file under `stateDir` must be five distinct files; a start
-given two that coincide, by their real location, exits 1 naming both. A
+given two that coincide, by their real location or their device and inode (a
+hard link, another spelling on a case-insensitive volume), exits 1 naming
+both. The check runs at start; a change between it and the open is not
+covered. A
 path must be absolute, and `..` after a folder that does not exist is
 refused.
 `serve`, `dry-run`, `explain` and `audit` refuse the file otherwise, as

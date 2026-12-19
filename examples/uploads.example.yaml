@@ -55,7 +55,7 @@ bounds:
   requestBytes: 3145728   # must fit the upload's base64 (4/3 of uploadBytes) plus about 64 KiB
 
 audit:
-  file: /var/log/gummy-vault-mcp/audit.jsonl
+  file: /var/lib/gummy-vault-mcp/audit.jsonl
   keyFile: /etc/gummy-vault-mcp/audit.key
 
 http:

@@ -8,7 +8,7 @@
 import { randomBytes } from "node:crypto";
 import { type FileHandle, mkdir, open, rename, unlink } from "node:fs/promises";
 import type { Stats } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 
 import type { Config } from "../contracts.js";
 import { createFlags, privateReadFlags } from "../fs/flags.js";
@@ -83,7 +83,6 @@ export async function writeAccepted(stateDir: string, config: AcceptedConfig, st
   // One level at a time, each judged before descending: a link planted at the next name is refused, not followed.
   let walk = await walkStateDir(stateDir, statOf);
   for (let level = 0; "missing" in walk && level < MAX_LEVELS; level++) {
-    if (basename(walk.next) === "..") break;
     try {
       await mkdir(walk.next, { mode: 0o700 });
     } catch (error) {

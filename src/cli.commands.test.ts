@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +16,7 @@ const OFF_WARNING = "warning: no stateDir, so widening checks are off; set state
 
 const head = `root: /srv/vault
 audit:
-  file: /var/log/gummy/audit.jsonl
+  file: /var/lib/gummy/audit.jsonl
   keyFile: /etc/gummy/audit.key
 cloudflare:
   teamDomain: https://example.cloudflareaccess.com
@@ -385,6 +385,18 @@ describe("PRD-001.R64: start warnings and ack (AC-11, AC-15, AC-20)", () => {
   });
 });
 
+describe("TASK-016 AC-3: dry-run keeps serve's order", () => {
+  it("TASK-016 AC-3: a pending widening and a missing mv report the widenings and the ack hash first, then exit 1 with the mv refusal", async () => {
+    const text = configText(narrow, `stateDir: ${join(dir, "state")}\nwrites: true\n`);
+    const { wiring } = fake(text, { mvFails: true });
+    const result = await capture(["dry-run", "--config", "c.yaml"], { wiring, untilStopped: () => Promise.resolve() });
+    expect(result.code).toBe(1);
+    expect(result.out.at(-1)).toMatch(/^start would refuse: set ack: "[0-9a-f]{64}"$/u);
+    expect(result.out.some((line) => line.startsWith("widening "))).toBe(true);
+    expect(result.err.at(-1)).toBe(`dry-run: ${MV_REFUSAL}`);
+  });
+});
+
 describe("PRD-001.R64: dry-run reports warnings and the ack verdict", () => {
   async function dryRun(text: string) {
     const { wiring } = fake(text);
@@ -675,7 +687,7 @@ describe("TASK-016 AC-3 (PRD-001.R9): the mv check comes before any audit file",
     expect([started.code, started.err.at(-1), started.calls]).toEqual([1, `serve: ${MV_REFUSAL}`, []]);
     const { wiring } = fake(text, { mvFails: true });
     const dry = await capture(["dry-run", "--config", "c.yaml"], { wiring, untilStopped: () => Promise.resolve() });
-    expect([dry.code, dry.out, dry.err.at(-1)]).toEqual([1, [], `dry-run: ${MV_REFUSAL}`]);
+    expect([dry.code, dry.out, dry.err.at(-1)]).toEqual([1, ["a.md"], `dry-run: ${MV_REFUSAL}`]);
   });
 });
 
@@ -686,7 +698,7 @@ describe("TASK-016 AC-4 (PRD-001.R9, R47): --prev-config is a file of its own", 
     mkdirSync(vault, { recursive: true });
     const text = configText(narrow)
       .replace("root: /srv/vault", `root: ${vault}`)
-      .replace("/var/log/gummy/audit.jsonl", audit.file ?? join(dir, "audit.jsonl"))
+      .replace("/var/lib/gummy/audit.jsonl", audit.file ?? join(dir, "audit.jsonl"))
       .replace("/etc/gummy/audit.key", audit.keyFile ?? join(dir, "audit.key"));
     const config = file("config.yaml", text);
     const { wiring, calls } = fake(text);
@@ -699,6 +711,10 @@ describe("TASK-016 AC-4 (PRD-001.R9, R47): --prev-config is a file of its own", 
     expect(await start({}, (config) => config)).toEqual({ code: 1, last: "serve: --prev-config: must differ from the configuration file", calls: [] });
     expect(await start({ file: prev }, () => prev)).toEqual({ code: 1, last: "serve: --prev-config: must differ from audit.file", calls: [] });
     expect(await start({ keyFile: prev }, () => prev)).toEqual({ code: 1, last: "serve: --prev-config: must differ from audit.keyFile", calls: [] });
+    // The same file under another name: a hard link is refused too.
+    const hard = join(realpathSync(dir), "hard.yaml");
+    linkSync(prev, hard);
+    expect(await start({ file: hard }, () => prev)).toEqual({ code: 1, last: "serve: --prev-config: must differ from audit.file", calls: [] });
     const distinct = file("distinct.yaml", configText(narrow));
     expect((await start({}, () => distinct)).last ?? "").not.toContain("must differ");
   });

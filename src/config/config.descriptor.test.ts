@@ -23,7 +23,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 const text = (root: string): string => `root: ${root}
 audit:
-  file: /var/log/vault/audit.jsonl
+  file: /var/lib/vault/audit.jsonl
   keyFile: /etc/vault/audit.key
 http:
   socket: /run/vault/mcp.sock

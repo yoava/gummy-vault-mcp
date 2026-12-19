@@ -542,12 +542,13 @@ export async function loadConfig(
   const file = await leafOutside(rootId, config.audit.file, "audit.file", identityOf, problems);
   const keyFile = await leafOutside(rootId, config.audit.keyFile, "audit.keyFile", identityOf, problems);
   const stateDir = config.stateDir === undefined ? undefined : await outside(rootId, config.stateDir, "stateDir", identityOf, problems);
+  const accepted = stateDir === undefined ? undefined : join(stateDir, ACCEPTED_FILE);
   problems.push(
     ...coinciding([
-      ["the configuration file", await locationOf(read.path)],
-      ["audit.file", file],
-      ["audit.keyFile", keyFile],
-      [`stateDir's ${ACCEPTED_FILE}`, stateDir === undefined ? undefined : join(stateDir, ACCEPTED_FILE)],
+      ["the configuration file", await locationOf(read.path), `${String(read.dev)}:${String(read.ino)}`],
+      ["audit.file", file, await fileIdentity(file)],
+      ["audit.keyFile", keyFile, await fileIdentity(keyFile)],
+      [`stateDir's ${ACCEPTED_FILE}`, accepted, await fileIdentity(accepted)],
     ]),
   );
   // The paths as configured: the realpaths above hide a link another user could plant in a folder they can write.
@@ -570,11 +571,30 @@ export async function locationOf(path: string): Promise<string | undefined> {
   return exactRealpath(path).catch(() => undefined);
 }
 
-/** A problem for each file that shares its location with an earlier one, naming both. */
-export function coinciding(files: readonly (readonly [name: string, location: string | undefined])[]): string[] {
+/** The device and inode of an existing file, following links, or undefined when there is none (a name not yet created is compared by location). */
+export async function fileIdentity(path: string | undefined): Promise<string | undefined> {
+  if (path === undefined) return undefined;
+  try {
+    const info = await stat(path, { bigint: true });
+    return `${String(info.dev)}:${String(info.ino)}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A problem for each file that shares its location, or its device and inode
+ * (a hard link, another spelling on a case-insensitive volume, a bind
+ * mount), with an earlier one, naming both. Checked at start only.
+ */
+export function coinciding(
+  files: readonly (readonly [name: string, location: string | undefined, identity?: string | undefined])[],
+): string[] {
   const problems: string[] = [];
-  files.forEach(([name, location], at) => {
-    const first = location === undefined ? undefined : files.slice(0, at).find(([, other]) => other === location);
+  files.forEach(([name, location, identity], at) => {
+    const first = files
+      .slice(0, at)
+      .find(([, other, otherId]) => (location !== undefined && other === location) || (identity !== undefined && otherId === identity));
     if (first !== undefined) problems.push(`${name}: must differ from ${first[0]}`);
   });
   return problems;

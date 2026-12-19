@@ -91,7 +91,10 @@ read --path <file>` shows which rules decide one call.
    alone leaves a write handle opened earlier able to write.
 2. Folders: `chmod go-w` on every folder above the configuration, `stateDir`
    and `audit.keyFile`, unless sticky (`namei -l <path>` lists them). A
-   folder owned by another user (root allowed) is refused.
+   folder owned by another user (root allowed) is refused. Stock Ubuntu's
+   `/var/log` (`root:syslog` 0775) is refused: keep the audit log out of it
+   (this runbook uses `~/.local/state/gummy-vault-mcp/`), and never
+   `chmod go-w /var/log`, which breaks rsyslog.
 3. Socket: any `http.socketMode` bit for other users (such as `0o666`)
    refuses the start. Set `socketMode: 0o660`, and make the socket folder
    `2750 <user> cloudflared` (setgid) in the tmpfiles line of section 2, in

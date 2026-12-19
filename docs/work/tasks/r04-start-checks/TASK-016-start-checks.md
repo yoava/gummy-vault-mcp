@@ -29,8 +29,11 @@ before any audit file, key or accepted state is created, and fails closed
   before it creates the audit log or key, so a refusal leaves neither.
 - AC-4: `audit.file`, `audit.keyFile`, the configuration file, a
   `--prev-config` file and the accepted-state file under `stateDir` are
-  pairwise distinct by kernel location; a start given two that coincide
-  exits 1 naming both.
+  pairwise distinct by kernel location and, for each that exists, by
+  device and inode (a hard link, another spelling on a case-insensitive
+  volume, a bind mount); a start given two that coincide exits 1 naming
+  both. The check runs at start: a change between it and the open is not
+  covered.
 - AC-5: the trusted path walk refuses a path that is not absolute, and a
   `..` after a missing folder (the kernel cannot resolve it; the lexical
   fold names another place), each with one line; `src/fs/trusted-path.ts`
@@ -78,12 +81,24 @@ recheck only if a fix touches security.
 - `Wiring` gained `checkWrites(config)` and `wiringWith` an optional `mv`
   candidate list (internal interfaces, no public contract); `findMv` is
   exported from `src/write/writer.ts`.
-- `dry-run` checks `mv` before it reports, also when the start would need an
-  ack; `serve` checks it after the ack check and before the audit log.
+- `dry-run` reports (files, widenings, ack hash) first and checks `mv` last,
+  exiting 1 with the refusal; `serve` checks it after the ack check and
+  before the audit log: the same order.
 - AC-4 names the later file first: `stateDir's accepted-rules.json: must
   differ from audit.file`. `--prev-config` is compared in `src/cli.ts`.
 - A missing audit log folder now fails as "cannot look up its folder", as
   the key's does, not with the bare open error.
+- Fix round 1 (review of 5b8d3c6; Linux CI failed 17 tests on the runner's
+  `/var/log`, `root:syslog` 0775): AC-4 also compares device and inode (config
+  from its read descriptor, `--prev-config` likewise); fixtures and examples
+  moved to `/var/lib`; `dry-run` order; dead `..` branch removed from
+  `writeAccepted`; the writes-off `checkWrites` test runs on any host.
+  Gates: tsc, eslint (max-warnings 0), `make docs`, `git diff --check`, name
+  screen 0, full vitest under a scratch HOME on macOS: 1003 passed, 139
+  skipped, 0 failed; no `/var/log` left in `src`.
+- Deviations: `mv` is probed twice per `serve` (`checkWrites`, then
+  `LinuxWriter.create`); a `mv` removed between the two leaves the audit
+  files. Accepted: the window is the start itself.
 
 ## Independent review
 

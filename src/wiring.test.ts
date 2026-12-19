@@ -43,7 +43,7 @@ describe.skipIf(process.platform !== "linux")("PRD-001.R33 wiring", () => {
   const config = (writes?: boolean) =>
     validateConfig({
       root,
-      audit: { file: "/var/log/example/audit.jsonl", keyFile: "/etc/example/audit.key" },
+      audit: { file: "/var/lib/example/audit.jsonl", keyFile: "/etc/example/audit.key" },
       http: { socket: "/run/example/mcp.sock" },
       cloudflare: { teamDomain: "https://example.cloudflareaccess.com", audience: "aud" },
       ...(writes === undefined ? {} : { writes }),
@@ -184,14 +184,29 @@ describe("TASK-016 AC-3 (PRD-001.R9): the mv check through the real wiring", () 
     return { code, last: err.at(-1), out };
   }
 
-  it("TASK-016 AC-3: with writes on, serve and dry-run refuse with the same line and serve leaves no audit log or key", async () => {
+  it("TASK-016 AC-3: with writes on, serve refuses and leaves no audit log or key", async () => {
     expect(await start("serve", true)).toEqual({ code: 1, last: `serve: ${MV_REFUSAL}`, out: [] });
     expect(await exists(join(base, "audit.jsonl"))).toBe(false);
     expect(await exists(join(base, "audit.key"))).toBe(false);
-    expect(await start("dry-run", true)).toEqual({ code: 1, last: `dry-run: ${MV_REFUSAL}`, out: [] });
   });
 
-  it.skipIf(process.platform !== "linux")("TASK-016 AC-3: with writes off, no mv is looked for", async () => {
+  // dry-run reads the vault first (Linux only), then refuses with the same line.
+  it.skipIf(process.platform !== "linux")("TASK-016 AC-3: with writes on, dry-run refuses with the same line", async () => {
+    expect((await start("dry-run", true)).last).toBe(`dry-run: ${MV_REFUSAL}`);
+  });
+
+  it("TASK-016 AC-3: checkWrites looks for no mv with writes off and refuses with writes on, on any host", async () => {
+    const checking = wiringWith(() => Promise.resolve(undefined), [join(base, "no-such-mv")]);
+    const cfg = async (writes: boolean) => {
+      const file = join(base, "check.yaml");
+      await writeFile(file, validYaml(join(base, "vault"), base, writes), { mode: 0o600 });
+      return checking.loadConfig(file);
+    };
+    await expect(checking.checkWrites(await cfg(false))).resolves.toBeUndefined();
+    await expect(checking.checkWrites(await cfg(true))).rejects.toThrow(MV_REFUSAL);
+  });
+
+  it.skipIf(process.platform !== "linux")("TASK-016 AC-3: with writes off, dry-run looks for no mv", async () => {
     expect((await start("dry-run", false)).code).toBe(0);
   });
 });

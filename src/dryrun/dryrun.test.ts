@@ -9,7 +9,7 @@ import { dryRun } from "./dryrun.js";
 function configFor(root: string) {
   return parseConfig(`
 root: ${root}
-audit: { file: /var/log/audit.jsonl, keyFile: /etc/audit.key }
+audit: { file: /var/lib/audit.jsonl, keyFile: /etc/audit.key }
 http: { socket: /run/mcp.sock }
 cloudflare: { teamDomain: "https://example.cloudflareaccess.com", audience: example }
 `);
