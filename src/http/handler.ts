@@ -63,8 +63,10 @@ async function handle(
 
   // Match the raw request target, as the proxy routed it: a parsed URL would
   // resolve dot segments, backslashes and absolute forms onto a configured path.
-  const path = (req.url ?? "").split("?", 1)[0] ?? "";
-  if (!options.paths.includes(path)) {
+  // A fragment is never part of a request target; refuse any `#` rather than guess.
+  const target = req.url ?? "";
+  const path = target.split("?", 1)[0] ?? "";
+  if (target.includes("#") || !options.paths.includes(path)) {
     sendJson(res, 404, { error: "not found" }, true);
     return;
   }

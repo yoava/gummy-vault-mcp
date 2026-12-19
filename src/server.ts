@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import type { Audit, Config, Tools } from "./contracts.js";
 import type { Authenticate } from "./auth/access.js";
 import { createHandler } from "./http/handler.js";
-import { mcpPath } from "./config/config.js";
+import { mcpPathsProblem } from "./config/config.js";
 import { listen, listenTarget, SOCKET_MODE_TOO_OPEN, socketModeTooOpen } from "./http/listen.js";
 
 export interface RunningServer {
@@ -33,9 +33,8 @@ export async function startServer(config: Config, options: ServeOptions): Promis
     throw new Error("http.origins must be a list of strings");
   }
   const { paths } = config.http;
-  if (!Array.isArray(paths) || paths.length === 0 || !paths.every((p) => typeof p === "string" && mcpPath(p) === undefined)) {
-    throw new Error("http.paths must be a non-empty list of paths");
-  }
+  const pathsProblem = Array.isArray(paths) ? mcpPathsProblem(Array.from(paths)) : "must be a list of strings";
+  if (pathsProblem !== undefined) throw new Error(`http.paths ${pathsProblem}`);
   const handler = createHandler({
     origins,
     paths,

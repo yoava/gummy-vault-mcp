@@ -108,6 +108,7 @@ describe("configuration", () => {
     ["an encoded byte", "[/m%63p]"],
     ["no path", "[]"],
     ["a duplicate", "[/mcp, /mcp]"],
+    ["over 256 characters", `[/${"a".repeat(256)}]`],
   ])("PRD-001.R22: refuses an http path with %s", (_name, paths) => {
     const problems = problemsOf(minimal.replace(`  socket: ${SOCKET}\n`, `  socket: ${SOCKET}\n  paths: ${paths}\n`));
     expect(problems.join("\n")).toMatch(/http\.paths/u);
