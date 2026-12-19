@@ -1,6 +1,6 @@
 import type { Stats } from "node:fs";
-import { type FileHandle, lstat, open, realpath, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, sep } from "node:path";
+import { type FileHandle, lstat, open, readlink, realpath, stat } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { parseDocument } from "yaml";
 import type { AccessRules, Bounds, Config, Grant, Permission, RulesDocument } from "../contracts.js";
 import { listenTarget, SOCKET_MODE_TOO_OPEN, socketModeTooOpen } from "../http/listen.js";
@@ -408,16 +408,15 @@ export type DescriptorStat = (handle: FileHandle) => Promise<Stats>;
 
 export const descriptorStat: DescriptorStat = (handle) => handle.stat();
 
-/** Stats the folder of a configuration path; a test injects one to give the folder another owner. */
+/** Lstats a folder or symbolic link on a configuration path; a test injects one to give it another owner. */
 export type FolderStat = (path: string) => Promise<Stats>;
 
-export const folderStat: FolderStat = (path) => stat(path);
+export const folderStat: FolderStat = (path) => lstat(path);
 
 /**
  * Reads a configuration file: a regular file of bounded size, valid UTF-8,
  * through one handle. With `owned` (R9, R47), a symlink as the last
- * component, a folder of the path as given that is not owned by the
- * server's user or root or that group or other may write, and a file
+ * component, a path another user could redirect (`safeFolder`), and a file
  * another user owns or group or other may write are refused, the file on
  * the handle its text is read from: a file someone else can change or
  * replace could change the server's access, and a note the server writes
@@ -426,8 +425,8 @@ export const folderStat: FolderStat = (path) => stat(path);
 export async function openConfig(path: string, owned: DescriptorStat | false, folderOf: FolderStat = folderStat): Promise<ConfigFile> {
   // Outside the catch, so a missing open flag is reported by name, not as "cannot open".
   const flags = owned === false ? "r" : privateReadFlags();
-  if (owned !== false) await requireSafeFolder(path, folderOf);
-  const handle = await open(path, flags).catch((error: unknown) => {
+  const target = owned === false ? path : await safeFolder(path, folderOf);
+  const handle = await open(target, flags).catch((error: unknown) => {
     const code = errorCode(error);
     if (owned !== false && (code === "ELOOP" || code === "EMLINK")) {
       throw new ConfigError([`${path} is a symbolic link; give the path of the file itself`]);
@@ -455,15 +454,82 @@ export async function openConfig(path: string, owned: DescriptorStat | false, fo
   }
 }
 
-/** Refuses a configuration whose folder, as given, someone other than the server's user or root could change. */
-async function requireSafeFolder(path: string, folderOf: FolderStat): Promise<void> {
-  const folder = dirname(path);
-  const info = await folderOf(folder).catch(() => {
+/** The most symbolic links `safeFolder` follows, as Linux's MAXSYMLINKS. */
+const MAX_LINKS = 40;
+
+const STICKY = 0o1000;
+
+/** A folder or symbolic link `safeFolder` passed, in lookup order. */
+interface Step {
+  readonly path: string;
+  readonly info: Stats;
+}
+
+/**
+ * The path to open for a checked configuration read: its real folder joined
+ * with its last component. Like OpenSSH's StrictModes, every folder a lookup
+ * of the folder passes, from `/` to the real folder and the folders holding
+ * each symbolic link on the way, must be owned by the server's user or root
+ * and not writable by group or other; a folder above the real one may be
+ * writable by others when it is sticky, its owner checked the same way.
+ * Each symbolic link on the way must be the user's or root's, so one
+ * another user planted in a sticky folder is refused, and a platform link
+ * such as macOS /var or /etc is followed. Because no other user can change
+ * any folder passed, the real folder cannot be swapped between this check
+ * and the open, which takes the resolved path, free of symbolic links but
+ * the last component, which O_NOFOLLOW refuses.
+ */
+async function safeFolder(path: string, statOf: FolderStat): Promise<string> {
+  const leaf = basename(path);
+  if (leaf === "" || path.endsWith("/")) throw new ConfigError([`${path}: cannot open`]);
+  const steps = await lookupSteps(isAbsolute(path) ? dirname(path) : `${process.cwd()}/${dirname(path)}`, statOf).catch((error: unknown) => {
+    if (error instanceof ConfigError) throw error;
     throw new ConfigError([`${path}: cannot open`]);
   });
-  ownerCheck(() => {
-    requireOwner(info, `${path}: its folder ${folder}`, GROUP_OTHER_WRITE, "writable by group or other; move the file to a folder only its owner may write", "user or root");
-  });
+  const real = steps.at(-1)?.path ?? "/";
+  for (const { path: at, info } of steps.toReversed()) {
+    ownerCheck(() => {
+      if (info.isSymbolicLink()) requireOwner(info, `${path}: symbolic link ${at} on its path`, 0, "", "user or root");
+      else if (at === real) requireOwner(info, `${path}: its folder ${real}`, GROUP_OTHER_WRITE, "writable by group or other; move the file to a folder only its owner may write", "user or root");
+      else requireOwner(info, `${path}: folder ${at} on its path`, (info.mode & STICKY) === 0 ? GROUP_OTHER_WRITE : 0, "writable by group or other without the sticky bit; remove that access (chmod go-w) or move the file", "user or root");
+    });
+  }
+  return `${real === "/" ? "" : real}/${leaf}`;
+}
+
+/**
+ * Every folder and symbolic link a lookup of `folder` passes, each by
+ * lstat, ending with the real folder; `..` steps back along the real path,
+ * as the kernel does after a link.
+ */
+async function lookupSteps(folder: string, statOf: FolderStat): Promise<Step[]> {
+  const steps: Step[] = [{ path: "/", info: await statOf("/") }];
+  const pending = folder.split("/");
+  let current = "/";
+  let links = 0;
+  for (let name = pending.shift(); name !== undefined; name = pending.shift()) {
+    if (name === "" || name === ".") continue;
+    if (name === "..") {
+      current = dirname(current);
+      continue;
+    }
+    const next = `${current === "/" ? "" : current}/${name}`;
+    const info = await statOf(next);
+    steps.push({ path: next, info });
+    if (info.isSymbolicLink()) {
+      if (++links > MAX_LINKS) throw new Error("too many symbolic links");
+      const target = await readlink(next);
+      pending.unshift(...target.split("/"));
+      if (target.startsWith("/")) current = "/";
+      continue;
+    }
+    if (!info.isDirectory()) throw new Error("not a folder");
+    current = next;
+  }
+  // `..` may end the lookup at a folder passed earlier: end with it, so the real folder is last.
+  const last = steps.findLast((step) => step.path === current);
+  if (last !== undefined && last !== steps.at(-1)) steps.push(last);
+  return steps;
 }
 
 /** Runs an owner check, its refusal turned into a one-line configuration error. */

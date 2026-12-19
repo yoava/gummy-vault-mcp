@@ -81,13 +81,19 @@ Acceptance:
   a configuration file not owned by the server's user, or writable by
   group or other, checked on the descriptor the text is read from; a
   path whose last component is a symbolic link (opened with
-  `O_NOFOLLOW`); and a path whose folder, as given, is not owned by the
-  server's user or root, or is writable by group or other. The file is
-  opened non-blocking, so a FIFO is refused as not a regular file. Each
-  refusal is one line naming the file and the fix, and passes through
-  the read's catch unchanged. `diff` and `migrate-config` read without
-  these checks (R9, R47; owner auth review 2026-12-18; H2 adversarial
-  review F1-F3).
+  `O_NOFOLLOW`); and a path another user could redirect: every folder a
+  lookup of its folder passes, each by `lstat`, from `/` to the real
+  folder and each folder holding a symbolic link on the path, must be
+  owned by the server's user or root and not writable by group or other,
+  except a sticky folder above the real one, and each symbolic link on
+  the path must be the server's user's or root's. The file is opened at
+  the real folder joined with its last component, non-blocking, so a
+  FIFO is refused as not a regular file. ACLs are not checked; the
+  README says so. Each refusal is one line naming the file, the folder
+  or link, and the fix, and passes through the read's catch unchanged.
+  `diff` and `migrate-config` read without these checks (R9, R47; owner
+  auth review 2026-12-18; H2 adversarial review F1-F3, recheck 2
+  G1-G3).
 - AC-5: A listener change starts only as W31 A decided:
   one predicate, `socketModeTooOpen` in `listen.ts` (any bit for
   other, 0o007), decides the socket mode everywhere: `loadConfig` refuses
@@ -243,7 +249,7 @@ last closes this task.
 | Key | Scope | Status |
 | --- | --- | --- |
 | H1 neutral | `fix(resolver)`: AC-1 to AC-3; `flags.ts`, `fd.ts`, flag users, segment rules, folder check, fork tests, README | landed; Codex review findings fixed |
-| H2 config owner | `fix(config)`: AC-4; `config.ts`, `owner.ts`, `accepted.ts`, `cli.ts` tests, README, runbook | landed; adversarial review F1-F3 fixed |
+| H2 config owner | `fix(config)`: AC-4; `config.ts`, `owner.ts`, `accepted.ts`, `cli.ts` tests, README, runbook | landed; adversarial review F1-F3 and recheck 2 G1-G3 fixed |
 | H3 listener | `fix(http)`: AC-5; `listen.ts`, `config.ts` warning, `cli.ts` warnings, tests, example, runbook | landed |
 
 ## Run log
@@ -327,6 +333,33 @@ last closes this task.
   - Placement test folders are created 0755: under umask 002 (the Linux
     test host) `mkdir` made them 0775, which the folder check refuses.
 
+- 2026-12-19: H2 adversarial recheck 2 G1-G3 fixed (AC-4). 11 of its 14
+  new or changed tests failed on 79ccf24 (the platform-link test only on
+  macOS, where the folder named differs) and pass on the fix. The other
+  3 passed on both and each fails under one mutation: the G3 wiring test
+  when `wiringWith` injects an always-safe folder stat, the lookup
+  failure test when a failed lookup opens the path as given, and the
+  foreign-owner folder test, now by `lstat`, when the folder owner goes
+  unchecked. Each of the recheck's 13 mutations, ported to the new
+  check, and 9 more of the lookup fail a test.
+  Deviations:
+  - The lookup is an `lstat` walk in place of `realpath`, and also
+    judges each folder holding a symbolic link on the path: the real
+    folder's ancestors alone pass a folder others replaced with a link
+    to a vault folder (the recheck's swap).
+  - Each symbolic link on the path must be the user's or root's, so one
+    another user plants in a sticky folder is refused.
+  - The real folder gets no sticky exception: a file directly in `/tmp`
+    stays refused.
+  - The recheck's `cfg/alias` link to a vault folder whose every folder
+    is safe still loads, as the vault path given directly does: only the
+    server's user or root can make that link. The folder-symlink tests
+    put the link's target under a folder others may write.
+  - A refusal names the real folder, so the `--prev-config` folder test
+    names `dir` realpath'd.
+  - The G3 test runs on every platform with a Linux host injected; the
+    WSL tests' configuration text became the shared `validYaml`.
+
 ## Independent review
 
 Plan review, Codex (session 01a28766-ba92-7133-a29a-4c3007cba031), at
@@ -380,6 +413,15 @@ write, could set its own root and rules. Hence the symlink and folder
 checks. F2: a FIFO hung the read; it now opens non-blocking. F3: no
 test proved the owner check reads the descriptor; the swap test now
 does.
+
+H2 adversarial recheck 2, Fable (same family; other-family: owed), at
+79ccf24: broken; one Medium, two Low, all fixed (Run log). G1: the
+folder was judged by path, one level, so a folder another user could
+replace with a symbolic link, or a folder link, loaded a caller's note;
+every folder on the lookup is now judged. G2: a macOS folder ACL lets
+others write under mode 0700; Linux is the supported server platform,
+so the README says ACLs are not checked. G3: no test proved the release
+wiring uses the real folder stat; a wiring test now does.
 
 ## Outcome
 

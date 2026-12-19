@@ -610,11 +610,37 @@ describe("TASK-006 AC-4 (PRD-001.R9, R47): --prev-config's owner and mode", () =
       const result = await serveWith(prev);
       expect([result.code, result.err, result.calls]).toEqual([
         1,
-        [`serve: invalid configuration:\n${prev}: its folder ${dir} is writable by group or other; move the file to a folder only its owner may write`],
+        [`serve: invalid configuration:\n${prev}: its folder ${realpathSync(dir)} is writable by group or other; move the file to a folder only its owner may write`],
         [],
       ]);
     } finally {
       chmodSync(dir, 0o700);
+    }
+  });
+
+  it("TASK-006 AC-4 (adversary-2 G1): a --prev-config folder swapped for a symlink, or reached through a folder symlink, under a folder others may write is refused before the start", async () => {
+    const real = realpathSync(dir);
+    const exposed = join(real, "exposed");
+    mkdirSync(exposed);
+    chmodSync(exposed, 0o777);
+    const notes = join(exposed, "notes");
+    mkdirSync(notes, { mode: 0o755 });
+    chmodSync(notes, 0o755);
+    writeFileSync(join(notes, "evil.md"), config, { mode: 0o644 });
+    // A folder symlink in a private folder whose target lies under the exposed folder.
+    const cfg = join(real, "cfg");
+    mkdirSync(cfg, { mode: 0o700 });
+    symlinkSync(notes, join(cfg, "alias"));
+    // A folder in the exposed folder, renamed away and replaced by a symlink to the notes.
+    const swapped = join(exposed, "prev");
+    symlinkSync(notes, swapped);
+    for (const prev of [join(cfg, "alias", "evil.md"), join(swapped, "evil.md")]) {
+      const result = await serveWith(prev);
+      expect([result.code, result.err, result.calls]).toEqual([
+        1,
+        [`serve: invalid configuration:\n${prev}: folder ${exposed} on its path is writable by group or other without the sticky bit; remove that access (chmod go-w) or move the file`],
+        [],
+      ]);
     }
   });
 
