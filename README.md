@@ -49,7 +49,8 @@ Cloudflare Access assertion. Deploy it behind Cloudflare Tunnel and Access:
 | Windows | Through WSL 2 only, with the vault in the distro's own filesystem |
 | macOS | Unsupported until the native addon ([ADR-004](docs/current/adr/ADR-004-cross-platform.md)) |
 
-On macOS, native Windows and an unsupported WSL, `serve`, `dry-run`,
+On macOS, native Windows, an unsupported WSL and any other platform (FreeBSD, for
+example), `serve`, `dry-run`,
 `explain` and `audit` exit 1 with one line before reading any file;
 `--version`, `diff` and `migrate-config` run as on Linux. A vault shared
 into a Linux VM or container from a macOS or Windows host is unsupported.
@@ -135,7 +136,8 @@ The server has one mode, HTTP, and no optional modules.
 
 Off by default. With `writes: true` the server also offers `create`,
 `edit`, `move` and `delete`; it then needs GNU coreutils 9.5 or later (`mv
---update=none-fail --no-copy`) and refuses to start without it.
+--update=none-fail --no-copy`) and refuses to start without it, `dry-run`
+too, before `serve` creates the audit log or key.
 
 - `read` returns a `revision`, the SHA-256 of the file's bytes. `edit`
   must cite it and is refused if the file changed since; it takes exactly
@@ -489,15 +491,23 @@ owns, so a link or a folder another user could change could point the
 start at one. ACLs are not checked, so keep these folders free of them,
 and off a file system that ignores ownership (FAT, a mount without
 owners), which reports every folder as the user's own.
-The same folder checks apply to `audit.keyFile`'s folder, when the key is
-read and when it is created, and to `stateDir` and every folder above it;
-each is then opened in the real folder that was checked. The audit log's
-folder is not checked. These setups
+The same folder checks apply to the folders of `audit.file` and
+`audit.keyFile`, when each is read and when it is created, and to `stateDir`
+and every folder above it; each is then opened in the real folder that was
+checked. These setups
 are refused, since every folder above them must not be writable by group
 or other unless sticky: a folder created 0775 under umask 002 (such as
 `~/.local/state` on distributions with user-private groups), and a
 Kubernetes `emptyDir` or `fsGroup` volume above `stateDir` or the key.
-Fix them with `chmod go-w` on that folder, or make it sticky.
+Fix them with `chmod go-w` on that folder, or make it sticky. Fix a
+configuration that others could write by replacing it, not by `chmod`
+alone: write a new file with mode 600, then `mv` it over the old one. A
+write handle opened before the `chmod` stays open and still writes.
+The configuration, `--prev-config`, `audit.file`, `audit.keyFile` and the
+accepted state file under `stateDir` must be five distinct files; a start
+given two that coincide, by their real location, exits 1 naming both. A
+path must be absolute, and `..` after a folder that does not exist is
+refused.
 `serve`, `dry-run`, `explain` and `audit` refuse the file otherwise, as
 does a start given such a `--prev-config` file, the file checked as
 opened; a FIFO is refused as not a regular file. `diff` and

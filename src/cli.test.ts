@@ -99,6 +99,7 @@ describe("cli", () => {
           },
         }),
       authenticate: () => () => Promise.resolve({ ok: false, reason: "missing-assertion" }),
+      checkWrites: () => Promise.resolve(),
       dryRun: () => Promise.reject(new Error("unused")),
       inspect: () => Promise.reject(new Error("unused")),
     };
@@ -327,6 +328,26 @@ describe("TASK-005 AC-1, AC-2, AC-4 (PRD-001.R45): hosts the vault commands refu
     expect((await under(host, ["diff", "--config", rules])).code).toBe(3);
     expect((await under(host, ["migrate-config", "--config", grants])).code).toBe(0);
   });
+
+  it.each(["freebsd", "openbsd", "sunos", "aix"] as const)(
+    "TASK-016 AC-1: the four vault commands refuse %s as unsupported before reading any file, the other commands run",
+    async (platform) => {
+      const host: Host = { platform, wsl: "none" };
+      for (const args of vaultCommands()) {
+        const name = args[0] ?? "";
+        expect(await under(host, args), name).toEqual({
+          code: 1,
+          out: [],
+          err: [`${name}: platform ${platform} is not supported; see README "Platforms"`],
+          loads: [],
+          calls: [],
+        });
+      }
+      expect(existsSync(join(dir, "audit.jsonl"))).toBe(false);
+      expect(existsSync(join(dir, "audit.key"))).toBe(false);
+      expect(await under(host, ["diff", "--config", rules])).toEqual(await under(LINUX, ["diff", "--config", rules]));
+    },
+  );
 
   it("TASK-012 AC-9 (PRD-001.R64): explain refuses a spelling no vault path has before it reads the configuration or opens the root", async () => {
     const explainArgs = (...operands: string[]): string[] => ["explain", "--config", rules, "--as", "owner", "--action", "move", ...operands];

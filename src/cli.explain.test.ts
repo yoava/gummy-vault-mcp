@@ -18,6 +18,7 @@ function fake(): { readonly wiring: Wiring; readonly calls: string[] } {
     audit: refuse("audit"),
     tools: refuse("tools"),
     authenticate: () => () => Promise.resolve({ ok: false, reason: "missing-assertion" }),
+    checkWrites: refuse("checkWrites"),
     dryRun: refuse("dryRun"),
     inspect: () => {
       calls.push("inspect");

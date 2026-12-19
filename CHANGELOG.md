@@ -5,6 +5,24 @@ versions follow [SemVer](https://semver.org/). Releases 0.1.0 and 0.2.0 are
 described in their
 [GitHub releases](https://github.com/yoava/gummy-vault-mcp/releases).
 
+## Unreleased
+
+### Changed (breaking)
+
+- Start refusals, each before any audit file, key or accepted state is
+  created. `serve`, `dry-run`, `explain` and `audit` exit 1 on a platform
+  other than Linux, macOS and Windows (FreeBSD, for example); an
+  `audit.file` folder or link on its path owned by another user (root
+  allowed) or writable by group or other without the sticky bit; the
+  configuration, `--prev-config`, `audit.file`, `audit.keyFile` or the
+  accepted state file coinciding; a path that is not absolute; and `..`
+  after a folder that does not exist. `dry-run` with `writes: true` now
+  refuses without a GNU `mv`, as `serve` does, and `serve` checks `mv`
+  before it creates the audit log or key.
+  Migration: `chmod go-w` the audit log's folders; give each file its own
+  path; fix a configuration others could write by replacing it (new file,
+  mode 600, `mv` over the old), not by `chmod` alone.
+
 ## 0.3.0
 
 Breaking changes are marked, each with its migration.

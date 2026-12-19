@@ -80,13 +80,15 @@ async function capture(args: string[], deps?: Parameters<typeof run>[2]) {
   return { code, out, err };
 }
 
+const MV_REFUSAL = "writes need GNU coreutils mv with --update=none-fail and --no-copy (9.5 or later)";
+
 interface Fake {
   readonly wiring: Wiring;
   readonly calls: string[];
 }
 
 /** Wiring that loads the given text as the configuration and serves nothing. */
-function fake(text: string, options: { toolsFail?: boolean } = {}): Fake {
+function fake(text: string, options: { toolsFail?: boolean; mvFails?: boolean } = {}): Fake {
   const calls: string[] = [];
   const config: Config = parseConfig(text);
   const wiring: Wiring = {
@@ -114,13 +116,14 @@ function fake(text: string, options: { toolsFail?: boolean } = {}): Fake {
       });
     },
     authenticate: () => () => Promise.resolve({ ok: false, reason: "missing-assertion" }),
+    checkWrites: () => (options.mvFails === true ? Promise.reject(new Error(MV_REFUSAL)) : Promise.resolve()),
     dryRun: () => Promise.resolve({ servable: ["a.md"], denied: {} }),
     inspect: () => Promise.reject(new Error("unused")),
   };
   return { wiring, calls };
 }
 
-async function serve(text: string, extraArgs: string[] = [], options: { toolsFail?: boolean } = {}) {
+async function serve(text: string, extraArgs: string[] = [], options: { toolsFail?: boolean; mvFails?: boolean } = {}) {
   const { wiring, calls } = fake(text, options);
   const result = await capture(["serve", "--config", "c.yaml", ...extraArgs], { wiring, untilStopped: () => Promise.resolve() });
   return { ...result, calls };
@@ -662,5 +665,41 @@ describe("TASK-006 AC-4 (PRD-001.R9, R47): --prev-config's owner and mode", () =
     chmodSync(old, 0o666);
     chmodSync(now, 0o666);
     expect((await capture(["diff", "--config", old, now])).code).toBe(WIDENED);
+  });
+});
+
+describe("TASK-016 AC-3 (PRD-001.R9): the mv check comes before any audit file", () => {
+  it("TASK-016 AC-3: serve and dry-run refuse with the same line, and serve opens no audit log or tools", async () => {
+    const text = configText(narrow, "writes: true\n");
+    const started = await serve(text, [], { mvFails: true });
+    expect([started.code, started.err.at(-1), started.calls]).toEqual([1, `serve: ${MV_REFUSAL}`, []]);
+    const { wiring } = fake(text, { mvFails: true });
+    const dry = await capture(["dry-run", "--config", "c.yaml"], { wiring, untilStopped: () => Promise.resolve() });
+    expect([dry.code, dry.out, dry.err.at(-1)]).toEqual([1, [], `dry-run: ${MV_REFUSAL}`]);
+  });
+});
+
+describe("TASK-016 AC-4 (PRD-001.R9, R47): --prev-config is a file of its own", () => {
+  /** A start whose configuration is a real file, `prev` its --prev-config; the exit and last error line. */
+  async function start(audit: { file?: string; keyFile?: string }, prev: (config: string) => string) {
+    const vault = join(realpathSync(dir), "vault");
+    mkdirSync(vault, { recursive: true });
+    const text = configText(narrow)
+      .replace("root: /srv/vault", `root: ${vault}`)
+      .replace("/var/log/gummy/audit.jsonl", audit.file ?? join(dir, "audit.jsonl"))
+      .replace("/etc/gummy/audit.key", audit.keyFile ?? join(dir, "audit.key"));
+    const config = file("config.yaml", text);
+    const { wiring, calls } = fake(text);
+    const result = await capture(["serve", "--config", config, "--prev-config", prev(config)], { wiring, untilStopped: () => Promise.resolve() });
+    return { code: result.code, last: result.err.at(-1), calls };
+  }
+
+  it("TASK-016 AC-4: --prev-config naming the configuration file, audit.file or audit.keyFile is refused before any audit file", async () => {
+    const prev = realpathSync(file("prev.yaml", configText(narrow)));
+    expect(await start({}, (config) => config)).toEqual({ code: 1, last: "serve: --prev-config: must differ from the configuration file", calls: [] });
+    expect(await start({ file: prev }, () => prev)).toEqual({ code: 1, last: "serve: --prev-config: must differ from audit.file", calls: [] });
+    expect(await start({ keyFile: prev }, () => prev)).toEqual({ code: 1, last: "serve: --prev-config: must differ from audit.keyFile", calls: [] });
+    const distinct = file("distinct.yaml", configText(narrow));
+    expect((await start({}, () => distinct)).last ?? "").not.toContain("must differ");
   });
 });

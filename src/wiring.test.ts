@@ -154,3 +154,44 @@ describe.skipIf(process.platform !== "linux")("TASK-005 AC-3 (PRD-001.R9): the W
     expect(held).not.toContain(auditFile);
   });
 });
+
+describe("TASK-016 AC-3 (PRD-001.R9): the mv check through the real wiring", () => {
+  const MV_REFUSAL = "writes need GNU coreutils mv with --update=none-fail and --no-copy (9.5 or later)";
+  let base: string;
+
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), "wiring-mv-")));
+    await mkdir(join(base, "vault"));
+  });
+
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  const exists = (path: string): Promise<boolean> => access(path).then(() => true, () => false);
+
+  /** A command under the real wiring with no usable mv; its exit, last error line and output. */
+  async function start(command: "serve" | "dry-run", writes: boolean) {
+    const file = join(base, "config.yaml");
+    await writeFile(file, validYaml(join(base, "vault"), base, writes), { mode: 0o600 });
+    const err: string[] = [];
+    const out: string[] = [];
+    const code = await run([command, "--config", file], { out: (l) => out.push(l), err: (l) => err.push(l) }, {
+      wiring: wiringWith(() => Promise.resolve(undefined), [join(base, "no-such-mv")]),
+      untilStopped: () => Promise.resolve(),
+      host: { platform: "linux", wsl: "none" },
+    });
+    return { code, last: err.at(-1), out };
+  }
+
+  it("TASK-016 AC-3: with writes on, serve and dry-run refuse with the same line and serve leaves no audit log or key", async () => {
+    expect(await start("serve", true)).toEqual({ code: 1, last: `serve: ${MV_REFUSAL}`, out: [] });
+    expect(await exists(join(base, "audit.jsonl"))).toBe(false);
+    expect(await exists(join(base, "audit.key"))).toBe(false);
+    expect(await start("dry-run", true)).toEqual({ code: 1, last: `dry-run: ${MV_REFUSAL}`, out: [] });
+  });
+
+  it.skipIf(process.platform !== "linux")("TASK-016 AC-3: with writes off, no mv is looked for", async () => {
+    expect((await start("dry-run", false)).code).toBe(0);
+  });
+});

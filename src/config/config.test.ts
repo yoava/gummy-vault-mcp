@@ -991,12 +991,12 @@ describe("TASK-015 (PRD-001.R9, R47): stateDir and the audit key are judged as c
     await rm(base, { recursive: true, force: true });
   });
 
-  const write = (fields: { keyFile?: string; stateDir?: string }): Promise<void> =>
+  const write = (fields: { file?: string; keyFile?: string; stateDir?: string }): Promise<void> =>
     writePrivate(
       path,
       `${rulesMinimal
         .replace("/srv/vault", join(base, "vault"))
-        .replace(/^ {2}file: .*$/mu, `  file: ${join(base, "audit.jsonl")}`)
+        .replace(/^ {2}file: .*$/mu, `  file: ${fields.file ?? join(base, "audit.jsonl")}`)
         .replace(/^ {2}keyFile: .*$/mu, `  keyFile: ${fields.keyFile ?? join(base, "audit.key")}`)}${
         fields.stateDir === undefined ? "" : `stateDir: ${fields.stateDir}\n`
       }`,
@@ -1022,6 +1022,28 @@ describe("TASK-015 (PRD-001.R9, R47): stateDir and the audit key are judged as c
     expect(await problems()).toEqual([`audit.keyFile: ${above} the key`, `stateDir: ${above} stateDir`]);
   });
 
+  it("TASK-016 AC-2: an audit.file folder others may write, or one under a folder they may write, is refused at load", async () => {
+    await write({ file: join(exposed, "audit.jsonl") });
+    expect(await problems()).toEqual([`audit.file: its folder ${exposed} is writable by group or other; move the log to a folder only its owner may write`]);
+    await write({ file: join(exposed, "logs", "audit.jsonl") });
+    expect(await problems()).toEqual([
+      `audit.file: folder ${exposed} on its path is writable by group or other without the sticky bit; remove that access (chmod go-w) or move the log`,
+    ]);
+    await symlink(join(base, "elsewhere"), join(exposed, "link"));
+    await write({ file: join(exposed, "link", "audit.jsonl") });
+    expect(await problems()).toEqual([
+      `audit.file: folder ${exposed} on its path is writable by group or other without the sticky bit; remove that access (chmod go-w) or move the log`,
+    ]);
+  });
+
+  it("TASK-016 AC-2: an audit.file under folders only its owner may write, existing or not, loads", async () => {
+    await chmod(exposed, 0o755);
+    await write({ file: join(exposed, "audit.jsonl") });
+    expect(await problems()).toEqual([]);
+    await write({ file: join(exposed, "later", "audit.jsonl") });
+    expect(await problems()).toEqual([]);
+  });
+
   it("TASK-015 AC-1: a stateDir and key under folders only their owner may write, existing or not, load", async () => {
     await chmod(exposed, 0o755);
     await mkdir(join(exposed, "state"), { mode: 0o700 });
@@ -1029,5 +1051,75 @@ describe("TASK-015 (PRD-001.R9, R47): stateDir and the audit key are judged as c
     expect(await problems()).toEqual([]);
     await write({ stateDir: join(exposed, "later", "state") });
     expect(await problems()).toEqual([]);
+  });
+});
+
+describe("TASK-016 AC-4 (PRD-001.R9, R47): the configuration, audit log, key and accepted state are distinct files", () => {
+  let base: string;
+  let path: string;
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), "config-")));
+    await mkdir(join(base, "vault"));
+    await mkdir(join(base, "etc"), { mode: 0o700 });
+    await mkdir(join(base, "state"), { mode: 0o700 });
+    path = join(base, "etc", "config.yaml");
+  });
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  const write = (fields: { file?: string; keyFile?: string; stateDir?: string }): Promise<void> =>
+    writePrivate(
+      path,
+      `${rulesMinimal
+        .replace("/srv/vault", join(base, "vault"))
+        .replace(/^ {2}file: .*$/mu, `  file: ${fields.file ?? join(base, "audit.jsonl")}`)
+        .replace(/^ {2}keyFile: .*$/mu, `  keyFile: ${fields.keyFile ?? join(base, "audit.key")}`)}${
+        fields.stateDir === undefined ? "" : `stateDir: ${fields.stateDir}\n`
+      }`,
+    );
+
+  const problems = (): Promise<readonly string[]> =>
+    loadConfig(path).then(
+      () => [],
+      (error: unknown) => (error instanceof ConfigError ? error.problems : [String(error)]),
+    );
+
+  it("TASK-016 AC-4: audit.file or audit.keyFile naming the configuration file is refused, naming both", async () => {
+    await write({ file: path });
+    expect(await problems()).toEqual(["audit.file: must differ from the configuration file"]);
+    await write({ keyFile: path });
+    expect(await problems()).toEqual(["audit.keyFile: must differ from the configuration file"]);
+  });
+
+  it("TASK-016 AC-4: a second spelling of the configuration file, through a folder link, is the same file", async () => {
+    await symlink(join(base, "etc"), join(base, "alias"));
+    await write({ file: join(base, "alias", "config.yaml") });
+    expect(await problems()).toEqual(["audit.file: must differ from the configuration file"]);
+  });
+
+  it("TASK-016 AC-4: audit.file or audit.keyFile naming stateDir's accepted state file is refused, also through a link", async () => {
+    const state = join(base, "state");
+    await symlink(state, join(base, "alias"));
+    await write({ stateDir: state, file: join(state, "accepted-rules.json") });
+    expect(await problems()).toEqual(["stateDir's accepted-rules.json: must differ from audit.file"]);
+    await write({ stateDir: state, keyFile: join(base, "alias", "accepted-rules.json") });
+    expect(await problems()).toEqual(["stateDir's accepted-rules.json: must differ from audit.keyFile"]);
+    await write({ stateDir: join(base, "alias"), file: join(state, "accepted-rules.json") });
+    expect(await problems()).toEqual(["stateDir's accepted-rules.json: must differ from audit.file"]);
+  });
+
+  it("TASK-016 AC-4: a state file that does not exist yet, or a file beside it with another name, is not a coincidence", async () => {
+    const state = join(base, "state");
+    await write({ stateDir: state, file: join(state, "audit.jsonl"), keyFile: join(state, "audit.key") });
+    expect(await problems()).toEqual([]);
+    await write({ stateDir: join(base, "later"), file: join(base, "later", "audit.jsonl") });
+    expect(await problems()).toEqual([]);
+  });
+
+  it("TASK-016 AC-4: audit.file and audit.keyFile through two spellings of one file keep their refusal", async () => {
+    await symlink(base, join(base, "alias"));
+    await write({ file: join(base, "x.log"), keyFile: join(base, "alias", "x.log") });
+    expect(await problems()).toEqual(["audit.keyFile: must differ from audit.file"]);
   });
 });
