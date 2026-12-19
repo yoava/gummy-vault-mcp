@@ -5,7 +5,7 @@ versions follow [SemVer](https://semver.org/). Releases 0.1.0 and 0.2.0 are
 described in their
 [GitHub releases](https://github.com/yoava/gummy-vault-mcp/releases).
 
-## [0.3.0]
+## 0.3.0
 
 Breaking changes are marked, each with its migration.
 

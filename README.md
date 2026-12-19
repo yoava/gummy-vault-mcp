@@ -489,9 +489,10 @@ owns, so a link or a folder another user could change could point the
 start at one. ACLs are not checked, so keep these folders free of them,
 and off a file system that ignores ownership (FAT, a mount without
 owners), which reports every folder as the user's own.
-The same folder checks apply to `audit.keyFile`'s folder (not to the audit log's folder, which is not judged), when the key is
+The same folder checks apply to `audit.keyFile`'s folder, when the key is
 read and when it is created, and to `stateDir` and every folder above it;
-each is then opened in the real folder that was checked. These setups
+each is then opened in the real folder that was checked. The audit log's
+folder is not checked. These setups
 are refused, since every folder above them must not be writable by group
 or other unless sticky: a folder created 0775 under umask 002 (such as
 `~/.local/state` on distributions with user-private groups), and a

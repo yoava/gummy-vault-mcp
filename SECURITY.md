@@ -12,7 +12,7 @@ before reporting, so we are both looking at the same code.
 Report it privately through
 [GitHub's private reporting form](https://github.com/yoava/gummy-vault-mcp/security/advisories/new).
 
-Include reproduction steps, the server version, the token issuer involved.
+Include reproduction steps, the server version and the token issuer involved.
 
 You'll get an acknowledgement within about a week. This is a spare-time
 project with one maintainer, so a fix may take longer, but you'll hear where
