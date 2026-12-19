@@ -567,7 +567,9 @@ documents every option. Access is set by rules
   or root; not writable by group or other, except a sticky folder above the
   socket's own), so a start refuses a socket folder others may write, such
   as one created under umask 002 (`chmod go-w` it), and a socket directly in
-  `/tmp`; a setgid folder such as `2750 <user> cloudflared` passes.
+  `/tmp`; a setgid folder such as `2750 <user> cloudflared` passes. The folder
+  must exist at load (systemd `RuntimeDirectory=` or a tmpfiles line creates it
+  before the start), and a socket inside the vault root is refused.
 - `uploadTypes` narrows the types `create` may write from bytes; see
   Uploads.
 - `stateDir` (outside the root, owned and writable only by the server's

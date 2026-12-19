@@ -1,7 +1,7 @@
 import type * as FsPromises from "node:fs/promises";
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfigError, loadConfig } from "./config.js";
 
@@ -26,7 +26,7 @@ audit:
   file: /var/lib/vault/audit.jsonl
   keyFile: /etc/vault/audit.key
 http:
-  socket: /run/vault/mcp.sock
+  socket: ${dirname(root)}/mcp.sock
 cloudflare:
   teamDomain: https://example.cloudflareaccess.com
   audience: example-audience

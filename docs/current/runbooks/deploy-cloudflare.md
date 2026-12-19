@@ -128,7 +128,7 @@ cloudflared group and setgid, so the socket takes that group, in
 d /run/gummy-vault-mcp 2750 notes cloudflared -
 ```
 
-Then `sudo systemd-tmpfiles --create`. The server replaces the socket file at
+Then `sudo systemd-tmpfiles --create`; tmpfiles creates the folder at boot, before the unit starts, and the start refuses a socket folder that does not exist (`http.socket: folder <path> does not exist`). The server replaces the socket file at
 start only if it is a socket nobody is listening on, and creates it at
 `http.socketMode`, in the real folder of `http.socket`. The start judges
 every folder on the socket's path as it does the key's: owned by the user or

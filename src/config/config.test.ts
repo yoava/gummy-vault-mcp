@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { closeSync, constants as fsConstants, openSync } from "node:fs";
 import { access, chmod, link, lstat, mkdir, mkdtemp, realpath, rename, rm, rmdir, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import type { Stats } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -32,13 +32,16 @@ const writePrivate = (path: string, data: string | Uint8Array): Promise<void> =>
 /** The refusal of a folder on the configuration path, above its own folder, that others may write. */
 const ANCESTOR_EXPOSED = "is writable by group or other without the sticky bit; remove that access (chmod go-w) or move the file";
 
+/** A socket in a folder every host has: the home folder, owned by the user and closed to others. */
+const SOCKET = join(homedir(), "mcp.sock");
+
 const minimal = `
 root: /srv/vault
 audit:
   file: /var/lib/gummy/audit.jsonl
   keyFile: /etc/gummy/audit.key
 http:
-  socket: /run/gummy/mcp.sock
+  socket: ${SOCKET}
 cloudflare:
   teamDomain: https://example.cloudflareaccess.com
   audience: example-audience
@@ -86,13 +89,13 @@ describe("configuration", () => {
     const config = parseConfig(minimal);
     expect(config.bounds).toEqual(DEFAULT_BOUNDS);
     expect(config.types).toEqual(DEFAULT_TYPES);
-    expect(config.http).toEqual({ socket: "/run/gummy/mcp.sock", socketMode: 0o600, allowNonLoopback: false, origins: [], paths: ["/mcp"] });
+    expect(config.http).toEqual({ socket: SOCKET, socketMode: 0o600, allowNonLoopback: false, origins: [], paths: ["/mcp"] });
     expect(config.accessSource.rules).toHaveLength(1);
     expect(config.include).toEqual([]);
   });
 
   it("PRD-001.R22: serves MCP at each configured http path", () => {
-    const config = parseConfig(minimal.replace("  socket: /run/gummy/mcp.sock\n", "  socket: /run/gummy/mcp.sock\n  paths: [/mcp, /vault-a/mcp]\n"));
+    const config = parseConfig(minimal.replace(`  socket: ${SOCKET}\n`, `  socket: ${SOCKET}\n  paths: [/mcp, /vault-a/mcp]\n`));
     expect(config.http.paths).toEqual(["/mcp", "/vault-a/mcp"]);
   });
 
@@ -106,7 +109,7 @@ describe("configuration", () => {
     ["no path", "[]"],
     ["a duplicate", "[/mcp, /mcp]"],
   ])("PRD-001.R22: refuses an http path with %s", (_name, paths) => {
-    const problems = problemsOf(minimal.replace("  socket: /run/gummy/mcp.sock\n", `  socket: /run/gummy/mcp.sock\n  paths: ${paths}\n`));
+    const problems = problemsOf(minimal.replace(`  socket: ${SOCKET}\n`, `  socket: ${SOCKET}\n  paths: ${paths}\n`));
     expect(problems.join("\n")).toMatch(/http\.paths/u);
   });
 
@@ -133,11 +136,11 @@ describe("configuration", () => {
     ["a mixed-case bracket range, which case folding would change", minimal.replace('paths: ["**"]', 'paths: ["**", "!Priv[A-z]te/"]'), 'grants[0].paths[1]: must not use a "[" character class'],
     ["an unknown tool", minimal.replace("[list, search, read]", "[write]"), "grants[0].tools[0]"],
     ["a team domain with a path", minimal.replace("cloudflareaccess.com\n  audience", "cloudflareaccess.com/x\n  audience"), "cloudflare.teamDomain"],
-    ["no listener", minimal.replace("  socket: /run/gummy/mcp.sock\n", "  origins: []\n"), "http: set socket, or host and port"],
-    ["a non-loopback host", minimal.replace("  socket: /run/gummy/mcp.sock\n", "  host: 0.0.0.0\n  port: 8080\n"), "http.host is not a loopback address"],
-    ["a socket and a port", minimal.replace("  socket: /run/gummy/mcp.sock\n", "  socket: /run/gummy/mcp.sock\n  host: 127.0.0.1\n  port: 8080\n"), "not both"],
-    ["a port without a host", minimal.replace("  socket: /run/gummy/mcp.sock\n", "  port: 8080\n"), "http: set socket, or host and port"],
-    ["localhost by name", minimal.replace("  socket: /run/gummy/mcp.sock\n", "  host: localhost\n  port: 8080\n"), "http.host is not a loopback address"],
+    ["no listener", minimal.replace(`  socket: ${SOCKET}\n`, "  origins: []\n"), "http: set socket, or host and port"],
+    ["a non-loopback host", minimal.replace(`  socket: ${SOCKET}\n`, "  host: 0.0.0.0\n  port: 8080\n"), "http.host is not a loopback address"],
+    ["a socket and a port", minimal.replace(`  socket: ${SOCKET}\n`, `  socket: ${SOCKET}\n  host: 127.0.0.1\n  port: 8080\n`), "not both"],
+    ["a port without a host", minimal.replace(`  socket: ${SOCKET}\n`, "  port: 8080\n"), "http: set socket, or host and port"],
+    ["localhost by name", minimal.replace(`  socket: ${SOCKET}\n`, "  host: localhost\n  port: 8080\n"), "http.host is not a loopback address"],
     ["a duplicate key", `${minimal}root: /other\n`, "yaml:"],
     ["an alias", `${minimal}tags: &a []\nexclude: *a\n`, "yaml:"],
     ["invalid YAML", "root: [", "yaml:"],
@@ -151,7 +154,7 @@ describe("configuration", () => {
   });
 
   it("PRD-001.R9: accepts a non-loopback host only with allowNonLoopback", () => {
-    const text = minimal.replace("  socket: /run/gummy/mcp.sock\n", "  host: 0.0.0.0\n  port: 8080\n  allowNonLoopback: true\n");
+    const text = minimal.replace(`  socket: ${SOCKET}\n`, "  host: 0.0.0.0\n  port: 8080\n  allowNonLoopback: true\n");
     expect(parseConfig(text).http).toMatchObject({ host: "0.0.0.0", port: 8080, allowNonLoopback: true });
   });
 });
@@ -1170,12 +1173,12 @@ describe("TASK-017 AC-1, AC-2 (PRD-001.R22, PRD-001.R9): the socket's folder is 
       .replace("/srv/vault", join(base, "vault"))
       .replace(/^ {2}file: .*$/mu, `  file: ${join(base, "audit.jsonl")}`)
       .replace(/^ {2}keyFile: .*$/mu, `  keyFile: ${join(base, "audit.key")}`)
-      .replace("socket: /run/gummy/mcp.sock", `socket: ${socket}`);
+      .replace(`socket: ${SOCKET}`, `socket: ${socket}`);
 
-  const load = async (socket: string): Promise<readonly string[]> => {
+  const load = async (socket: string, folderOf?: FolderStat): Promise<readonly string[]> => {
     const path = join(base, "config.yaml");
     await writePrivate(path, configFor(socket));
-    return loadConfig(path).then(
+    return loadConfig(path, undefined, undefined, undefined, folderOf).then(
       () => [],
       (error: unknown) => (error instanceof ConfigError ? error.problems : [String(error)]),
     );
@@ -1214,6 +1217,25 @@ describe("TASK-017 AC-1, AC-2 (PRD-001.R22, PRD-001.R9): the socket's folder is 
   it("TASK-017 AC-1: a setgid folder that is not group writable passes", async () => {
     const dir = await folder("run", 0o2750);
     expect(await load(join(dir, "mcp.sock"))).toEqual([]);
+  });
+
+  it("TASK-017 AC-1: a missing socket folder is refused at load, even under a sticky folder", async () => {
+    const sticky = await folder("tmp", 0o1777);
+    const missing = join(sticky, "late");
+    expect(await load(join(missing, "mcp.sock"))).toEqual([
+      `http.socket: folder ${missing} does not exist; create it (systemd RuntimeDirectory= or tmpfiles) before start`,
+    ]);
+    for (const name of ["audit.jsonl", "audit.key"]) await expect(access(join(base, name))).rejects.toThrow("ENOENT");
+  });
+
+  it("TASK-017 AC-1: a link on the socket's path as configured, owned by another user, is refused though its target is fine", async () => {
+    const me = process.getuid?.() ?? 0;
+    const dir = await folder("real", 0o700);
+    const link = join(base, "link");
+    await symlink(dir, link);
+    const foreign: FolderStat = async (path) => Object.assign(await lstat(path), path === link ? { uid: me === 0 ? 1 : me + 1 } : {});
+    expect((await load(join(link, "mcp.sock"), foreign)).join("\n")).toContain("http.socket:");
+    expect(await load(join(link, "mcp.sock"))).toEqual([]);
   });
 
   it("TASK-017 AC-2: the socket is bound in the real folder judged, not through a link", async () => {
