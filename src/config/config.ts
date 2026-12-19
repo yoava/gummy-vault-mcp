@@ -575,22 +575,10 @@ async function socketPlace(
   const place = await leafOutside(root, socket, "http.socket", identityOf, problems);
   if (place === undefined) return undefined;
   // A folder made after this judgment would be unjudged: another user could make or link it before the bind.
-  if (!(await folderExists(dirname(place), identityOf))) {
-    problems.push(`http.socket: folder ${dirname(socket)} does not exist; create it (systemd RuntimeDirectory= or tmpfiles) before start`);
-    return undefined;
-  }
-  await judgeConfigured(root, dirname(socket), dirname(place), "http.socket", "the socket", folderOf, undefined, identityOf, problems);
+  // The walk that judges decides existence, so a folder removed between two lookups is refused too.
+  const missing = `http.socket: folder ${dirname(socket)} does not exist; create it (systemd RuntimeDirectory= or tmpfiles) before start`;
+  await judgeConfigured(root, dirname(socket), dirname(place), "http.socket", "the socket", folderOf, undefined, identityOf, problems, missing);
   return problems.length === before ? place : undefined;
-}
-
-async function folderExists(folder: string, identityOf: IdentityOf): Promise<boolean> {
-  try {
-    await identityOf(folder);
-    return true;
-  } catch (error) {
-    if (errorCode(error) === "ENOENT") return false;
-    throw unresolvable(error);
-  }
 }
 
 /**
@@ -598,6 +586,8 @@ async function folderExists(folder: string, identityOf: IdentityOf): Promise<boo
  * not be trusted (`walkTrusted`), when the location the walk judged lies in
  * the root, or when it is not `resolved`, the location `kernelPath` gave:
  * a link planted and removed between the two. Later walks open that location.
+ * A folder the walk finds missing is accepted (it may be created later)
+ * unless `missingProblem` is given: then it is the problem.
  */
 async function judgeConfigured(
   root: Identity,
@@ -609,9 +599,14 @@ async function judgeConfigured(
   judgeReal: ((real: string, info: Stats) => void) | undefined,
   identityOf: IdentityOf,
   problems: string[],
+  missingProblem?: string,
 ): Promise<void> {
   try {
     const walk = await walkTrusted(folder, field, noun, statOf, () => new Error(`${field}: cannot look up its path`), judgeReal);
+    if ("missing" in walk && missingProblem !== undefined) {
+      problems.push(missingProblem);
+      return;
+    }
     if (await insideRoot(root, walk.location, identityOf)) problems.push(`${field}: must be outside root`);
     else if (walk.location !== resolved) problems.push(`${field}: changed while it was checked, or is spelled in another case or Unicode form than on disk; spell it as on disk`);
   } catch (error) {

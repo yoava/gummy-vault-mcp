@@ -17,8 +17,9 @@ described in their
   Migration: `chmod go-w` the socket's folder, or move the socket into a
   folder only the server's user may write, such as `2750 <user> cloudflared`
   (setgid) from the runbook. A start also refuses a socket folder that does
-  not exist (create it with systemd `RuntimeDirectory=` or tmpfiles before
-  the start), and a socket inside the vault root, where callers could list it.
+  not exist (create it with a tmpfiles.d line before the start; `RuntimeDirectory=`
+  only in a system unit, since a user unit's lands in `/run/user/<uid>`), and a socket inside the vault
+  root, where callers could list it.
 
 ## 0.3.0
 

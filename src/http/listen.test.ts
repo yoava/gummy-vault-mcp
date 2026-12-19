@@ -1,41 +1,11 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Config } from "../contracts.js";
 import { isLoopback, listen, listenTarget, socketModeTooOpen } from "./listen.js";
-
-const chmodCalls = vi.hoisted(() => ({ count: 0 }));
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return {
-    ...actual,
-    chmod: (...args: Parameters<typeof actual.chmod>) => {
-      chmodCalls.count++;
-      return actual.chmod(...args);
-    },
-  };
-});
-vi.mock("node:fs", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs")>();
-  return {
-    ...actual,
-    chmodSync: (...args: Parameters<typeof actual.chmodSync>) => {
-      chmodCalls.count++;
-      actual.chmodSync(...args);
-    },
-    fchmodSync: (...args: Parameters<typeof actual.fchmodSync>) => {
-      chmodCalls.count++;
-      actual.fchmodSync(...args);
-    },
-    chmod: (...args: Parameters<typeof actual.chmod>) => {
-      chmodCalls.count++;
-      actual.chmod(...args);
-    },
-  };
-});
 
 const cloudflare = { teamDomain: "https://example.cloudflareaccess.com", audience: "aud" };
 const http = (o: Partial<Config["http"]>): Config["http"] => ({
@@ -165,20 +135,26 @@ describe("TASK-017 AC-2 (PRD-001.R22): the socket is created at its mode", () =>
   const servers: Server[] = [];
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "gvm-"));
-    chmodCalls.count = 0;
   });
   afterEach(async () => {
     for (const s of servers.splice(0)) await new Promise((r) => s.close(r));
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it.each([0o600, 0o660, 0o640, 0o700])("TASK-017 AC-2: mode %o is the mode right after the bind, with no chmod call", async (mode) => {
+  it("TASK-017 AC-2: listen.ts has no chmod in any form: it imports only lstat and unlink from the file system and starts no process", () => {
+    const code = readFileSync(new URL("./listen.ts", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//gu, "").replace(/^\s*\/\/.*$/gmu, "");
+    expect(code).not.toMatch(/chmod/iu);
+    expect(code).not.toMatch(/child_process|\bspawn|\bexec/u);
+    const fsImports = [...code.matchAll(/^import\s+(.*?)\s+from\s+"(node:fs[^"]*|fs[^"]*)"/gmu)].map((m) => `${m[1] ?? ""} from ${m[2] ?? ""}`);
+    expect(fsImports).toEqual(["{ lstat, unlink } from node:fs/promises"]);
+  });
+
+  it.each([0o600, 0o660, 0o640, 0o700])("TASK-017 AC-2: mode %o is the mode right after the bind", async (mode) => {
     const path = join(dir, "a.sock");
     const server = createServer();
     await listen(server, { kind: "socket", path, mode });
     servers.push(server);
     expect(statSync(path).mode & 0o777).toBe(mode);
-    expect(chmodCalls.count).toBe(0);
   });
 
   it("TASK-017 AC-2: the umask is restored after the bind, also when the bind fails", async () => {
