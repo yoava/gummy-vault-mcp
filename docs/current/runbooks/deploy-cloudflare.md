@@ -88,10 +88,11 @@ read --path <file>` shows which rules decide one call.
 
 cloudflared must be able to connect to the socket and nothing else should.
 Create the directory at boot, owned by the server's user with the
-cloudflared group, in `/etc/tmpfiles.d/gummy-vault-mcp.conf`:
+cloudflared group and setgid, so the socket takes that group, in
+`/etc/tmpfiles.d/gummy-vault-mcp.conf`:
 
 ```text
-d /run/gummy-vault-mcp 0750 notes cloudflared -
+d /run/gummy-vault-mcp 2750 notes cloudflared -
 ```
 
 Then `sudo systemd-tmpfiles --create`. The server replaces the socket file at
