@@ -270,7 +270,7 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       ["html", "<p> style=a<meta/http-equiv=refresh content=0;url=https://example.com/>", "html contains a refresh"],
       ["svg", SVG('<set x="y style=z"attributeName=href to=https://example.com/ />'), "svg contains an animated link or event handler"],
       ["svg", SVG("<set x='y title=z'attributeName=onclick to=alert(1) />"), "svg contains an animated link or event handler"],
-      ["html", '<p x="y http-equiv=z"style=width:expression(alert(1))>x</p>', "html contains css that runs script (expression()"],
+      ["html", '<p x="y title=z"style=width:expression(alert(1))>x</p>', "html contains css that runs script (expression()"],
       ["html", '<p x="y style=a/*"style=width:expr/**/ession(alert(1))>x</p>', "html contains css that runs script (expression()"],
     ];
     for (const [extension, text, reason] of refused) expect(check(extension, text), text).toBe(reason);
