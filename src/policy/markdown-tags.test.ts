@@ -803,6 +803,13 @@ describe("TASK-009 frontmatter time (Fable adversary 5, finding 11)", () => {
   });
 });
 
+describe("TASK-009 variation selectors (Fable adversary 5, finding 12)", () => {
+  it("TASK-009 AC-2 (PRD-001.R46): a tag holding a variation selector is maybe", () => {
+    expect(read("#public\uFE0F\n")).toEqual({ sure: [], maybe: ["public"] });
+    expect(read("---\ntags: [public\uFE0F]\n---\n")).toEqual({ sure: [], maybe: ["public"] });
+  });
+});
+
 describe("TASK-009 tag alphabet (Codex review of 3d846fd, other checks)", () => {
   it("TASK-009 AC-2 (PRD-001.R62): a flag no selector can name gives no tag, and a tag nested above one stays maybe", () => {
     expect(read("#🇫🇷\n")).toEqual({ sure: [], maybe: [] });

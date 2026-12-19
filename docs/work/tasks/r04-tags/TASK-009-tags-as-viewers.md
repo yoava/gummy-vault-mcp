@@ -128,7 +128,8 @@ Choices made where the sources are silent, each fail closed:
   U+2E00-2E7F: the zero-width joiner, `‼`); otherwise it and the part
   before that character are maybe (the help's "other symbols" is
   unbounded). A tag whose case fold (R46) differs from lowercasing (`ß`,
-  `ﬁ`, final sigma) is maybe. A body with a lone CR has only maybe tags,
+  `ﬁ`, final sigma), or that holds U+FE0F (Obsidian keeps it in the tag,
+  the fold drops it), is maybe, in the body and in frontmatter. A body with a lone CR has only maybe tags,
   its fenced lines included; a note that opens with `---` and holds a
   lone CR has unknown properties and tags.
 - A line ending inside an inline construct that may continue (an HTML

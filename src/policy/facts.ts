@@ -151,7 +151,7 @@ export function contentFacts(bytes: Uint8Array | undefined, markdown: boolean, m
   for (const raw of sureRaw) {
     const [folded] = normalizeTag(raw);
     if (folded === undefined) continue;
-    // A viewer that only lowercases may read another tag ("ß", "ﬁ", final sigma).
+    // A viewer that only lowercases may read another tag ("ß", "ﬁ", final sigma); Obsidian keeps U+FE0F, the fold drops it.
     if (folded === plainLower(raw)) tags.add(folded);
     else unsure.push(raw);
   }
@@ -226,9 +226,9 @@ function rawTags(
   return { sure: [...declared.sure, ...inline.sure], maybe: [...declared.maybe, ...inline.maybe] };
 }
 
-/** A tag as a viewer that only lowercases reads it, without "#" and the emoji variation selector (R46). */
+/** A tag as a viewer that only lowercases reads it, without "#". */
 function plainLower(raw: string): string {
-  return raw.replace(/^#+/u, "").normalize("NFC").replaceAll("\uFE0F", "").toLowerCase();
+  return raw.replace(/^#+/u, "").normalize("NFC").toLowerCase();
 }
 
 /** Top-level frontmatter keys to typed values, or undefined when unparseable or ambiguous. */

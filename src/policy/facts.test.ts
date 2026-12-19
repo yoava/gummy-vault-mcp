@@ -116,8 +116,9 @@ describe("ADR-003 AC-16: content facts", () => {
     ]);
   });
 
-  it("PRD-001.R46: tags fold case and drop the emoji variation selector", () => {
-    expect(tags("#Café #❤️\n")).toEqual(["café", "❤"]);
+  it("PRD-001.R46: tags fold case and drop the emoji variation selector, which leaves a tag holding one maybe", () => {
+    expect(tags("#Café #❤️\n")).toEqual(["café"]);
+    expect([...note("#Café #❤️\n").maybeTags]).toEqual(["❤"]);
   });
 
   it("PRD-001.R62: headings, numbers and mid-word hashes are not tags", () => {
