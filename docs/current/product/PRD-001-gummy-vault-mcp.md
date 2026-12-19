@@ -396,8 +396,9 @@ the gummy-vault-mcp system.
     `bounds.uploadBytes` or `bounds.fileBytes`, THEN the server shall
     refuse the create.
   - IF the decoded bytes lack their type's signature, are not valid UTF-8
-    for svg, html, htm or css, or are an svg without an `<svg>` root
-    element, THEN the server shall refuse the create.
+    for svg, html, htm or css or for a type configured as markup or css,
+    or are an svg without an `<svg>` root element, THEN the server shall
+    refuse the create.
   - IF svg, html, htm or css, xht, xhtml or xml text, or text of an
     extension configured as css, html or xml, written from `bytes`, from
     `content`, as an edit's result or by a move from another extension (whose file must
@@ -408,8 +409,13 @@ the gummy-vault-mcp system.
     instruction, an event handler, form action or refresh, a
     `javascript:`, `vbscript:` or HTML `data:` URL, a DTD internal subset
     or entity or attribute-list declaration, a control character, or a
-    css expression, behavior or binding), THEN the server shall refuse the
-    write.
+    css expression, behavior or binding), or loads a resource from
+    elsewhere once opened (a URL with a scheme or host in a
+    resource-loading attribute, in an `href` outside an `a` or `area` tag,
+    or in a css `url()`, `@import` or string where the css grammar takes
+    a URL, custom properties and markup attribute values included; an
+    `xml:base`), THEN
+    the server shall refuse the write.
   - IF an Office upload (docx, xlsx, pptx, odt, ods, odp) is not a
     strictly structured ZIP whose local entries match its central
     directory one to one and contiguously, lacks the main part its
@@ -440,7 +446,8 @@ the gummy-vault-mcp system.
     XFA or a `javascript:` URI, holds a URI value the check cannot read,
     is encrypted, has an object or cross-reference stream that does not
     decode completely or object streams nested more than four deep, has a
-    cross-reference chain from its last `startxref` whose in-use entries
+    cross-reference chain from its last `startxref`, and in a linearized
+    file from its first-page section, whose in-use entries
     do not all resolve to object headers outside strings or to object
     stream members of the entry's own object number, has no readable
     chain while it defines an object twice or holds object or

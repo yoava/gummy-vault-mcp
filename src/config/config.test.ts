@@ -1,10 +1,36 @@
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { closeSync, constants as fsConstants, openSync } from "node:fs";
+import { access, chmod, lstat, mkdir, mkdtemp, realpath, rename, rm, rmdir, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import type { Stats } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ConfigError, DEFAULT_BOUNDS, DEFAULT_TYPES, loadConfig, openConfig, parseConfig, placementProblem } from "./config.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  ConfigError,
+  DEFAULT_BOUNDS,
+  DEFAULT_TYPES,
+  type DescriptorStat,
+  descriptorStat,
+  type FolderStat,
+  loadConfig,
+  openConfig,
+  parseConfig,
+  placementProblem,
+  readConfigResolved,
+  statIdentity,
+} from "./config.js";
+import { hostRootType } from "../fs/root-type.js";
+import { EXT4, V9FS, wsl2RootType } from "../fs/testing.js";
 import { facts } from "../policy/testing.js";
+import { openFileAudit } from "../audit/file-audit.js";
+import { ACCEPTED_FILE, acceptedOf, writeAccepted } from "./accepted.js";
 import { CONVERTED_WARNING } from "./migrate.js";
+
+/** Writes a fixture only its owner may write: the umask may leave a file group-writable, which a load refuses (TASK-006 AC-4). */
+const writePrivate = (path: string, data: string | Uint8Array): Promise<void> => writeFile(path, data, { mode: 0o600 });
+
+/** The refusal of a folder on the configuration path, above its own folder, that others may write. */
+const ANCESTOR_EXPOSED = "is writable by group or other without the sticky bit; remove that access (chmod go-w) or move the file";
 
 const minimal = `
 root: /srv/vault
@@ -142,7 +168,7 @@ describe("configuration file", () => {
 
   it("PRD-001.R47: realpaths the root at load", async () => {
     const path = join(base, "config.yaml");
-    await writeFile(path, minimal.replace("/srv/vault", join(base, "vault", "..", "vault")));
+    await writePrivate(path, minimal.replace("/srv/vault", join(base, "vault", "..", "vault")));
     expect((await loadConfig(path)).root).toBe(join(base, "vault"));
   });
 
@@ -150,7 +176,7 @@ describe("configuration file", () => {
     const path = join(base, "config.yaml");
     const vault = join(base, "vault");
     await symlink(vault, join(base, "alias"));
-    await writeFile(
+    await writePrivate(
       path,
       minimal
         .replace("/srv/vault", vault)
@@ -162,16 +188,42 @@ describe("configuration file", () => {
       (error: unknown) => (error instanceof ConfigError ? error.problems : []),
     );
     expect(problems).toEqual(["audit.file: must be outside root", "audit.keyFile: must be outside root"]);
-    await writeFile(path, minimal.replace("/srv/vault", vault).replace("/etc/gummy/audit.key", "/var/log/gummy/audit.jsonl"));
+    const { audit } = parseConfig(minimal);
+    await writePrivate(path, minimal.replace("/srv/vault", vault).replace(audit.keyFile, audit.file));
     await expect(loadConfig(path)).rejects.toThrow("audit.keyFile: must differ from audit.file");
+  });
+
+  it("TASK-005 AC-3 (PRD-001.R9): under WSL 2 a root off the allowlist is a root: error naming its type, checked on the resolved root", async () => {
+    const path = join(base, "config.yaml");
+    const vault = join(base, "vault");
+    await symlink(vault, join(base, "alias"));
+    await writePrivate(
+      path,
+      minimal
+        .replace("/srv/vault", join(base, "alias"))
+        .replace(/^ {2}file: \S+$/mu, `  file: ${join(base, "audit.jsonl")}`)
+        .replace(/^ {2}keyFile: \S+$/mu, `  keyFile: ${join(base, "audit.key")}`),
+    );
+    const refused = wsl2RootType([V9FS]);
+    const problems = await loadConfig(path, statIdentity, refused.rootType).then(
+      () => [],
+      (error: unknown) => (error instanceof ConfigError ? error.problems : []),
+    );
+    expect(problems).toEqual([
+      `root: filesystem type 0x1021997 is not supported under WSL; keep the vault in the distro's own ext4, btrfs or xfs filesystem (README "Platforms")`,
+    ]);
+    expect(refused.calls).toEqual([{ path: vault }]);
+    await expect(access(join(base, "audit.jsonl"))).rejects.toThrow();
+    await expect(access(join(base, "audit.key"))).rejects.toThrow();
+    expect((await loadConfig(path, statIdentity, wsl2RootType([EXT4]).rootType)).root).toBe(vault);
   });
 
   it("PRD-001.R9: refuses a missing root, a missing file and invalid UTF-8", async () => {
     const path = join(base, "config.yaml");
-    await writeFile(path, minimal.replace("/srv/vault", join(base, "absent")));
+    await writePrivate(path, minimal.replace("/srv/vault", join(base, "absent")));
     await expect(loadConfig(path)).rejects.toThrow("root: must be an existing folder");
     await expect(loadConfig(join(base, "none.yaml"))).rejects.toThrow(ConfigError);
-    await writeFile(path, new Uint8Array([0xff, 0x0a]));
+    await writePrivate(path, new Uint8Array([0xff, 0x0a]));
     await expect(loadConfig(path)).rejects.toThrow("not readable UTF-8");
   });
 });
@@ -358,10 +410,10 @@ describe("ADR-003 stateDir location", () => {
     await symlink(vault, join(base, "alias"));
     const text = (stateDir: string): string => `${rulesMinimal.replace("/srv/vault", vault)}stateDir: ${stateDir}\n`;
     for (const stateDir of [join(vault, "state"), join(base, "alias"), join(base, "alias", "state"), join(base, "alias", "a", "b")]) {
-      await writeFile(path, text(stateDir));
+      await writePrivate(path, text(stateDir));
       await expect(loadConfig(path)).rejects.toThrow("stateDir: must be outside root");
     }
-    await writeFile(path, text(join(base, "state")));
+    await writePrivate(path, text(join(base, "state")));
     expect((await loadConfig(path)).stateDir).toBe(join(base, "state"));
   });
 });
@@ -370,7 +422,8 @@ describe("ADR-003 codex F2: the configuration file lies outside the vault", () =
   let base: string;
   beforeEach(async () => {
     base = await realpath(await mkdtemp(join(tmpdir(), "config-")));
-    await mkdir(join(base, "vault"));
+    // 0755 under any umask: the configuration's folder may not be group-writable (TASK-006 AC-4).
+    await mkdir(join(base, "vault"), { mode: 0o755 });
   });
   afterEach(async () => {
     await rm(base, { recursive: true, force: true });
@@ -381,31 +434,600 @@ describe("ADR-003 codex F2: the configuration file lies outside the vault", () =
     await symlink(join(base, "vault"), join(base, "alias"));
     const text = rulesMinimal.replace("/srv/vault", vault);
     for (const path of [join(vault, "config.yaml"), join(base, "alias", "config.yaml")]) {
-      await writeFile(path, text);
+      await writePrivate(path, text);
       await expect(loadConfig(path)).rejects.toThrow("configuration file: must be outside root");
     }
-    // A symlink outside the root to a file inside it is the file inside it.
+    // A symlink as the last component is refused before the placement check (TASK-006 AC-4).
     await symlink(join(vault, "config.yaml"), join(base, "link.yaml"));
-    await expect(loadConfig(join(base, "link.yaml"))).rejects.toThrow("configuration file: must be outside root");
-    await writeFile(join(base, "config.yaml"), text);
+    await expect(loadConfig(join(base, "link.yaml"))).rejects.toThrow(`${join(base, "link.yaml")} is a symbolic link; give the path of the file itself`);
+    await writePrivate(join(base, "config.yaml"), text);
     expect((await loadConfig(join(base, "config.yaml"))).root).toBe(vault);
   });
 
   it("ADR-003 codex final recheck A2 (PRD-001.R47, PRD-001.R64): the placement check judges the file that was read", async () => {
     const vault = join(base, "vault");
     const text = rulesMinimal.replace("/srv/vault", vault);
-    await writeFile(join(vault, "planted.yaml"), text);
-    await writeFile(join(base, "outside.yaml"), text);
+    await writePrivate(join(vault, "planted.yaml"), text);
+    await writePrivate(join(base, "outside.yaml"), text);
     const link = join(base, "config.yaml");
     await symlink(join(vault, "planted.yaml"), link);
-    const read = await openConfig(link);
+    const read = await openConfig(link, false);
     // The path is repointed outside the root after the read and before the check.
     await rm(link);
     await symlink(join(base, "outside.yaml"), link);
     expect(await placementProblem(vault, read)).toBe("changed while it was read");
     await rm(link);
     expect(await placementProblem(vault, read)).toBe("changed while it was read");
-    expect(await placementProblem(vault, await openConfig(join(base, "outside.yaml")))).toBeUndefined();
-    expect(await placementProblem(vault, await openConfig(join(vault, "planted.yaml")))).toBe("must be outside root");
+    expect(await placementProblem(vault, await openConfig(join(base, "outside.yaml"), false))).toBeUndefined();
+    expect(await placementProblem(vault, await openConfig(join(vault, "planted.yaml"), false))).toBe("must be outside root");
+  });
+});
+
+describe("TASK-005 AC-5: outside-root checks by file identity", () => {
+  let base: string;
+  let vault: string;
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), "config-")));
+    vault = join(base, "vault");
+    // 0700 whatever the umask: a folder holding a link or the state or key is judged (TASK-015).
+    await mkdir(vault, { mode: 0o700 });
+  });
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  type IdentityOf = (path: string) => Promise<{ readonly dev: bigint; readonly ino: bigint }>;
+
+  const configWith = (fields: { root?: string; file?: string; keyFile?: string; stateDir?: string }): string =>
+    `${rulesMinimal
+      .replace("/srv/vault", fields.root ?? vault)
+      .replace(/^ {2}file: .*$/mu, `  file: ${fields.file ?? join(base, "audit.jsonl")}`)
+      .replace(/^ {2}keyFile: .*$/mu, `  keyFile: ${fields.keyFile ?? join(base, "audit.key")}`)}${
+      fields.stateDir === undefined ? "" : `stateDir: ${fields.stateDir}\n`
+    }`;
+
+  const problemsOf = (path: string, identityOf?: IdentityOf): Promise<readonly string[]> =>
+    (identityOf === undefined ? loadConfig(path) : loadConfig(path, identityOf)).then(
+      () => [],
+      (error: unknown) => (error instanceof ConfigError ? error.problems : [String(error)]),
+    );
+
+  /** Loads a configuration whose only placement under test is `fields`, from a file outside the root. */
+  const load = async (fields: Parameters<typeof configWith>[0]): Promise<readonly string[]> => {
+    const path = join(base, "config.yaml");
+    await writePrivate(path, configWith(fields));
+    return problemsOf(path);
+  };
+
+  it("TASK-005 AC-5 (PRD-001.R19, PRD-001.R47): a second spelling of the root is refused for all five files", async () => {
+    // spelling stands for another spelling of the root (other case, bind mount): the injected stat gives it the root's identity.
+    const other = join(base, "spelling");
+    await mkdir(other, { mode: 0o755 });
+    const rootId = await stat(vault, { bigint: true });
+    const identityOf: IdentityOf = async (path) => (path === other ? rootId : stat(path, { bigint: true }));
+    const path = join(other, "config.yaml");
+    await writePrivate(
+      path,
+      configWith({ file: join(other, "audit.jsonl"), keyFile: join(other, "keys", "audit.key"), stateDir: join(other, "state") }),
+    );
+    expect(await problemsOf(path, identityOf)).toEqual([
+      "configuration file: must be outside root",
+      "audit.file: must be outside root",
+      "audit.keyFile: must be outside root",
+      "stateDir: must be outside root",
+    ]);
+    // Under real stats spelling is another folder: the identity alone refuses them.
+    expect(await problemsOf(path)).toEqual([]);
+    // --prev-config (cli.ts) is placed by placementProblem.
+    const prev = join(other, "prev.yaml");
+    await writePrivate(prev, configWith({}));
+    expect(await placementProblem(vault, await openConfig(prev, false), identityOf)).toBe("must be outside root");
+    expect(await placementProblem(vault, await openConfig(prev, false))).toBeUndefined();
+  });
+
+  it("TASK-005 AC-5 (PRD-001.R19): a symlinked root refuses files under its real path", async () => {
+    await symlink(vault, join(base, "alias"));
+    expect(await load({ root: join(base, "alias"), file: join(vault, "audit.jsonl"), stateDir: join(vault, "state") })).toEqual([
+      "audit.file: must be outside root",
+      "stateDir: must be outside root",
+    ]);
+  });
+
+  it("TASK-005 AC-5 (PRD-001.R19): a symlink followed by .. resolves as the kernel opens it", async () => {
+    await mkdir(join(vault, "sub"));
+    await symlink(join(vault, "sub"), join(base, "down"));
+    // Lexically base/state; the kernel follows down into the root first, so this is vault/state.
+    expect(await load({ stateDir: `${join(base, "down")}/../state` })).toEqual(["stateDir: must be outside root"]);
+    expect(await load({ file: `${join(base, "down")}/../audit.jsonl` })).toEqual(["audit.file: must be outside root"]);
+  });
+
+  it("TASK-005 AC-5 (PRD-001.R19): a missing suffix is placed by its nearest existing folder", async () => {
+    await symlink(vault, join(base, "alias"));
+    expect(await load({ stateDir: join(base, "alias", "a", "b") })).toEqual(["stateDir: must be outside root"]);
+    expect(await load({ keyFile: join(base, "alias", "keys", "audit.key") })).toEqual(["audit.keyFile: must be outside root"]);
+    expect(await load({ stateDir: join(base, "out", "a", "b") })).toEqual([]);
+    // The server uses the location it checked: here base/state, not the spelling given.
+    const path = join(base, "config.yaml");
+    await writePrivate(path, configWith({ stateDir: `${base}/./state` }));
+    expect((await loadConfig(path)).stateDir).toBe(join(base, "state"));
+  });
+
+  it("TASK-005 AC-5 (PRD-001.R19): an outside sibling whose name extends the root's is outside", async () => {
+    await mkdir(join(base, "vault2"), { mode: 0o700 });
+    expect(
+      await load({ file: join(base, "vault2", "audit.jsonl"), keyFile: join(base, "vault2", "audit.key"), stateDir: join(base, "vault2") }),
+    ).toEqual([]);
+  });
+
+  it("TASK-005 AC-5 (PRD-001.R19): a folder that opens elsewhere than its resolved path names is refused", async () => {
+    // A procfs magic link (/proc/<pid>/root, /proc/<pid>/cwd) reads as one path and opens another:
+    // the injected stat makes magic open the root while realpath names real.
+    await mkdir(join(base, "real"), { mode: 0o700 });
+    await symlink(join(base, "real"), join(base, "magic"));
+    const rootId = await stat(vault, { bigint: true });
+    const identityOf: IdentityOf = (path) => (path === join(base, "magic") ? Promise.resolve(rootId) : stat(path, { bigint: true }));
+    const path = join(base, "config.yaml");
+    await writePrivate(path, configWith({ file: join(base, "magic", "audit.jsonl"), stateDir: join(base, "magic", "state") }));
+    expect(await problemsOf(path, identityOf)).toEqual([
+      "audit.file: opens another place than its resolved path names",
+      "stateDir: opens another place than its resolved path names",
+    ]);
+    expect(await problemsOf(path)).toEqual([]);
+  });
+
+  it.each([
+    ["stateDir missing directly in a sticky folder", ["state"], ["keys", "audit.key"], "stateDir"],
+    ["a folder above stateDir missing in a sticky folder", ["a", "state"], ["keys", "audit.key"], "stateDir"],
+    ["the key's folder missing in a sticky folder", ["state"], ["keys", "audit.key"], "audit.keyFile"],
+  ] as const)("TASK-015 recheck 2 (PRD-001.R9): %s, a link planted before the realpath and removed before the walk, is refused", async (_name, stateRel, keyRel, field) => {
+    // A sticky folder, as /tmp: another user may plant a link in it. The link leads to the user's own folder.
+    const sticky = join(base, "tmp");
+    await mkdir(sticky);
+    await chmod(sticky, 0o1777);
+    const elsewhere = join(base, "elsewhere");
+    await mkdir(elsewhere, { mode: 0o700 });
+    const stateDir = join(sticky, ...stateRel);
+    const keyFile = field === "audit.keyFile" ? join(sticky, ...keyRel) : join(base, "audit.key");
+    const planted = join(sticky, field === "stateDir" ? stateRel[0] : keyRel[0]);
+    await symlink(elsewhere, planted);
+    const path = join(base, "config.yaml");
+    await writePrivate(path, configWith({ keyFile, stateDir }));
+    // The walk follows the realpaths: the link is gone when it looks at the name.
+    const racing = async (at: string): Promise<Stats> => {
+      if (at === planted) await unlink(at).catch(() => undefined);
+      return lstat(at);
+    };
+    const problems = await loadConfig(path, statIdentity, hostRootType, descriptorStat, racing).then(
+      () => [],
+      (error: unknown) => (error instanceof ConfigError ? error.problems : [String(error)]),
+    );
+    expect(problems).toEqual([`${field}: changed while it was checked, or is spelled in another case or Unicode form than on disk; spell it as on disk`]);
+  });
+
+  it("TASK-005 AC-5 (PRD-001.R19): audit and state are used where they were checked, also through an outward link/..", async () => {
+    // 0700 whatever the umask: the audit key and stateDir refuse a folder above them that others may write (TASK-015).
+    await mkdir(join(base, "far", "sub"), { recursive: true, mode: 0o700 });
+    await symlink(join(base, "far", "sub"), join(vault, "up"));
+    // Lexically inside the root; the kernel follows up out of it first, so these are base/far/...
+    const up = join(vault, "up");
+    const path = join(base, "config.yaml");
+    await writePrivate(path, configWith({ file: `${up}/../audit.jsonl`, keyFile: `${up}/../audit.key`, stateDir: `${up}/../state` }));
+    const config = await loadConfig(path);
+    expect([config.audit.file, config.audit.keyFile, config.stateDir]).toEqual([
+      join(base, "far", "audit.jsonl"),
+      join(base, "far", "audit.key"),
+      join(base, "far", "state"),
+    ]);
+    // Retargeting the link after the start cannot move them into the root.
+    await rm(up);
+    await symlink(join(vault, "sub"), up);
+    await mkdir(join(vault, "sub"));
+    await writeAccepted(config.stateDir ?? "", acceptedOf(config));
+    await (await openFileAudit({ file: config.audit.file, keyFile: config.audit.keyFile, root: config.root })).close();
+    for (const name of ["audit.jsonl", "audit.key", join("state", ACCEPTED_FILE)]) await access(join(base, "far", name));
+    await expect(access(join(vault, "state"))).rejects.toThrow("ENOENT");
+    await expect(access(join(vault, "audit.jsonl"))).rejects.toThrow("ENOENT");
+  });
+
+  it.skipIf(process.platform !== "linux")("TASK-005 AC-5 (PRD-001.R9): a resolved path that is not UTF-8 is refused", async () => {
+    // A string realpath would turn the 0xff byte into U+FFFD, a path naming another place.
+    const odd = Buffer.concat([Buffer.from(`${base}/f`), Buffer.from([0xff])]);
+    await mkdir(odd);
+    try {
+      await symlink(odd, join(base, "named"));
+      expect(await load({ stateDir: join(base, "named", "state") })).toEqual(["stateDir: cannot be resolved (not UTF-8)"]);
+      expect(await load({ file: join(base, "named", "audit.jsonl") })).toEqual(["audit.file: cannot be resolved (not UTF-8)"]);
+    } finally {
+      await rmdir(odd);
+    }
+  });
+
+  it("TASK-005 AC-5 (PRD-001.R9): a location the kernel cannot resolve refuses, naming the field", async () => {
+    await symlink(join(base, "none"), join(base, "dangling"));
+    await symlink(join(base, "loop"), join(base, "loop"));
+    await writePrivate(join(base, "plain"), "");
+    expect(await load({ stateDir: join(base, "dangling", "state") })).toEqual(["stateDir: a symlink on its path leads nowhere"]);
+    expect(await load({ stateDir: join(base, "dangling") })).toEqual(["stateDir: a symlink on its path leads nowhere"]);
+    expect(await load({ stateDir: join(base, "loop", "x") })).toEqual(["stateDir: cannot be resolved (ELOOP)"]);
+    expect(await load({ keyFile: join(base, "plain", "x", "audit.key") })).toEqual(["audit.keyFile: cannot be resolved (ENOTDIR)"]);
+    expect(await load({ stateDir: `${base}/missing/../state` })).toEqual([
+      "stateDir: has ., .. or an empty name after a missing folder",
+    ]);
+    expect(await load({ file: `${base}/logs/` })).toEqual(["audit.file: must name a file"]);
+  });
+});
+
+describe("TASK-006 AC-4 (PRD-001.R9, R47): the configuration file's owner and mode", () => {
+  let base: string;
+  let path: string;
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), "config-owner-")));
+    await mkdir(join(base, "vault"));
+    path = join(base, "config.yaml");
+    await writePrivate(path, rulesMinimal.replace("/srv/vault", join(base, "vault")));
+  });
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  /** The problems a load reports, or "loaded". */
+  const problemsOfLoad = (load: Promise<unknown>): Promise<readonly string[] | "loaded"> =>
+    load.then(
+      () => "loaded",
+      (error: unknown) => {
+        if (error instanceof ConfigError) return error.problems;
+        throw error;
+      },
+    );
+
+  /** The descriptor's real stat with `uid` as its owner. */
+  const ownedBy =
+    (uid: number): DescriptorStat =>
+    async (handle) =>
+      Object.assign(await handle.stat(), { uid });
+
+  it.each([0o664, 0o646, 0o666, 0o620, 0o602].map((m) => [m.toString(8), m] as const))("TASK-006 AC-4: mode %s, writable by group or other, is refused with one line naming the file and the fix", async (_octal, mode) => {
+    await chmod(path, mode);
+    expect(await problemsOfLoad(loadConfig(path))).toEqual([`${path} is writable by group or other; set mode 0600`]);
+  });
+
+  it.each([0o600, 0o644, 0o400].map((m) => [m.toString(8), m] as const))("TASK-006 AC-4: mode %s, which only its owner may write, loads", async (_octal, mode) => {
+    await chmod(path, mode);
+    expect(await problemsOfLoad(loadConfig(path))).toBe("loaded");
+  });
+
+  it("TASK-006 AC-4: a file another user owns is refused, checked on the descriptor the text is read from", async () => {
+    await chmod(path, 0o600);
+    const me = process.getuid?.() ?? 0;
+    const line = `${path} is not owned by the server's user; chown it to that user`;
+    expect(await problemsOfLoad(loadConfig(path, statIdentity, hostRootType, ownedBy(me + 1)))).toEqual([line]);
+    expect(await problemsOfLoad(loadConfig(path, statIdentity, hostRootType, ownedBy(me)))).toBe("loaded");
+  });
+
+  it.skipIf(process.getuid?.() === 0)("TASK-006 AC-4 (W30): a file root owns is refused", async () => {
+    await chmod(path, 0o644);
+    expect(await problemsOfLoad(loadConfig(path, statIdentity, hostRootType, ownedBy(0)))).toEqual([
+      `${path} is not owned by the server's user; chown it to that user`,
+    ]);
+  });
+
+  it("TASK-006 AC-4: the owner check runs only when asked; diff's read takes a group-writable file", async () => {
+    await chmod(path, 0o666);
+    expect((await openConfig(path, false)).text).toContain("principals:");
+    expect((await readConfigResolved(path)).root).toBe(join(base, "vault"));
+    await expect(openConfig(path, descriptorStat)).rejects.toThrow(`${path} is writable by group or other; set mode 0600`);
+  });
+
+  it("TASK-006 AC-4 (adversary F1): a symbolic link as the last component is refused with one line, even to a file that would load", async () => {
+    const link = join(base, "link.yaml");
+    await symlink(path, link);
+    expect(await problemsOfLoad(loadConfig(link))).toEqual([`${link} is a symbolic link; give the path of the file itself`]);
+    expect(await problemsOfLoad(loadConfig(path))).toBe("loaded");
+  });
+
+  it("TASK-006 AC-4 (adversary F1): a note in the served vault that names another root is refused through a symlink to it", async () => {
+    await mkdir(join(base, "other"));
+    const note = join(base, "vault", "note.md");
+    await writeFile(note, rulesMinimal.replace("/srv/vault", join(base, "other")), { mode: 0o644 });
+    const link = join(base, "config.yaml");
+    await rm(link);
+    await symlink(note, link);
+    expect(await problemsOfLoad(loadConfig(link))).toEqual([`${link} is a symbolic link; give the path of the file itself`]);
+  });
+
+  it.each([0o775, 0o757, 0o1777].map((m) => [m.toString(8), m] as const))("TASK-006 AC-4 (adversary F1): a folder with mode %s, writable by group or other, is refused with one line naming the file and the fix", async (_octal, mode) => {
+    await chmod(base, mode);
+    try {
+      expect(await problemsOfLoad(loadConfig(path))).toEqual([`${path}: its folder ${base} is writable by group or other; move the file to a folder only its owner may write`]);
+    } finally {
+      await chmod(base, 0o700);
+    }
+  });
+
+  it("TASK-006 AC-4 (adversary F1): a folder another user owns is refused; one the server's user or root owns loads", async () => {
+    const me = process.getuid?.() ?? 0;
+    const folderOwnedBy =
+      (uid: number): FolderStat =>
+      async (folder) =>
+        Object.assign(await lstat(folder), { uid });
+    const load = (uid: number) => problemsOfLoad(loadConfig(path, statIdentity, hostRootType, descriptorStat, folderOwnedBy(uid)));
+    expect(await load(me === 0 ? 1 : me + 1)).toEqual([`${path}: its folder ${base} is not owned by the server's user or root; chown it to that user`]);
+    expect(await load(me)).toBe("loaded");
+    expect(await load(0)).toBe("loaded");
+  });
+
+  /** A folder `name` in `parent`, with `mode` whatever the umask. */
+  const folder = async (parent: string, name: string, mode: number): Promise<string> => {
+    const made = join(parent, name);
+    await mkdir(made);
+    await chmod(made, mode);
+    return made;
+  };
+
+  /** A note the server wrote for a caller: its user's file, 0644, naming another root. */
+  const callerNote = async (parent: string, name: string): Promise<string> => {
+    const other = join(base, "other");
+    await mkdir(other, { recursive: true });
+    const note = join(parent, name);
+    await writeFile(note, rulesMinimal.replace("/srv/vault", other), { mode: 0o644 });
+    await chmod(note, 0o644);
+    return note;
+  };
+
+  it.each([0o777, 0o775, 0o757].map((m) => [m.toString(8), m] as const))("TASK-006 AC-4 (adversary-2 G1): a folder on the path with mode %s, writable by group or other without the sticky bit, is refused with one line naming it and the fix", async (_octal, mode) => {
+    const open = await folder(base, "open", mode);
+    const file = join(await folder(open, "cfg", 0o700), "config.yaml");
+    await writePrivate(file, rulesMinimal.replace("/srv/vault", join(base, "vault")));
+    expect(await problemsOfLoad(loadConfig(file))).toEqual([`${file}: folder ${open} on its path ${ANCESTOR_EXPOSED}`]);
+  });
+
+  it("TASK-006 AC-4 (adversary-2 G1): a configuration folder renamed away and replaced by a symlink to a vault folder, under a folder others may write, is refused", async () => {
+    const shared = await folder(base, "shared", 0o777);
+    const cfg = join(shared, "cfg");
+    await mkdir(cfg, { mode: 0o700 });
+    const file = join(cfg, "config.yaml");
+    await writePrivate(file, rulesMinimal.replace("/srv/vault", join(base, "vault")));
+    // Another user who may write shared/ swaps the folder for one the server writes notes into.
+    await chmod(join(base, "vault"), 0o755);
+    await callerNote(join(base, "vault"), "config.yaml");
+    await rename(cfg, join(shared, "cfg.gone"));
+    await symlink(join(base, "vault"), cfg);
+    expect(await problemsOfLoad(loadConfig(file))).toEqual([`${file}: folder ${shared} on its path ${ANCESTOR_EXPOSED}`]);
+  });
+
+  it("TASK-006 AC-4 (adversary-2 G1): a folder symlink cfg/alias to a vault folder under a folder others may write is refused at that folder", async () => {
+    const notes = await folder(await folder(base, "exposed", 0o777), "notes", 0o755);
+    const cfg = await folder(base, "cfg", 0o700);
+    await symlink(notes, join(cfg, "alias"));
+    await callerNote(notes, "evil.md");
+    const file = join(cfg, "alias", "evil.md");
+    expect(await problemsOfLoad(loadConfig(file))).toEqual([`${file}: folder ${join(base, "exposed")} on its path ${ANCESTOR_EXPOSED}`]);
+  });
+
+  it("TASK-006 AC-4 (adversary-2 G1): a sticky folder on the path, owned by root or the server's user, is allowed; one another user owns is refused", async () => {
+    const vault = join(base, "vault");
+    // Real /tmp: root's, mode 1777 (macOS reaches it through the root-owned /tmp symlink).
+    const tmp = await mkdtemp("/tmp/config-sticky-");
+    try {
+      await chmod(tmp, 0o700);
+      await writePrivate(join(tmp, "config.yaml"), rulesMinimal.replace("/srv/vault", vault));
+      expect(await problemsOfLoad(loadConfig(join(tmp, "config.yaml")))).toBe("loaded");
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+    const sticky = await folder(base, "sticky", 0o1777);
+    const file = join(await folder(sticky, "cfg", 0o700), "config.yaml");
+    await writePrivate(file, rulesMinimal.replace("/srv/vault", vault));
+    expect(await problemsOfLoad(loadConfig(file))).toBe("loaded");
+    const me = process.getuid?.() ?? 0;
+    const stickyOwnedBy: FolderStat = async (path) => Object.assign(await lstat(path), path === sticky ? { uid: me === 0 ? 1 : me + 1 } : {});
+    expect(await problemsOfLoad(loadConfig(file, statIdentity, hostRootType, descriptorStat, stickyOwnedBy))).toEqual([
+      `${file}: folder ${sticky} on its path is not owned by the server's user or root; chown it to that user`,
+    ]);
+  });
+
+  it("TASK-006 AC-4 (adversary-2 G1): a symbolic link on the path that another user owns is refused, as one planted in a sticky folder would be", async () => {
+    const sticky = await folder(base, "sticky", 0o1777);
+    const cfg = await folder(base, "cfg", 0o700);
+    await writePrivate(join(cfg, "config.yaml"), rulesMinimal.replace("/srv/vault", join(base, "vault")));
+    const link = join(sticky, "cfg");
+    await symlink(cfg, link);
+    const file = join(link, "config.yaml");
+    expect(await problemsOfLoad(loadConfig(file))).toBe("loaded");
+    const me = process.getuid?.() ?? 0;
+    const linkOwnedBy: FolderStat = async (path) => Object.assign(await lstat(path), path === link ? { uid: me === 0 ? 1 : me + 1 } : {});
+    expect(await problemsOfLoad(loadConfig(file, statIdentity, hostRootType, descriptorStat, linkOwnedBy))).toEqual([
+      `${file}: symbolic link ${link} on its path is not owned by the server's user or root; chown it to that user`,
+    ]);
+  });
+
+  it("TASK-006 AC-4 (adversary-2 G1): a folder on the path that cannot be looked up is refused, not opened by the path as given", async () => {
+    const failing: FolderStat = async (path) => {
+      if (path === base) throw Object.assign(new Error("lookup refused"), { code: "EACCES" });
+      return lstat(path);
+    };
+    expect(await problemsOfLoad(loadConfig(path, statIdentity, hostRootType, descriptorStat, failing))).toEqual([`${path}: cannot open`]);
+  });
+
+  it("TASK-006 AC-4 (adversary-3 H2): an unsafe / is judged and refused", async () => {
+    const exposedRoot: FolderStat = async (at) => Object.assign(await lstat(at), at === "/" ? { mode: 0o40777 } : {});
+    expect(await problemsOfLoad(loadConfig(path, statIdentity, hostRootType, descriptorStat, exposedRoot))).toEqual([`${path}: folder / on its path ${ANCESTOR_EXPOSED}`]);
+  });
+
+  it("TASK-006 AC-4 (adversary-3 H2): a symbolic link loop on the path is refused, not followed forever", async () => {
+    await symlink(join(base, "loop"), join(base, "loop"));
+    expect(await problemsOfLoad(loadConfig(join(base, "loop", "config.yaml")))).toEqual([`${join(base, "loop", "config.yaml")}: cannot open`]);
+  });
+
+  it("TASK-006 AC-4 (adversary-3 H2): .. after a relative symbolic link steps back along the real path, and that folder is judged", async () => {
+    const exposed = await folder(base, "exposed", 0o777);
+    await folder(exposed, "inner", 0o755);
+    const cfg = await folder(base, "cfg", 0o700);
+    await symlink("../exposed/inner", join(cfg, "l"));
+    await callerNote(exposed, "evil.md");
+    // Built by hand: join would drop `l/..` lexically, as the kernel does not.
+    const file = `${cfg}/l/../evil.md`;
+    expect(await problemsOfLoad(loadConfig(file))).toEqual([`${file}: its folder ${exposed} is writable by group or other; move the file to a folder only its owner may write`]);
+  });
+
+  it("TASK-006 AC-4 (adversary-3 H1): a relative path from a working folder that cannot be read is a configuration error", async () => {
+    const cwd = vi.spyOn(process, "cwd").mockImplementation(() => {
+      throw Object.assign(new Error("uv_cwd"), { code: "ENOENT" });
+    });
+    try {
+      expect(await problemsOfLoad(loadConfig("config.yaml"))).toEqual(["config.yaml: cannot open"]);
+    } finally {
+      cwd.mockRestore();
+    }
+  });
+
+  it("TASK-006 AC-4 (adversary-2 G1): the open takes the real folder that was checked, not the path as given resolved again", async () => {
+    const vault = join(base, "vault");
+    const good = await folder(base, "good", 0o700);
+    await writePrivate(join(good, "config.yaml"), rulesMinimal.replace("/srv/vault", vault));
+    const bad = await folder(base, "bad", 0o777);
+    await mkdir(join(base, "elsewhere"));
+    await writePrivate(join(bad, "config.yaml"), rulesMinimal.replace("/srv/vault", join(base, "elsewhere")));
+    const link = join(base, "link");
+    await symlink(good, link);
+    // Retargets the link once the lookup has checked the folder it named: only a path resolved again would see it.
+    const retarget: FolderStat = async (path) => {
+      const info = await lstat(path);
+      if (path === good) {
+        await rm(link);
+        await symlink(bad, link);
+      }
+      return info;
+    };
+    // The file read is good's, and the placement check, resolving the path again, sees it changed.
+    expect(await problemsOfLoad(loadConfig(join(link, "config.yaml"), statIdentity, hostRootType, descriptorStat, retarget))).toEqual(["configuration file: changed while it was read"]);
+  });
+
+  it("TASK-006 AC-4 (adversary-2 G1): a platform symlink in the path as given (macOS /var, /tmp) loads, and the folder named is the real one", async () => {
+    const given = await mkdtemp(join(tmpdir(), "config-given-"));
+    try {
+      await chmod(given, 0o700);
+      const file = join(given, "config.yaml");
+      await writePrivate(file, rulesMinimal.replace("/srv/vault", join(base, "vault")));
+      expect(await problemsOfLoad(loadConfig(file))).toBe("loaded");
+      await chmod(given, 0o770);
+      expect(await problemsOfLoad(loadConfig(file))).toEqual([`${file}: its folder ${await realpath(given)} is writable by group or other; move the file to a folder only its owner may write`]);
+    } finally {
+      await rm(given, { recursive: true, force: true });
+    }
+  });
+
+  it("TASK-006 AC-4 (adversary F2): a FIFO is refused as not a regular file, without waiting for a writer", async () => {
+    const fifo = join(base, "fifo.yaml");
+    execFileSync("mkfifo", ["-m", "600", fifo]);
+    const hang = new Promise<string>((resolve) => setTimeout(() => { resolve("still waiting after 2 s"); }, 2000));
+    const result = await Promise.race([problemsOfLoad(loadConfig(fifo)), hang]);
+    // A blocked open would pin a pool thread: a writer that comes and goes releases it.
+    if (result === "still waiting after 2 s") closeSync(openSync(fifo, fsConstants.O_WRONLY | fsConstants.O_NONBLOCK));
+    expect(result).toEqual([`${fifo}: must be a regular file of at most 1048576 bytes`]);
+  });
+
+  it("TASK-006 AC-4: diff's read follows a symlink in an exposed folder without the checks", async () => {
+    const link = join(base, "link.yaml");
+    await symlink(path, link);
+    await chmod(base, 0o777);
+    try {
+      expect((await readConfigResolved(link)).root).toBe(join(base, "vault"));
+    } finally {
+      await chmod(base, 0o700);
+    }
+  });
+});
+
+describe("TASK-006 AC-5 (PRD-001.R9, W31): the socket mode at load", () => {
+  const SOCKET_PROBLEM = "http.socketMode: gives other users access to the socket, which serve refuses; set 0o600, or 0o660 for a group";
+  let base: string;
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), "config-socket-")));
+    await mkdir(join(base, "vault"));
+  });
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  const withMode = (mode: string): string =>
+    rulesMinimal.replace("/srv/vault", join(base, "vault")).replace("http:\n", `http:\n  socketMode: ${mode}\n`);
+
+  it.each(["0o604", "0o666"])("TASK-006 AC-5: loadConfig refuses socket mode %s as a configuration error", async (mode) => {
+    const path = join(base, "config.yaml");
+    await writePrivate(path, withMode(mode));
+    const refused = await loadConfig(path).then(
+      () => [],
+      (error: unknown) => (error instanceof ConfigError ? error.problems : [String(error)]),
+    );
+    expect(refused).toEqual([SOCKET_PROBLEM]);
+  });
+
+  it("TASK-006 AC-5: loadConfig accepts a 0o660 group socket", async () => {
+    const path = join(base, "config.yaml");
+    await writePrivate(path, withMode("0o660"));
+    expect((await loadConfig(path)).http.socketMode).toBe(0o660);
+  });
+
+  it("TASK-006 AC-5: parsing, which diff and migrate-config use, accepts the older wide mode", () => {
+    expect(parseConfig(withMode("0o666")).http.socketMode).toBe(0o666);
+  });
+});
+
+describe("TASK-015 (PRD-001.R9, R47): stateDir and the audit key are judged as configured", () => {
+  let base: string;
+  let exposed: string;
+  let path: string;
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), "config-")));
+    await mkdir(join(base, "vault"));
+    exposed = join(base, "exposed");
+    await mkdir(exposed);
+    await chmod(exposed, 0o777);
+    await mkdir(join(base, "elsewhere"), { mode: 0o700 });
+    path = join(base, "config.yaml");
+  });
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  const write = (fields: { keyFile?: string; stateDir?: string }): Promise<void> =>
+    writePrivate(
+      path,
+      `${rulesMinimal
+        .replace("/srv/vault", join(base, "vault"))
+        .replace(/^ {2}file: .*$/mu, `  file: ${join(base, "audit.jsonl")}`)
+        .replace(/^ {2}keyFile: .*$/mu, `  keyFile: ${fields.keyFile ?? join(base, "audit.key")}`)}${
+        fields.stateDir === undefined ? "" : `stateDir: ${fields.stateDir}\n`
+      }`,
+    );
+
+  const problems = (): Promise<readonly string[]> =>
+    loadConfig(path).then(
+      () => [],
+      (error: unknown) => (error instanceof ConfigError ? error.problems : [String(error)]),
+    );
+
+  it("TASK-015 AC-1: a link in a folder others may write is refused where the configuration names it, not where it leads", async () => {
+    await symlink(join(base, "elsewhere"), join(exposed, "state"));
+    await symlink(join(base, "elsewhere"), join(exposed, "keys"));
+    await write({ stateDir: join(exposed, "state"), keyFile: join(exposed, "keys", "audit.key") });
+    const above = `folder ${exposed} on its path is writable by group or other without the sticky bit; remove that access (chmod go-w) or move`;
+    expect(await problems()).toEqual([`audit.keyFile: ${above} the key`, `stateDir: ${above} stateDir`]);
+  });
+
+  it("TASK-015 AC-1: a stateDir or key folder that does not exist yet is judged by the folders that do", async () => {
+    await write({ stateDir: join(exposed, "a", "state"), keyFile: join(exposed, "b", "audit.key") });
+    const above = `folder ${exposed} on its path is writable by group or other without the sticky bit; remove that access (chmod go-w) or move`;
+    expect(await problems()).toEqual([`audit.keyFile: ${above} the key`, `stateDir: ${above} stateDir`]);
+  });
+
+  it("TASK-015 AC-1: a stateDir and key under folders only their owner may write, existing or not, load", async () => {
+    await chmod(exposed, 0o755);
+    await mkdir(join(exposed, "state"), { mode: 0o700 });
+    await write({ stateDir: join(exposed, "state"), keyFile: join(exposed, "keys", "audit.key") });
+    expect(await problems()).toEqual([]);
+    await write({ stateDir: join(exposed, "later", "state") });
+    expect(await problems()).toEqual([]);
   });
 });

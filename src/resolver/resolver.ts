@@ -3,7 +3,6 @@ import type { OpenedFile, Resolver, RuleType } from "../contracts.js";
 import {
   closeQuietly,
   errorCode,
-  FILE_FLAGS,
   heldEntries,
   openFolder,
   openRoot,
@@ -11,6 +10,8 @@ import {
   readBounded,
   segmentsOf,
 } from "./fd.js";
+import { fileFlags } from "../fs/flags.js";
+import { hostRootType, type RootType } from "../fs/root-type.js";
 
 export { segmentsOf, validSegment } from "./fd.js";
 
@@ -63,10 +64,15 @@ export class LinuxResolver implements StatusResolver {
     private readonly hooks: ResolverHooks,
   ) {}
 
-  /** Pins `root` (realpath'd); throws on any platform but Linux. */
-  static async create(root: string, hooks: ResolverHooks = {}): Promise<LinuxResolver> {
+  /**
+   * Pins `root` (realpath'd); throws on any platform but Linux, naming an
+   * open flag the platform lacks, or when `rootType` refuses the held root.
+   */
+  static async create(root: string, hooks: ResolverHooks = {}, rootType: RootType = hostRootType): Promise<LinuxResolver> {
     if (process.platform !== "linux") throw new Error("unsupported platform");
-    const { real, handle } = await openRoot(root);
+    // Checked here, so a missing flag stops the start by name instead of turning every read into "unparseable".
+    fileFlags();
+    const { real, handle } = await openRoot(root, rootType);
     return new LinuxResolver(real, handle, hooks);
   }
 
@@ -84,6 +90,7 @@ export class LinuxResolver implements StatusResolver {
     if (segments === undefined || !Number.isSafeInteger(maxBytes) || maxBytes < 0) {
       return { ok: false, reason: "outside-root" };
     }
+    const flags = fileFlags();
     let parent: FileHandle | undefined;
     let handle: FileHandle | undefined;
     try {
@@ -94,7 +101,7 @@ export class LinuxResolver implements StatusResolver {
         parent = next;
         await this.hooks.afterSegment?.(rel, depth);
       }
-      handle = await open(procPath(parent, segments[segments.length - 1]), FILE_FLAGS);
+      handle = await open(procPath(parent, segments[segments.length - 1]), flags);
       return await readChecked(handle, `${this.root}/${rel}`, rel, maxBytes);
     } catch (error) {
       return { ok: false, reason: failureOf(error) };

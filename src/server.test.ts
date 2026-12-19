@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -367,5 +367,38 @@ describe("PRD-001.R22 walking skeleton over a Unix socket", () => {
       headers: [["cf-access-jwt-assertion", token]],
     });
     expect(reply.status).toBe(404);
+  });
+});
+
+describe("TASK-006 AC-5 (PRD-001.R9, W31): startServer judges the socket mode of a supplied Config", () => {
+  const options = {
+    tools,
+    audit: { append: () => Promise.resolve(), hashPath: () => "h", failed: false },
+    authenticate: () => Promise.resolve({ ok: false as const, reason: "missing-assertion" as const }),
+    log: () => undefined,
+  };
+
+  it.each([0o604, 0o666].map((m) => [m.toString(8), m] as const))("TASK-006 AC-5: socket mode %s is refused before the socket exists", async (_octal, socketMode) => {
+    const dir = mkdtempSync(join(tmpdir(), "gvm-mode-"));
+    try {
+      const cfg = config(dir, { socketMode });
+      await expect(startServer(cfg, options)).rejects.toThrow(
+        "http.socketMode: gives other users access to the socket, which serve refuses; set 0o600, or 0o660 for a group",
+      );
+      expect(existsSync(join(dir, "mcp.sock"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("TASK-006 AC-5: a 0o660 group socket starts", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gvm-mode-"));
+    try {
+      const server = await startServer(config(dir, { socketMode: 0o660 }), options);
+      expect(statSync(join(dir, "mcp.sock")).mode & 0o777).toBe(0o660);
+      await server.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

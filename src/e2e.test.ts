@@ -50,6 +50,8 @@ describe.skipIf(process.platform !== "linux")("PRD-001.R45 end to end over a Uni
         '    paths: ["**"]',
         "",
       ].join("\n"),
+      // Private: a load refuses a group-writable configuration, which the umask may leave (TASK-006 AC-4).
+      { mode: 0o600 },
     );
     const team = await teamKeys();
     key = team.privateKey;

@@ -12,8 +12,7 @@ before reporting, so we are both looking at the same code.
 Report it privately through
 [GitHub's private reporting form](https://github.com/yoava/gummy-vault-mcp/security/advisories/new).
 
-Include reproduction steps, the server version, the transport (stdio or
-HTTP), and the token issuer involved.
+Include reproduction steps, the server version and the token issuer involved.
 
 You'll get an acknowledgement within about a week. This is a spare-time
 project with one maintainer, so a fix may take longer, but you'll hear where
@@ -27,5 +26,5 @@ issue warrants one. A security fix never ships silently in a release.
 
 ## Threat model
 
-Once the design is accepted, `docs/current/` will document what the server
-trusts, reads, stores, and sends.
+The README section "What the server reads, stores, logs and sends" documents
+what the server trusts, reads, stores, logs and sends.

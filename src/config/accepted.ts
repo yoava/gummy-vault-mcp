@@ -2,15 +2,18 @@
  * The last accepted configuration (R64): `<stateDir>/accepted-rules.json`,
  * the normalized `AcceptedConfig` of the last configuration a start
  * accepted. Trusted only when the folder and the file belong to the
- * server's user, no one else can write them, and the file is no symlink.
+ * server's user, no one else can write them, the file is no symlink, and
+ * no other user can redirect any folder on stateDir's path (`judgeSteps`).
  */
 import { randomBytes } from "node:crypto";
-import { constants, type Stats } from "node:fs";
-import { type FileHandle, mkdir, open, rename, stat, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { type FileHandle, mkdir, open, rename, unlink } from "node:fs/promises";
+import type { Stats } from "node:fs";
+import { basename, join } from "node:path";
 
 import type { Config } from "../contracts.js";
-import { requireOwner } from "../fs/owner.js";
+import { createFlags, privateReadFlags } from "../fs/flags.js";
+import { GROUP_OTHER_WRITE, requireOwner } from "../fs/owner.js";
+import { type FolderStat, folderStat, type TrustedWalk, walkTrusted } from "../fs/trusted-path.js";
 import { type AcceptedConfig, canonicalJson, normalizeConfig } from "../policy/diff.js";
 import { loadRules } from "../policy/rules.js";
 import { errorCode } from "../resolver/fd.js";
@@ -19,7 +22,8 @@ import { uploadExtensions } from "../upload/types.js";
 
 export const ACCEPTED_FILE = "accepted-rules.json";
 
-const GROUP_OTHER_WRITE = 0o022;
+/** The most folders `writeAccepted` creates for one stateDir. */
+const MAX_LEVELS = 64;
 
 /** The parts of a loaded configuration a start accepts. */
 export function acceptedOf(config: Config): AcceptedConfig {
@@ -39,17 +43,15 @@ export function acceptedOf(config: Config): AcceptedConfig {
 }
 
 /** The accepted configuration, or undefined when none was accepted yet; throws when it is unsafe, unreadable or invalid. */
-export async function readAccepted(stateDir: string): Promise<AcceptedConfig | undefined> {
-  const folder = await stat(stateDir).catch((error: unknown) => {
-    if (errorCode(error) === "ENOENT") return undefined;
-    throw new Error(`${stateDir}: cannot read`, { cause: error });
-  });
-  if (folder === undefined) return undefined;
-  requireFolder(folder, stateDir);
+export async function readAccepted(stateDir: string, statOf: FolderStat = folderStat): Promise<AcceptedConfig | undefined> {
+  const real = await realStateDir(stateDir, statOf);
+  if (real === undefined) return undefined;
   const path = join(stateDir, ACCEPTED_FILE);
+  // Outside the try, so a missing open flag is reported by name, not as "cannot read".
+  const flags = privateReadFlags();
   let handle: FileHandle;
   try {
-    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    handle = await open(join(real, ACCEPTED_FILE), flags);
   } catch (error) {
     if (errorCode(error) === "ENOENT") return undefined;
     if (errorCode(error) === "ELOOP") throw new Error(`${path} is a symlink`, { cause: error });
@@ -76,12 +78,24 @@ export async function readAccepted(stateDir: string): Promise<AcceptedConfig | u
 }
 
 /** Records the configuration as accepted: written to a temporary file (0600) then renamed; the folder is created 0700. */
-export async function writeAccepted(stateDir: string, config: AcceptedConfig): Promise<void> {
-  await mkdir(stateDir, { recursive: true, mode: 0o700 });
-  requireFolder(await stat(stateDir), stateDir);
-  const path = join(stateDir, ACCEPTED_FILE);
-  const tmp = join(stateDir, `.${ACCEPTED_FILE}.${randomBytes(8).toString("hex")}.tmp`);
-  const handle = await open(tmp, "wx", 0o600);
+export async function writeAccepted(stateDir: string, config: AcceptedConfig, statOf: FolderStat = folderStat): Promise<void> {
+  // Judge the folders that exist before creating one: a link in an exposed folder must not receive it.
+  // One level at a time, each judged before descending: a link planted at the next name is refused, not followed.
+  let walk = await walkStateDir(stateDir, statOf);
+  for (let level = 0; "missing" in walk && level < MAX_LEVELS; level++) {
+    if (basename(walk.next) === "..") break;
+    try {
+      await mkdir(walk.next, { mode: 0o700 });
+    } catch (error) {
+      if (errorCode(error) !== "EEXIST") throw error;
+    }
+    walk = await walkStateDir(stateDir, statOf);
+  }
+  if (!("real" in walk)) throw new Error(`${stateDir}: cannot read`);
+  const real = walk.real;
+  const path = join(real, ACCEPTED_FILE);
+  const tmp = join(real, `.${ACCEPTED_FILE}.${randomBytes(8).toString("hex")}.tmp`);
+  const handle = await open(tmp, createFlags(), 0o600);
   try {
     try {
       await handle.writeFile(`${canonicalJson(normalizeConfig(config))}\n`);
@@ -94,7 +108,7 @@ export async function writeAccepted(stateDir: string, config: AcceptedConfig): P
     await unlink(tmp).catch(() => undefined);
     throw error;
   }
-  const folder = await open(stateDir, "r");
+  const folder = await open(real, "r");
   try {
     await folder.sync();
   } finally {
@@ -102,9 +116,36 @@ export async function writeAccepted(stateDir: string, config: AcceptedConfig): P
   }
 }
 
-function requireFolder(info: Stats, stateDir: string): void {
-  if (!info.isDirectory()) throw new Error(`${stateDir} is not a folder`);
-  requireOwner(info, stateDir, GROUP_OTHER_WRITE, "writable by group or other; set mode 0700");
+/** The rule for stateDir's own folder: the server's user's, not writable by group or other. */
+export function stateFolderRule(stateDir: string): (real: string, info: Stats) => void {
+  return (_real, info) => {
+    requireOwner(info, stateDir, GROUP_OTHER_WRITE, "writable by group or other; set mode 0700");
+  };
+}
+
+/**
+ * stateDir's real folder, or undefined when it does not exist. Every folder
+ * and symbolic link on its path is judged (`walkTrusted`), those before a
+ * missing component too, and the folder itself must be the server's user's
+ * and not writable by group or other.
+ */
+async function realStateDir(stateDir: string, statOf: FolderStat): Promise<string | undefined> {
+  const walk = await walkStateDir(stateDir, statOf);
+  return "real" in walk ? walk.real : undefined;
+}
+
+function walkStateDir(stateDir: string, statOf: FolderStat): Promise<TrustedWalk> {
+  return walkTrusted(
+    stateDir,
+    stateDir,
+    "stateDir",
+    statOf,
+    (error) =>
+      errorCode(error) === "ENOTDIR"
+        ? new Error(`${stateDir} is not a folder`, { cause: error })
+        : new Error(`${stateDir}: cannot read`, { cause: error }),
+    stateFolderRule(stateDir),
+  );
 }
 
 /**

@@ -9,32 +9,33 @@ A secure MCP server that lets AI agents read and use a folder of Markdown notes.
 
 ## Phases and roadmap
 
-0.1.0 shipped 2026-12-16 (tag `v0.1.0`). Current release: 0.2.0, access
-rules (ADR-003) first.
+0.1.0 shipped 2026-12-16 (tag `v0.1.0`), 0.2.0 after it (tag `v0.2.0`).
+Current release: 0.3.0, cross-platform interim (ADR-004 M0 and W0, owner
+W19) with fail-closed start checks; tag `v0.3.0` follows the owner's merge
+of the release PR.
 
-| Phase | 0.2.0 scope | Gate | Status |
+| Phase | 0.3.0 scope | Gate | Status |
 | --- | --- | --- | --- |
-| 1 Requirements | PRD-001 P2, CHG-002 folded | human PRD approval | done |
-| 2 Design | ADR-003 access rules | human ADR approval | done (W17) |
-| 3 Plan | TASK-003 access rules, sliced | Codex plan review | done (Gemini) |
+| 1 Requirements | backlog item 1, owner priority 2026-12-17; no PRD change | owner priority | done |
+| 2 Design | ADR-004 M0 and W0 | human ADR approval | done (2026-12-17) |
+| 3 Plan | TASK-006 hardening (H1 before TASK-005 S2), TASK-005 cross-platform interim | plan review by another model family | done (Codex) |
 | 4 Build | slices with evidence and independent review | per-slice acceptance | done |
-| 5 Ship | release PR into protected `main`, tag `v0.2.0` | owner merge or standing yes | in progress |
+| 5 Ship | recorded WSL 2 run, release PR into protected `main`, tag `v0.3.0` | WSL 2 run and the `macos-26` and `windows-2025` jobs pass; owner merge or standing yes | in progress |
 | 6 Learn | review ADR-003's prediction | 2027-03-01 | planned |
 
 ## Backlog
 
 Highest first. An item leaves in the commit that does it.
 
-1. Runs on macOS, Linux and Windows (owner priority 2026-12-17: a
-   working product before another feature; the release after 0.2.0,
-   owner W19). Serving is Linux-only today
-   (ADR-001: the resolver anchors on `/proc/self/fd`); needs an ADR for a
-   macOS and a Windows resolver and writer with the same guarantees, then
-   CI on all three. Development on macOS also fails `make verify` in the
-   scaffold's gate scripts (upstream). On a case-insensitive Linux mount
-   (WSL drvfs `/mnt/c`) realpath keeps the given case, so the
-   outside-root checks for the configuration, `--prev-config`, audit
-   files and stateDir miss a differently cased path inside the root.
+1. Platform follow-ups (ADR-004; Linux and WSL 2 landed in 0.3.0, TASK-005
+   and TASK-006, folder walk TASK-015): a one-link check on the
+   configuration and accepted-state reads (TASK-005 AC-5's boundary); an
+   ADR-004 revision for the native addon (M2, W2) and CI on all three; a
+   stateDir or key path spelled in another case or Unicode form than on
+   disk is refused, where it could compare by file identity; Windows
+   parity of a leading space before a device name (` NUL.md`, which
+   Windows strips). Development on macOS also fails `make verify` in the
+   scaffold's gate scripts (upstream).
 2. Link scrubbing (R8) and attachment visibility (R49): denied targets
    leak through links once access rules hide files.
 3. Writes under git-crypt paths: require `filter.git-crypt.required` or
@@ -88,12 +89,71 @@ Highest first. An item leaves in the commit that does it.
    CDATA- or comment-wrapped style sheet and a `<` in css (media ranges);
    a `|` in any Office `value` or `val`; gzip (emz, svgz) and other
    unsigned ODF members; any INDIRECT formula; a manifest with a DOCTYPE
-   (macOS textutil's ODT, refused before too). Word field attributes are looked up by local
+   (macOS textutil's ODT, refused before too). Accepted with TASK-007: a
+   `|` or `'#` inside a string of a formula holding `[`; in markup, any
+   URL with a scheme or host in a loading attribute or css `url()`
+   (`url(https:` in prose included), a `data:` URL other than an image,
+   font or media, and an external link after a tag holding a quoted `>`;
+   a file naming `/Linearized` whose first `endobj` is not followed by a
+   cross-reference section. Accepted with TASK-012: a css string starting
+   like a scheme or host after anything but a name, a number, `=` or a
+   comment's start, where a name ending in `ltr` or `rtl` (`myrtl`)
+   counts as those keywords (`content: "Note: "`, such a quoted URL in a
+   comment,
+   a quote closing an inline svg attribute after `)`); a `url()` after
+   `@namespace` past a style sheet's first `{`, where a reader ignores
+   it; a css file holding a C0 control character other than tab, line
+   feed, form feed or carriage return, or DEL (C1 controls such as
+   U+0085 pass); a non-text type configured as markup or css, whose
+   bytes are then refused as invalid UTF-8; such a string in any markup
+   attribute value (`title="Source: 'https://example.com/'"`). Word field attributes are looked up by local
    name, conservative since duplicate local names are refused;
-   namespace-aware lookup is open (Codex final recheck, F7).
+   namespace-aware lookup is open (Codex final recheck, F7); white space
+   wider than Word's in field codes (`office.ts`) and in a relationship's
+   trimmed `TargetMode` are unreviewed for the less-refusing direction
+   (Fable, round I).
 9. Other ways in: stdio (R18), OIDC issuers (R26), static tokens (R28).
 10. Packaging for publish (D-03): `bin`, `files` allowlist, tarball smoke
    test, npm and container image.
-11. Community files and README template (D-04).
 12. Further evidence (R54); also a recorded read and write from the
    ChatGPT and Claude mobile apps (the 0.1.0 record covers web only).
+13. Release-pass and TASK-006 review findings, highest first:
+    - High: a write handle opened before `chmod 600` on the configuration
+      survives it (`src/config/config.ts:428`); the docs should say to
+      replace the file, not chmod it.
+    - Medium: the audit log's folder is never judged
+      (`src/config/config.ts:542`, `src/audit/file-audit.ts:35`); add the
+      check.
+    - Medium: the socket's group is not checked under a setgid folder
+      (`src/http/listen.ts:66`).
+    - Medium: `chmod` after bind follows a link swapped into a replaceable
+      folder (`src/http/listen.ts:81`).
+    - Medium: a note a caller wrote can be passed as the configuration, as
+      the server's user owns it (`src/config/config.ts:431`).
+    - Medium: a PDF `startxref` followed by a comment passes without
+      `rebuildable()` (`src/upload/pdf.ts:254`).
+    - Medium: `dry-run` builds no writer (`src/wiring.ts:82`), so it checks
+      no `mv` for `writes: true` and prints "start would accept" where
+      `serve` fails after creating the audit log and key (`src/cli.ts:332`).
+    - Low: `hostRefusal` passes freebsd and the like; refuse `platform !==
+      "linux"` before any audit file is created (`src/cli.ts:145`).
+    - Low: `audit.file` or `audit.keyFile` may equal the accepted-state or
+      configuration file (`src/config/config.ts:544`,
+      `src/config/accepted.ts:106`).
+    - Low: `location` folds `..` past a missing name
+      (`src/fs/trusted-path.ts:168`); `walk` takes no absolute check
+      (`src/fs/trusted-path.ts:62`); no test file.
+    - Low: messages for a `stateDir` with a trailing slash
+      (`src/config/config.ts:714`), `socketMode: 0660`
+      (`src/config/config.ts:274`), and an `http.origins` trailing slash,
+      which never matches (`src/config/config.ts:136`).
+    - Low: upload accepts `use href="data:image/svg+xml..."`, `.xsl` and
+      `.shtml` types, and a dns-prefetch meta (`src/upload/active.ts:58`,
+      `:9`, `:250`).
+    - Low: running as root passes the owner checks
+      (`src/fs/owner.ts:14`); a `close()` rejection hides the refusal
+      (`src/config/config.ts:452`); a missing descendant is reported
+      before the unsafe folder (`src/fs/trusted-path.ts:149`).
+    - Low: pin `ci.yml:17`; add a WSL 2 CI job; the root path is not
+      judged like the configuration (`src/config/config.ts:528`);
+      root-type on Docker Desktop.

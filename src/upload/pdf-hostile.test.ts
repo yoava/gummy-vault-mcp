@@ -239,7 +239,7 @@ function shadowedObjStmPdf(): Buffer {
 }
 
 describe("PRD-001.R65 review: stream data is framed in one pass", () => {
-  it("PRD-001.R65 review: streams with no endstream refuse, and their check scales linearly at 2 and 8 MiB under 2 s", async ({ annotate }) => {
+  it("PRD-001.R65 review: streams with no endstream refuse, and their check scales linearly at 2 and 8 MiB under the ceiling", async ({ annotate }) => {
     const unit = "1 0 obj<</F/Fl>>stream\n";
     // Each stream opens with a zlib header and closes its object, so all of them reach the one endstream at the end.
     const zlibUnit = "1 0 obj<</F/Fl>>stream\nx\x9c endobj\n";
@@ -254,12 +254,12 @@ describe("PRD-001.R65 review: stream data is framed in one pass", () => {
       const { large, ratio, note } = scaling(name, (scale) => checkUpload("pdf", inputs[scale], LIMITS));
       notes.push(note);
       expect(ratio, `${name}: ratio of 4n to n`).toBeLessThan(LINEAR_RATIO);
-      expect(large, `${name}: CPU ms at 8 MiB`).toBeLessThan(2000);
+      expect(large, `${name}: CPU ms at 8 MiB`).toBeLessThan(CEILING_MS);
     }
     await annotate(notes.join("; "));
   }, 120_000);
 
-  it("PRD-001.R65 review: many tiny zlib streams are charged per inflate, at 2 and 8 MiB under 2 s and 256 MB, scaling linearly", async ({ annotate }) => {
+  it("PRD-001.R65 review: many tiny zlib streams are charged per inflate, at 2 and 8 MiB under the ceiling and 256 MB, scaling linearly", async ({ annotate }) => {
     const empty = deflateSync(Buffer.alloc(0));
     /** Numbered objects built by `make` up to `size` bytes. */
     const numbered = (size: number, make: (i: number) => Buffer): Buffer => {
@@ -293,7 +293,7 @@ describe("PRD-001.R65 review: stream data is framed in one pass", () => {
       const { large, ratio, note } = scaling(name, (scale) => checkUpload("pdf", inputs[scale], LIMITS));
       notes.push(note);
       expect(ratio, `${name}: ratio of 4n to n`).toBeLessThan(LINEAR_RATIO);
-      expect(large, `${name}: CPU ms at 8 MiB`).toBeLessThan(2000);
+      expect(large, `${name}: CPU ms at 8 MiB`).toBeLessThan(CEILING_MS);
     }
     await annotate(notes.join("; "));
   }, 120_000);
@@ -411,9 +411,11 @@ describe("PRD-001.R65 codex: object stream offsets are read as a reader reads th
   });
 
   it("PRD-001.R65 codex: refuses a huge /N before reading any pair", () => {
-    const started = performance.now();
-    expect(check(body(LINK, withIndex("100 0 101 19\n", MEMBERS, 1_000_000_000)))).toBe(UNDECODABLE);
-    expect(performance.now() - started).toBeLessThan(1000);
+    // Constant work: CPU time, not wall time, so a busy host does not fail it.
+    const spent = cpuTime(() => {
+      expect(check(body(LINK, withIndex("100 0 101 19\n", MEMBERS, 1_000_000_000)))).toBe(UNDECODABLE);
+    });
+    expect(spent, "CPU ms").toBeLessThan(1000);
   });
 });
 
@@ -474,13 +476,18 @@ describe("PRD-001.R65 codex: a failed inflate is charged for what it produced (F
   };
   const streamOf = (data: Buffer): Buffer => Buffer.concat([Buffer.from(`<< /Filter /FlateDecode /Length ${String(data.length)} >>\nstream\n`, "latin1"), data, Buffer.from("\nendstream", "latin1")]);
 
-  it("PRD-001.R65 codex: a stream failing late passes alone, and many exhaust the budget fast", () => {
+  it("PRD-001.R65 codex: a stream failing late passes alone, and many exhaust the budget at bounded cost", () => {
     const MiB = 1024 * 1024;
     expect(check(body(streamOf(lateFailure(MiB))))).toBeUndefined();
-    const many = body(...Array.from({ length: 200 }, () => streamOf(lateFailure(MiB))));
-    const started = performance.now();
-    expect(checkUpload("pdf", many, { inflateBytes: 8 * MiB })?.message).toBe("pdf expands past the check limit");
-    expect(performance.now() - started).toBeLessThan(2000);
+    const stream = streamOf(lateFailure(MiB));
+    const many = (scale: 1 | 4): Buffer => body(...Array.from({ length: 50 * scale }, () => stream));
+    // The budget caps the work, so four times the streams must cost about the same, not four times more.
+    const inputs = { 1: many(1), 4: many(4) };
+    const { large, ratio } = scaling("late failing streams", (scale) => {
+      expect(checkUpload("pdf", inputs[scale], { inflateBytes: 8 * MiB })?.message).toBe("pdf expands past the check limit");
+    });
+    expect(ratio, "ratio of 4n to n").toBeLessThan(LINEAR_RATIO);
+    expect(large, "CPU ms at 4n").toBeLessThan(CEILING_MS);
   });
 });
 
@@ -789,23 +796,34 @@ describe("PRD-001.R65 codex final recheck: cross-reference stream rows are charg
     return writer.bytes();
   };
 
-  it("PRD-001.R65 codex final recheck: millions of one-byte rows or of rows naming distinct object streams refuse as too complex, under 2 s and 256 MB", () => {
-    const named = Buffer.alloc(ROW_BYTES - (ROW_BYTES % 4));
-    for (let at = 0, n = 1; at < named.length; at += 4, n += 1) named.writeUInt32BE(0x02000000 + n, at);
-    const shapes: Record<string, Buffer> = {
-      "one-byte rows, each an in-use entry at offset 0": xrefOnly("[0 1 0]", ROW_BYTES, Buffer.alloc(ROW_BYTES)),
-      "four-byte rows, each naming another object stream": xrefOnly("[1 3 0]", named.length / 4, named),
+  it("PRD-001.R65 codex final recheck: millions of one-byte rows or of rows naming distinct object streams refuse as too complex, under the ceiling and 256 MB, scaling linearly", async ({ annotate }) => {
+    const named = (size: number): Buffer => {
+      const rows = Buffer.alloc(size - (size % 4));
+      for (let at = 0, n = 1; at < rows.length; at += 4, n += 1) rows.writeUInt32BE(0x02000000 + n, at);
+      return rows;
     };
-    for (const [name, bytes] of Object.entries(shapes)) {
+    const shapes: Record<string, (size: number) => Buffer> = {
+      "one-byte rows, each an in-use entry at offset 0": (size) => xrefOnly("[0 1 0]", size, Buffer.alloc(size)),
+      "four-byte rows, each naming another object stream": (size) => {
+        const rows = named(size);
+        return xrefOnly("[1 3 0]", rows.length / 4, rows);
+      },
+    };
+    const notes: string[] = [];
+    for (const [name, make] of Object.entries(shapes)) {
+      const bytes = make(ROW_BYTES);
       const rss = process.memoryUsage().rss;
       const peak = process.resourceUsage().maxRSS * 1024;
-      const started = process.cpuUsage();
       expect(check(bytes), name).toBe("pdf is too complex to check");
-      const spent = process.cpuUsage(started);
       const grown = Math.max(process.memoryUsage().rss - rss, process.resourceUsage().maxRSS * 1024 - peak);
       expect(grown, `${name}: memory growth`).toBeLessThan(256 * MB);
-      expect((spent.user + spent.system) / 1000, `${name}: CPU ms`).toBeLessThan(2000);
+      const inputs = { 1: make(ROW_BYTES / 4), 4: bytes };
+      const { large, ratio, note } = scaling(name, (scale) => checkUpload("pdf", inputs[scale], LIMITS));
+      notes.push(note);
+      expect(ratio, `${name}: ratio of 4n to n`).toBeLessThan(LINEAR_RATIO);
+      expect(large, `${name}: CPU ms`).toBeLessThan(CEILING_MS);
     }
+    await annotate(notes.join("; "));
   }, 120_000);
 });
 
@@ -824,14 +842,17 @@ describe("PRD-001.R65 codex final recheck: the URI sweep stops when the work is 
     await annotate(notes.join("; "));
   });
 
-  it("PRD-001.R65 codex final recheck: each shape at the upload limit refuses under 2 s", () => {
+  it("PRD-001.R65 codex final recheck: each shape at the upload limit refuses under the ceiling, scaling linearly", async ({ annotate }) => {
+    const notes: string[] = [];
     for (const [name, unit] of Object.entries(SHAPES)) {
-      const bytes = repeated(unit, DEFAULT_BOUNDS.uploadBytes);
-      const started = process.cpuUsage();
-      expect(check(bytes), name).toBeDefined();
-      const spent = process.cpuUsage(started);
-      expect((spent.user + spent.system) / 1000, `${name}: CPU ms`).toBeLessThan(2000);
+      const inputs = { 1: repeated(unit, DEFAULT_BOUNDS.uploadBytes / 4), 4: repeated(unit, DEFAULT_BOUNDS.uploadBytes) };
+      expect(check(inputs[4]), name).toBeDefined();
+      const { large, ratio, note } = scaling(name, (scale) => checkUpload("pdf", inputs[scale], LIMITS));
+      notes.push(note);
+      expect(ratio, `${name}: ratio of 4n to n`).toBeLessThan(LINEAR_RATIO);
+      expect(large, `${name}: CPU ms`).toBeLessThan(CEILING_MS);
     }
+    await annotate(notes.join("; "));
   }, 120_000);
 
   it("PRD-001.R65 codex final recheck: a /URI value after a comment is still read", () => {
@@ -951,5 +972,66 @@ describe("PRD-001.R65 codex final recheck: a compressed entry resolves in consta
   it("PRD-001.R65 codex final recheck: an entry still refuses when one object stream of its number holds another object at its index", () => {
     expect(check(shared(3, 2))).toBeUndefined();
     expect(check(shared(3, 2, { index: (k) => (k === 1 ? 1 : 0) }))).toBe(NO_XREF);
+  });
+});
+
+describe("PRD-001.R65 codex recheck: a linearized file's first-page cross-reference chain is checked too (TASK-007 AC-3)", () => {
+  const NO_XREF = "pdf has no cross-reference section the check can read";
+  const LINK = "<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /A << /S /URI /URI 5 0 R >> >>";
+
+  /**
+   * A linearized file: the linearization dictionary (object 10, on the
+   * header line when `inline`, padded by `pad` bytes), the first-page
+   * table naming object 5 at object `firstPage`'s offset with /Prev to the
+   * main table, the objects, and the main table, all of whose entries are
+   * right. The last `startxref` names the main table, or the first-page
+   * table when `lastToFirst`, as writers place it.
+   */
+  const linearized = ({ firstPage = 5, inline = false, lastToFirst = false, pad = 0, header = "10 0 obj", key = "Linearized" } = {}): Buffer => {
+    const build = (known: ReadonlyMap<string, number>): { bytes: Buffer; found: Map<string, number> } => {
+      const at = (name: string): string => String(known.get(name) ?? 0).padStart(10, "0");
+      const lin = `<< /${key} 1 /L ${at("L")} /O 3 /E 0 /N 1 /T 0 /H [1 1] /Pad (${"x".repeat(pad)}) >>`;
+      const writer = new PdfWriter(inline ? `1.7 ${header} ${lin} endobj` : "1.7");
+      if (!inline) writer.push(`${header}\n${lin}\nendobj\n`);
+      const first = writer.table([[5, 1]], `<< /Size 11 /Prev ${at("main")} >>`, () => `${at(`o${String(firstPage)}`)} 00000 n \n`);
+      writer.object(1, "<< /Type /Catalog /Pages 2 0 R >>");
+      writer.object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+      writer.object(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [4 0 R] >>");
+      writer.object(4, LINK);
+      writer.object(5, "(https://example.com/)");
+      writer.object(9, "(https://example.com/other)");
+      const main = writer.table([[0, 11]], "<< /Size 11 /Root 1 0 R >>");
+      if (lastToFirst) writer.push(`startxref\n${String(first)}\n%%EOF\n`);
+      return { bytes: writer.bytes(), found: new Map([["L", writer.size], ["main", main], ["o5", writer.offsets.get(5) ?? 0], ["o9", writer.offsets.get(9) ?? 0]]) };
+    };
+    return build(build(new Map()).found).bytes;
+  };
+
+  it("PRD-001.R65 codex recheck: a linearized file passes whichever table its last startxref names", () => {
+    expect(check(linearized())).toBeUndefined();
+    expect(check(linearized({ lastToFirst: true }))).toBeUndefined();
+    expect(check(linearized({ inline: true }))).toBeUndefined();
+  });
+
+  it("PRD-001.R65 codex recheck: refuses a first-page entry the last startxref's chain never reaches that names the wrong object", () => {
+    expect(check(linearized({ firstPage: 9 }))).toBe(NO_XREF);
+    // PDF.js reads the object after the header version, here on the header line itself.
+    expect(check(linearized({ firstPage: 9, inline: true }))).toBe(NO_XREF);
+    expect(check(linearized({ firstPage: 9, lastToFirst: true }))).toBe(NO_XREF);
+  });
+
+  it("PRD-001.R65 security review: a linearization dictionary is found whatever form its header or key takes (TASK-007 AC-3)", () => {
+    // PDF.js reads the header's numbers with its general number parser, and decodes name escapes.
+    for (const header of ["+10 0 obj", "10 0.0 obj", "10.0 +0 obj"]) {
+      expect(check(linearized({ firstPage: 9, header })), header).toBe(NO_XREF);
+      expect(check(linearized({ firstPage: 9, header, inline: true })), header).toBe(NO_XREF);
+      expect(check(linearized({ header })), header).toBeUndefined();
+    }
+    expect(check(linearized({ firstPage: 9, key: "Lineariz#65d" }))).toBe(NO_XREF);
+    expect(check(linearized({ key: "Lineariz#65d" }))).toBeUndefined();
+  });
+
+  it("PRD-001.R65 codex recheck: refuses a linearized file with no endobj in its first 1024 bytes, where PDF.js reads from the start", () => {
+    expect(check(linearized({ pad: 1100 }))).toBe(NO_XREF);
   });
 });

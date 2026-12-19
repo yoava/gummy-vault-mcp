@@ -1,16 +1,36 @@
-import { constants } from "node:fs";
 import { lstat, open, opendir, readFile, readlink, realpath, type FileHandle } from "node:fs/promises";
+import { dirFlags } from "../fs/flags.js";
+import type { RootType } from "../fs/root-type.js";
 import { parseRel } from "../view/path.js";
-
-const { O_RDONLY, O_NOFOLLOW, O_DIRECTORY, O_NONBLOCK, O_NOCTTY } = constants;
-export const DIR_FLAGS = O_RDONLY | O_NOFOLLOW | O_DIRECTORY;
-export const FILE_FLAGS = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY;
 
 // Control characters never name a vault path (parseRel refuses them), so such names walk as special.
 // eslint-disable-next-line no-control-regex
 const FORBIDDEN_IN_SEGMENT = /[\u0000-\u001f\u007f/\\�]/u;
 
-/** True for a name the resolver can serve: well-formed Unicode, NFC, no control character (U+0000-U+001F, U+007F), slash, backslash or replacement character, not "." or "..". */
+/**
+ * Names refused on every platform (ADR-004 Breaks 5), each a macOS or
+ * Windows alias for something other than the plain file: a `..` prefix
+ * (`..namedfork`, the macOS resource fork), `:` (an NTFS stream), a trailing
+ * dot or space (Windows strips them), a reserved device name (`CONIN$` and
+ * `CONOUT$` included) with or without an extension (spaces before its dot
+ * included), and the 8.3 short-name spelling (a base of at most 8
+ * characters holding `~` and a digit, an extension of at most 3). The 8.3
+ * rule filters spellings only; exact short names need the on-disk check.
+ */
+export const REFUSED_SEGMENT_RULES = {
+  dotDotPrefix: /^\.\./u,
+  stream: /:/u,
+  trailingDotOrSpace: /[. ]$/u,
+  // The stem before the first dot, less the spaces Win32 strips there: `.` would miss an extension holding U+2028 or U+2029.
+  reservedDevice: /^(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³]|CONIN\$|CONOUT\$) *(?:\.|$)/iu,
+  shortName: /^(?=[^.]*~)(?=[^.]*[0-9])[^.]{1,8}(?:\.[^.]{1,3})?$/u,
+} as const satisfies Record<string, RegExp>;
+
+/**
+ * True for a name the resolver can serve: well-formed Unicode, NFC, no
+ * control character (U+0000-U+001F, U+007F), slash, backslash or replacement
+ * character, not "." or "..", and none of the REFUSED_SEGMENT_RULES.
+ */
 export function validSegment(segment: string): boolean {
   return (
     segment !== "" &&
@@ -18,7 +38,8 @@ export function validSegment(segment: string): boolean {
     segment !== "." &&
     segment !== ".." &&
     !FORBIDDEN_IN_SEGMENT.test(segment) &&
-    segment === segment.normalize("NFC")
+    segment === segment.normalize("NFC") &&
+    !Object.values(REFUSED_SEGMENT_RULES).some((rule) => rule.test(segment))
   );
 }
 
@@ -47,12 +68,18 @@ export async function closeQuietly(handle: FileHandle | undefined): Promise<void
   }
 }
 
-/** Opens `root` (realpath'd) as a folder and checks the kernel agrees on its path. */
-export async function openRoot(root: string): Promise<{ readonly real: string; readonly handle: FileHandle }> {
+/**
+ * Opens `root` (realpath'd) as a folder, checks the kernel agrees on its
+ * path, and checks the filesystem type on the held descriptor, so the type
+ * judged is the root served; closes the folder on any refusal.
+ */
+export async function openRoot(root: string, rootType: RootType): Promise<{ readonly real: string; readonly handle: FileHandle }> {
   const real = await realpath(root);
-  const handle = await open(real, DIR_FLAGS);
+  const handle = await open(real, dirFlags());
   try {
     if ((await readlink(procPath(handle))) !== real) throw new Error("root moved while opening");
+    const problem = await rootType(procPath(handle));
+    if (problem !== undefined) throw new Error(`root: ${problem}`);
   } catch (error) {
     await closeQuietly(handle);
     throw error;
@@ -67,7 +94,7 @@ export async function openRoot(root: string): Promise<{ readonly real: string; r
  */
 export async function openFolder(parent: FileHandle, name: string): Promise<FileHandle> {
   try {
-    return await open(procPath(parent, name), DIR_FLAGS);
+    return await open(procPath(parent, name), dirFlags());
   } catch (error) {
     if (errorCode(error) === "ENOTDIR" && (await lstat(procPath(parent, name))).isSymbolicLink()) {
       throw Object.assign(new Error("symlink in path"), { code: "ELOOP" });

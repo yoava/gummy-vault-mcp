@@ -808,6 +808,28 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     expect(await writes.move(alice, { path: "notes/x.txt", to: "notes/y.txt" })).toMatchObject({ ok: true });
   });
 
+  it("PRD-001.R65 Fable review: a move to an upload type of markup or css checks its configured media type too (TASK-012 AC-5)", async () => {
+    // cx and css share a media type here, so only the content check stands between them.
+    const types = { ...DEFAULT_TYPES, cx: "text/html", css: "text/html" };
+    await writeFile(join(root, "notes", "s.cx"), "<p>x</p><script>alert(1)</script>");
+    await writeFile(join(root, "notes", "clean.cx"), "<p>x</p>");
+    const { writes, audit } = await setup([ALL], { types });
+    expect(await writes.move(alice, { path: "notes/s.cx", to: "notes/s.css" })).toEqual({ ok: false, outcome: "invalid", message: MOVED_CONTENT });
+    expect(audit.records.at(-1)).toMatchObject({ event: "move", outcome: "invalid", reason: "moved-content" });
+    await expect(readdir(join(root, "notes"))).resolves.not.toContain("s.css");
+    expect(await writes.move(alice, { path: "notes/clean.cx", to: "notes/clean.css" })).toMatchObject({ ok: true });
+  });
+
+  it("PRD-001.R65 Fable review G: a move to a non-text upload type configured as markup checks it as markup (TASK-012 AC-13)", async () => {
+    const types = { ...DEFAULT_TYPES, cx: "text/html", bmp: "text/html" };
+    await writeFile(join(root, "notes", "s.cx"), "BM<p>x</p><script>alert(1)</script>");
+    await writeFile(join(root, "notes", "clean.cx"), "BM<p>x</p>");
+    const { writes } = await setup([ALL], { types });
+    expect(await writes.move(alice, { path: "notes/s.cx", to: "notes/s.bmp" })).toEqual({ ok: false, outcome: "invalid", message: MOVED_CONTENT });
+    await expect(readdir(join(root, "notes"))).resolves.not.toContain("s.bmp");
+    expect(await writes.move(alice, { path: "notes/clean.cx", to: "notes/clean.bmp" })).toMatchObject({ ok: true });
+  });
+
   it("PRD-001.R65 codex final recheck: a move to another extension needs read on the file, so its content check tells nothing to a caller without it (D3)", async () => {
     const types = { ...DEFAULT_TYPES, svg: "text/plain" };
     await writeFile(join(root, "notes", "x.txt"), '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>');

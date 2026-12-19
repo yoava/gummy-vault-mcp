@@ -9,9 +9,15 @@ import type { Refusal } from "./refusal.js";
 const MARKUP_EXTENSIONS: ReadonlySet<string> = new Set(["svg", "html", "htm", "xht", "xhtml", "xml"]);
 /** Media types a browser renders as markup: html, xml and any `+xml` type (xhtml, svg, feeds). */
 const isMarkupType = (mediaType: string): boolean => mediaType === "text/html" || mediaType === "text/xml" || mediaType === "application/xml" || mediaType.endsWith("+xml");
+/** Whether `activeContent` checks text of this configured media type whatever its extension: markup or css. */
+export const isActiveType = (mediaType: string): boolean => isMarkupType(mediaType) || mediaType === "text/css";
 
-/** Elements (local name, any prefix, any case) that run script, load a frame or plugin, or rebase links. */
-const ELEMENT = /<(?:[^\s/>:<]*:)?(script|iframe|frame|frameset|object|embed|applet|base|foreignobject|handler|portal)(?=[\s/>]|$)/iu;
+/**
+ * Elements (local name, any prefix, any case) that run script, load a
+ * frame or plugin, or rebase links. A prefix, as every tag name here, ends
+ * only at ASCII white space: an XML reader may take U+1680 into a name.
+ */
+const ELEMENT = /<(?:[^\t-\r />:<]*:)?(script|iframe|frame|frameset|object|embed|applet|base|foreignobject|handler|portal)(?=[\s/>]|$)/iu;
 /** A style sheet processing instruction, which can load XSLT that runs script. */
 const STYLESHEET_PI = /<\?xml-stylesheet/iu;
 /** A DOCTYPE with an internal subset (read to the next `<`, so linear), and declarations that define entities or default attributes. */
@@ -20,6 +26,7 @@ const DECLARATION = /<!(?:entity|attlist)/iu;
 /** Characters markup may hold: no C0 control but tab, line feed, form feed and carriage return; an escape could switch a reader's decoder. */
 // eslint-disable-next-line no-control-regex -- control characters are what this refuses
 const CONTROL = /[\0-\x08\x0b\x0e-\x1f\x7f]/u;
+const CONTROL_CHARACTER = "a control character";
 /**
  * An attribute name followed by `=`, after a character that can end the
  * token before it in HTML or XML (white space, `/` or a quote). Quotes
@@ -31,7 +38,44 @@ const ATTRIBUTE = /(?<=[\s/"'])([^\s/>="'<]+)\s*=/gu;
 const SCHEMES = ["javascript:", "vbscript:", "data:text/html", "data:application/xhtml"];
 /** CSS that runs script in some reader, compared lowercased with white space removed and escapes undone. */
 const CSS_NEEDLES = ["expression(", "behavior:", "-moz-binding", "javascript:", "vbscript:"];
-const STYLE_START = /<(?:[^\s/>:<]*:)?style(?=[\s/>]|$)/giu;
+const STYLE_START = /<(?:[^\t-\r />:<]*:)?style(?=[\s/>]|$)/giu;
+/** Attributes (local name) whose URL a browser fetches when the file opens, on whatever element. */
+const LOADING = new Set(["src", "srcset", "imagesrcset", "poster", "background", "lowsrc", "dynsrc", "data", "codebase", "archive", "classid", "manifest", "icon"]);
+/** Attributes whose value is a list of URLs and descriptors. */
+const URL_LISTS = new Set(["srcset", "imagesrcset"]);
+/** Elements (local name) whose `href` only navigates when followed. */
+const ANCHORS = new Set(["a", "area"]);
+/** Every place a reader could start a tag: `<` and an XML name start character, wider than HTML's ASCII letter. */
+const TAG_START = /<([A-Za-z_:\u0080-\uffff][^\t-\r /<>]*)/gu;
+/**
+ * The start of a URL that loads from elsewhere, read lowercased with white
+ * space and controls removed: two slashes either way (`//`, `\\`, which a
+ * URL parser reads as a host), or any scheme, as `http:host` also names a
+ * host from a file of another scheme.
+ */
+const ELSEWHERE = /[\\/]{2}|[a-z][a-z0-9+.-]*:/uy;
+/** Inline data a browser renders as an image, font or media, never as a document or style sheet. */
+const INLINE_DATA = /data:(?:image|font|audio|video)\/|data:application\/(?:x-)?font/uy;
+/** In css with white space removed: a `url(`, `src(` or `@import`, then an optional quote. */
+const CSS_LOAD = /(?:(?:url|src)\(|@import)["']?/gu;
+/** Where `lastIndex` points, in css with white space removed: just after `@namespace` and its optional prefix. */
+const AFTER_NAMESPACE = /(?<=@namespace[-\w]*)/uy;
+/**
+ * The end of what, lowercased and white space apart, stands before a css
+ * quote that no reader takes to open a URL string: `=` (an attribute
+ * selector's value), or a name or number character, which ends the text
+ * of a string the quote closes, or an identifier or number no URL string
+ * follows in the css grammar. `@import`, and `ltr` and `rtl` (which
+ * `image()` takes first), are names a URL string follows; see
+ * BEFORE_URL_NAME. A comment's start, unless its `/` ends a comment, is
+ * also left out: the quote after it is in a comment or closes a string.
+ * Any other character before a quote (`(`, `,`, `:`, `)`, `{`, `;`, `[`,
+ * a comment's end) counts, so an unforeseen grammar fails closed.
+ */
+const NOT_BEFORE_URL_STRING = /(?:[=\w\u0080-\uffff-]|(?:^|[^*])\/\*)$/u;
+const BEFORE_URL_NAME = /(?:@import|ltr|rtl)$/u;
+/** The text of a css string as a URL check reads it: to the next quote, either kind. */
+const STRING_TEXT = /[^"']*/uy;
 
 /**
  * HTML named character references that produce ASCII (or, for nbsp, the
@@ -98,12 +142,23 @@ const REFERENCE_AT = /&(#[xX][0-9a-fA-F]+|#[0-9]+|[A-Za-z][A-Za-z0-9]*)(;?)/uy;
  * Why a file of `extension`, configured as `mediaType`, would run script
  * when opened from the vault or served, or undefined: markup by extension
  * (MARKUP_EXTENSIONS) or media type (`isMarkupType`), see `markupRefusal`;
- * css by extension or `text/css`, see `cssRefusal`. Others pass.
+ * css by extension or `text/css`, see `styleSheetRefusal`. A reader may go by
+ * either, so a file that either selects gets both checks. Others pass.
  */
 export function activeContent(extension: string, text: string, mediaType = ""): Refusal | undefined {
-  if (extension === "css" || mediaType === "text/css") return named(extension, cssRefusal(text));
-  if (MARKUP_EXTENSIONS.has(extension) || isMarkupType(mediaType)) return named(extension, markupRefusal(text));
-  return undefined;
+  const markup = MARKUP_EXTENSIONS.has(extension) || isMarkupType(mediaType);
+  const css = extension === "css" || mediaType === "text/css";
+  return named(extension, (markup ? markupRefusal(text) : undefined) ?? (css ? styleSheetRefusal(text) : undefined));
+}
+
+/**
+ * What in a style sheet file could run script or load from elsewhere: a
+ * control character (CONTROL), as in markup, since `@charset` or the
+ * linking document may name an encoding whose escapes hide text from this
+ * UTF-8 reading (ISO-2022-JP); then `cssRefusal`.
+ */
+function styleSheetRefusal(text: string): string | undefined {
+  return CONTROL.test(text) ? CONTROL_CHARACTER : cssRefusal(text);
 }
 
 function named(extension: string, problem: string | undefined): Refusal | undefined {
@@ -124,10 +179,16 @@ function named(extension: string, problem: string | undefined): Refusal | undefi
  * starting with a javascript:, vbscript:, data:text/html or
  * data:application/xhtml URL; and css refused by `cssRefusal` in a style
  * attribute or element; and markup whose attribute values take more than
- * VALUE_FACTOR reads of the text to check. Linear in the text.
+ * VALUE_FACTOR reads of the text to check. Also refused, as a browser
+ * fetches it on open: a URL from elsewhere (`loadsElsewhere`) in a
+ * LOADING attribute, or in an `href` outside an `a` or `area` start tag
+ * (see `hrefRefusal`), or in a css `url()` anywhere in the text, or in
+ * a css string a reader may take as a URL in any attribute value (see
+ * `quotedUrlRefusal`); an `xml:base` attribute; `http-equiv` naming Link.
+ * Linear in the text.
  */
 export function markupRefusal(text: string): string | undefined {
-  if (CONTROL.test(text)) return "a control character";
+  if (CONTROL.test(text)) return CONTROL_CHARACTER;
   // An entity or default attribute expands after this check reads the text.
   if (INTERNAL_SUBSET.test(text)) return "a DTD internal subset";
   if (DECLARATION.test(text)) return "an entity or attribute-list declaration";
@@ -137,11 +198,15 @@ export function markupRefusal(text: string): string | undefined {
     return `${/^[aeiou]/u.test(name) ? "an" : "a"} ${name} element`;
   }
   if (STYLESHEET_PI.test(text)) return "an xml-stylesheet instruction";
-  const attribute = attributeRefusal(text);
+  const hrefs: number[] = [];
+  const attribute = attributeRefusal(text, hrefs);
   if (attribute !== undefined) return attribute;
   const url = urlRefusal(text);
   if (url !== undefined) return url;
-  return styleElementRefusal(text);
+  const href = hrefs.length === 0 ? undefined : hrefRefusal(text, hrefs);
+  if (href !== undefined) return href;
+  // Presentation attributes (fill, filter, mask, clip-path) take css url()s too, so the whole text is read as css would read it.
+  return styleElementRefusal(text) ?? cssUrlRefusal(fold(text), true) ?? cssUrlRefusal(fold(decodeHtml(text)), true);
 }
 
 /** Most characters of attribute values read, per character of the text, before the check gives up and refuses. */
@@ -155,9 +220,10 @@ const VALUE_FACTOR = 4;
  * `<` (which may start a tag, when the token before it sat in text) is
  * read as an attribute with its own value, so a token in a quoted value
  * or text hides nothing after it. Reading those again is bounded by
- * VALUE_FACTOR.
+ * VALUE_FACTOR. The offset of each `href` from elsewhere goes to `hrefs`
+ * for `hrefRefusal`.
  */
-function attributeRefusal(text: string): string | undefined {
+function attributeRefusal(text: string, hrefs: number[]): string | undefined {
   let checkedTo = -1;
   let budget = VALUE_FACTOR * text.length;
   for (const match of text.matchAll(ATTRIBUTE)) {
@@ -165,22 +231,76 @@ function attributeRefusal(text: string): string | undefined {
     const local = name.slice(name.lastIndexOf(":") + 1);
     if (/^on[a-z]/u.test(local) || /^on[a-z]/u.test(name)) return "an event handler attribute";
     if (local === "action" || local === "formaction") return "a form action";
-    if (local !== "http-equiv" && local !== "style" && local !== "attributename") continue;
+    if (name === "xml:base") return "an xml:base attribute";
+    const known = local === "http-equiv" || local === "style" || local === "attributename" || local === "href" || LOADING.has(local);
     const value = valueAt(text, match.index + match[0].length, checkedTo);
     if (value === undefined) continue;
     budget -= value.end - value.start;
     if (budget < 0) return "attribute values too complex to check";
-    if (value.quote === "") checkedTo = value.plainTo;
     const raw = text.slice(value.start, value.end);
+    // svg presentation attributes (mask, cursor) and animation values (to, values) are css, so any value may hold an image function's URL string,
+    // which only a quote, a reference or an escape can make, or a url(), read with no @namespace exemption, as a value is no style sheet.
+    if (!known) {
+      const refusal = valueCssRefusal(raw) ?? (raw.includes("&") ? valueCssRefusal(decodeHtml(raw)) : undefined);
+      if (refusal !== undefined) return refusal;
+      continue;
+    }
     const decoded = decodeHtml(raw).toLowerCase();
+    if (value.quote === "") checkedTo = value.plainTo;
     if (local === "http-equiv" && decoded.includes("refresh")) return "a refresh";
+    if (local === "http-equiv" && decoded.includes("link")) return "a Link header";
+    if (LOADING.has(local) && (URL_LISTS.has(local) ? decoded.split(/[\s,]+/u) : [decoded]).some(loadsElsewhere)) return `an external resource (${local})`;
+    if (local === "href" && loadsElsewhere(decoded)) hrefs.push(match.index);
     if (local === "attributename" && (decoded.includes("href") || /(?:^|[^a-z0-9-])on[a-z]/u.test(decoded))) return "an animated link or event handler";
     if (local === "style") {
-      const css = cssRefusal(raw) ?? cssRefusal(decoded);
+      const css = cssRefusal(raw, true) ?? cssRefusal(decoded, true);
       if (css !== undefined) return css;
     }
   }
   return undefined;
+}
+
+/**
+ * Refuses an `href` from elsewhere, at an offset in `hrefs` (ascending),
+ * unless it stands inside an `a` or `area` start tag (local name, any
+ * prefix or case), whose link only navigates when followed. Every place a
+ * reader could start a tag up to the last such `href` (TAG_START, wherever
+ * it stands) must end at a `>` that `startTagEnd` reads one way, so no tag
+ * holds a `<` or a quoted `>`, every reader ends each tag where the check
+ * does, and none can read the `href` as an attribute of another element.
+ */
+function hrefRefusal(text: string, hrefs: readonly number[]): string | undefined {
+  let next = 0;
+  for (const tag of text.matchAll(TAG_START)) {
+    const at = hrefs[next];
+    if (at === undefined) return undefined;
+    if (at < tag.index) return EXTERNAL_HREF;
+    const end = startTagEnd(text, tag.index + tag[0].length);
+    if (end === undefined) return EXTERNAL_HREF;
+    const name = (tag[1] ?? "").toLowerCase();
+    const anchor = ANCHORS.has(name.slice(name.lastIndexOf(":") + 1));
+    for (let href = hrefs[next]; href !== undefined && href < end; href = hrefs[next]) {
+      if (!anchor) return EXTERNAL_HREF;
+      next += 1;
+    }
+  }
+  return next < hrefs.length ? EXTERNAL_HREF : undefined;
+}
+
+const EXTERNAL_HREF = "an external resource (href)";
+
+/** Whether a URL, as an attribute value with references decoded and lowercased, loads from elsewhere: ELSEWHERE once white space and controls go, unless it is INLINE_DATA. */
+function loadsElsewhere(value: string): boolean {
+  const url = value.replace(/[\0-\x20]+/gu, "");
+  return startsElsewhere(url, 0);
+}
+
+/** Whether ELSEWHERE matches at `at` in lowercased `text` and INLINE_DATA does not. */
+function startsElsewhere(text: string, at: number): boolean {
+  ELSEWHERE.lastIndex = at;
+  if (!ELSEWHERE.test(text)) return false;
+  INLINE_DATA.lastIndex = at;
+  return !INLINE_DATA.test(text);
 }
 
 /**
@@ -299,7 +419,7 @@ function startTagEnd(text: string, at: number): number | undefined {
       continue;
     }
     i += 1;
-    while (/\s/u.test(text.charAt(i))) i += 1;
+    while (isSpace(text.charCodeAt(i))) i += 1;
     const quote = text.charAt(i);
     if (quote === '"' || quote === "'") {
       const close = text.indexOf(quote, i + 1);
@@ -309,7 +429,7 @@ function startTagEnd(text: string, at: number): number | undefined {
       i = close + 1;
       continue;
     }
-    while (i < text.length && !/[\s>]/u.test(text.charAt(i))) {
+    while (i < text.length && text[i] !== ">" && !isSpace(text.charCodeAt(i))) {
       if ("<\"'`".includes(text.charAt(i))) return undefined;
       i += 1;
     }
@@ -329,18 +449,93 @@ function closesStyle(text: string, at: number, name: string): boolean {
 }
 
 /**
- * What in css could run script, or undefined: after CSS escapes are
- * undone, with comments kept and with them removed, lowercased and with
- * white space removed, an `expression(`, `behavior:`, `-moz-binding`,
- * `javascript:` or `vbscript:`.
+ * What in css could run script or load from elsewhere, or undefined:
+ * after CSS escapes are undone, with comments kept and with them removed,
+ * lowercased and with white space and controls removed, an
+ * `expression(`, `behavior:`, `-moz-binding`, `javascript:` or
+ * `vbscript:`; or a URL from elsewhere (see `startsElsewhere`) in a
+ * `url(` or `src(` or after an `@import` (see `cssUrlRefusal`), or in a
+ * string a reader may take as a URL (see `quotedUrlRefusal`).
+ * `declarations` marks a style attribute's declaration list, which holds
+ * no `@namespace`; else the text is a style sheet.
  */
-export function cssRefusal(text: string): string | undefined {
+export function cssRefusal(text: string, declarations = false): string | undefined {
   for (const variant of [text, withoutComments(text)]) {
-    const folded = cssUnescape(variant).replace(/\s+/gu, "").toLowerCase();
+    const unescaped = cssUnescape(variant);
+    const folded = squeeze(unescaped);
     const needle = CSS_NEEDLES.find((n) => folded.includes(n));
     if (needle !== undefined) return `css that runs script (${needle})`;
+    const load = cssUrlRefusal(folded, !declarations) ?? quotedUrlRefusal(unescaped);
+    if (load !== undefined) return load;
   }
   return undefined;
+}
+
+/** Css text as the checks compare it: escapes undone, white space and controls removed (a URL parser drops leading controls), lowercased. */
+function fold(text: string): string {
+  return squeeze(cssUnescape(text));
+}
+
+function squeeze(unescaped: string): string {
+  // eslint-disable-next-line no-control-regex -- control characters are what this drops
+  return unescaped.replace(/[\s\0-\x1f]+/gu, "").toLowerCase();
+}
+
+const EXTERNAL_CSS = "an external resource (css)";
+
+/**
+ * Whether `fold`ed css loads from elsewhere through a `url(`, `src(` or
+ * `@import` (CSS_LOAD). In a style sheet (`sheet`), a `url(` right after
+ * `@namespace` and its prefix, before the first `{`, passes: a namespace
+ * name, never fetched. Past a `{` (an escape or a string holding one
+ * included), or in a declaration list, `@namespace` there is an ordinary
+ * identifier, as a counter style name in `list-style`.
+ */
+function cssUrlRefusal(folded: string, sheet: boolean): string | undefined {
+  const block = sheet ? folded.indexOf("{") : 0;
+  for (const match of folded.matchAll(CSS_LOAD)) {
+    if (!startsElsewhere(folded, match.index + match[0].length)) continue;
+    AFTER_NAMESPACE.lastIndex = match.index;
+    const namespace = (block === -1 || match.index < block) && folded.startsWith("url(", match.index) && AFTER_NAMESPACE.test(folded);
+    if (!namespace) return EXTERNAL_CSS;
+  }
+  return undefined;
+}
+
+/**
+ * Whether a css string, escapes undone, that a reader may take as a URL
+ * starts a URL from elsewhere: a quote not after NOT_BEFORE_URL_STRING
+ * (white space apart), its text read as a URL parser reads a string (to
+ * the next quote, controls and spaces dropped before it, tab and line
+ * breaks anywhere). Every such quote counts, in a comment or closing a
+ * string too, so no comment, earlier string or `var()` hides one; a quote
+ * closing a string after a name (a quoted attribute in an inline svg) does
+ * not. A `url(` or `src(` string is left to `cssUrlRefusal`.
+ * Each quote reads back over white space and on to the next quote, so
+ * the scan is linear.
+ */
+function quotedUrlRefusal(css: string): string | undefined {
+  for (const quote of css.matchAll(/["']/gu)) {
+    let before = quote.index;
+    while (before > 0 && css.charCodeAt(before - 1) <= 0x20) before -= 1;
+    const lead = css.slice(Math.max(0, before - 7), before).toLowerCase();
+    if ((NOT_BEFORE_URL_STRING.test(lead) && !BEFORE_URL_NAME.test(lead)) || /(?:url|src)\($/u.test(lead)) continue;
+    let start = quote.index + 1;
+    while (start < css.length && css.charCodeAt(start) <= 0x20) start += 1;
+    STRING_TEXT.lastIndex = start;
+    if (startsElsewhere((STRING_TEXT.exec(css)?.[0] ?? "").replace(/[\t\n\r]/gu, "").toLowerCase(), 0)) return EXTERNAL_CSS;
+  }
+  return undefined;
+}
+
+/** What `cssStringRefusal` and `cssUrlRefusal` (no `@namespace` exemption) refuse in an attribute value, read only when a quote, `(` or escape can make one. */
+function valueCssRefusal(value: string): string | undefined {
+  return (/["'\\]/u.test(value) ? cssStringRefusal(value) : undefined) ?? (/[(\\]/u.test(value) ? cssUrlRefusal(fold(value), false) : undefined);
+}
+
+/** `quotedUrlRefusal` of css text, escapes undone, with comments kept and (when it has one) removed, as `cssRefusal` reads it. */
+function cssStringRefusal(text: string): string | undefined {
+  return quotedUrlRefusal(cssUnescape(text)) ?? (text.includes("/*") ? quotedUrlRefusal(cssUnescape(withoutComments(text))) : undefined);
 }
 
 function withoutComments(text: string): string {
@@ -387,7 +582,13 @@ function decodeReference(whole: string, ref: string, semicolon: boolean): string
   return value !== undefined && (semicolon || LEGACY.has(ref)) ? value : whole;
 }
 
-/** White space as HTML and XML read it, and wider: ASCII space, tab, line feed, form feed, carriage return, and any other `\s`. */
+/**
+ * White space that ends or precedes an attribute value: HTML's ASCII
+ * space, tab, line feed, form feed and carriage return (XML's are a
+ * subset), and vertical tab, which markup refuses. Never non-ASCII
+ * (U+00A0, U+1680): a reader keeps it inside an unquoted value, so ending
+ * one there would hide the rest of the value.
+ */
 function isSpace(code: number): boolean {
-  return code < 0x80 ? code === 0x20 || (code >= 0x09 && code <= 0x0d) : /\s/u.test(String.fromCharCode(code));
+  return code === 0x20 || (code >= 0x09 && code <= 0x0d);
 }

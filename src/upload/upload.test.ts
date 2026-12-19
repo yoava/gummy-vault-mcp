@@ -4,9 +4,10 @@ import { DEFAULT_TYPES } from "../config/config.js";
 import { base64Length, decodeBase64 } from "./base64.js";
 import { checkUpload } from "./check.js";
 import { checkPdf } from "./pdf.js";
-import { hasSvgRoot } from "./svg.js";
+import { hasSvgRoot, mentionsSvg } from "./svg.js";
 import { cleanPdf, docx, odf, pdf, PPTX_MAIN, SAMPLES, XLSX_MAIN, zip } from "./testing.js";
 import { NEVER_WRITE, UPLOAD_TYPES, uploadExtensions, uploadProblem } from "./types.js";
+import { tags } from "./xml.js";
 import { listZip, MAX_ENTRIES, readEntry } from "./zip.js";
 
 const LIMITS = { inflateBytes: 8 * 1024 * 1024 };
@@ -67,6 +68,32 @@ describe("PRD-001.R65 signatures (R50 at upload)", () => {
     expect(code("svg", Buffer.from([0x3c, 0x73, 0x76, 0x67, 0xff]))).toBe("not-utf8");
     expect(check("svg", Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'))).toBeUndefined();
     expect(check("svg", Buffer.from("<html><svg/></html>"))).toBe("svg must have an <svg> root element");
+  });
+
+  it("PRD-001.R65 Fable review: svg, html, htm and css also get the check of their configured media type (TASK-012 AC-5)", () => {
+    const script = Buffer.from("<p>x</p><script>alert(1)</script>");
+    expect(checkUpload("css", script, LIMITS, "text/html")?.message).toBe("css contains a script element");
+    expect(checkUpload("css", script, LIMITS, "text/css")).toBeUndefined();
+    expect(checkUpload("html", Buffer.from("<p>x</p>p { behavior: url(x.htc) }"), LIMITS, "text/css")?.message).toBe("html contains css that runs script (behavior:)");
+    expect(checkUpload("htm", Buffer.from("<p>x</p>"), LIMITS, "text/css")).toBeUndefined();
+  });
+
+  it("PRD-001.R65 Fable review G: a non-text upload type configured as markup or css gets the text check of that media type (TASK-012 AC-13)", () => {
+    // bmp's signature is ASCII, so bytes can be both a bmp and a page.
+    expect(checkUpload("bmp", Buffer.from("BM<p>x</p><script>alert(1)</script>"), LIMITS, "text/html")?.message).toBe("bmp contains a script element");
+    expect(checkUpload("bmp", Buffer.from('BM;@import "https://example.com/x.css";'), LIMITS, "text/css")?.message).toBe("bmp contains an external resource (css)");
+    expect(checkUpload("bmp", Buffer.from("BM<p>x</p>"), LIMITS, "image/svg+xml")).toBeUndefined();
+    // A page a browser reads in a legacy encoding is not checked: not UTF-8 refuses.
+    expect(checkUpload("png", SAMPLES.png ?? Buffer.alloc(0), LIMITS, "text/html")).toMatchObject({ code: "not-utf8", message: "png content must be valid UTF-8 as text/html" });
+    expect(checkUpload("bmp", Buffer.from("BM<p>x</p>"), LIMITS, "image/bmp")).toBeUndefined();
+    expect(checkUpload("png", SAMPLES.png ?? Buffer.alloc(0), LIMITS, "image/png")).toBeUndefined();
+  });
+
+  it("PRD-001.R65 Fable review H: svg and Office XML names end only at XML white space, as readers accept U+1680 in a name (TASK-012 AC-15)", () => {
+    expect(mentionsSvg('<a\u1680:svg xmlns:a\u1680="http://www.w3.org/2000/svg">')).toBe(true);
+    expect(hasSvgRoot("<svg\u1680>")).toBe(false);
+    const [tag] = tags("<a\u1680:object/>");
+    expect(tag).toMatchObject({ name: "a\u1680:object", local: "object" });
   });
 
   it("PRD-001.R65: the svg root scan skips the prolog and refuses anything else first", () => {

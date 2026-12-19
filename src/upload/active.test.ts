@@ -9,6 +9,45 @@ const check = (extension: string, text: string): string | undefined => checkUplo
 const SVG = (inner: string, attributes = ""): string => `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"${attributes}>${inner}</svg>`;
 const DOCX_MAIN = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
 
+/**
+ * The encodings of the WHATWG Encoding standard but UTF-8, by name: a
+ * browser may read css or html in any of them (a BOM, a charset
+ * parameter, `@charset`, `<meta charset>`, the linking document's
+ * encoding or detection). replacement, which TextDecoder refuses, reads
+ * the whole input as one U+FFFD.
+ */
+const LEGACY_ENCODINGS = [
+  ...["ibm866", "iso-8859-2", "iso-8859-3", "iso-8859-4", "iso-8859-5", "iso-8859-6", "iso-8859-7", "iso-8859-8", "iso-8859-8-i", "iso-8859-10", "iso-8859-13"],
+  ...["iso-8859-14", "iso-8859-15", "iso-8859-16", "koi8-r", "koi8-u", "macintosh", "windows-874", "windows-1250", "windows-1251", "windows-1252"],
+  ...["windows-1253", "windows-1254", "windows-1255", "windows-1256", "windows-1257", "windows-1258", "x-mac-cyrillic", "gbk", "gb18030", "big5"],
+  ...["euc-jp", "iso-2022-jp", "shift_jis", "euc-kr", "utf-16be", "utf-16le", "x-user-defined"],
+];
+const asciiOf = (text: string): string => text.replace(/[^\0-\x7f]/gu, "");
+
+/**
+ * Lines of one non-ASCII character (every two-byte one, every 61st
+ * three-byte and every 8191st four-byte code point) or two or three
+ * (seeded at random), then one ASCII character but line feed, so every
+ * continuation byte meets every ASCII byte in each decoder state.
+ */
+function trailCorpus(): string[] {
+  const ascii = ["\t", "\f", "\r", ...Array.from({ length: 95 }, (_, i) => String.fromCharCode(0x20 + i))];
+  const points: number[] = [];
+  for (let c = 0x80; c < 0x800; c += 1) points.push(c);
+  for (let c = 0x800; c < 0x10000; c += 61) if (c < 0xd800 || c > 0xdfff) points.push(c);
+  for (let c = 0x10000; c < 0x110000; c += 8191) points.push(c);
+  const lines: string[] = [];
+  for (const point of points) for (const a of ascii) lines.push(String.fromCodePoint(point) + a);
+  let seed = 7;
+  const next = (): number => (seed = (seed * 48271) % 2147483647);
+  for (let i = 0; i < 20_000; i += 1) {
+    let line = "";
+    for (let k = 2 + (next() % 2); k > 0; k -= 1) line += String.fromCodePoint(points[next() % points.length] ?? 0x80);
+    lines.push(line + (ascii[next() % ascii.length] ?? "x"));
+  }
+  return lines;
+}
+
 describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", () => {
   it("PRD-001.R65 review: refuses script elements, event handlers, frames, plugins, base, refresh and form actions in html", () => {
     const refused: readonly [string, string][] = [
@@ -188,6 +227,16 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     expect(activeContent("xml", '<?xml version="1.0"?><notes><note id="1">a &amp; b</note></notes>', "text/xml")).toBeUndefined();
   });
 
+  it("PRD-001.R65 codex recheck: an extension and a configured type of different grammars get both checks (TASK-007 AC-2)", () => {
+    const script = '<html xmlns="http://www.w3.org/1999/xhtml"><script>alert(1)</script></html>';
+    expect(activeContent("xhtml", script, "text/css")?.message).toBe("xhtml contains a script element");
+    expect(activeContent("svg", '<svg onload="alert(1)"/>', "text/css")?.message).toBe("svg contains an event handler attribute");
+    expect(activeContent("css", script, "text/html")?.message).toBe("css contains a script element");
+    expect(activeContent("xhtml", "p { behavior: url(x.htc) }", "text/css")?.message).toBe("xhtml contains css that runs script (behavior:)");
+    expect(activeContent("xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><p>a</p></html>', "text/css")).toBeUndefined();
+    expect(activeContent("css", "p { color: red }", "text/html")).toBeUndefined();
+  });
+
   it("PRD-001.R65 review: an svg part of a docx is held to the same rule", () => {
     const docx = (svg: string): Buffer =>
       zip([
@@ -230,11 +279,256 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     expect(check("html", `<a style=${'x"style='.repeat(1000)}`)).toBe("html contains attribute values too complex to check");
   });
 
+  it("PRD-001.R65 codex recheck: refuses markup and css that load a resource from elsewhere on open (TASK-007 AC-4)", () => {
+    const EXTERNAL = (what: string): string => `contains an external resource (${what})`;
+    const refused: readonly [string, string, string][] = [
+      ["html", '<link rel="stylesheet" href="https://example.com/x.css">', EXTERNAL("href")],
+      ["html", "<link rel=stylesheet href=//example.com/x.css>", EXTERNAL("href")],
+      ["html", '<link rel="stylesheet" href="data:text/css,p{}">', EXTERNAL("href")],
+      ["html", '<img src="https://example.com/p.png">', EXTERNAL("src")],
+      ["html", '<img src="&#104;ttps://example.com/p.png">', EXTERNAL("src")],
+      ["html", '<img src="http:example.com/p.png">', EXTERNAL("src")],
+      ["html", '<img src=" \\\\host\\share\\p.png">', EXTERNAL("src")],
+      ["html", '<img src="/\\host/p.png">', EXTERNAL("src")],
+      ["html", '<img src="p.png" srcset="p2.png 2x, https://example.com/p.png 3x">', EXTERNAL("srcset")],
+      ["html", '<video poster="https://example.com/p.png"></video>', EXTERNAL("poster")],
+      ["html", '<body background="https://example.com/b.png">', EXTERNAL("background")],
+      ["html", '<p style="background: url(https://example.com/b.png)">x</p>', EXTERNAL("css")],
+      ["html", '<p style="background: url(\\68ttps://example.com/b.png)">x</p>', EXTERNAL("css")],
+      ["html", '<style>@import "https://example.com/x.css";</style><p>x</p>', EXTERNAL("css")],
+      ["html", "<style>@import url( //example.com/x.css );</style><p>x</p>", EXTERNAL("css")],
+      ["html", '<style>p { background: image-set("p.png" 1x, "https://example.com/p.png" 2x) }</style><p>x</p>', EXTERNAL("css")],
+      ["html", "<style>@font-face { font-family: f; src: url(https://example.com/f.woff2) }</style><p>x</p>", EXTERNAL("css")],
+      ["html", '<meta http-equiv="Link" content="&lt;https://example.com/x.css&gt;; rel=stylesheet">', "contains a Link header"],
+      ["svg", SVG('<image href="https://example.com/p.png" width="1" height="1"/>'), EXTERNAL("href")],
+      ["svg", SVG('<use xlink:href="https://example.com/s.svg#a"/>'), EXTERNAL("href")],
+      ["svg", SVG('<rect fill="url(https://example.com/s.svg#g)" width="1" height="1"/>'), EXTERNAL("css")],
+      ["svg", SVG('<image href="p.png"/>', ' xml:base="https://example.com/"'), "contains an xml:base attribute"],
+      // An a or area tag lets an external href through only where no reader can place it on another tag.
+      ["html", '<link rel=stylesheet title=<a href="https://example.com/x.css">', EXTERNAL("href")],
+      ["html", '<link title=">" x=<a href="https://example.com/x.css" rel=stylesheet>', EXTERNAL("href")],
+      ["html", '<link z="<p>" x=<a href=https://example.com/x.css rel=stylesheet>', EXTERNAL("href")],
+      // Before an external link, a tag no reader can end one way refuses, a quoted > included.
+      ["html", '<p title="a > b"><a href="https://example.com/">x</a></p>', EXTERNAL("href")],
+      ["html", '<p>x</p> href="https://example.com/x.css"', EXTERNAL("href")],
+      ["css", '@import "https://example.com/x.css";', EXTERNAL("css")],
+      ["css", "p { background: url('//example.com/b.png') }", EXTERNAL("css")],
+    ];
+    for (const [extension, text, reason] of refused) expect(check(extension, text), text).toBe(`${extension} ${reason}`);
+    const passed: readonly [string, string][] = [
+      ["html", '<p title="x"><a href="https://example.com/">x</a> <a href=//example.com/b>b</a></p><map><area href="https://example.com/" shape=rect coords="0,0,1,1"></map>'],
+      ["html", '<p title="a > b">x</p><a href="#top">top</a>'],
+      ["html", '<link rel="stylesheet" href="style.css"><img src="images/p.png" srcset="images/p2.png 2x" alt=""><img src="data:image/png;base64,iVBORw0KGgo="><a href="#top">top</a>'],
+      ["svg", SVG('<a xlink:href="https://example.com/"><text>x</text></a><use href="#icon"/><image href="data:image/png;base64,iVBORw0KGgo=" width="1" height="1"/><rect fill="url(#g)"/>')],
+      ["css", '@namespace svg url(http://www.w3.org/2000/svg);\n@font-face { font-family: f; src: url(data:font/woff2;base64,AAAA) }\na[href^="http://"]::after { content: " (" attr(href) ")" }'],
+    ];
+    for (const [extension, text] of passed) expect(check(extension, text), text).toBeUndefined();
+  });
+
+  const EXTERNAL_CSS = (extension: string): string => `${extension} contains an external resource (css)`;
+  const refusesAsCss = (cases: readonly [string, string][]): void => {
+    for (const [extension, text] of cases) expect(check(extension, text), text).toBe(EXTERNAL_CSS(extension));
+  };
+
+  it("PRD-001.R65 Fable review: an @import split by a comment refuses, a /* in an earlier string apart (TASK-012 AC-1)", () => {
+    refusesAsCss([
+      ["css", '@import "/*.css"; @import/**/"https://example.com/x.css";'],
+      ["css", "@import '/*.css'; @import/**/'//example.com/x.css';"],
+      ["html", '<style>@import "/*.css"; @import/**/"https://example.com/x.css";</style><p>x</p>'],
+    ]);
+  });
+
+  it("PRD-001.R65 Fable review: a css URL refuses after leading C0 controls, as a URL parser drops them (TASK-012 AC-2)", () => {
+    refusesAsCss([
+      ["css", 'body{background:url("\\1 https://example.com/x.png")}'],
+      ["css", "body{background:url(\\1f //example.com/x.png)}"],
+      ["css", '@import "\\1 https://example.com/x.css";'],
+      ["css", 'p{background:image-set("\\1f\\1 https://example.com/x.png" 1x)}'],
+      ["html", "<body style='background:url(\"\\1 https://example.com/x.png\")'>x</body>"],
+      ["svg", SVG('<style>rect{fill:url("\\1 https://example.com/p.svg#a")}</style><rect/>')],
+    ]);
+  });
+
+  it("PRD-001.R65 Fable review: an escaped @namespace, or one past a { or in a style attribute, exempts no url() (TASK-012 AC-3)", () => {
+    refusesAsCss([
+      ["css", 'li{list-style:\\@namespace url("https://example.com/x.png")}'],
+      ["css", "li{list-style:\\@namespace url(https://example.com/x.png)}"],
+      ["css", "li{list-style:\\40 namespace url(//example.com/x.png)}"],
+      ["css", "p{color:red}\n@namespace x url(https://example.com/x.png);"],
+      ["css", '@media all { li { list-style: x } } @namespace url("https://example.com/x.png");'],
+      ["html", "<ul><li style='list-style:\\@namespace url(\"https://example.com/x.png\")'>x</li></ul>"],
+      ["html", "<ul><li style='list-style:\\@namespace url(https://example.com/x.png)'>x</li></ul>"],
+      ["svg", SVG('<rect style="list-style:\\@namespace url(https://example.com/x.png)"/>')],
+    ]);
+    const namespaces = [
+      '@charset "utf-8";\n/* namespaces */\n@namespace url(http://www.w3.org/1999/xhtml);\n@namespace svg "http://www.w3.org/2000/svg";',
+      '@namespace d url( "http://example.com/dtds/dictionary.rng" );\n@namespace epub "http://example.com/ops";\nsvg|rect, d|entry { fill: red }',
+    ];
+    for (const css of namespaces) {
+      expect(check("css", css), css).toBeUndefined();
+      expect(check("html", `<style>${css}</style><p>x</p>`), css).toBeUndefined();
+    }
+  });
+
+  it("PRD-001.R65 Fable review: a quoted URL from elsewhere refuses wherever a reader may take a string as one, so a custom property cannot carry one into an image function (TASK-012 AC-4)", () => {
+    refusesAsCss([
+      ["css", ':root{--u:"https://example.com/x.png"} body{background:image-set(var(--u) 1x)}'],
+      ["css", "body{--u:'//example.com/x.png';background:src(var(--u))}"],
+      ["css", ':root{--u:"\\68ttps://example.com/x.png"}'],
+      ["css", ':root{--u: "a.png" 1x,"https://example.com/x.png" 2x}'],
+      ["css", ':root{--e:;--u:var(--e)"https://example.com/x.png"}'],
+      ["css", 'p{background:image(rtl "https://example.com/x.png")}'],
+      ["css", 'p{background:image-set(/* x */ "https://example.com/x.png" 1x)}'],
+      ["html", "<html style='--u:\"https://example.com/x.png\"'><body style='background:image-set(var(--u) 1x)'>x</body></html>"],
+      ["html", '<html style="--u:&quot;https://example.com/x.png&quot;"><body>x</body></html>'],
+      ["html", '<style>:root{--u:"https://example.com/x.png"}</style><p style="background:image-set(var(--u) 1x)">x</p>'],
+      ["svg", SVG('<style>:root{--u:"https://example.com/x.png"}</style><rect/>')],
+      // Accepted false refusals: a string after a colon that starts like a scheme, and such a quoted URL in a comment.
+      ["css", 'p::before{content:"Note: "}'],
+      ["css", '/* source: "https://example.com/" */ p{color:red}'],
+    ]);
+    const passed = [
+      'a[href^="http://"]::after, a[href^=\'mailto:\'], a[href *= "//"] { content: " (" attr(href) ")" }',
+      'p { font-family: "Helvetica Neue", sans-serif; background: image-set("p.png" 1x, "data:image/png;base64,iVBORw0KGgo=" 2x) }',
+      'q::before { content: "\\201C" } p::after { content: " (see http://example.com)" } /* don\'t change this: */',
+      ':root { --u: "images/p.png" } p { background: image-set(var(--u) 1x) }',
+      "/* theme 'A Name'\n   https://example.com/theme */ p { color: red }",
+      // A comment loads nothing, so a quote after a name or `=` inside one passes since round H (refused before 9c9e130).
+      '/*image() x="Note:"*/ p { color: red }',
+      "i { background: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' xml:space='preserve'%3E%3C/svg%3E\") }",
+    ];
+    for (const css of passed) expect(check("css", css), css).toBeUndefined();
+  });
+
+  it("PRD-001.R65 security review: a quoted URL refuses after any character but a name or =, so { and ; hide none (TASK-012 AC-4)", () => {
+    refusesAsCss([
+      ["css", ':root{--u:{"https://example.com/x.png"}}'],
+      ["css", ':root{--a:x;"https://example.com/x.png"}'],
+      ["css", 'p{background:if(media(print): none;"https://example.com/x.png")}'],
+      ["css", 'p{--u:["https://example.com/x.png"]}'],
+      ["css", 'p{--u:x!"https://example.com/x.png"}'],
+      ["css", 'p{--u:%"//example.com/x.png"}'],
+      ["css", 'p{--u:""\n"https://example.com/x.png"}'],
+      ["html", '<p style=\'--u:{"https://example.com/x.png"}\'>x</p>'],
+    ]);
+    expect(check("css", '@namespace svg "http://www.w3.org/2000/svg";\nsvg|a[href="http://example.com/"] { color: red }')).toBeUndefined();
+    expect(check("css", 'p { position: fixed; /* "top: 0; right: 0;" would be better */ }')).toBeUndefined();
+    refusesAsCss([["css", 'p { --u: /**/*"https://example.com/x.png" }']]);
+  });
+
+  it("PRD-001.R65 Fable review G: css holding a C0 control but tab, line feed, form feed or carriage return refuses, as markup does (TASK-012 AC-10)", () => {
+    const refused = [
+      // ISO-2022-JP, named by @charset or by the html that links the sheet, drops ESC ( B, so the reader sees what the UTF-8 reading hides.
+      '@charset "iso-2022-jp";@import \u001b(B"https://example.com/x.css";',
+      '@charset "iso-2022-jp";body{background:url(\u001b(Bhttps://example.com/x.png)}',
+      "p{color:red}\u001b$Bp{color:blue}",
+      "p{color:red}\u000e",
+      "p{color:red}\u0000",
+      "p{color:red}\u000b",
+      "p{color:red}\u007f",
+    ];
+    for (const css of refused) expect(check("css", css), JSON.stringify(css)).toBe("css contains a control character");
+    expect(activeContent("txt", refused[0] ?? "", "text/css")?.message).toBe("txt contains a control character");
+    expect(check("css", "p {\n\tcolor: red;\f}\r\n")).toBeUndefined();
+  });
+
+  it("PRD-001.R65 Fable review G: text the check passes reads in no legacy encoding with ASCII the UTF-8 reading lacks (TASK-012 AC-11)", () => {
+    // ASCII text with the shift sequences of ISO-2022-JP and ISO-2022-KR: passed, each decoder must read its ASCII as UTF-8 does.
+    const shifts = ["\u001b(B", "\u001b(J", "\u001b(I", "\u001b$@", "\u001b$B", "\u001b$)C", "\u000e", "\u000f"];
+    const misread: string[] = [];
+    for (const shift of shifts) {
+      const texts: readonly [string, string][] = [
+        ["css", `@import ${shift}"https://example.com/x.css";`],
+        ["css", `p{background:url(${shift}https://example.com/x.png)}`],
+        ["html", `<p>${shift}x</p>`],
+        ["svg", SVG(`<text>${shift}x</text>`)],
+      ];
+      for (const [extension, text] of texts) {
+        if (activeContent(extension, text) !== undefined) continue;
+        const bytes = Buffer.from(text, "utf8");
+        for (const encoding of LEGACY_ENCODINGS) {
+          // UTF-16 reads no ASCII from text without a zero byte (below).
+          const want = encoding.startsWith("utf-16") ? "" : asciiOf(text);
+          if (asciiOf(new TextDecoder(encoding).decode(bytes)) !== want) misread.push(`${encoding}: ${JSON.stringify(text)}`);
+        }
+      }
+    }
+    expect(misread).toEqual([]);
+    // Every valid UTF-8 ending of non-ASCII text, then each ASCII character but line feed: a decoder may only take
+    // that character as a trail byte (0x40 to 0x7E: GBK, gb18030, Big5, Shift_JIS, EUC-KR), never read other ASCII.
+    const lines = trailCorpus();
+    const bytes = Buffer.from(lines.join("\n"), "utf8");
+    for (const encoding of LEGACY_ENCODINGS) {
+      const read = new TextDecoder(encoding).decode(bytes);
+      // UTF-16 reads a code unit below 0x80 only from a zero byte, a control the check refuses.
+      if (encoding.startsWith("utf-16")) {
+        if (asciiOf(read) !== "") misread.push(`${encoding}: ASCII from text without a zero byte`);
+        continue;
+      }
+      const out = read.split("\n");
+      if (out.length !== lines.length) misread.push(`${encoding}: ${String(out.length)} lines for ${String(lines.length)}`);
+      for (const [i, line] of lines.entries()) {
+        const want = asciiOf(line);
+        const got = asciiOf(out[i] ?? "");
+        if (got !== want && !(got === "" && /^[@-~]$/u.test(want))) misread.push(`${encoding}: ${JSON.stringify(line)} read as ${JSON.stringify(out[i])}`);
+      }
+    }
+    expect(misread.slice(0, 5)).toEqual([]);
+  }, 60_000);
+
+  it("PRD-001.R65 Fable review G: a quoted URL from elsewhere refuses in any attribute value, as svg presentation attributes and animations take css (TASK-012 AC-12)", () => {
+    refusesAsCss([
+      ["svg", SVG('<rect width="9" height="9" mask="image-set(\'https://example.com/x.png\' 1x)"/>')],
+      ["svg", SVG('<rect cursor="image-set(\'//example.com/x.png\' 1x), auto"/>')],
+      ["svg", SVG('<rect><set attributeName="mask" to="image-set(\'https://example.com/x.png\' 1x)"/></rect>')],
+      ["svg", SVG('<rect mask="image(rtl &quot;https://example.com/x.png&quot;)"/>')],
+      ["svg", SVG('<rect mask=\'image-set("\\68ttps://example.com/x.png" 1x)\'/>')],
+      ["svg", SVG('<rect><animate attributeName="cursor" values="auto;image-set(&#39;https://example.com/x.png&#39; 1x)"/></rect>')],
+      ["html", '<svg><rect mask="image-set(\'https://example.com/x.png\' 1x)"/></svg>'],
+    ]);
+    const passed = [
+      SVG('<rect mask="image-set(\'m.png\' 1x)" cursor="url(#c), auto" fill="url(#g)"/><text font-family="\'Helvetica Neue\', sans-serif">x</text>'),
+      SVG('<a href="https://example.com/" title="He said \'see https://example.com/\'"><text>x</text></a>'),
+    ];
+    for (const svg of passed) expect(check("svg", svg), svg).toBeUndefined();
+  });
+
+  it("PRD-001.R65 Fable review H: an unquoted attribute value ends only at ASCII white space or >, as HTML ends it (TASK-012 AC-14)", () => {
+    // Non-ASCII white space (U+00A0, U+1680, U+3000) is part of an unquoted value to an HTML reader.
+    for (const space of ["\u00a0", "\u1680", "\u3000"]) {
+      refusesAsCss([
+        ["html", `<p style=/*${space}*/background:image-set('https://example.com/x.png'1x)>x</p>`],
+        ["html", `<svg><rect mask=/*${space}*/image-set('https://example.com/x.png'1x)></svg>`],
+        ["html", `<svg><rect mask=${space}'x'image-set('https://example.com/x.png'1x)></svg>`],
+      ]);
+    }
+    expect(check("html", '<p title=a\u00a0b class=c>x</p><img src="images/p.png" alt="">')).toBeUndefined();
+  });
+
+  it("PRD-001.R65 Fable review H: a tag or prefix name ends only at ASCII white space, as XML readers accept U+1680 in a name (TASK-012 AC-15)", () => {
+    const ns = ' xmlns:a\u1680="http://www.w3.org/2000/svg"';
+    expect(check("svg", SVG("<a\u1680:script/>", ns))).toBe("svg contains a script element");
+    expect(check("svg", SVG('<a\u1680:image href="https://example.com/x.png"/>', ns))).toBe("svg contains an external resource (href)");
+    refusesAsCss([["svg", SVG("<a\u1680:style>p{background:image-set('https://example.com/x.png' 1x)}</a\u1680:style>", ns)]]);
+  });
+
+  it("PRD-001.R65 Fable review H: the @namespace url() exemption holds only in a style sheet, never across markup text (TASK-012 AC-16)", () => {
+    refusesAsCss([
+      ["svg", SVG('<rect mask="\\@namespace url(https://example.com/x.png)"/>')],
+      ["svg", SVG('<rect mask="@namespace url(https://example.com/x.png)"/>')],
+      ["html", '<p title="@namespace url(https://example.com/x.png)">x</p>'],
+    ]);
+    expect(check("css", "@namespace url(http://www.w3.org/1999/xhtml);")).toBeUndefined();
+    expect(check("svg", SVG('<style>@namespace svg "http://www.w3.org/2000/svg";</style><rect/>'))).toBeUndefined();
+  });
+
   it("PRD-001.R65 review: the markup check scales linearly on hostile shapes", ({ annotate }) => {
     const shapes: readonly [string, (n: number) => string][] = [
       ["tag starts", (n) => "<a ".repeat(n)],
       ["unclosed quoted values", (n) => '<a title="'.repeat(n)],
       ["unquoted style values", (n) => `<a/style=${"x/style=".repeat(n)}`],
+      ["unquoted values of other attributes", (n) => `<a/t=${"x/t=".repeat(n)}`],
+      ["quoted values of other attributes", (n) => `<a t="${"('a' t=".repeat(n)}`],
       ["style values after quotes", (n) => `<a style=${'x"style=/*'.repeat(n)}`],
       ["refresh values after tag starts", (n) => `<a http-equiv=${"x<a/http-equiv=".repeat(n)}`],
       ["equals signs", (n) => "=".repeat(n)],
@@ -248,6 +542,13 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       ["css comments", (n) => `<style>${"/*".repeat(n)}`],
       ["long names", (n) => ` ${"x".repeat(n)}`],
       ["doctype starts", (n) => "<!doctype x".repeat(n)],
+      ["external links in tags never closed", (n) => "<a href=//x ".repeat(n)],
+      ["external links in anchors", (n) => '<a href="https://example.com/">x</a>'.repeat(n)],
+      ["css urls", (n) => `<p style="${"url(".repeat(n)}">`],
+      ["css strings after an image function", (n) => `<style>p{background:image-set(${'"a'.repeat(n)}`],
+      ["css quotes after equals and white space", (n) => `<style>p{content:${'= \t"a'.repeat(n)}`],
+      ["css strings padded with spaces", (n) => `<style>p{content:${" ".repeat(n)}"${" ".repeat(n)}a`],
+      ["long css strings", (n) => `<style>p{content:"${"a".repeat(n)}`],
     ];
     const notes: string[] = [];
     for (const [name, make] of shapes) {
@@ -258,5 +559,5 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       expect(large, `${name}: ms at 4n`).toBeLessThan(CEILING_MS);
     }
     void annotate(notes.join("; "));
-  }, 60_000);
+  }, 300_000);
 });

@@ -6,7 +6,8 @@ import { promisify } from "node:util";
 import { type Document, isMap, isScalar, parseDocument, visit } from "yaml";
 
 import type { FileFacts, Tri } from "../contracts.js";
-import { closeQuietly, errorCode, FILE_FLAGS } from "../resolver/fd.js";
+import { closeQuietly, errorCode, segmentsOf, validSegment } from "../resolver/fd.js";
+import { fileFlags } from "../fs/flags.js";
 import { fold } from "../view/fold.js";
 import { parseRel } from "../view/path.js";
 import { INLINE_TAG, normalizeTag } from "./tags.js";
@@ -322,7 +323,7 @@ function ancestors(rel: string): string[] {
 
 /**
  * The first .gitattributes under `root` that mentions git-crypt, walking as
- * the resolver does: dot folders skipped, symlinks never followed. Each
+ * the resolver does: dot folders and refused names skipped, symlinks never followed. Each
  * file's stat key goes into `keys` before it is read, and its racy state
  * into `racy`.
  */
@@ -344,7 +345,8 @@ async function gitCryptMention(root: string, keys: Map<string, string>, now: big
         keys.set(join(root, path), key.key);
         if (key.racy) racy.value = true;
         if (await mentionsGitCrypt(join(root, path))) return path;
-      } else if (child.isDirectory() && !child.name.startsWith(".")) {
+      } else if (child.isDirectory() && !child.name.startsWith(".") && validSegment(child.name)) {
+        // A folder the resolver refuses (TASK-006 AC-2) holds nothing it serves, so its attributes are never read.
         pending.push(path);
       }
     }
@@ -366,7 +368,7 @@ function noRepoError(repo: NoRepo): string | undefined {
 
 /** True when the file names git-crypt, or is too large to read whole: unknown counts as a mention. */
 async function mentionsGitCrypt(path: string): Promise<boolean> {
-  const handle = await open(path, FILE_FLAGS);
+  const handle = await open(path, fileFlags());
   try {
     const buffer = Buffer.alloc(MAX_ATTRIBUTES_BYTES + 1);
     let length = 0;
@@ -477,10 +479,12 @@ export class FactStore {
    * each vault-relative path: false for every path when the vault is not in
    * a git work tree and no .gitattributes under the root mentions
    * git-crypt; undefined with `probeError` when it does or the probe fails.
+   * Throws for a path `parseRel` or a segment rule (`segmentsOf`) refuses,
+   * so no caller probes git with a spelling the resolver never serves.
    */
   async coverage(rels: readonly string[]): Promise<Coverage> {
     for (const rel of rels) {
-      if (rel !== "" && parseRel(rel) !== rel) throw new TypeError(`not a vault path: ${JSON.stringify(rel)}`);
+      if (rel !== "" && (parseRel(rel) !== rel || segmentsOf(rel) === undefined)) throw new TypeError(`not a vault path: ${JSON.stringify(rel)}`);
     }
     try {
       let repo = await this.#discover();

@@ -15,6 +15,12 @@ The server has no public listener. Cloudflare Access authenticates the user
 at the edge; the server then validates the signed assertion Access adds to
 every request and refuses anything else.
 
+On Windows, run every step inside the WSL 2 distro that holds the vault
+(README "Platforms"), with systemd on: the server as the systemd user unit
+of section 3, and `cloudflared` installed in the distro as its system
+service (`sudo cloudflared service install`), not on Windows. Both run only
+while the distro runs.
+
 ## 1. Server configuration
 
 Only the HTTP, Cloudflare and access parts are shown; see
@@ -47,7 +53,22 @@ stateDir: /home/notes/.local/state/gummy-vault-mcp
 - The server refuses a TCP `host` that is not a loopback literal unless
   `http.allowNonLoopback` is true. Keep the Unix socket.
 
+The server's user (or root, for a folder) must own the configuration file and its folder, and no
+one else may write either. Every folder above them must be owned by that
+user or root and not writable by group or other, unless it is sticky
+(`/tmp`); keep them free of ACLs. Pass the file's own path, not a
+symbolic link. A start refuses it otherwise:
+
+```sh
+chmod go-w ~ ~/.config ~/.local ~/.local/state   # umask 002 creates these 0775, which a start refuses
+chmod 700 ~/.config/gummy-vault-mcp
+chmod 600 ~/.config/gummy-vault-mcp/config.yaml
+namei -l ~/.config/gummy-vault-mcp/config.yaml  # owner and mode of every folder on the path
+```
+
 Check what would be served before exposing anything:
+
+Commands below write `gummy-vault-mcp` for `node ~/gummy-vault-mcp/dist/cli.js`.
 
 ```sh
 gummy-vault-mcp dry-run --config ~/.config/gummy-vault-mcp/config.yaml
@@ -59,6 +80,26 @@ prints (`start would refuse: set ack: "<hash>"`). Review the widenings it
 lists, set `ack` to that hash, and run dry-run again; it reports that start
 would accept. `gummy-vault-mcp explain --config <file> --as owner --action
 read --path <file>` shows which rules decide one call.
+
+### Upgrade from 0.2
+
+0.3 adds start refusals; fix each before restarting:
+
+1. Configuration: `chown` it to the server's user, `chmod 600` it, and pass
+   its own path, not a symbolic link.
+2. Folders: `chmod go-w` on every folder above the configuration, `stateDir`
+   and `audit.keyFile`, unless sticky (`namei -l <path>` lists them). A
+   folder owned by another user (root allowed) is refused.
+3. Socket: any `http.socketMode` bit for other users (such as `0o666`)
+   refuses the start. Set `socketMode: 0o660`, and make the socket folder
+   `2750 <user> cloudflared` (setgid) in the tmpfiles line of section 2, in
+   place of `0750` without setgid; then `sudo systemd-tmpfiles --create`.
+4. Vault names: files and folders the new name rules refuse (`:`, a `..`
+   prefix, a trailing dot or space, a device name such as `con`, an 8.3
+   shape such as `notes~1.md`) no longer appear; rename them.
+5. Platform: macOS, native Windows and WSL 1 exit 1; under WSL 2 the vault
+   must be on ext4, btrfs or xfs, not `/mnt/c`.
+6. Downgrading to 0.2: remove `http.paths`, which 0.2 refuses as unknown.
 
 ### Upgrade from 0.1
 
@@ -75,15 +116,18 @@ read --path <file>` shows which rules decide one call.
 
 cloudflared must be able to connect to the socket and nothing else should.
 Create the directory at boot, owned by the server's user with the
-cloudflared group, in `/etc/tmpfiles.d/gummy-vault-mcp.conf`:
+cloudflared group and setgid, so the socket takes that group, in
+`/etc/tmpfiles.d/gummy-vault-mcp.conf`:
 
 ```text
-d /run/gummy-vault-mcp 0750 notes cloudflared -
+d /run/gummy-vault-mcp 2750 notes cloudflared -
 ```
 
 Then `sudo systemd-tmpfiles --create`. The server replaces the socket file at
 start only if it is a socket nobody is listening on, and sets its mode to
-`http.socketMode`.
+`http.socketMode`. A mode with any bit for other users (such as `0o666`)
+refuses the start; give cloudflared access through the group, as `0o660`
+does.
 
 ## 3. systemd user unit
 
@@ -111,6 +155,9 @@ sudo loginctl enable-linger "$USER"   # keep it running after logout
 journalctl --user -u gummy-vault-mcp -f
 ```
 
+`ExecStart` names the absolute path of the Node 26.15.0 binary (`command -v
+node`); change `/usr/bin/node` if it lives elsewhere.
+
 Keep the audit log and key file under `~/.local/state/gummy-vault-mcp/`,
 outside the vault root.
 
@@ -132,7 +179,8 @@ Route DNS with `cloudflared tunnel route dns <tunnel> mcp.example.com` and
 add the cloudflared service user to the `cloudflared` group named above.
 
 To serve several vaults under one hostname, run one server per vault, give
-each its own socket and `http.paths` (such as `[/notes/mcp]`), and route by
+each its own socket (in its own folder with its own tmpfiles line, as in
+section 2) and `http.paths` (such as `[/notes/mcp]`), and route by
 path; cloudflared passes the path through unchanged and takes the first
 matching rule:
 

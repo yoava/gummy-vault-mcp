@@ -1,30 +1,37 @@
-# Gummy Vault MCP
+<!-- Lockup files: Gummy brand kit at 79641fd. -->
+# <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/vault-mcp-white.svg"><img src="docs/assets/brand/vault-mcp-color.svg" alt="Gummy Vault MCP" height="48"></picture>
 
 [![ci](https://github.com/yoava/gummy-vault-mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yoava/gummy-vault-mcp/actions/workflows/ci.yml)
 [![version](https://img.shields.io/github/v/tag/yoava/gummy-vault-mcp?sort=semver&label=version)](https://github.com/yoava/gummy-vault-mcp/tags)
 [![license](https://img.shields.io/github/license/yoava/gummy-vault-mcp)](LICENSE)
-![platform: Linux](https://img.shields.io/badge/platform-Linux-blue)
+![platform: Linux, Windows through WSL 2](https://img.shields.io/badge/platform-Linux%20%7C%20WSL%202-blue)
 
 A secure MCP server that lets AI agents read and use a folder of Markdown
 notes. Works with Obsidian vaults (unofficial; not affiliated with or endorsed
 by Obsidian).
 
-**Status:** 0.2.0: list, search, read, create, edit, move and delete (to a
+**Status:** 0.3.0: list, search, read, create, edit, move and delete (to a
 trash folder) over HTTP behind Cloudflare Access, per-action access rules by
 path, name, type, frontmatter property and tag, and uploads of images,
-audio, video, PDF and Office files; writes are off by default.
+audio, video, PDF and Office files; writes are off by default. Runs on
+Linux and on Windows through WSL 2; a start refuses a configuration, folder
+or socket other users could change (see [CHANGELOG.md](CHANGELOG.md)).
 Works with Claude and ChatGPT (unofficial; not affiliated
 with or endorsed by Anthropic or OpenAI).
 
 ## Running
 
-Requires Node 26.15.0 on Linux (the path resolver refuses other platforms).
+Requires Node 26.15.0 on Linux, or on Windows inside WSL 2 (see
+[Platforms](#platforms)).
 
 ```sh
 npm ci && npm run build
+chmod 600 config.yaml
+chmod go-w . ~ ~/.config   # every folder above the configuration, stateDir and the audit key: not writable by group or other; `namei -l <path>` lists them
 node dist/cli.js dry-run --config config.yaml   # what would be served, denied counts per rule
 node dist/cli.js serve --config config.yaml     # MCP at /mcp on the configured socket
 node dist/cli.js explain --config config.yaml --as owner --action read --path notes/a.md   # which rules decide
+node dist/cli.js audit --config config.yaml --as owner --list   # what a caller can reach
 node dist/cli.js diff --config old.yaml new.yaml   # what a change widens
 node dist/cli.js migrate-config --config config.yaml   # rewrite 0.1 grants as rules
 node dist/cli.js --version
@@ -34,6 +41,58 @@ The server has no public listener and authenticates every request with a
 Cloudflare Access assertion. Deploy it behind Cloudflare Tunnel and Access:
 [docs/current/runbooks/deploy-cloudflare.md](docs/current/runbooks/deploy-cloudflare.md).
 
+## Platforms
+
+| Host | Status |
+| --- | --- |
+| Linux | Supported |
+| Windows | Through WSL 2 only, with the vault in the distro's own filesystem |
+| macOS | Unsupported until the native addon ([ADR-004](docs/current/adr/ADR-004-cross-platform.md)) |
+
+On macOS, native Windows and an unsupported WSL, `serve`, `dry-run`,
+`explain` and `audit` exit 1 with one line before reading any file;
+`--version`, `diff` and `migrate-config` run as on Linux. A vault shared
+into a Linux VM or container from a macOS or Windows host is unsupported.
+
+### Windows through WSL 2
+
+1. In an administrator PowerShell: `wsl --install -d Ubuntu-26.04`;
+   `wsl --list --verbose` must show the distro at version 2. Ubuntu 24.04's
+   coreutils (9.4) is too old for `writes: true`.
+2. In the distro, turn on systemd if it is off: add `[boot]` and
+   `systemd=true` to `/etc/wsl.conf`, then run `wsl --shutdown` from
+   Windows.
+3. In the distro, install Node 26.15.0, then clone and build the server in
+   your home folder, not under `/mnt/c`.
+4. Keep the vault in the distro's own filesystem, such as `~/vault`.
+5. Run the server and `cloudflared` inside the distro as systemd services:
+   [docs/current/runbooks/deploy-cloudflare.md](docs/current/runbooks/deploy-cloudflare.md).
+
+Windows apps such as Obsidian open the vault at
+`\\wsl.localhost\<distro>\home\<user>\vault`. Caveats:
+
+- They write as the distro's default user; run the server as that user so
+  it can read and change what they write.
+- They write alongside the server. An edit through the server whose
+  revision no longer matches the file is refused, so nothing is
+  overwritten unseen, but the caller must read the file again.
+- Over `\\wsl.localhost`, Obsidian can be slow or fail.
+- The vault is reachable only while the distro runs.
+
+Under WSL, a root whose filesystem is not ext4 (or ext2, ext3), btrfs or
+xfs is refused, at load and again on the opened root folder: a vault under
+`/mnt/c` fails with `root: filesystem type 0x1021997 is not supported under
+WSL`. The check covers the root's own mount only: a filesystem mounted
+below the root is read by the reader and refused by the writer, and is
+unsupported.
+
+Supported profile: WSL 2 with Microsoft's stock kernel, whose release
+(`uname -r`) ends in `-microsoft-standard-WSL2`. WSL 1, or a kernel that
+names Microsoft or registers WSL interop (`/proc/sys/fs/binfmt_misc/WSLInterop`
+or `WSLInterop-late`) without that ending, is refused as an unsupported or
+unknown WSL. A custom kernel with neither marker cannot be told from native
+Linux: it runs as Linux, without the filesystem check.
+
 ## What the server reads, stores, logs and sends
 
 The server has one mode, HTTP, and no optional modules.
@@ -41,7 +100,13 @@ The server has one mode, HTTP, and no optional modules.
 - **Reads:** its YAML configuration file; the audit HMAC key file; files
   under the configured root, only through its path resolver, and only those
   of a configured type outside dot folders; the last accepted configuration
-  in `stateDir`. It never follows a symlink.
+  in `stateDir`. It never follows a symlink. On every platform it refuses a
+  path segment that starts with `..` (a macOS resource fork), holds `:`,
+  ends in a dot or space, is a Windows device name with or without an
+  extension, spaces before its dot included (`CON`, `NUL.md`, `NUL .md`,
+  `COM1`, `LPT²`, `CONIN$`), or is spelled like an 8.3
+  short name (`PROGRA~1`); such a file is never served, written, listed or
+  searched, and a folder holding one is neither moved nor deleted.
 - **Runs:** with writes on, `mv` to move files; when a rule selects by
   `gitCrypt`, `git rev-parse` and `git check-attr` in the vault's
   repository, to learn which files git-crypt covers. Nothing else.
@@ -155,7 +220,9 @@ an agent upload into `attachments/` only.
   `bytes`, from `content`, an edit's result, or a move from another
   extension) is refused when it holds something that runs script once
   the file is opened in a browser (see Upload safety); xml gets the
-  markup rule, so an element named `object` or `base` refuses there too. A file moved to
+  markup rule, so an element named `object` or `base` refuses there too,
+  and a file whose extension and configured type select markup and css
+  gets both rules. A file moved to
   another extension must pass that extension's content check (the
   upload check for an uploadable type), refused with a fixed message
   that does not echo the content; such a move also needs `read` on the
@@ -173,7 +240,9 @@ with that reason, never the content.
   anything: bmp (`BM`), mp3 (`ID3` or a frame sync), mov (one of six atom
   names), m4a and mp4 (an `ftyp` box), gif, ogg, flac and webm; such a
   file may hold other content after its prefix.
-- svg, html and css must be valid UTF-8; an svg must have an `<svg>` root
+- svg, html and css must be valid UTF-8, as must any upload type `types`
+  maps to a markup or css media type (a bmp mapped to `text/html`), which
+  then gets that type's check; an svg must have an `<svg>` root
   element (a scan of the prolog, not an XML parse; a byte order mark is
   skipped; a DOCTYPE passes only as `<!DOCTYPE svg>` or naming a DTD at
   `http(s)://www.w3.org/`, with no internal subset). `read` returns an
@@ -193,17 +262,42 @@ with that reason, never the content.
   element refused as css (a style element holds no markup: its start tag
   may hold no `<`, and no `>` inside a value, and the first `<` after it
   must begin its own end tag, so a comment, CDATA section, processing
-  instruction or element inside refuses). css is refused for
-  `expression(`, `behavior:`,
+  instruction or element inside refuses). A css file is refused for a
+  control character other than tab, line feed, form feed or carriage
+  return, as markup is: `@charset` or the linking page may name an
+  encoding (ISO-2022-JP) whose escapes hide text from the UTF-8 reading.
+  css is refused for `expression(`, `behavior:`,
   `-moz-binding`, `javascript:` or `vbscript:`, any case, after escapes
   are undone, with comments kept and removed, white space dropped. The
   check reads every `<` and `=` wherever it stands, comments and quoted
   values included, so text shaped like such markup (` onload=` in prose,
   `<script` in a comment) refuses too; a token inside a quoted value or
-  text never hides an attribute after its quote or `<`, and markup whose
+  text never hides an attribute after its quote or `<`, an unquoted value
+  ends only at ASCII white space or `>` (U+00A0 stays inside), and markup whose
   attribute values take more than four reads of the text refuses; escaped
   markup (`&lt;script&gt;`) passes. Editors that write labels as `foreignObject` (such as
   diagram exports) produce svg that refuses.
+- svg, html and css are also refused when a browser would fetch something
+  from elsewhere on open: a URL with a scheme or host (`https:`,
+  `http:host`, `//`, `\\`, any scheme but `data:` image, font, audio or
+  video) in `src`, `srcset`, `poster`, `background`, `data`, `manifest`
+  and the like on any element; in an `href` anywhere but an `a` or `area`
+  start tag (so a style sheet `link`, an svg `image` or `use` refuse);
+  in a css `url()` or `src()` (anywhere in markup text, as presentation
+  attributes such as `fill` take one; the name a style sheet's
+  `@namespace` declares before its first `{` apart, never in an
+  attribute value), after `@import`, or
+  in a css string a reader may take as a URL: one after anything but a
+  name, a number, `=` or a comment's start (`@import`, `ltr` and `rtl`
+  count), wherever it stands in css and in any attribute value (svg
+  presentation attributes such as `mask` and `cursor`, and animation
+  values, are css), so a custom property cannot carry one into
+  `image-set()` through `var()` or `if()`;
+  an `xml:base` attribute; `http-equiv` naming Link. css URLs are read as
+  a URL parser reads them (escapes undone, leading controls and spaces
+  dropped). Relative references, fragments and inline `data:` images
+  pass. An external link passes only where every tag up to it ends one
+  way: no `<` in a tag and no `>` in a quoted value, else it refuses.
 - docx, xlsx, pptx, odt, ods and odp must be strictly structured ZIP files:
   one end record, one disk, no ZIP64, no encryption, stored or deflated
   entries, safe names unique after NFC and full case folding, at most 10,000
@@ -299,7 +393,9 @@ with that reason, never the content.
   `textlink`, `value`, `val` and `fmla*` attributes on any element) calling WEBSERVICE, RTD, CALL, REGISTER, REGISTER.ID, DDE,
   IMAGE, HYPERLINK or INDIRECT, any prefix, holding `|` (DDE's `app|topic!item`),
   or a quote followed by `#` (a reference into another document such as
-  `'file:///b.ods'#$Sheet1.A1`), string literals apart; and OpenDocument OLE objects, applets,
+  `'file:///b.ods'#$Sheet1.A1`), string literals apart (a formula holding
+  `[`, where a bracketed name may hold a `"` that starts no string, is
+  read as written, so a `|` in its strings refuses too); and OpenDocument OLE objects, applets,
   plugins, DDE links, an `href` on anything but a hyperlink that is not a
   relative reference inside the package (a `meta:template` in `meta.xml`
   may also climb above it or be a `file:///` URL with no host), Basic or
@@ -349,7 +445,11 @@ with that reason, never the content.
   decode is let through, charged for the output it produced. All
   inflating stays within four times the largest upload. The file must
   have a cross-reference chain from its last `startxref` (classic tables
-  or cross-reference streams, through `/Prev` and `/XRefStm`) whose
+  or cross-reference streams, through `/Prev` and `/XRefStm`), and a
+  linearized file (one naming `/Linearized` anywhere, escapes decoded,
+  whatever its header's form) one from its
+  first-page section too, where PDF.js starts (past the first `endobj`;
+  none in the first 1024 bytes refuses), whose
   in-use entries all resolve to a header of that number and generation
   (at most 10 and 5 digits, as the sweep reads headers), or to the member
   of a decoded object stream at that index, which must be that object
@@ -376,9 +476,50 @@ with that reason, never the content.
 ## Configuration
 
 One YAML file outside the root, read once at start; any problem refuses
-the start and lists every problem found. The file judged outside the root
-is the file read: a path that names another file by the time of the check
-refuses the start, as does a `--prev-config` file inside the root. [examples/config.example.yaml](examples/config.example.yaml)
+the start and lists every problem found. The server's user must own it,
+and group and other must not be able to write it (`chmod 600`). The path
+must name the file itself, not a symbolic link. Every folder on the way
+to it, from `/` to the file's real folder and each folder holding a
+symbolic link on the path, must be owned by that user or root and not
+writable by group or other; a folder above the file's own may be
+writable by others when it is sticky (`/tmp`). Each symbolic link on the
+path must be that user's or root's, so system links such as macOS `/var`
+still work. A note the server writes for a caller is a file the user
+owns, so a link or a folder another user could change could point the
+start at one. ACLs are not checked, so keep these folders free of them,
+and off a file system that ignores ownership (FAT, a mount without
+owners), which reports every folder as the user's own.
+The same folder checks apply to `audit.keyFile`'s folder, when the key is
+read and when it is created, and to `stateDir` and every folder above it;
+each is then opened in the real folder that was checked. The audit log's
+folder is not checked. These setups
+are refused, since every folder above them must not be writable by group
+or other unless sticky: a folder created 0775 under umask 002 (such as
+`~/.local/state` on distributions with user-private groups), and a
+Kubernetes `emptyDir` or `fsGroup` volume above `stateDir` or the key.
+Fix them with `chmod go-w` on that folder, or make it sticky.
+`serve`, `dry-run`, `explain` and `audit` refuse the file otherwise, as
+does a start given such a `--prev-config` file, the file checked as
+opened; a FIFO is refused as not a regular file. `diff` and
+`migrate-config` read without these checks. The
+file judged outside the root is the file read: a path that names another
+file by the time of the check refuses the start, as does a `--prev-config`
+file inside the root.
+The configuration, `--prev-config`, `audit.file`, `audit.keyFile` and
+`stateDir` count as inside the root when the place the system would open
+them, or any folder above it, is the root's own folder (same device and
+inode), so another spelling of the root (other letter case on a
+case-insensitive mount, a symlink, a bind mount of the whole root) is
+refused too. Paths resolve as the system opens them (`link/..` is the
+parent of the link's target), and the audit log, key and `stateDir` are
+then used at the resolved place. A dangling or looping symlink on the
+way, a resolved name that is not UTF-8, or a link that opens another
+place than it reads as (`/proc/<pid>/root`) refuses the start. The audit
+log and key are never followed through a symlink at their last name, and
+refuse a file with more than one link. This check runs once at start: it
+misses a folder or file inside the root reached through an outside bind
+mount, a configuration or accepted state file hard-linked to an outside
+name, and a change after the start. [examples/config.example.yaml](examples/config.example.yaml)
 documents every option. Access is set by rules
 ([ADR-003](docs/current/adr/ADR-003-access-rules.md)):
 
@@ -401,9 +542,13 @@ documents every option. Access is set by rules
   refuses the start. A converted file has no upload types unless it lists
   `uploadTypes`, and a caller with `move` in two grants may now move
   between them, which the start warns about.
+- `http.socketMode` (default `0o600`) may give the socket's group access,
+  such as `0o660` for the `cloudflared` group, but no bit for other users:
+  a start refuses such a mode, and `diff` and `migrate-config` warn about it.
 - `uploadTypes` narrows the types `create` may write from bytes; see
   Uploads.
-- `stateDir` (outside the root, writable only by the server's user) keeps
+- `stateDir` (outside the root, owned and writable only by the server's
+  user, every folder above it checked as the configuration's) keeps
   the last accepted configuration; `ack` accepts a change that widens
   access, turns on writes, adds a type, makes a type uploadable, raises
   `bounds.fileBytes` or the upload bound (`min(uploadBytes, fileBytes)`),
@@ -411,6 +556,16 @@ documents every option. Access is set by rules
   settings. The first start needs the ack `diff --config <file>` prints,
   as does the first start after an upgrade from a state recorded without
   uploads, bounds or origins.
+
+## Security
+
+Report a vulnerability privately; see [SECURITY.md](SECURITY.md). Do not open
+a public issue for one.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Documentation
 

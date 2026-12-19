@@ -38,3 +38,107 @@ jobs:
 
       - name: Audit dependencies
         run: npm run audit
+
+  # ADR-004 M0 and W0: macOS and native Windows refuse the vault commands
+  # before reading any file; the commands that open nothing run as on Linux.
+  platform-refusal:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+            line: 'macOS is not supported until the native addon ships; see README "Platforms"'
+          - os: windows-2025
+            line: native Windows is not supported; run the server inside WSL 2 with the vault in the distro's own filesystem; see README "Platforms"
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install the reviewed lockfile without lifecycle scripts
+        run: npm ci --ignore-scripts
+
+      - name: Build
+        run: npm run build
+
+      - name: Write configurations under the job's temp folder
+        run: |
+          dir="$RUNNER_TEMP/gvm"
+          mkdir -p "$dir/vault"
+          head="root: $dir/vault
+          audit:
+            file: $dir/audit.jsonl
+            keyFile: $dir/audit.key
+          http:
+            socket: $dir/mcp.sock
+          cloudflare:
+            teamDomain: https://example.cloudflareaccess.com
+            audience: example-audience"
+          printf '%s\n%s\n' "$head" 'principals:
+            owner: { issuer: https://example.cloudflareaccess.com, email: owner@example.com }
+          rules:
+            - { id: owner-all, files: { path: ["**"] }, allow: { owner: [list] } }' > "$dir/rules.yaml"
+          printf '%s\n%s\n' "$head" 'grants:
+            - issuer: https://example.cloudflareaccess.com
+              email: owner@example.com
+              tools: ["*"]
+              paths: ["**"]' > "$dir/grants.yaml"
+
+      - name: The vault commands exit 1 with the platform line and no audit file
+        env:
+          LINE: ${{ matrix.line }}
+        run: |
+          dir="$RUNNER_TEMP/gvm"
+          fail=0
+          for args in "serve" "dry-run" "explain --as owner --action list --path a.md" "audit --as owner"; do
+            read -r -a extra <<< "$args"
+            name=${extra[0]}
+            rc=0
+            out=$(node dist/cli.js "$name" --config "$dir/rules.yaml" "${extra[@]:1}" 2>&1) || rc=$?
+            printf '%s: exit %s\n%s\n' "$name" "$rc" "$out"
+            if [ "$rc" -ne 1 ] || [ "$out" != "$name: $LINE" ]; then
+              echo "::error::$name: expected exit 1 and one line: $name: $LINE"
+              fail=1
+            fi
+          done
+          for file in audit.jsonl audit.key; do
+            if [ -e "$dir/$file" ]; then
+              echo "::error::$file was created"
+              fail=1
+            fi
+          done
+          exit "$fail"
+
+      - name: --version, diff and migrate-config run as on Linux
+        run: |
+          dir="$RUNNER_TEMP/gvm"
+          fail=0
+          expect() {
+            if [ "$1" -ne "$2" ]; then
+              echo "::error::$3: exit $1, expected $2"
+              fail=1
+            fi
+          }
+          rc=0; version=$(node dist/cli.js --version) || rc=$?
+          expect "$rc" 0 --version
+          [ "$version" = "$(node -p 'require("./package.json").version')" ] || { echo "::error::--version printed $version"; fail=1; }
+          rc=0; node dist/cli.js diff --config "$dir/rules.yaml" > "$RUNNER_TEMP/diff.out" || rc=$?
+          cat "$RUNNER_TEMP/diff.out"
+          expect "$rc" 3 diff
+          grep -q '^ack: "' "$RUNNER_TEMP/diff.out" || { echo "::error::diff printed no ack"; fail=1; }
+          rc=0; node dist/cli.js migrate-config --config "$dir/grants.yaml" > "$RUNNER_TEMP/migrate.out" || rc=$?
+          cat "$RUNNER_TEMP/migrate.out"
+          expect "$rc" 0 migrate-config
+          grep -q '^rules:' "$RUNNER_TEMP/migrate.out" || { echo "::error::migrate-config printed no rules"; fail=1; }
+          exit "$fail"

@@ -1,10 +1,17 @@
-import { open, realpath, stat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import type { Stats } from "node:fs";
+import { type FileHandle, lstat, open, realpath, stat } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { parseDocument } from "yaml";
 import type { AccessRules, Bounds, Config, Grant, Permission, RulesDocument } from "../contracts.js";
-import { listenTarget } from "../http/listen.js";
+import { listenTarget, SOCKET_MODE_TOO_OPEN, socketModeTooOpen } from "../http/listen.js";
 import { loadRules } from "../policy/rules.js";
+import { GROUP_OTHER_WRITE, requireOwner } from "../fs/owner.js";
+import { hostRootType, type RootType } from "../fs/root-type.js";
 import { uploadProblem } from "../upload/types.js";
+import { errorCode } from "../resolver/fd.js";
+import { privateReadFlags } from "../fs/flags.js";
+import { type FolderStat, folderStat, judgeSteps, lookupSteps, walkTrusted } from "../fs/trusted-path.js";
+import { stateFolderRule } from "./accepted.js";
 import { patternProblem } from "../view/grants.js";
 import { CONVERTED_WARNING, migrateGrants } from "./migrate.js";
 
@@ -398,15 +405,43 @@ export interface ConfigFile {
   readonly ino: bigint;
 }
 
-/** Reads a configuration file: a regular file of bounded size, valid UTF-8, through one handle. */
-export async function openConfig(path: string): Promise<ConfigFile> {
-  const handle = await open(path, "r").catch(() => {
+/** Stats an opened configuration file for its owner check; a test injects one to give the file another owner. */
+export type DescriptorStat = (handle: FileHandle) => Promise<Stats>;
+
+export const descriptorStat: DescriptorStat = (handle) => handle.stat();
+
+export { type FolderStat, folderStat } from "../fs/trusted-path.js";
+
+/**
+ * Reads a configuration file: a regular file of bounded size, valid UTF-8,
+ * through one handle. With `owned` (R9, R47), a symlink as the last
+ * component, a path another user could redirect (`safeFolder`), and a file
+ * another user owns or group or other may write are refused, the file on
+ * the handle its text is read from: a file someone else can change or
+ * replace could change the server's access, and a note the server writes
+ * for a caller is a file the server's user owns.
+ */
+export async function openConfig(path: string, owned: DescriptorStat | false, folderOf: FolderStat = folderStat): Promise<ConfigFile> {
+  // Outside the catch, so a missing open flag is reported by name, not as "cannot open".
+  const flags = owned === false ? "r" : privateReadFlags();
+  const target = owned === false ? path : await safeFolder(path, folderOf);
+  const handle = await open(target, flags).catch((error: unknown) => {
+    const code = errorCode(error);
+    if (owned !== false && (code === "ELOOP" || code === "EMLINK")) {
+      throw new ConfigError([`${path} is a symbolic link; give the path of the file itself`]);
+    }
     throw new ConfigError([`${path}: cannot open`]);
   });
   try {
     const info = await handle.stat({ bigint: true });
     if (!info.isFile() || info.size > BigInt(MAX_CONFIG_BYTES)) {
       throw new ConfigError([`${path}: must be a regular file of at most ${String(MAX_CONFIG_BYTES)} bytes`]);
+    }
+    if (owned !== false) {
+      const owner = await owned(handle);
+      ownerCheck(() => {
+        requireOwner(owner, path, GROUP_OTHER_WRITE, "writable by group or other; set mode 0600");
+      });
     }
     const text = new TextDecoder("utf-8", { fatal: true }).decode(await handle.readFile());
     return { path, text, dev: info.dev, ino: info.ino };
@@ -418,9 +453,38 @@ export async function openConfig(path: string): Promise<ConfigFile> {
   }
 }
 
-/** The configuration file's text (`migrate`). */
+/**
+ * The path to open for a checked configuration read: its real folder joined
+ * with its last component, every folder and symbolic link a lookup of the
+ * folder passes judged (`judgeSteps`). The open takes the resolved path,
+ * free of symbolic links but the last component, which O_NOFOLLOW refuses.
+ */
+async function safeFolder(path: string, statOf: FolderStat): Promise<string> {
+  const leaf = basename(path);
+  if (leaf === "" || path.endsWith("/")) throw new ConfigError([`${path}: cannot open`]);
+  // process.cwd() throws when the working folder is gone: inside the chain, so the catch maps it.
+  const steps = await Promise.resolve()
+    .then(() => lookupSteps(isAbsolute(path) ? dirname(path) : `${process.cwd()}/${dirname(path)}`, statOf))
+    .catch((error: unknown) => {
+    if (error instanceof ConfigError) throw error;
+    throw new ConfigError([`${path}: cannot open`]);
+  });
+  const real = ownerCheck(() => judgeSteps(steps, path, "the file"));
+  return `${real === "/" ? "" : real}/${leaf}`;
+}
+
+/** Runs an owner check, its refusal turned into a one-line configuration error. */
+function ownerCheck<T>(check: () => T): T {
+  try {
+    return check();
+  } catch (error) {
+    throw new ConfigError([error instanceof Error ? error.message : String(error)]);
+  }
+}
+
+/** The configuration file's text, read without the owner check (`diff`, `migrate-config`). */
 export async function readConfigText(path: string): Promise<string> {
-  return (await openConfig(path)).text;
+  return (await openConfig(path, false)).text;
 }
 
 /** `config` with the root realpath'd when it exists, so a comparison sees the root a start would serve (R64). */
@@ -433,76 +497,262 @@ export async function readConfigResolved(path: string): Promise<Config> {
   return withResolvedRoot(parseConfig(await readConfigText(path)));
 }
 
-/** Reads the configuration file at start (R47); refuses on any problem (R9). */
-export async function loadConfig(path: string): Promise<Config> {
-  const read = await openConfig(path);
+/** A file's identity: its device and inode, from bigint stats. */
+export interface Identity {
+  readonly dev: bigint;
+  readonly ino: bigint;
+}
+
+/** Stats a path, following symlinks; injectable so a test can give another spelling the root's identity. */
+export type IdentityOf = (path: string) => Promise<Identity>;
+
+export const statIdentity: IdentityOf = (path) => stat(path, { bigint: true });
+
+/**
+ * Reads the configuration file at start (R47); refuses on any problem (R9),
+ * every `openConfig` owner refusal and a root on a filesystem `rootType`
+ * refuses included.
+ */
+export async function loadConfig(
+  path: string,
+  identityOf: IdentityOf = statIdentity,
+  rootType: RootType = hostRootType,
+  ownerStat: DescriptorStat = descriptorStat,
+  folderOf: FolderStat = folderStat,
+): Promise<Config> {
+  const read = await openConfig(path, ownerStat, folderOf);
   const config = parseConfig(read.text);
   let root: string;
+  let rootId: Identity;
   try {
-    root = await realpath(config.root);
-    if (!(await stat(root)).isDirectory()) throw new Error("not a folder");
+    root = await exactRealpath(config.root);
+    const info = await stat(root, { bigint: true });
+    if (!info.isDirectory()) throw new Error("not a folder");
+    rootId = info;
   } catch {
     throw new ConfigError(["root: must be an existing folder"]);
   }
-  const file = await resolveParent(config.audit.file);
-  const keyFile = await resolveParent(config.audit.keyFile);
   const problems: string[] = [];
-  const placement = await placementProblem(root, read);
+  // Parsing accepts the mode so diff and migrate-config read an older file; a start refuses it.
+  if (socketModeTooOpen(config.http)) problems.push(SOCKET_MODE_TOO_OPEN);
+  const rootProblem = await rootType(root);
+  if (rootProblem !== undefined) problems.push(`root: ${rootProblem}`);
+  const placement = await placementProblem(root, read, identityOf);
   if (placement !== undefined) problems.push(`configuration file: ${placement}`);
-  if (beneath(root, file)) problems.push("audit.file: must be outside root");
-  if (beneath(root, keyFile)) problems.push("audit.keyFile: must be outside root");
-  if (file === keyFile) problems.push("audit.keyFile: must differ from audit.file");
-  if (config.stateDir !== undefined && beneath(root, await resolveExisting(config.stateDir))) {
-    problems.push("stateDir: must be outside root");
+  const file = await leafOutside(rootId, config.audit.file, "audit.file", identityOf, problems);
+  const keyFile = await leafOutside(rootId, config.audit.keyFile, "audit.keyFile", identityOf, problems);
+  if (file !== undefined && file === keyFile) problems.push("audit.keyFile: must differ from audit.file");
+  const stateDir = config.stateDir === undefined ? undefined : await outside(rootId, config.stateDir, "stateDir", identityOf, problems);
+  // The paths as configured: the realpaths above hide a link another user could plant in a folder they can write.
+  if (keyFile !== undefined) {
+    await judgeConfigured(rootId, dirname(config.audit.keyFile), dirname(keyFile), "audit.keyFile", "the key", folderOf, undefined, identityOf, problems);
   }
-  if (problems.length > 0) throw new ConfigError(problems);
-  return { ...config, root };
+  if (stateDir !== undefined && config.stateDir !== undefined) {
+    await judgeConfigured(rootId, config.stateDir, stateDir, "stateDir", "stateDir", folderOf, stateFolderRule(config.stateDir), identityOf, problems);
+  }
+  if (problems.length > 0 || file === undefined || keyFile === undefined) throw new ConfigError(problems);
+  // Each file is used where it was checked: a lexical join or a link retargeted later cannot move it into the root.
+  return { ...config, root, audit: { file, keyFile }, ...(stateDir === undefined ? {} : { stateDir }) };
+}
+
+/**
+ * Adds a problem naming `field` when a folder on the configured path may
+ * not be trusted (`walkTrusted`), when the location the walk judged lies in
+ * the root, or when it is not `resolved`, the location `kernelPath` gave:
+ * a link planted and removed between the two. Later walks open that location.
+ */
+async function judgeConfigured(
+  root: Identity,
+  folder: string,
+  resolved: string,
+  field: string,
+  noun: string,
+  statOf: FolderStat,
+  judgeReal: ((real: string, info: Stats) => void) | undefined,
+  identityOf: IdentityOf,
+  problems: string[],
+): Promise<void> {
+  try {
+    const walk = await walkTrusted(folder, field, noun, statOf, () => new Error(`${field}: cannot look up its path`), judgeReal);
+    if (await insideRoot(root, walk.location, identityOf)) problems.push(`${field}: must be outside root`);
+    else if (walk.location !== resolved) problems.push(`${field}: changed while it was checked, or is spelled in another case or Unicode form than on disk; spell it as on disk`);
+  } catch (error) {
+    if (error instanceof PlacementError) problems.push(`${field}: ${error.message}`);
+    else problems.push(error instanceof Error ? error.message : String(error));
+  }
 }
 
 /**
  * Why a configuration or baseline file that was read may not be used:
- * its path, symlinks resolved, lies in the realpath'd `root`, where a caller
- * could edit it through the vault and change its own access; or the path no
- * longer names the file that was read. Undefined when it may be used.
+ * its location, symlinks resolved, lies in the root (some ancestor has the
+ * root's identity), where a caller could edit it through the vault and
+ * change its own access; or the path no longer names the file that was
+ * read. Undefined when it may be used.
  */
-export async function placementProblem(root: string, read: ConfigFile): Promise<string | undefined> {
+export async function placementProblem(
+  root: string,
+  read: ConfigFile,
+  identityOf: IdentityOf = statIdentity,
+): Promise<string | undefined> {
   let real: string;
-  let now: { readonly dev: bigint; readonly ino: bigint };
+  let now: Identity;
   try {
-    real = await realpath(read.path);
+    real = await exactRealpath(read.path);
     now = await stat(real, { bigint: true });
   } catch {
     return "changed while it was read";
   }
   if (now.dev !== read.dev || now.ino !== read.ino) return "changed while it was read";
-  return beneath(root, real) ? "must be outside root" : undefined;
-}
-
-/** `path` with its folder realpath'd when that folder exists, so a symlinked folder cannot hide the root. */
-async function resolveParent(path: string): Promise<string> {
+  let rootId: Identity;
   try {
-    return join(await realpath(dirname(path)), basename(path));
-  } catch {
-    return resolve(path);
+    rootId = await stat(root, { bigint: true });
+  } catch (error) {
+    return `cannot be checked: root ${unresolvable(error).message}`;
+  }
+  try {
+    return (await insideRoot(rootId, real, identityOf)) ? "must be outside root" : undefined;
+  } catch (error) {
+    if (error instanceof PlacementError) return error.message;
+    throw error;
   }
 }
 
-/** `path` with its nearest existing ancestor realpath'd, so no symlink on the way can place it inside the root. */
-async function resolveExisting(path: string): Promise<string> {
-  let head = resolve(path);
-  const rest: string[] = [];
-  for (;;) {
+/** A location that cannot be placed; the message names the reason, not the field. */
+class PlacementError extends Error {}
+
+/**
+ * Checks that `path` lies outside the root; returns its location, or
+ * undefined after adding a problem naming `field`.
+ */
+async function outside(
+  root: Identity,
+  path: string,
+  field: string,
+  identityOf: IdentityOf,
+  problems: string[],
+): Promise<string | undefined> {
+  try {
+    const location = await kernelPath(path, identityOf);
+    if (!(await insideRoot(root, location, identityOf))) return location;
+    problems.push(`${field}: must be outside root`);
+  } catch (error) {
+    if (!(error instanceof PlacementError)) throw error;
+    problems.push(`${field}: ${error.message}`);
+  }
+  return undefined;
+}
+
+/**
+ * `outside` for a file opened without following its last component (the
+ * audit log and key): its folder is checked, the leaf never followed.
+ */
+async function leafOutside(
+  root: Identity,
+  path: string,
+  field: string,
+  identityOf: IdentityOf,
+  problems: string[],
+): Promise<string | undefined> {
+  const cut = path.lastIndexOf(sep);
+  const leaf = path.slice(cut + 1);
+  if (leaf === "" || leaf === "." || leaf === "..") {
+    problems.push(`${field}: must name a file`);
+    return undefined;
+  }
+  const folder = await outside(root, path.slice(0, cut) || sep, field, identityOf, problems);
+  return folder === undefined ? undefined : join(folder, leaf);
+}
+
+/**
+ * True when `location` (as `kernelPath` gives it) or any existing ancestor
+ * has the root's device and inode: a differently cased spelling, a bind
+ * mount of the whole root or a symlink to it all count as the root (R19, R47).
+ */
+async function insideRoot(root: Identity, location: string, identityOf: IdentityOf): Promise<boolean> {
+  for (let at = location; ; at = dirname(at)) {
+    let id: Identity | undefined;
     try {
-      return join(await realpath(head), ...rest);
-    } catch {
-      const up = dirname(head);
-      if (up === head) return resolve(path);
-      rest.unshift(basename(head));
-      head = up;
+      id = await identityOf(at);
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT") throw unresolvable(error);
     }
+    if (id !== undefined && id.dev === root.dev && id.ino === root.ino) return true;
+    if (dirname(at) === at) return false;
   }
 }
 
-function beneath(root: string, path: string): boolean {
-  return path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
+/**
+ * Where the kernel would open `path`: realpath'd whole, or, when it does
+ * not exist, its nearest existing prefix realpath'd plus the missing rest.
+ * No lexical normalization: `link/..` is the parent of link's target, as
+ * for open. Throws a PlacementError for any other failure, a dangling
+ * symlink, a missing rest holding `.`, `..` or an empty name, or an
+ * existing part that opens another place than its realpath names (a procfs
+ * magic link such as `/proc/<pid>/root`).
+ */
+async function kernelPath(path: string, identityOf: IdentityOf): Promise<string> {
+  const absolute = isAbsolute(path) ? path : `${process.cwd()}${sep}${path}`;
+  try {
+    return await sameIdentity(absolute, await exactRealpath(absolute), identityOf);
+  } catch (error) {
+    if (error instanceof PlacementError) throw error;
+    if (errorCode(error) !== "ENOENT") throw unresolvable(error);
+  }
+  const parts = absolute.split(sep);
+  for (let end = parts.length - 1; end >= 1; end--) {
+    const existing = parts.slice(0, end).join(sep) || sep;
+    let real: string;
+    try {
+      real = await sameIdentity(existing, await exactRealpath(existing), identityOf);
+    } catch (error) {
+      if (error instanceof PlacementError) throw error;
+      if (errorCode(error) === "ENOENT") continue;
+      throw unresolvable(error);
+    }
+    const missing = parts.slice(end);
+    if (missing.some((part) => part === "" || part === "." || part === "..")) {
+      throw new PlacementError("has ., .. or an empty name after a missing folder");
+    }
+    // realpath also reports ENOENT for a dangling symlink; only a name that is truly absent may be missing.
+    const first = join(real, missing[0] ?? "");
+    const present = await lstat(first).then(
+      () => true,
+      (error: unknown) => {
+        if (errorCode(error) === "ENOENT") return false;
+        throw unresolvable(error);
+      },
+    );
+    if (present) throw new PlacementError("a symlink on its path leads nowhere");
+    return join(real, ...missing);
+  }
+  throw new PlacementError("cannot be resolved (ENOENT)");
+}
+
+/** `real`, once `path` and `real` open the same file; the stat errors pass through. */
+async function sameIdentity(path: string, real: string, identityOf: IdentityOf): Promise<string> {
+  const [opened, named] = await Promise.all([identityOf(path), identityOf(real)]);
+  if (opened.dev !== named.dev || opened.ino !== named.ino) {
+    throw new PlacementError("opens another place than its resolved path names");
+  }
+  return real;
+}
+
+/**
+ * `realpath` without lossy decoding: a name that is not UTF-8 would come
+ * back with U+FFFD in place of its bytes, a path naming another place.
+ */
+async function exactRealpath(path: string): Promise<string> {
+  const bytes = await realpath(path, { encoding: "buffer" });
+  let text: string | undefined;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    text = undefined;
+  }
+  if (text === undefined || !Buffer.from(text, "utf8").equals(bytes)) throw new PlacementError("cannot be resolved (not UTF-8)");
+  return text;
+}
+
+function unresolvable(error: unknown): PlacementError {
+  return new PlacementError(`cannot be resolved (${errorCode(error) ?? "error"})`);
 }

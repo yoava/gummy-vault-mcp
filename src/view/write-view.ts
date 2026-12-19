@@ -342,11 +342,12 @@ export class WriteView {
     return segments.some((segment, i) => (kind === "file" && i === segments.length - 1 ? NEVER_WRITE : CODE_BUNDLES).includes(extensionOf(segment) ?? ""));
   }
 
-  /** What the content check of `rel`'s extension refuses in `bytes`: the upload check for bytes, the script check for text. */
+  /** What the content check of `rel`'s extension and configured media type refuses in `bytes`: the upload check for bytes, the script check for text. */
   #contentRefusal(rel: string, bytes: Uint8Array, upload: boolean): Refusal | undefined {
     const extension = this.#extension(rel);
-    if (upload) return checkUpload(extension, bytes, { inflateBytes: INFLATE_FACTOR * this.#largestUpload() });
-    return activeContent(extension, Buffer.from(bytes).toString("utf8"), this.#mediaType(rel));
+    const mediaType = this.#mediaType(rel) ?? "";
+    if (upload) return checkUpload(extension, bytes, { inflateBytes: INFLATE_FACTOR * this.#largestUpload() }, mediaType);
+    return activeContent(extension, Buffer.from(bytes).toString("utf8"), mediaType);
   }
 
   /** Lowercase extension of a path's last segment, "" for none. */

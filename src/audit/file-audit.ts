@@ -1,9 +1,12 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { constants, type Stats } from "node:fs";
+import type { Stats } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 
 import type { Audit, AuditRecord } from "../contracts.js";
+import { appendFlags, createFlags, privateReadFlags } from "../fs/flags.js";
 import { requireOwner } from "../fs/owner.js";
+import { type FolderStat, folderStat, walkTrusted } from "../fs/trusted-path.js";
 
 const KEY_BYTES = 32;
 const MAX_KEY_BYTES = 4096;
@@ -22,20 +25,14 @@ export interface FileAuditOptions {
   readonly keyFile: string;
   /** Absolute, realpath'd vault root; its hash is the root id. */
   readonly root: string;
+  /** Lstats each folder on the key's path; a test injects one to give a folder another owner. */
+  readonly folderStat?: FolderStat;
 }
 
 export async function openFileAudit(options: FileAuditOptions): Promise<FileAudit> {
-  const { key, stat: keyStat } = await loadOrCreateKey(options.keyFile);
+  const { key, stat: keyStat } = await loadOrCreateKey(await keyPath(options.keyFile, options.folderStat ?? folderStat));
   const rootId = createHash("sha256").update(options.root).digest("hex");
-  const log = await open(
-    options.file,
-    constants.O_RDWR |
-      constants.O_APPEND |
-      constants.O_CREAT |
-      constants.O_NOFOLLOW |
-      constants.O_NONBLOCK,
-    FILE_MODE,
-  );
+  const log = await open(options.file, appendFlags(), FILE_MODE);
   try {
     const logStat = await log.stat();
     requirePrivateFile(logStat, "audit log");
@@ -119,6 +116,18 @@ interface Key {
   readonly stat: Stats;
 }
 
+/**
+ * The key's path in its real folder, every folder and symbolic link on its
+ * path judged (`walkTrusted`, PRD-001 R9), so another user cannot swap in
+ * their own key; both the read and the creation open this path.
+ */
+async function keyPath(keyFile: string, statOf: FolderStat): Promise<string> {
+  const what = `audit key ${keyFile}`;
+  const walk = await walkTrusted(dirname(keyFile), what, "the key", statOf, (cause) => new Error(`${what}: cannot look up its folder`, { cause }));
+  if ("missing" in walk) throw new Error(`${what}: cannot look up its folder`, { cause: walk.missing });
+  return join(walk.real, basename(keyFile));
+}
+
 async function loadOrCreateKey(keyFile: string): Promise<Key> {
   try {
     return await readKey(keyFile);
@@ -126,11 +135,7 @@ async function loadOrCreateKey(keyFile: string): Promise<Key> {
     if (!isCode(error, "ENOENT")) throw error;
   }
   try {
-    const handle = await open(
-      keyFile,
-      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-      FILE_MODE,
-    );
+    const handle = await open(keyFile, createFlags(), FILE_MODE);
     try {
       await handle.writeFile(randomBytes(KEY_BYTES));
       await handle.sync();
@@ -145,10 +150,7 @@ async function loadOrCreateKey(keyFile: string): Promise<Key> {
 }
 
 async function readKey(keyFile: string): Promise<Key> {
-  const handle = await open(
-    keyFile,
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-  );
+  const handle = await open(keyFile, privateReadFlags());
   try {
     const stat = await handle.stat();
     requirePrivateFile(stat, "audit key");

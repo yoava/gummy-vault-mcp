@@ -9,6 +9,7 @@
 import type { AccessDecision, Config, FileFacts, Identity, RulesDocument, ToolName, Vault } from "../contracts.js";
 import { isCiphertext, type FileAccess, type Opened } from "../view/access.js";
 import { fold } from "../view/fold.js";
+import { segmentsOf } from "../resolver/resolver.js";
 import { parseRel } from "../view/path.js";
 import { NEEDS as WRITE_NEEDS } from "../view/write-view.js";
 import { ACTIONS, GAINABLE } from "./rules.js";
@@ -98,7 +99,7 @@ export async function explain(
 ): Promise<Explanation> {
   const { vault, access, types } = inspection;
   const { caller, action } = args;
-  const rel = vaultPath(args.path, "--path");
+  const { rel, target } = explainOperands(args);
   const notes: string[] = [];
   let builtin = vault.pathRule(rel) ?? builtinOf(types, inspection.uploads, action, rel, false);
   let facts: FileFacts;
@@ -128,9 +129,8 @@ export async function explain(
   }
   const from: End = { path: rel, ...(builtin === undefined ? {} : { builtin }), needs: needs(access, caller, action, facts), facts };
   const state = { writesOff: WRITES.has(action) && !inspection.writes, exists: action === "create" && verdict?.servable === true };
-  if (args.to === undefined) return conclude(caller, action, from, undefined, undefined, state, notes);
+  if (target === undefined) return conclude(caller, action, from, undefined, undefined, state, notes);
 
-  const target = vaultPath(args.to, "--to");
   const covered = (await access.coverage([target])).get(target);
   const moved = access.moved(facts, target, covered);
   const toBuiltin = vault.pathRule(target);
@@ -163,9 +163,19 @@ function builtinOf(
   return undefined;
 }
 
+/** A path the server could serve: parseRel's form and every segment one the resolver opens (TASK-006 AC-2). */
+/**
+ * An explanation's operands as vault paths, throwing for a spelling none
+ * has; run before anything is read, so a refused spelling never reaches
+ * the configuration, the resolver or git.
+ */
+export function explainOperands(args: { readonly path: string; readonly to?: string }): { rel: string; target: string | undefined } {
+  return { rel: vaultPath(args.path, "--path"), target: args.to === undefined ? undefined : vaultPath(args.to, "--to") };
+}
+
 function vaultPath(input: string, flag: string): string {
   const rel = parseRel(input);
-  if (rel === undefined) throw new Error(`${flag}: ${JSON.stringify(input)} is not a vault path`);
+  if (rel === undefined || segmentsOf(rel) === undefined) throw new Error(`${flag}: ${JSON.stringify(input)} is not a vault path`);
   return rel;
 }
 

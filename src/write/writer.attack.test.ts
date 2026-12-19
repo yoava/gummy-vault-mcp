@@ -21,11 +21,14 @@ import {
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mountId, procPath } from "../resolver/fd.js";
+import { fsCallsDuring } from "../resolver/testing.js";
 import { LinuxWriter, type Approve, type WriterOptions } from "./writer.js";
 
 // Independent adversarial tests for the writer (ADR-002); writer.test.ts holds the author's own cases.
+
+vi.mock("node:fs/promises", async (actual) => (await import("../resolver/testing.js")).recordingFsPromises(await actual()));
 
 const linux = process.platform === "linux";
 const strace = linux && existsSync("/usr/bin/strace");
@@ -556,6 +559,23 @@ describe.skipIf(!linux)("writer under attack on Linux", () => {
       expect(await w.move("notes/a.md", rel, allow), JSON.stringify(rel)).toEqual(outsideRoot);
       expect(await w.trash(rel, allow), JSON.stringify(rel)).toEqual(outsideRoot);
     }
+    expect(await snapshot()).toEqual(before);
+  });
+
+  const FORK = "fork.md/..namedfork/rsrc";
+
+  it.each([
+    ["a create at", (w: LinuxWriter) => w.create(FORK, bytes("x"))],
+    ["a move from", (w: LinuxWriter) => w.move(FORK, "moved.md", allow)],
+    ["a move to", (w: LinuxWriter) => w.move("notes/a.md", FORK, allow)],
+  ] as const)("TASK-006 AC-3 (ADR-004 F8): %s the fork path under a real folder is refused before any segment is opened", async (_, write) => {
+    await mkdir(join(root, "fork.md", "..namedfork"), { recursive: true });
+    await writeFile(join(root, "fork.md", "..namedfork", "rsrc"), "fork");
+    const w = await make();
+    const before = await snapshot();
+    const { result, calls } = await fsCallsDuring(() => write(w));
+    expect(result).toEqual({ ok: false, reason: "outside-root" });
+    expect(calls).toEqual([]);
     expect(await snapshot()).toEqual(before);
   });
 
