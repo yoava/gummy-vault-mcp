@@ -341,12 +341,17 @@ describe("PRD-001.R64: start warnings and ack (AC-11, AC-15, AC-20)", () => {
     const own = (text: string): string => text.replace("root: /srv/vault", `root: ${vault}`);
     const inside = join(vault, "prev.yaml");
     writeFileSync(inside, own(configText(wide)), { mode: 0o600 });
-    symlinkSync(inside, join(dir, "link.yaml"));
-    for (const prev of [inside, join(dir, "link.yaml")]) {
+    symlinkSync(vault, join(dir, "alias"));
+    for (const prev of [inside, join(dir, "alias", "prev.yaml")]) {
       const result = await serve(own(configText(wide)), ["--prev-config", prev]);
       expect([result.code, result.err.at(-1)]).toEqual([1, "serve: --prev-config: must be outside root"]);
       expect(result.calls).toEqual([]);
     }
+    // A symlink as the last component is refused before the placement check (TASK-006 AC-4).
+    const link = join(dir, "link.yaml");
+    symlinkSync(inside, link);
+    const linked = await serve(own(configText(wide)), ["--prev-config", link]);
+    expect([linked.code, linked.err.at(-1), linked.calls]).toEqual([1, `serve: invalid configuration:\n${link} is a symbolic link; give the path of the file itself`, []]);
     expect((await serve(own(configText(wide)), ["--prev-config", file("prev.yaml", own(configText(wide)))])).code).toBe(0);
   });
 
@@ -585,6 +590,43 @@ describe("TASK-006 AC-4 (PRD-001.R9, R47): --prev-config's owner and mode", () =
       expect([result.code, result.err, result.calls], String(uid)).toEqual([1, [line], []]);
     }
     expect((await serveWith(prev, ownedBy(me))).code).toBe(0);
+  });
+
+  it("TASK-006 AC-4 (adversary F1): a --prev-config symbolic link is refused before the start, naming the file and the fix", async () => {
+    const prev = file("prev.yaml", config);
+    chmodSync(prev, 0o600);
+    const link = join(dir, "link.yaml");
+    symlinkSync(prev, link);
+    const result = await serveWith(link);
+    expect([result.code, result.err, result.calls]).toEqual([1, [`serve: invalid configuration:\n${link} is a symbolic link; give the path of the file itself`], []]);
+  });
+
+  it("TASK-006 AC-4 (adversary F1): a --prev-config file in a folder group may write is refused before the start, naming the file and the fix", async () => {
+    const prev = file("prev.yaml", config);
+    chmodSync(prev, 0o600);
+    chmodSync(dir, 0o775);
+    try {
+      const result = await serveWith(prev);
+      expect([result.code, result.err, result.calls]).toEqual([
+        1,
+        [`serve: invalid configuration:\n${prev}: its folder ${dir} is writable by group or other; move the file to a folder only its owner may write`],
+        [],
+      ]);
+    } finally {
+      chmodSync(dir, 0o700);
+    }
+  });
+
+  it("TASK-006 AC-4: diff reads a symlink in a group-writable folder without the checks", async () => {
+    const old = file("old.yaml", configText(narrow));
+    const now = file("new.yaml", configText(wide));
+    symlinkSync(old, join(dir, "old-link.yaml"));
+    chmodSync(dir, 0o777);
+    try {
+      expect((await capture(["diff", "--config", join(dir, "old-link.yaml"), now])).code).toBe(WIDENED);
+    } finally {
+      chmodSync(dir, 0o700);
+    }
   });
 
   it("TASK-006 AC-4: diff reads a group-writable file without the check", async () => {

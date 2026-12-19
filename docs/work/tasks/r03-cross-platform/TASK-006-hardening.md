@@ -79,10 +79,15 @@ Acceptance:
   was opened (ADR-004 Order of work 1, F8).
 - AC-4: `serve`, `dry-run`, `explain`, `audit` and `--prev-config` refuse
   a configuration file not owned by the server's user, or writable by
-  group or other, checked on the descriptor the text is read from, with
-  one line naming the file and the fix; that error passes through the
-  read's catch unchanged. `diff` and `migrate-config` read without the
-  check (R9, R47; owner auth review 2026-12-18).
+  group or other, checked on the descriptor the text is read from; a
+  path whose last component is a symbolic link (opened with
+  `O_NOFOLLOW`); and a path whose folder, as given, is not owned by the
+  server's user or root, or is writable by group or other. The file is
+  opened non-blocking, so a FIFO is refused as not a regular file. Each
+  refusal is one line naming the file and the fix, and passes through
+  the read's catch unchanged. `diff` and `migrate-config` read without
+  these checks (R9, R47; owner auth review 2026-12-18; H2 adversarial
+  review F1-F3).
 - AC-5: A listener change starts only as W31 A decided:
   one predicate, `socketModeTooOpen` in `listen.ts` (any bit for
   other, 0o007), decides the socket mode everywhere: `loadConfig` refuses
@@ -111,8 +116,9 @@ Expected files:
   `migrate-config` (AC-5).
 - `src/fs/owner.ts`: the shared group-or-other-write mask, now used by
   `accepted.ts` and the configuration read (AC-4).
-- `src/config/config.ts`, `src/config/config.test.ts`: the owner check
-  on the configuration read; the socket mode warning (AC-4, AC-5).
+- `src/config/config.ts`, `src/config/config.test.ts`,
+  `src/config/config.descriptor.test.ts`: the owner, symlink and folder
+  checks on the configuration read; the socket mode warning (AC-4, AC-5).
 - `src/http/listen.ts`, `src/http/listen.test.ts`, `src/server.test.ts`:
   the socket mode bound (AC-5).
 - `README.md`, `docs/current/runbooks/deploy-cloudflare.md`,
@@ -237,7 +243,7 @@ last closes this task.
 | Key | Scope | Status |
 | --- | --- | --- |
 | H1 neutral | `fix(resolver)`: AC-1 to AC-3; `flags.ts`, `fd.ts`, flag users, segment rules, folder check, fork tests, README | landed; Codex review findings fixed |
-| H2 config owner | `fix(config)`: AC-4; `config.ts`, `owner.ts`, `accepted.ts`, `cli.ts` tests, README, runbook | landed |
+| H2 config owner | `fix(config)`: AC-4; `config.ts`, `owner.ts`, `accepted.ts`, `cli.ts` tests, README, runbook | landed; adversarial review F1-F3 fixed |
 | H3 listener | `fix(http)`: AC-5; `listen.ts`, `config.ts` warning, `cli.ts` warnings, tests, example, runbook | landed |
 
 ## Run log
@@ -302,6 +308,23 @@ last closes this task.
   - The socket line is one constant, `SOCKET_MODE_TOO_OPEN`, shared by the
     load problem, the `startServer` error and the warning.
 
+- 2026-12-19: H2 adversarial review F1-F3 fixed (AC-4). Its 14 new or
+  changed tests failed on de4a67f and pass on the fix; the 2 descriptor
+  tests (F3) passed on both and fail when the owner stat is a path stat,
+  as `loadConfig`'s default or in `openConfig`. Deviations:
+  - `diff` and `migrate-config` still open with `"r"`, which blocks on a
+    FIFO: AC-1 requires them to run where `O_NONBLOCK` is absent.
+  - The checked read uses `privateReadFlags()` (`O_RDONLY`,
+    `O_NOFOLLOW`, `O_NONBLOCK`); a configuration set would duplicate it.
+  - `requireOwner` takes `"user or root"` for the folder; `loadConfig`
+    takes an injected folder stat for the foreign-owner test.
+  - A missing `O_NOFOLLOW` now stops `serve` before the configuration is
+    opened; the two AC-1 CLI tests expect no open and no no-stateDir
+    warning.
+  - Two tests that loaded a symlinked configuration or `--prev-config`
+    to show the placement check now expect the symlink refusal, and
+    show placement through a symlinked folder instead.
+
 ## Independent review
 
 Plan review, Codex (session 01a28766-ba92-7133-a29a-4c3007cba031), at
@@ -345,6 +368,16 @@ documented in the README. L3: a stale commit in the Run log; fixed. Not
 changed: L2, `listen` applies any mode but `startServer` is its only
 caller; L4, no symbolic-link configuration test, and a foreign owner
 through `dry-run`, `explain` and `audit` is shown through the mode only.
+
+H2 adversarial review, Fable (same family; other-family: owed), at
+de4a67f: not broken; one Medium, two Low, all fixed (Run log). F1: a
+note the server writes for a caller is a file the server's user owns,
+mode 0644, so it passed the owner check; a configuration that is a
+symlink to such a note, or that is replaced in a folder others can
+write, could set its own root and rules. Hence the symlink and folder
+checks. F2: a FIFO hung the read; it now opens non-blocking. F3: no
+test proved the owner check reads the descriptor; the swap test now
+does.
 
 ## Outcome
 

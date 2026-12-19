@@ -53,10 +53,12 @@ stateDir: /home/notes/.local/state/gummy-vault-mcp
 - The server refuses a TCP `host` that is not a loopback literal unless
   `http.allowNonLoopback` is true. Keep the Unix socket.
 
-The server's user must own the configuration file and no one else may
-write it; a start refuses it otherwise:
+The server's user must own the configuration file and its folder, and no
+one else may write either; pass the file's own path, not a symbolic link.
+A start refuses it otherwise:
 
 ```sh
+chmod 700 ~/.config/gummy-vault-mcp
 chmod 600 ~/.config/gummy-vault-mcp/config.yaml
 ```
 
