@@ -133,8 +133,10 @@ add the cloudflared service user to the `cloudflared` group named above.
 
 To serve several vaults under one hostname, run one server per vault, give
 each its own socket and `http.paths` (such as `[/notes/mcp]`), and route by
-path; cloudflared passes the path through unchanged and takes the first
-matching rule:
+path. cloudflared takes the first matching rule and passes the path on
+after Cloudflare's URL normalization, which collapses adjacent slashes
+(`/notes//mcp` arrives as `/notes/mcp`). Keep paths out of `/cdn-cgi/`,
+which Cloudflare's edge answers itself:
 
 ```yaml
 ingress:
@@ -148,7 +150,9 @@ ingress:
 
 One Access application covers every path on the hostname, so each server
 uses its audience, and its policy admits the same people to every vault;
-each vault's own `rules` decide what they may do there.
+each vault's own `rules` decide what they may do there. A caller the
+fallback vault grants but another vault does not can tell an unknown
+path (404) from that vault's path (403).
 
 ## 5. Access application
 

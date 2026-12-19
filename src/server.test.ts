@@ -119,6 +119,23 @@ describe("PRD-001.R22 start", () => {
   });
 });
 
+describe("PRD-001.R22 start checks http.paths as the config reader does", () => {
+  it.each([[["/mcp", "/mcp"]], [[]], [["/mcp/"]], [[`/${"a".repeat(256)}`]]])("refuses %j", async (paths) => {
+    const cfg = config("/nonexistent");
+    await expect(
+      startServer(
+        { ...cfg, http: { ...cfg.http, paths } },
+        {
+          tools,
+          audit: { append: () => Promise.resolve(), hashPath: () => "h", failed: false },
+          authenticate: () => Promise.resolve({ ok: false, reason: "missing-assertion" }),
+          log: () => undefined,
+        },
+      ),
+    ).rejects.toThrow(/http\.paths/u);
+  });
+});
+
 describe("PRD-001.R22 walking skeleton over a Unix socket", () => {
   let dir: string;
   let socket: string;
@@ -353,7 +370,7 @@ describe("PRD-001.R22 walking skeleton over a Unix socket", () => {
     expect((await rpc({ jsonrpc: "2.0", id: 24, method: "ping" }, [], "/vault-a/mcp?x=1")).status).toBe(200);
   });
 
-  it.each(["/x/../mcp", "/vault-a/%2e%2e/mcp", "/./mcp", "//x/mcp", "http://x/mcp", "/vault-a\\mcp", "/mcp#f"])(
+  it.each(["/x/../mcp", "/vault-a/%2e%2e/mcp", "/./mcp", "//x/mcp", "http://x/mcp", "/vault-a\\mcp", "/mcp#f", "/mcp?#f", "/mcp?x#f"])(
     "answers 404 for %s, which a URL parser would resolve onto a configured path",
     async (path) => {
       expect((await rpc({ jsonrpc: "2.0", id: 25, method: "ping" }, [], path)).status).toBe(404);

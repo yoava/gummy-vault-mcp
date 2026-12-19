@@ -117,10 +117,23 @@ class Reader {
 const absolute = (s: string): string | undefined => (isAbsolute(s) ? undefined : "must be an absolute path");
 
 /** An exact URL path: `/` then segments of unreserved characters, none `.` or `..`, no trailing slash. */
-export function mcpPath(s: string): string | undefined {
+function mcpPath(s: string): string | undefined {
+  if (s.length > 256) return "must be at most 256 characters";
   return /^(?:\/[A-Za-z0-9._~-]+)+$/u.test(s) && !s.split("/").some((segment) => segment === "." || segment === "..")
     ? undefined
     : "must be a path such as /mcp: segments of letters, digits, '.', '_', '~' or '-'";
+}
+
+/** What is wrong with an `http.paths` list, checked the same at config read and at start. */
+export function mcpPathsProblem(paths: readonly unknown[]): string | undefined {
+  if (paths.length === 0) return "must name at least one path";
+  for (let i = 0; i < paths.length; i += 1) {
+    const path = paths[i];
+    if (typeof path !== "string") return "must be a list of strings";
+    const problem = mcpPath(path);
+    if (problem !== undefined) return `${path.slice(0, 40)}: ${problem}`;
+  }
+  return new Set(paths).size === paths.length ? undefined : "must not repeat a path";
 }
 
 function httpsOrigin(s: string): string | undefined {
@@ -271,8 +284,8 @@ function readHttp(r: Reader, value: unknown): Config["http"] | undefined {
     fields.allowNonLoopback === undefined ? false : r.boolean(fields.allowNonLoopback, "http.allowNonLoopback");
   const origins = fields.origins === undefined ? [] : r.strings(fields.origins, "http.origins", httpsOrigin);
   const paths = fields.paths === undefined ? ["/mcp"] : r.strings(fields.paths, "http.paths", mcpPath);
-  if (paths !== undefined && paths.length === 0) r.problems.push("http.paths: must name at least one path");
-  if (paths !== undefined && new Set(paths).size !== paths.length) r.problems.push("http.paths: must not repeat a path");
+  const pathsProblem = paths === undefined ? undefined : mcpPathsProblem(paths);
+  if (pathsProblem !== undefined) r.problems.push(`http.paths: ${pathsProblem}`);
   if (socketMode === undefined || allowNonLoopback === undefined || origins === undefined || paths === undefined) return undefined;
   return {
     ...(socket === undefined ? {} : { socket }),
