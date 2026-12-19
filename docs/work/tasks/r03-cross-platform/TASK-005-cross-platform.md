@@ -72,7 +72,9 @@ Acceptance:
   configuration and accepted-state reads do not.
 - AC-6: A recorded WSL 2 run passes and is filed as
   `docs/records/verification/TASK-005-wsl2.md` (Plan, WSL 2 run); it gates
-  the release (ADR-004 W0, F19; R45).
+  the release (ADR-004 W0, F19; R45). Status: steps 1 to 3 passed on
+  ef5b8ce (Ubuntu 26.04, stock kernel); step 4 (case-insensitive mount)
+  needs the owner's sudo, commands in the record.
 - AC-7: README "Platforms" states Linux supported, Windows through WSL 2
   with setup steps and the `\\wsl.localhost` caveats, the supported WSL 2
   profile (stock kernel) and the detection limit (a custom kernel with
@@ -288,7 +290,7 @@ between S1 and S2 (S1 is independent and can also land after it):
 | --- | --- | --- |
 | S1 identity | `fix(config)`: AC-5; `config.ts`, `cli.ts` `--prev-config`, tests, case-insensitive record | done |
 | S2 platforms | `feat`: AC-1 to AC-4, AC-7; `host.ts`, `root-type.ts`, `cli.ts`, resolver, writer, wiring test, README, runbook, CI patch | done; CI patch awaits the owner |
-| S3 evidence | `test`: AC-6 and AC-8, on the final release code; plan backlog; close this task | planned |
+| S3 evidence | `test`: AC-6 and AC-8, on the final release code; plan backlog; close this task | AC-6 recorded (steps 1 to 3 pass, step 4 awaits the owner's sudo); AC-8 and close pending |
 
 ## Run log
 
