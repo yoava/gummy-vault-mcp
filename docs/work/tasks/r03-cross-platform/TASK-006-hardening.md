@@ -301,6 +301,9 @@ last closes this task.
     socket: a TCP listener has no mode to judge.
   - The socket line is one constant, `SOCKET_MODE_TOO_OPEN`, shared by the
     load problem, the `startServer` error and the warning.
+- 2026-12-19: H2 missed the Linux-only `wiring.test.ts` fixture, which
+  umask 002 left 0664, so three of its tests failed on Linux at c2fe7b3
+  and 64f0c23; fixed forward by writing it 0600.
 
 ## Independent review
 
