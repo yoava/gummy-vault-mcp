@@ -9,26 +9,19 @@ A secure MCP server that lets AI agents read and use a folder of Markdown notes.
 
 ## Phases and roadmap
 
-0.1.0 shipped 2026-12-16 (tag `v0.1.0`). Current release: 0.2.0, access
-rules (ADR-003) first. Next release (owner W19): cross-platform interim,
-ADR-004 M0 and W0.
+0.1.0 shipped 2026-12-16 (tag `v0.1.0`), 0.2.0 after it (tag `v0.2.0`).
+Current release: 0.3.0, cross-platform interim (ADR-004 M0 and W0, owner
+W19) with fail-closed start checks; tag `v0.3.0` follows the owner's merge
+of the release PR.
 
-| Phase | 0.2.0 scope | Gate | Status |
-| --- | --- | --- | --- |
-| 1 Requirements | PRD-001 P2, CHG-002 folded | human PRD approval | done |
-| 2 Design | ADR-003 access rules | human ADR approval | done (W17) |
-| 3 Plan | TASK-003 access rules, sliced | Codex plan review | done (Gemini) |
-| 4 Build | slices with evidence and independent review | per-slice acceptance | done |
-| 5 Ship | release PR into protected `main`, tag `v0.2.0` | owner merge or standing yes | in progress |
-| 6 Learn | review ADR-003's prediction | 2027-03-01 | planned |
-
-| Phase | Next release (W19) scope | Gate | Status |
+| Phase | 0.3.0 scope | Gate | Status |
 | --- | --- | --- | --- |
 | 1 Requirements | backlog item 1, owner priority 2026-12-17; no PRD change | owner priority | done |
 | 2 Design | ADR-004 M0 and W0 | human ADR approval | done (2026-12-17) |
 | 3 Plan | TASK-006 hardening (H1 before TASK-005 S2), TASK-005 cross-platform interim | plan review by another model family | done (Codex) |
-| 4 Build | slices with evidence and independent review | per-slice acceptance | in progress |
-| 5 Ship | recorded WSL 2 run, release PR into protected `main`, tag | WSL 2 run and the `macos-26` and `windows-2025` jobs pass; owner merge or standing yes | planned |
+| 4 Build | slices with evidence and independent review | per-slice acceptance | done |
+| 5 Ship | recorded WSL 2 run, release PR into protected `main`, tag `v0.3.0` | WSL 2 run and the `macos-26` and `windows-2025` jobs pass; owner merge or standing yes | in progress |
+| 6 Learn | review ADR-003's prediction | 2027-03-01 | planned |
 
 ## Backlog
 
