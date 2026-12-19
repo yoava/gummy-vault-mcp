@@ -473,10 +473,12 @@ the start and lists every problem found. The server's user must own it,
 and group and other must not be able to write it (`chmod 600`):
 `serve`, `dry-run`, `explain` and `audit` refuse it otherwise, as does
 a start given such a `--prev-config` file, checked on the file as opened.
-`diff` and `migrate-config` read without this check. The file judged
-outside the root is the file read: a path that names another file by the
-time of the check refuses the start, as does a `--prev-config` file inside
-the root.
+`diff` and `migrate-config` read without this check. Keep the file in a
+folder only that user can write: the check follows a symbolic link, so
+whoever can replace one can point it at another file the user owns. The
+file judged outside the root is the file read: a path that names another
+file by the time of the check refuses the start, as does a `--prev-config`
+file inside the root.
 The configuration, `--prev-config`, `audit.file`, `audit.keyFile` and
 `stateDir` count as inside the root when the place the system would open
 them, or any folder above it, is the root's own folder (same device and
