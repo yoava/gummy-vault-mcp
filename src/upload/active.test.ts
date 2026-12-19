@@ -393,6 +393,8 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       'q::before { content: "\\201C" } p::after { content: " (see http://example.com)" } /* don\'t change this: */',
       ':root { --u: "images/p.png" } p { background: image-set(var(--u) 1x) }',
       "/* theme 'A Name'\n   https://example.com/theme */ p { color: red }",
+      // A comment loads nothing, so a quote after a name or `=` inside one passes since round H (refused before 9c9e130).
+      '/*image() x="Note:"*/ p { color: red }',
       "i { background: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' xml:space='preserve'%3E%3C/svg%3E\") }",
     ];
     for (const css of passed) expect(check("css", css), css).toBeUndefined();
