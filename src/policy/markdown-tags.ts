@@ -159,12 +159,13 @@ function unproven(body: string, lines: readonly string[]): string | undefined {
       previousBlank = false;
       continue;
     }
-    const stripped = stripContainers(line);
+    const prefix = containerPrefix(line);
+    if (prefix.odd !== undefined) return prefix.odd;
+    // Without a tab or odd whitespace, stripContainers stops where containerPrefix does, or at a task box's "[".
+    const stripped = prefix.end < line.length && "[<`~".includes(line.charAt(prefix.end)) ? stripContainers(line) : "";
     if (stripped.startsWith("[^")) return "footnote definition";
     if (referenceStart(stripped) !== undefined) return "reference definition";
     if (HTML_START.test(stripped)) return "HTML block";
-    const prefix = containerPrefix(line);
-    if (prefix.odd !== undefined) return prefix.odd;
     const blank = BLANK.test(line);
     if (fenceRun(stripped) !== undefined) {
       const lead = line.slice(0, line.length - stripped.length);
@@ -183,29 +184,33 @@ function unproven(body: string, lines: readonly string[]): string | undefined {
 
 /**
  * The container markers at a line's start: whether a list or quote marker
- * is among them, and a tab or odd whitespace after one (`odd`, naming it).
- * Indentation before the first marker may hold tabs.
+ * is among them, a tab or odd whitespace after one (`odd`, naming it), and
+ * where they end. Indentation before the first marker may hold tabs.
  */
-function containerPrefix(line: string): { listed: boolean; quoted: boolean; odd: string | undefined } {
+function containerPrefix(line: string): { listed: boolean; quoted: boolean; odd: string | undefined; end: number } {
   let at = 0;
   let listed = false;
   let quoted = false;
   while (line[at] === " " || line[at] === "\t") at++;
   for (;;) {
-    if (line[at] === ">") {
+    const char = line.charAt(at);
+    if (char === ">") {
       quoted = true;
+      at++;
+    } else if ((char === "-" || char === "+" || char === "*") && (line.charAt(at + 1) === " " || at + 1 === line.length)) {
+      listed = true;
       at++;
     } else {
       PREFIX_MARKER.lastIndex = at;
-      if (!PREFIX_MARKER.test(line)) return { listed, quoted, odd: undefined };
+      if (!PREFIX_MARKER.test(line)) return { listed, quoted, odd: undefined, end: at };
       listed = true;
       at = PREFIX_MARKER.lastIndex;
     }
     for (; at < line.length; at++) {
-      const char = line.charAt(at);
-      if (char === " ") continue;
-      if (char === "\t") return { listed, quoted, odd: "tab in a container prefix" };
-      if (ODD_SPACE.test(char)) return { listed, quoted, odd: "odd whitespace after a container marker" };
+      const next = line.charAt(at);
+      if (next === " ") continue;
+      if (next === "\t") return { listed, quoted, odd: "tab in a container prefix", end: at };
+      if (ODD_SPACE.test(next)) return { listed, quoted, odd: "odd whitespace after a container marker", end: at };
       break;
     }
   }
@@ -571,7 +576,10 @@ function markers(line: string): Set<Construct> {
   if (line.includes("%%")) found.add("percent");
   if (line.includes("$$")) found.add("math");
   if (line.includes("<!--") || line.includes("-->")) found.add("comment");
-  if (HTML_START.test(stripContainers(line)) && !stripContainers(line).startsWith("<!--")) found.add("html");
+  if (line.includes("<")) {
+    const stripped = stripContainers(line);
+    if (HTML_START.test(stripped) && !stripped.startsWith("<!--")) found.add("html");
+  }
   if (line.includes("`")) found.add("span");
   return found;
 }
@@ -614,6 +622,7 @@ const BLOCK_START = { "%%": /^ {0,3}%%/u, "$$": /^ {0,3}\$\$/u } as const;
  * inline.
  */
 function block(line: string, open: Set<Construct>, marker: "%%" | "$$", kind: Construct): boolean {
+  if (!line.includes(marker)) return true;
   const count = line.split(marker).length - 1;
   if (count === 0) return true;
   if (line.includes(marker + marker.charAt(0))) return false;
@@ -640,13 +649,12 @@ function inlineUnsure(line: string): boolean {
 function carries(line: string): boolean {
   const count = (char: string): number => line.split(char).length - 1;
   let tag = -1;
-  for (const match of line.matchAll(/<[A-Za-z/!?]/gu)) tag = match.index;
+  if (line.includes("<")) for (const match of line.matchAll(/<[A-Za-z/!?]/gu)) tag = match.index;
   return (
     line.lastIndexOf(">") < tag ||
     line.lastIndexOf("]]") < line.lastIndexOf("[[") ||
-    count("$") % 2 === 1 ||
     // An escaped `$` opens no math, so it can leave another unpaired.
-    line.includes("\\$") ||
+    (line.includes("$") && (count("$") % 2 === 1 || line.includes("\\$"))) ||
     destinations(line).open ||
     labels(line).open ||
     line.includes("\\`")
@@ -806,10 +814,12 @@ function stripContainers(line: string): string {
   let at = 0;
   for (;;) {
     while (line[at] === " " || line[at] === "\t") at++;
-    if (line[at] === ">") {
+    const char = line.charAt(at);
+    if (char === ">") {
       at++;
       continue;
     }
+    if (char !== "-" && char !== "+" && char !== "*" && (char < "0" || char > "9")) return line.slice(at);
     // A list marker, and a task box after it, which Obsidian reads as part of the item's start.
     const marker = /^(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]+\[[^\]]\](?=[ \t]|$))?(?=[ \t]|$)/u.exec(line.slice(at, at + 15));
     if (marker === null) return line.slice(at);
