@@ -14,6 +14,10 @@
  * Guarantee: no dropped tag. A separate pass reads every "#" run in the
  * body, ignoring context; each one the scanner does not call sure is maybe,
  * so a misread construct can make a tag maybe but never absent.
+ *
+ * Guarantee: sure only where the scanner is proven. A note holding any
+ * construct the reviews kept finding misreads in (`unproven`) has no sure
+ * body tag.
  */
 import { HASH_TAG, isDigits, isSureTagBody, unsurePrefix } from "./tags.js";
 
@@ -69,9 +73,13 @@ type Reference =
  */
 export function bodyTags(body: string): BodyTags | undefined {
   if (!body.includes("#")) return { sure: [], maybe: [] };
-  const scanned = scanTags(body);
-  const candidates = tagCandidates(body);
-  if (scanned === undefined || candidates === undefined) return undefined;
+  const lines = body.split(/\r\n|\r|\n/u);
+  const candidates = tagCandidates(body, lines);
+  if (candidates === undefined) return undefined;
+  // The candidates hold every tag and part the scanner would give: without a sure reading, they are the answer.
+  if (unproven(body, lines) !== undefined) return { sure: [], maybe: candidates };
+  const scanned = scanTags(body, lines);
+  if (scanned === undefined) return undefined;
   const sure = new Set(scanned.sure);
   const maybe = new Set(scanned.maybe);
   for (const tag of candidates) if (!sure.has(tag)) maybe.add(tag);
@@ -83,13 +91,14 @@ export function bodyTags(body: string): BodyTags | undefined {
  * each "#" run's tag characters and each shorter tag a viewer may end it
  * at. Undefined when a tag has more than MAX_EMPHASIS_ENDS possible ends.
  */
-function tagCandidates(body: string): string[] | undefined {
+function tagCandidates(body: string, lines: readonly string[]): string[] | undefined {
   const found = new Set<string>();
   /** Per distinct tag, without and with a double underscore before it: already read. */
   const seen = [new Set<string>(), new Set<string>()] as const;
   /** Whether a double underscore came since the last empty line, which ends every paragraph. */
   let strongSeen = false;
-  for (const line of body.split(/\r\n|\r|\n/u)) {
+  // Most notes hold no double underscore: read them whole.
+  for (const line of body.includes("__") ? lines : [body]) {
     const strongBefore = strongSeen;
     const firstStrong = line.indexOf("__");
     strongSeen = line === "" ? false : strongSeen || firstStrong >= 0;
@@ -108,9 +117,105 @@ function tagCandidates(body: string): string[] | undefined {
   return [...found];
 }
 
+/** Whitespace other than a space or tab, which some readers take for a blank and Obsidian does not. */
+const ODD_SPACE = /[^\S \t]|[\u0085\u200B]/u;
+/** A line made only of table delimiter row characters, container markers and whitespace. */
+const DELIMITER_ROW = /^[-|:>+*.)0-9\s\u0085\u200B]*$/u;
+
+/**
+ * The first construct in `lines` whose reading the scanner is not proven
+ * on (TASK-009 guarantee 2), undefined when there is none: a table
+ * delimiter row, a footnote or link reference definition, an HTML block,
+ * an HTML comment, inline HTML with a quote after it before an empty line,
+ * a fence in a list item or, with no quote marker, right after a container
+ * line, `$$`, `%%`, and a tab or odd whitespace after a list or quote
+ * marker. Context is ignored: a construct inside code counts too.
+ */
+function unproven(body: string, lines: readonly string[]): string | undefined {
+  if (body.includes("$$")) return "math";
+  if (body.includes("%%")) return "percent comment";
+  if (body.includes("<!--")) return "HTML comment";
+  let listEver = false;
+  let containerSinceBlank = false;
+  let previousBlank = true;
+  let htmlOpen = false;
+  let previousPipe = false;
+  for (const line of lines) {
+    if (line === "") {
+      containerSinceBlank = false;
+      previousBlank = true;
+      htmlOpen = false;
+      previousPipe = false;
+      continue;
+    }
+    const pipe = line.includes("|");
+    if ((pipe || previousPipe) && line.includes("-") && DELIMITER_ROW.test(line)) return "table";
+    previousPipe = pipe;
+    const tag = line.includes("<") ? line.search(INLINE_HTML) : -1;
+    if ((htmlOpen || tag >= 0) && /["']/u.test(htmlOpen ? line : line.slice(tag))) return "inline HTML with a quote";
+    htmlOpen ||= tag >= 0;
+    // A line opening with none of these starts no container, definition, HTML block or fence.
+    if (!/^[ \t>\-+*0-9[<`~]/u.test(line)) {
+      previousBlank = false;
+      continue;
+    }
+    const stripped = stripContainers(line);
+    if (stripped.startsWith("[^")) return "footnote definition";
+    if (referenceStart(stripped) !== undefined) return "reference definition";
+    if (HTML_START.test(stripped)) return "HTML block";
+    const prefix = containerPrefix(line);
+    if (prefix.odd !== undefined) return prefix.odd;
+    const blank = BLANK.test(line);
+    if (fenceRun(stripped) !== undefined) {
+      const lead = line.slice(0, line.length - stripped.length);
+      // A fence with no marker of its own right after a container line: Obsidian may read it as a lazy line.
+      const lazy = !prefix.quoted && !previousBlank && containerSinceBlank;
+      if (prefix.listed || (listEver && /^[ \t]/u.test(lead)) || lazy) {
+        return "fence in a list item or after a container line";
+      }
+    }
+    listEver ||= prefix.listed;
+    containerSinceBlank = blank ? false : containerSinceBlank || prefix.listed || prefix.quoted;
+    previousBlank = blank;
+  }
+  return undefined;
+}
+
+/**
+ * The container markers at a line's start: whether a list or quote marker
+ * is among them, and a tab or odd whitespace after one (`odd`, naming it).
+ * Indentation before the first marker may hold tabs.
+ */
+function containerPrefix(line: string): { listed: boolean; quoted: boolean; odd: string | undefined } {
+  let at = 0;
+  let listed = false;
+  let quoted = false;
+  while (line[at] === " " || line[at] === "\t") at++;
+  for (;;) {
+    if (line[at] === ">") {
+      quoted = true;
+      at++;
+    } else {
+      PREFIX_MARKER.lastIndex = at;
+      if (!PREFIX_MARKER.test(line)) return { listed, quoted, odd: undefined };
+      listed = true;
+      at = PREFIX_MARKER.lastIndex;
+    }
+    for (; at < line.length; at++) {
+      const char = line.charAt(at);
+      if (char === " ") continue;
+      if (char === "\t") return { listed, quoted, odd: "tab in a container prefix" };
+      if (ODD_SPACE.test(char)) return { listed, quoted, odd: "odd whitespace after a container marker" };
+      break;
+    }
+  }
+}
+
+/** A list marker followed by whitespace of any kind or the line end. */
+const PREFIX_MARKER = /(?:[-+*]|[0-9]{1,9}[.)])(?=\s|[\u0085\u200B]|$)/uy;
+
 /** The line scanner's sure and maybe tags; undefined as for bodyTags. */
-function scanTags(body: string): BodyTags | undefined {
-  const lines = body.split(/\r\n|\r|\n/u);
+function scanTags(body: string, lines: readonly string[]): BodyTags | undefined {
   const { classes, ranges } = classify(lines);
   // CommonMark ends a line at a lone CR; a viewer that does not would read other blocks.
   const loneCr = /\r(?!\n)/u.test(body);

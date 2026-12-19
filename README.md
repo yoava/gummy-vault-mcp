@@ -486,10 +486,14 @@ documents every option. Access is set by rules
   Tags are read as Obsidian reads them: the frontmatter `tags` list and
   `#tag` in prose after a space or line start. Every other `#tag` in the
   body, one inside a closed fenced code block included, is maybe, so a
-  misread never drops a tag. A tag a viewer might read differently
-  (inline code, comments, HTML, math, links and reference definitions, a
-  `#` after punctuation, the legacy `tag` key, frontmatter whose markers
-  or keys readers may take another way) makes a `tag` selector naming it unknown,
+  misread never drops a tag. A note holding a table, a footnote or link
+  reference definition, an HTML block or comment, inline HTML with a
+  quote, a fence in a list item, `$$`, `%%`, or a tab or odd whitespace
+  after a list or quote marker has no sure body tag: readers disagree
+  there. A tag a viewer might read differently (inline code, comments,
+  HTML, math, links and reference definitions, a `#` after punctuation,
+  the legacy `tag` key, frontmatter whose markers or keys readers may
+  take another way) makes a `tag` selector naming it unknown,
   so a limit or deny using it matches whether or not it sits under `not`.
   A tag ending in an underscore run that may close emphasis (`_a #x_`)
   is maybe, and so is the part before the run; after `__` earlier in

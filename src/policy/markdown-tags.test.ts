@@ -48,7 +48,7 @@ describe("TASK-009 AC-1: a closed top-level fence holds no sure tag", () => {
   it("TASK-009 AC-1 (PRD-001.R62): a tag only in a backtick or tilde fence is maybe, never sure", () => {
     expect(read("Text\n```\n#public #secret\n```\n")).toEqual({ sure: [], maybe: ["public", "secret"] });
     expect(read("~~~~ js\n#public\n~~~\n~~~~\nafter #real\n")).toEqual({ sure: ["real"], maybe: ["public"] });
-    expect(read("- step\n  ```sh\n  echo #public\n  ```\n- next #real\n")).toEqual({ sure: ["real"], maybe: ["public"] });
+    expect(read("```sh\necho #public\n```\n- next #real\n")).toEqual({ sure: ["real"], maybe: ["public"] });
   });
 
   it("TASK-009 AC-1 (PRD-001.R7): a not-tag limit matches the note, and a tag deny matches too", () => {
@@ -117,25 +117,11 @@ describe("TASK-009 AC-3: block structure", () => {
 
   it.each([
     ["a fence in a quote", "> ```\n> #x\n> ```\n#real"],
-    ["a fence in a list item", "- ```\n  #x\n  ```\n#real"],
     ["an indented code block", "# Title\n    #x\n\n#real"],
     ["an indented line after a blank line", "Text\n\n    #x\n\n#real"],
-    ["an HTML block", "<div>\n#x\n</div>\n\n#real"],
-    ["a multi-line percent comment", "%%\n#x\n%%\n#real"],
-    ["a multi-line HTML comment", "<!--\n\n#x\n-->\n#real"],
-    ["a math block", "$$\n#x\n$$\n#real"],
     ["a code span over two lines", "a `b\n#x c`\n\n#real"],
-    ["an indented line after a closed HTML comment", "<!--\nnote\n-->\n    #x\n\n#real"],
-    ["an indented line after a closed percent comment", "%%\nnote\n%%\n    #x\n\n#real"],
-    ["an HTML attribute over two lines", 'text <a title="\n#x\n">y</a>\n\n#real'],
     ["a link title over two lines", '[a](/url "title\n#x\n")\n\n#real'],
-    ["a reference definition title over two lines", '[ref]: /url "title\n#x\n"\n\n#real'],
     ["inline math over two lines", "x $a\n#x\nb$\n\n#real"],
-    ["a reference definition title", '[a]: b " #x"\n\n#real'],
-    ["a reference definition title on the next line", '[a]: /url\n"title\n#x\n"\n\n#real'],
-    ["a reference definition label over two lines", "[a #x\nb]: /url\n\n#real"],
-    ["a reference definition label with an escaped bracket", "[a\\] #x\nb]: /url\n\n#real"],
-    ["a reference definition label ending in a backslash", "[a #x \\\nb]: /url\n\n#real"],
     ["a link title holding a parenthesis", '[a](b ") #x")\n\n#real'],
     ["a link title holding a parenthesis over two lines", '[a](b ")\n#x\n")\n\n#real'],
     ["a link destination in angle brackets", "[a](<b) #x>)\n\n#real"],
@@ -148,18 +134,40 @@ describe("TASK-009 AC-3: block structure", () => {
   });
 
   it.each([
-    ["an unclosed fence", "```\n#x\n#y"],
+    ["a fence in a list item", "- ```\n  #x\n  ```\n#real"],
+    ["an HTML block", "<div>\n#x\n</div>\n\n#real"],
+    ["a multi-line percent comment", "%%\n#x\n%%\n#real"],
+    ["a multi-line HTML comment", "<!--\n\n#x\n-->\n#real"],
+    ["a math block", "$$\n#x\n$$\n#real"],
+    ["an indented line after a closed HTML comment", "<!--\nnote\n-->\n    #x\n\n#real"],
+    ["an indented line after a closed percent comment", "%%\nnote\n%%\n    #x\n\n#real"],
+    ["an HTML attribute over two lines", 'text <a title="\n#x\n">y</a>\n\n#real'],
+    ["a reference definition title over two lines", '[ref]: /url "title\n#x\n"\n\n#real'],
+    ["a reference definition title", '[a]: b " #x"\n\n#real'],
+    ["a reference definition title on the next line", '[a]: /url\n"title\n#x\n"\n\n#real'],
+    ["a reference definition label over two lines", "[a #x\nb]: /url\n\n#real"],
+    ["a reference definition label with an escaped bracket", "[a\\] #x\nb]: /url\n\n#real"],
+    ["a reference definition label ending in a backslash", "[a #x \\\nb]: /url\n\n#real"],
+  ])("TASK-009 AC-3 (PRD-001.R7): %s gives maybe tags, and holds a construct that leaves no body tag sure", (_, text) => {
+    expect(read(`${text}\n`)).toEqual({ sure: [], maybe: ["real", "x"] });
+  });
+
+  it("TASK-009 AC-3 (PRD-001.R62): after an unclosed fence every later tag is maybe", () => {
+    expect(read("#before\n\n```\n#x\n#y\n")).toEqual({ sure: ["before"], maybe: ["x", "y"] });
+  });
+
+  it.each([
     ["a fence line inside a comment", "%%\n```\n%%\n#x\n```\n#y"],
     ["a fence line less indented than its opener", "- a\n  ```\n#x\n  ```\n#y"],
     ["a comment marker inside a code span", "`%%` \n#x\n%%\n#y"],
     ["a fence closer under another prefix", "> ```\n#x\n```\n#y"],
     ["a fence line as a reference destination", "[a]:\n~~~\n#x\n~~~\n#y"],
-  ])("TASK-009 AC-3 (PRD-001.R62): after %s every later tag is maybe", (_, text) => {
-    expect(read(`#before\n\n${text}\n`)).toEqual({ sure: ["before"], maybe: ["x", "y"] });
+  ])("TASK-009 AC-3 (PRD-001.R7): with %s every tag is maybe", (_, text) => {
+    expect(read(`#before\n\n${text}\n`)).toEqual({ sure: [], maybe: ["before", "x", "y"] });
   });
 
   it("TASK-009 AC-3 (PRD-001.R7): a reference definition neither hides a tag from a deny nor makes one sure for a limit", () => {
-    expect(refusing("#public\n\n[a]:\n~~~\n#secret\n~~~\n")).toEqual(["secret"]);
+    expect(refusing("#public\n\n[a]:\n~~~\n#secret\n~~~\n")).toEqual(["public-only", "secret"]);
     expect(refusing('[a]: b " #public"\n')).toEqual(["public-only"]);
   });
 
@@ -203,9 +211,9 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expectMaybeX(`${text}\n`);
   });
 
-  it("TASK-009 AC-3 (PRD-001.R62): a reference definition ends at a line that is no part of it", () => {
-    expect(read('[a]: b\n\nc #y\n\n[d]: e "t"\n\n"u #z"\n')).toEqual({ sure: ["y", "z"], maybe: [] });
-    expect(read("[^1]: note\n\n#y\n")).toEqual({ sure: ["y"], maybe: [] });
+  it("TASK-009 AC-3 (PRD-001.R7): a note with a reference or footnote definition has no sure body tag", () => {
+    expect(read('[a]: b\n\nc #y\n\n[d]: e "t"\n\n"u #z"\n')).toEqual({ sure: [], maybe: ["y", "z"] });
+    expect(read("[^1]: note\n\n#y\n")).toEqual({ sure: [], maybe: ["y"] });
   });
 
   it.each([
@@ -265,10 +273,10 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expectMaybeX(`${text}\n`);
   });
 
-  it("TASK-009 AC-3 (PRD-001.R62): clean math and comment blocks keep later tags sure", () => {
+  it("TASK-009 AC-3 (PRD-001.R7): a note with math or comment blocks has no sure body tag", () => {
     expect(read("$$\n#a\n$$\n$$b$$ c\nd $$e$$\n#y\n %%\n#f\n   %%\n$$ h\n#i\n$$ \n#z\n")).toEqual({
-      sure: ["y", "z"],
-      maybe: ["a", "f", "i"],
+      sure: [],
+      maybe: ["a", "f", "i", "y", "z"],
     });
   });
 
@@ -353,8 +361,8 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expectMaybeX("`\n=\n[a]:\n\n#x\n");
   });
 
-  it("TASK-009 AC-3 (PRD-001.R62): an empty line in a definition still ends a carried code span", () => {
-    expect(read("a `b\n[c]: d\n\n#y\n")).toEqual({ sure: ["y"], maybe: [] });
+  it("TASK-009 AC-3 (PRD-001.R7): a definition after a carried code span leaves no body tag sure", () => {
+    expect(read("a `b\n[c]: d\n\n#y\n")).toEqual({ sure: [], maybe: ["y"] });
   });
 
   it.each([
@@ -429,8 +437,8 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expectMaybeX(`${text}\n`);
   });
 
-  it("TASK-009 AC-3 (PRD-001.R62): a closed angle-bracket destination ends at its line", () => {
-    expect(read("[a]: <b>\n#y\n")).toEqual({ sure: ["y"], maybe: [] });
+  it("TASK-009 AC-3 (PRD-001.R7): a closed angle-bracket destination leaves no body tag sure", () => {
+    expect(read("[a]: <b>\n#y\n")).toEqual({ sure: [], maybe: ["y"] });
   });
 
   it.each([
@@ -483,8 +491,8 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expectMaybeX(`${text}\n`);
   });
 
-  it("TASK-009 AC-3 (PRD-001.R62): a fence in a list item still closes on its own line", () => {
-    expect(read("- ~~~\n  a\n  ~~~\n- #y\n")).toEqual({ sure: ["y"], maybe: [] });
+  it("TASK-009 AC-3 (PRD-001.R7): a fence in a list item leaves no body tag sure", () => {
+    expect(read("- ~~~\n  a\n  ~~~\n- #y\n")).toEqual({ sure: [], maybe: ["y"] });
   });
 
   it.each([
@@ -511,12 +519,12 @@ describe("TASK-009 AC-3: constructs that run past a blank line (Fable review of 
     expectMaybeX(`${text}\n`);
   });
 
-  it("TASK-009 AC-3 (PRD-001.R62): a comment opened at a line start closes at a marker line", () => {
-    expect(read("%%a\nb\n%%\n#y\n")).toEqual({ sure: ["y"], maybe: [] });
+  it("TASK-009 AC-3 (PRD-001.R7): a comment block leaves no body tag sure", () => {
+    expect(read("%%a\nb\n%%\n#y\n")).toEqual({ sure: [], maybe: ["y"] });
   });
 
-  it("TASK-009 AC-3 (PRD-001.R62): an empty line still ends an HTML block", () => {
-    expect(read("<div>\n#x\n\n#y\n")).toEqual({ sure: ["y"], maybe: ["x"] });
+  it("TASK-009 AC-3 (PRD-001.R7): an HTML block leaves no body tag sure", () => {
+    expect(read("<div>\n#x\n\n#y\n")).toEqual({ sure: [], maybe: ["x", "y"] });
   });
 });
 
@@ -698,6 +706,54 @@ describe("TASK-009 no dropped tag (Fable adversary 5, findings 1 to 3)", () => {
       }
     }
     expect(missed.slice(0, 5)).toEqual([]);
+  });
+});
+
+describe("TASK-009 sure only where the scanner is proven (Fable adversary 5, findings 4 to 10)", () => {
+  it.each([
+    ["a table row holding a math marker", "a|b\n-|-\n$$|\n$$\n#x"],
+    ["a math marker that is a lazy line of a list item", "- a\n$$\n\n$$\n#x"],
+    ["a form feed after a list marker", "- \t\f #x"],
+    ["a no-break space after a list marker", "-     \u00A0 #x"],
+    ["a form feed in the parent item", "- \fa\n    -     #x"],
+    ["an HTML block in a footnote", "[^1]: <div>\n#x"],
+    ["a fence after a footnote's second label", "[^1]: [^2]: ~~~\n#x"],
+    ["a definition label in a footnote", "[^1]: [a\n#x]: b"],
+    ["a definition title in a footnote", "[^1]: [a]: b '\n#x'"],
+    ["an angle destination in a footnote", "[^1]: [a]: <\n#x>"],
+    ["a list item's fence ended by the next item", "- ~~~\n- a\n  ~~~\n#x"],
+    ["a fence after an ordered marker other than 1.", "a\n2. ~~~\n   ~~~\n#x"],
+    ["a fence after an ordered marker after a quote line", "> a\n2. ~~~\n   ~~~\n#x"],
+    ["an open code span on a comment line", "`<!--\n-->\n#x\n`"],
+    ["a straddled code span on a comment line", "*`*` <!--\n-->\n#x\n`"],
+    ["an HTML attribute value holding >", 'a <b c=">\n#x">'],
+    ["a quote marker after a tab gap", "1.\t> a\nb\n        #x"],
+  ])("TASK-009 AC-3 (PRD-001.R7): a tag after %s is never sure", (_, text) => {
+    expect(read(text)).toEqual({ sure: [], maybe: ["x"] });
+  });
+
+  it.each([
+    ["a table", "a | b\n--|--\n"],
+    ["a table whose delimiter row has no pipe", "| a\n-\n"],
+    ["a footnote definition", "[^1]: note\n"],
+    ["a link reference definition", "[a]: /url\n"],
+    ["an HTML block", "<div>\n</div>\n"],
+    ["an HTML comment", "a <!-- b -->\n"],
+    ["inline HTML holding a quote", "a <span title='b'>c</span>\n"],
+    ["a fence in a list item", "- a\n\n  ```\n  b\n  ```\n"],
+    ["a fence after a lazy line", "> a\nb\n```\nc\n```\n"],
+    ["a math block", "$$\na\n$$\n"],
+    ["a percent comment", "%% a %%\n"],
+    ["a tab after a list marker", "-\ta\n"],
+    ["a no-break space after a quote marker", ">\u00A0a\n"],
+  ])("TASK-009 AC-3 (PRD-001.R7): a note holding %s has no sure body tag", (_, text) => {
+    expect(read(`#real\n\n${text}`)).toEqual({ sure: [], maybe: ["real"] });
+    expect(read(`---\ntags: [declared]\n---\n#real\n\n${text}`)).toEqual({ sure: ["declared"], maybe: ["real"] });
+  });
+
+  it("TASK-009 AC-3 (PRD-001.R62): a note with none of those constructs keeps its sure tags", () => {
+    const text = "# Title #h\n- item #l\n\t- nested #n\n> quote #q\n| cell #t |\n`code` and [a](b) #p\n\n```\nx\n```\n#after\n";
+    expect(read(text)).toEqual({ sure: ["after", "h", "l", "n", "p", "q", "t"], maybe: [] });
   });
 });
 

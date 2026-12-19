@@ -59,6 +59,28 @@ alone did not converge over six review rounds):
    sure is maybe. A note that still starts with a byte order mark after
    decoding strips one (Obsidian strips a second) has unknown properties
    and tags.
+2. Sure only where the scanner is proven. A note whose body holds any of
+   these constructs, wherever it sits (code included), has no sure body
+   tag; its frontmatter tags are unaffected. Each is a construct a review
+   found a misread in:
+   - a table delimiter row: only `|`, `-`, `:`, whitespace and container
+     markers, with a `-`, and a `|` on it or the line before (adversary 5
+     finding 1);
+   - a footnote definition, a line starting `[^` after its containers
+     (finding 5, T8c, T8d);
+   - a link reference definition, as the choices below define it (T3,
+     T3a, T8, T8a to T8f, FR2-4);
+   - an HTML block start, a line starting `<` and a letter, `/`, `!` or
+     `?` after its containers (T7a, finding 5); any `<!--` (finding 8,
+     T10); inline HTML with a quote after it on its line or a later one
+     before an empty line (finding 9);
+   - a fence line with a list marker in its prefix, an indented fence line
+     once a list marker came, or a fence line with no quote marker right
+     after a line, since the last blank one, with a list or quote marker
+     (findings 3, 6, 7, FR2-3, FR3-4);
+   - `$$` and `%%` anywhere (finding 3, T10, T10a, FR4-1);
+   - a tab, or whitespace other than a space or tab, after a list or quote
+     marker (findings 4 and 10, FR3-5).
 
 Choices made where the sources are silent, each fail closed:
 
@@ -129,8 +151,9 @@ Choices made where the sources are silent, each fail closed:
   right after the definition or right after its `]:`, in or out of
   quote and list markers (a footnote's content), makes every later tag
   maybe.
-- Tags in headings, lists, block quotes and tables, after a space, are
-  sure; `# Title` is a heading and `#123` is not a tag.
+- Tags in headings, lists, block quotes and table-like lines without a
+  delimiter row, after a space, are sure; `# Title` is a heading and
+  `#123` is not a tag.
 - Frontmatter: the exact key `tags`, as a list of one-tag strings or one
   one-tag string, gives sure tags; any other item or string (several
   words, a leading `#`, digits only, a word YAML 1.1 reads as a boolean,
@@ -168,7 +191,8 @@ Acceptance:
   unknown, so a `tag` deny and a `not tag` limit both match, and a sure
   tag of the same name makes it true.
 - AC-3: Block structure: tags in headings, list items, nested list
-  continuations, block quotes and tables are sure; tags in a fence inside
+  continuations and block quotes are sure, unless the note holds a
+  construct of guarantee 2, which leaves no body tag sure; tags in a fence inside
   a quote or list, an unclosed fence, a possibly indented code block, an
   HTML block, a multi-line comment or math block, and after an ambiguous
   construct are maybe. A reference definition's label, destination and
