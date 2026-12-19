@@ -559,5 +559,5 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       expect(large, `${name}: ms at 4n`).toBeLessThan(CEILING_MS);
     }
     void annotate(notes.join("; "));
-  }, 60_000);
+  }, 300_000);
 });

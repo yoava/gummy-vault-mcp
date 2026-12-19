@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { RulesDocument, ToolName } from "../contracts.js";
 import { type AcceptedConfig, canonicalJson, diffConfigs, diffRules, EMPTY_CONFIG, normalizeRules, type WideningKind } from "./diff.js";
 import { loadRules } from "./rules.js";
+import { CEILING_MS, cpuTime } from "../upload/testing.js";
 import { byEmail, facts, ISSUER } from "./testing.js";
 
 interface Doc {
@@ -464,9 +465,14 @@ describe("ADR-003 codex F21: diff work stays bounded", () => {
           { id: "big", files: "s11", limit: { everyone: ["list", "read"] } },
         ],
       } as unknown as Doc);
-    const started = performance.now();
-    const result = diffRules(doc(["list"]), doc(["list", "read"]));
-    expect(performance.now() - started).toBeLessThan(5000);
+    let result = diffRules(doc(["list"]), doc(["list", "read"]));
+    // CPU time, so a busy host does not fail it; the principal pairs are quadratic by design, hence an absolute ceiling only.
+    expect(
+      cpuTime(() => {
+        result = diffRules(doc(["list"]), doc(["list", "read"]));
+      }),
+      "CPU ms",
+    ).toBeLessThan(CEILING_MS);
     expect(result.widenings.length).toBeGreaterThan(0);
   });
 });

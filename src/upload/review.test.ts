@@ -8,7 +8,7 @@ import { rulesFromGrants } from "../policy/testing.js";
 import { isTextPath, mediaTypeOf, TypeVault } from "../policy/vault.js";
 import { createTools } from "../view/tools.js";
 import { checkUpload } from "./check.js";
-import { contentTypes, docx, odf, packageRels, pdf, SAMPLES, withXref, zip } from "./testing.js";
+import { CEILING_MS, contentTypes, docx, LINEAR_RATIO, odf, packageRels, pdf, SAMPLES, scaling, withXref, zip } from "./testing.js";
 
 const LIMITS = { inflateBytes: 8 * 1024 * 1024 };
 const check = (extension: string, bytes: Uint8Array): string | undefined => checkUpload(extension, bytes, LIMITS)?.message;
@@ -353,18 +353,22 @@ describe("PRD-001.R65 review: second opinion", () => {
   });
 
   it("PRD-001.R65 review: a hostile PDF costs bounded work", () => {
-    const hostile = [
-      Buffer.from(`%PDF-1.7\n${"1 0 obj (".repeat(200_000)}`, "latin1"),
-      Buffer.from(`%PDF-1.7\n${"/URI (".repeat(300_000)}`, "latin1"),
-      Buffer.from(`%PDF-1.7\n1 0 obj << ${">> %>> ".repeat(250_000)}\n`, "latin1"),
-      Buffer.from(`%PDF-1.7\n1 0 obj\n<< >>\nendobj\n${"x stream ".repeat(200_000)}`, "latin1"),
-      Buffer.from(`%PDF-1.7\n1 0 obj\n${"1".repeat(1_500_000)}x\nendobj\n`, "latin1"),
-      Buffer.from(`%PDF-1.7\n${"1 0 obj null ".repeat(150_000)}<< /URI 1 0 R >>`, "latin1"),
+    // Each shape repeats a unit `count * scale` times; work must grow no faster than linearly with `scale`.
+    const hostile: [string, (scale: 1 | 4) => Buffer][] = [
+      ["open strings", (scale) => Buffer.from(`%PDF-1.7\n${"1 0 obj (".repeat(50_000 * scale)}`, "latin1")],
+      ["uri strings", (scale) => Buffer.from(`%PDF-1.7\n${"/URI (".repeat(75_000 * scale)}`, "latin1")],
+      ["dictionary comments", (scale) => Buffer.from(`%PDF-1.7\n1 0 obj << ${">> %>> ".repeat(62_500 * scale)}\n`, "latin1")],
+      ["stream words", (scale) => Buffer.from(`%PDF-1.7\n1 0 obj\n<< >>\nendobj\n${"x stream ".repeat(50_000 * scale)}`, "latin1")],
+      ["long number", (scale) => Buffer.from(`%PDF-1.7\n1 0 obj\n${"1".repeat(375_000 * scale)}x\nendobj\n`, "latin1")],
+      ["null objects", (scale) => Buffer.from(`%PDF-1.7\n${"1 0 obj null ".repeat(37_500 * scale)}<< /URI 1 0 R >>`, "latin1")],
     ];
-    for (const bytes of hostile) {
-      const started = performance.now();
-      check("pdf", bytes);
-      expect(performance.now() - started).toBeLessThan(3000);
+    for (const [name, make] of hostile) {
+      const inputs = { 1: make(1), 4: make(4) };
+      const { large, ratio } = scaling(name, (scale) => {
+        check("pdf", inputs[scale]);
+      });
+      expect(ratio, `${name}: ratio of 4n to n`).toBeLessThan(LINEAR_RATIO);
+      expect(large, `${name}: CPU ms at 4n`).toBeLessThan(CEILING_MS);
     }
   });
 

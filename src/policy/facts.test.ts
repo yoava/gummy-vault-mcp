@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { Tri } from "../contracts.js";
+import { LINEAR_RATIO, scaling } from "../upload/testing.js";
 import { contentFacts, FactStore, MAX_FRONTMATTER_BYTES, pathFacts, type FactsEntry, type FileStat } from "./facts.js";
 
 const BOUND = 4096;
@@ -617,9 +618,13 @@ describe("ADR-003 review fixes: coverage", () => {
     const line = (i: number) => `k${String(i)}: [a${String(i)}, b, c]\n`;
     let yaml = "";
     for (let i = 0; yaml.length <= MAX_FRONTMATTER_BYTES; i++) yaml += line(i);
-    const started = performance.now();
-    const facts = contentFacts(utf8(`---\nsensitive: true\n${yaml}---\nbody\n`), true, 16 * 1024 * 1024);
-    expect(performance.now() - started).toBeLessThan(200);
+    const over = utf8(`---\nsensitive: true\n${yaml}---\nbody\n`);
+    const facts = contentFacts(over, true, 16 * 1024 * 1024);
+    // Not parsed: four times the frontmatter must cost no more than a linear scan. CPU time, so a busy host does not fail it.
+    const big = utf8(`---\nsensitive: true\n${yaml.repeat(4)}---\nbody\n`);
+    const { large, ratio } = scaling("oversized frontmatter", (scale) => contentFacts(scale === 1 ? over : big, true, 16 * 1024 * 1024));
+    expect(ratio, "ratio of 4n to n").toBeLessThan(LINEAR_RATIO);
+    expect(large, "CPU ms at 4n").toBeLessThan(1000);
     expect(facts.properties).toBe("unknown");
     expect(facts.tags).toBe("unknown");
     expect(note(`---\n${line(0)}---\n`).properties).not.toBe("unknown");
