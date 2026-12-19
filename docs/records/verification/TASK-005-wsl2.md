@@ -102,21 +102,11 @@ $ ls -A scratch/audit   (after the two runs, before step 2 served)  -> empty: no
 
 ## Step 4: AC-5 on a real case-insensitive folder
 
-Not run: needs owner (sudo). `sudo -n true` fails ("interactive authentication is
-required"), and no password is typed. The owner runs, inside the distro, from the clone:
-
-```sh
-cd ~/Projects/workspace/gummy-vault-mcp-wsl2
-sudo mkdir -p /mnt/ci && sudo mount -t tmpfs -o casefold tmpfs /mnt/ci
-sudo mkdir /mnt/ci/d && sudo chattr +F /mnt/ci/d && sudo chown "$USER" /mnt/ci/d
-mkdir -p /mnt/ci/d/Vault
-# configuration, --prev-config, audit.file, audit.keyFile and stateDir each under /mnt/ci/d/VAULT,
-# then, once per placement:
-node dist/cli.js dry-run --config <configuration> [--prev-config <file>]
-# expect exit 1 and "must be outside root" for each
-sudo umount /mnt/ci
-```
-
-(If the kernel has no tmpfs casefold, loop-mount an ext4 image made with `mkfs.ext4 -O casefold`.)
-AC-5 until then rests on the injected-identity tests and
-`TASK-005-case-insensitive.md`.
+Not possible on the supported WSL 2 profile: the stock kernel is built
+without `CONFIG_UNICODE` (`zcat /proc/config.gz`: "# CONFIG_UNICODE is not
+set"; no `/sys/fs/unicode`), so neither a `casefold` tmpfs nor an ext4
+image made with `-O casefold` can be mounted, with or without `sudo`.
+Under that profile the root must be ext4, btrfs or xfs and a drvfs root is
+refused (step 3), so the root cannot be case-insensitive. AC-5 rests on
+S1's injected-identity tests and `TASK-005-case-insensitive.md`, as the
+plan provides.
