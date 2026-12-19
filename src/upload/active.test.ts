@@ -281,10 +281,11 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
 
   it("PRD-001.R65 codex recheck: refuses markup and css that load a resource from elsewhere on open (TASK-007 AC-4)", () => {
     const EXTERNAL = (what: string): string => `contains an external resource (${what})`;
+    const INLINE = (what: string): string => `contains an inline data URL that is not a raster image (${what})`;
     const refused: readonly [string, string, string][] = [
       ["html", '<link rel="stylesheet" href="https://example.com/x.css">', EXTERNAL("href")],
       ["html", "<link rel=stylesheet href=//example.com/x.css>", EXTERNAL("href")],
-      ["html", '<link rel="stylesheet" href="data:text/css,p{}">', EXTERNAL("href")],
+      ["html", '<link rel="stylesheet" href="data:text/css,p{}">', INLINE("href")],
       ["html", '<img src="https://example.com/p.png">', EXTERNAL("src")],
       ["html", '<img src="&#104;ttps://example.com/p.png">', EXTERNAL("src")],
       ["html", '<img src="http:example.com/p.png">', EXTERNAL("src")],
@@ -320,7 +321,7 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       ["html", '<p title="a > b">x</p><a href="#top">top</a>'],
       ["html", '<link rel="stylesheet" href="style.css"><img src="images/p.png" srcset="images/p2.png 2x" alt=""><img src="data:image/png;base64,iVBORw0KGgo="><a href="#top">top</a>'],
       ["svg", SVG('<a xlink:href="https://example.com/"><text>x</text></a><use href="#icon"/><image href="p.png" width="1" height="1"/><rect fill="url(#g)"/>')],
-      ["css", '@namespace svg url(http://www.w3.org/2000/svg);\n@font-face { font-family: f; src: url(data:font/woff2;base64,AAAA) }\na[href^="http://"]::after { content: " (" attr(href) ")" }'],
+      ["css", '@namespace svg url(http://www.w3.org/2000/svg);\n@font-face { font-family: f; src: url(data:image/png;base64,AAAA) }\na[href^="http://"]::after { content: " (" attr(href) ")" }'],
     ];
     for (const [extension, text] of passed) expect(check(extension, text), text).toBeUndefined();
   });
@@ -395,9 +396,10 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       "/* theme 'A Name'\n   https://example.com/theme */ p { color: red }",
       // A comment loads nothing, so a quote after a name or `=` inside one passes since round H (refused before 9c9e130).
       '/*image() x="Note:"*/ p { color: red }',
-      "i { background: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' xml:space='preserve'%3E%3C/svg%3E\") }",
     ];
     for (const css of passed) expect(check("css", css), css).toBeUndefined();
+    // An inline svg is a document, so css refuses it with every inline type but a raster image (TASK-019 AC-1).
+    expect(check("css", "i { background: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3C/svg%3E\") }")).toBe("css contains an inline data URL that is not a raster image (css)");
   });
 
   it("PRD-001.R65 security review: a quoted URL refuses after any character but a name or =, so { and ; hide none (TASK-012 AC-4)", () => {
@@ -522,34 +524,55 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     expect(check("svg", SVG('<style>@namespace svg "http://www.w3.org/2000/svg";</style><rect/>'))).toBeUndefined();
   });
 
-  it("TASK-019 AC-1: a data: href off an anchor refuses whatever its type, a fragment, https: anchor or data: image src passes", () => {
+  it("TASK-019 AC-1: inline data passes only as a raster image, in an href off an anchor, css, src or link; an https: use href and a data: anchor behave as before", () => {
+    const INLINE = (extension: string, what: string): string => `${extension} contains an inline data URL that is not a raster image (${what})`;
     const data = "data:image/svg+xml;base64,PHN2Zy8+";
-    const refused = [
+    const href = [
       SVG(`<use href="${data}#x"/>`),
       SVG(`<use xlink:href="${data}#x"/>`),
       SVG(`<image href="${data}"/>`),
       SVG(`<image xlink:href="${data}" width="1" height="1"/>`),
-      SVG('<use href="data:image/png;base64,iVBORw0KGgo="/>'),
-      SVG('<use href="&#100;ata:image/png;base64,AA"/>'),
-      SVG('<use href=" D\tATA:image/png;base64,AA"/>'),
+      SVG('<use href="&#100;ata:text/plain;base64,AA"/>'),
+      SVG('<use href=" D\tATA:image/png;base64,AA"/>'.replace("image/png", "image/svg+xml")),
+      SVG('<use href="DATA:IMAGE/SVG+XML,x"/>'),
+      SVG('<use href="data:,x"/>'),
+      SVG('<use href="data:;base64,AA"/>'),
+      SVG('<use href="data:image/png"/>'),
     ];
-    for (const text of refused) {
-      expect(check("svg", text), text).toBe("svg contains an external resource (href)");
-      expect(check("html", text), text).toBe("html contains an external resource (href)");
+    for (const text of href) {
+      expect(check("svg", text), text).toBe(INLINE("svg", "href"));
+      expect(check("html", text), text).toBe(INLINE("html", "href"));
     }
-    expect(check("html", `<link rel=icon href="${data}">`)).toBe("html contains an external resource (href)");
-    for (const text of [SVG('<use href="#x"/><a href="https://example.com/"><text>x</text></a><a href="data:image/png;base64,AA">x</a>'), SVG('<use href="icons.svg#x"/>')]) {
-      expect(check("svg", text), text).toBeUndefined();
-    }
-    expect(check("html", '<img src="data:image/png;base64,iVBORw0KGgo=" alt="x"><a href="https://example.com/">x</a>')).toBeUndefined();
+    expect(check("html", `<link rel=icon href="${data}">`)).toBe(INLINE("html", "href"));
+    expect(check("svg", SVG('<use href="data:text/html,x"/>'))).toBe("svg contains a data: URL");
+    expect(check("svg", SVG('<use href="https://example.com/x.svg#a"/>'))).toBe("svg contains an external resource (href)");
+    const css = [
+      `<rect filter="url(${data}#f)"/>`,
+      `<rect fill="url(${data}#g)"/>`,
+      `<rect mask="url(${data}#m)"/>`,
+      `<rect style="filter:url('${data}#f')"/>`,
+      `<style>rect{clip-path:url(${data}#c)}</style>`,
+    ];
+    for (const inner of css) expect(check("svg", SVG(inner)), inner).toBe(INLINE("svg", "css"));
+    expect(check("html", `<img src="${data}">`)).toBe(INLINE("html", "src"));
+    expect(check("css", "a { background: url(data:text/html,x) }")).toBe(INLINE("css", "css"));
+    const raster = [
+      SVG('<image width="1" height="1" xlink:href="data:image/png;base64,iVBORw0KGgo="/>'),
+      SVG('<image href="data:image/jpeg;base64,AA"/><image href="data:IMAGE/GIF;base64,AA"/><image href="data:image/webp,AA"/>'),
+      SVG('<rect fill="url(data:image/png;base64,AA)"/>'),
+      SVG('<use href="#x"/><a href="https://example.com/"><text>x</text></a><a href="data:image/png;base64,AA">x</a><a href="data:text/plain,x">y</a>'),
+      SVG('<use href="icons.svg#x"/>'),
+    ];
+    for (const text of raster) expect(check("svg", text), text).toBeUndefined();
+    expect(check("html", '<link rel="icon" href="data:image/png;base64,AA"><img src="data:image/png;base64,iVBORw0KGgo=" alt="x"><a href="https://example.com/">x</a>')).toBeUndefined();
   });
 
   it("TASK-019 AC-2: every extension and media type a browser or preview renders as markup gets the markup check", () => {
     const script = "<p onclick=alert(1)>x</p>";
-    for (const extension of ["svg", "html", "htm", "shtml", "shtm", "xht", "xhtml", "xml", "xsl", "xslt", "rss", "atom", "rdf", "mml"]) {
+    for (const extension of ["svg", "html", "htm", "shtml", "shtm", "xht", "xhtml", "xml", "xsl", "xslt", "rss", "atom", "rdf", "mml", "xhtm", "mathml", "xbl", "xul"]) {
       expect(activeContent(extension, script)?.message, extension).toBe(`${extension} contains an event handler attribute`);
     }
-    for (const mediaType of ["text/html", "text/xml", "application/xml", "text/xsl", "text/x-server-parsed-html", "text/xml-external-parsed-entity", "application/xml-external-parsed-entity", "application/xslt+xml", "application/atom+xml"]) {
+    for (const mediaType of ["text/html", "text/xml", "application/xml", "text/xsl", "text/x-server-parsed-html", "text/xml-external-parsed-entity", "application/xml-external-parsed-entity", "multipart/related", "message/rfc822", "application/xslt+xml", "application/atom+xml"]) {
       expect(activeContent("txt", script, mediaType)?.message, mediaType).toBe("txt contains an event handler attribute");
       expect(isActiveType(mediaType), mediaType).toBe(true);
     }

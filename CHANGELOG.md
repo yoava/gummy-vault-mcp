@@ -23,15 +23,20 @@ described in their
 
 ### Changed
 
-- Upload checks. An svg, html or xml upload is now refused when an `href` or
-  `xlink:href` off an `a` or `area` holds a `data:` URL (an svg `use` or `image`
-  of `data:image/svg+xml`), or when a `<meta http-equiv>` names anything but
-  content-type, content-language, x-ua-compatible or content-security-policy.
-  The markup check also covers the shtml, shtm, xsl, xslt, rss, atom, rdf and
-  mml extensions and the `text/xsl`, `text/x-server-parsed-html` and
-  `text/xml-external-parsed-entity` media types. Inline `data:` images in
-  `src` still pass; an svg that embeds an image through `href="data:image/..."`
-  must link a file instead.
+- Upload checks, on every write route (content, bytes, edit, move) and on
+  the svg parts of Office files. Inline `data:` passes only as a raster image
+  (png, jpeg, gif, webp); any other type, or none, is refused in an `href` or
+  `xlink:href` off an `a` or `area`, in `src` and the other loading
+  attributes, and in css (`url()`, in `style` elements and attributes and in
+  presentation attributes such as `filter` and `mask`). An svg that embeds a
+  png still passes; an inline svg or font no longer does. A `<meta
+  http-equiv>` naming anything but content-type, content-language,
+  x-ua-compatible or content-security-policy is refused. The markup check
+  also covers the shtml, shtm, xhtm, xsl, xslt, rss, atom, rdf, mml, mathml,
+  xbl and xul extensions and the `text/xsl`, `text/x-server-parsed-html`,
+  `text/xml-external-parsed-entity`, `application/xml-external-parsed-entity`,
+  `multipart/related` and `message/rfc822` media types; mht and mhtml are
+  never writable.
 
 ## 0.3.0
 

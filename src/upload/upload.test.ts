@@ -18,7 +18,7 @@ const ODT = "application/vnd.oasis.opendocument.text";
 describe("PRD-001.R65 upload types", () => {
   it("PRD-001.R65: the allowlist and the never list are disjoint", () => {
     expect(NEVER_WRITE.filter((extension) => Object.hasOwn(UPLOAD_TYPES, extension))).toEqual([]);
-    for (const never of ["js", "mjs", "cjs", "docm", "xlsm", "pptm", "zip", "exe", "sh", "xhtml"]) expect(NEVER_WRITE).toContain(never);
+    for (const never of ["js", "mjs", "cjs", "docm", "xlsm", "pptm", "zip", "exe", "sh", "xhtml", "mht", "mhtml"]) expect(NEVER_WRITE).toContain(never);
     for (const safe of ["svg", "html", "htm", "css", "png", "pdf", "docx", "odt", "mp4"]) expect(Object.keys(UPLOAD_TYPES)).toContain(safe);
   });
 

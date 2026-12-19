@@ -215,11 +215,12 @@ an agent upload into `attachments/` only.
 - svg and html are stored and returned as data, never rendered by the
   server: it serves no pages, only JSON MCP responses marked `nosniff`.
   They are opt-in, and every write of svg, html, htm or css, of shtml,
-  shtm, xht, xhtml, xml, xsl, xslt, rss, atom, rdf or mml text, or of any
+  shtm, xht, xhtml, xml, xsl, xslt, rss, atom, rdf, mml, xhtm,
+  mathml, xbl or xul text, or of any
   extension `types` maps to `text/css`, `text/html`, `text/xml`,
   `application/xml`, `text/xsl`, `text/x-server-parsed-html`,
-  `text/xml-external-parsed-entity`, `application/xml-external-parsed-entity`
-  or a `+xml` type (from
+  `text/xml-external-parsed-entity`, `application/xml-external-parsed-entity`,
+  `multipart/related`, `message/rfc822` or a `+xml` type (from
   `bytes`, from `content`, an edit's result, or a move from another
   extension) is refused when it holds something that runs script once
   the file is opened in a browser (see Upload safety); xml gets the
@@ -284,13 +285,14 @@ with that reason, never the content.
   diagram exports) produce svg that refuses.
 - svg, html and css are also refused when a browser would fetch something
   from elsewhere on open: a URL with a scheme or host (`https:`,
-  `http:host`, `//`, `\\`, any scheme but `data:` image, font, audio or
-  video) in `src`, `srcset`, `poster`, `background`, `data`, `manifest`
+  `http:host`, `//`, `\\`, any scheme but an inline `data:` raster image: png,
+  jpeg, gif or webp) in `src`, `srcset`, `poster`, `background`, `data`, `manifest`
   and the like on any element; in an `href` anywhere but an `a` or `area`
-  start tag (so a style sheet `link`, an svg `image` or `use` refuse), and
-  an `href` or `xlink:href` of any `data:` URL on any element but `a` or
-  `area`, whatever its media type (an `image` or `use` of `data:image/svg+xml`
-  loads a document);
+  start tag (so a style sheet `link`, an svg `image` or `use` refuse);
+  inline `data:` of any other type, or of none (`data:,x`), refuses in the
+  same places (an `href` or `xlink:href` off an `a` or `area`, `src` and
+  the other loading attributes, css), as an svg, html or font loads as a
+  document or resource;
   in a css `url()` or `src()` (anywhere in markup text, as presentation
   attributes such as `fill` take one; the name a style sheet's
   `@namespace` declares before its first `{` apart, never in an
@@ -303,8 +305,10 @@ with that reason, never the content.
   `image-set()` through `var()` or `if()`;
   an `xml:base` attribute; `http-equiv` naming Link. css URLs are read as
   a URL parser reads them (escapes undone, leading controls and spaces
-  dropped). Relative references, fragments and inline `data:` images
-  (in `src`, css and the like, not an `href`) pass. An external link passes only where every tag up to it ends one
+  dropped). Relative references, fragments and inline `data:` raster
+  images (png, jpeg, gif, webp: in `src`, css, an `image` or `link` href
+  and the like) pass; an anchor's `data:` href is judged as before. An
+  external link passes only where every tag up to it ends one
   way: no `<` in a tag and no `>` in a quoted value, else it refuses.
 - docx, xlsx, pptx, odt, ods and odp must be strictly structured ZIP files:
   one end record, one disk, no ZIP64, no encryption, stored or deflated

@@ -15,16 +15,22 @@ accepts" line; `r03/release-pass/slice-upload-policy.md` findings 2 to 4).
 Governing: PRD-001 R65; ADR-003 (an extension's content check applies on
 every write route). Where a reading is ambiguous, the check refuses.
 
-- AC-1: an `href` or `xlink:href` holding a `data:` URL, whatever its media
-  type, refuses on every element but `a` and `area` (an svg `use` or `image`
-  of `data:image/svg+xml` loads a document). An `https:` or fragment-only
-  `use` href, an anchor, and a `data:` image in `src` still pass.
+- AC-1: an inline `data:` URL passes only when its media type is a raster
+  image (`image/png`, `image/jpeg`, `image/gif`, `image/webp`, any case); any
+  other type, or none, refuses (as an inline data URL, not an external
+  resource) in an `href` or `xlink:href` off an `a` or `area`, in `src` and
+  the other loading attributes, and in css (`url()` in `style` elements and
+  attributes and in presentation attributes). An anchor's `data:` href is
+  judged as before. A `use` with an `https:` href refuses, as before; a
+  fragment-only `use` href and an anchor pass.
 - AC-2: every extension and media type a browser or a server's preview may
   render as markup gets the markup check. Extensions: svg, html, htm, shtml,
-  shtm, xht, xhtml, xml, xsl, xslt, rss, atom, rdf, mml. Media types:
+  shtm, xht, xhtm, xhtml, xml, xsl, xslt, rss, atom, rdf, mml, mathml, xbl, xul
+  (mht and mhtml join NEVER_WRITE). Media types:
   `text/html`, `text/xml`, `application/xml`, `text/xsl`,
   `text/x-server-parsed-html`, `text/xml-external-parsed-entity`,
-  `application/xml-external-parsed-entity` and any `+xml` type.
+  `application/xml-external-parsed-entity`, `multipart/related`,
+  `message/rfc822` and any `+xml` type.
 - AC-3: `<meta http-equiv>` passes only for content-type, content-language,
   x-ua-compatible and content-security-policy (trimmed, any case); any other
   value, `x-dns-prefetch-control` included, refuses. refresh and Link keep
@@ -59,9 +65,17 @@ adversarial round.
 ## Run log
 
 - Existing fixtures that passed an svg `image` with `href="data:image/png"`
-  (active.test.ts, review.test.ts) now use a file link, as AC-1 refuses them.
+  (active.test.ts) used a file link under the first AC-1; see the fix round.
 - One fixture (`<set x='y http-equiv=z'...>`) now names `title` so it
   still reaches the `attributeName` refusal it tests.
+
+- Fix round (review: Medium, Low 2 to 5): AC-1 became the raster rule above,
+  so the review.test.ts fixture change is reverted and an svg embedding a
+  png passes again; a css font and an inline svg in css now refuse. The
+  markup list gained xhtm, mathml, xbl and xul; mht and mhtml join
+  NEVER_WRITE; `multipart/related` and `message/rfc822` are judged as
+  markup. ehtml and `text/rdf` are left out: no primary source found that
+  a browser renders them as markup.
 
 ## Independent review
 

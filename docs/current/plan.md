@@ -133,6 +133,9 @@ Highest first. An item leaves in the commit that does it.
     - Medium: `dry-run` builds no writer (`src/wiring.ts:82`), so it checks
       no `mv` for `writes: true` and prints "start would accept" where
       `serve` fails after creating the audit log and key (`src/cli.ts:332`).
+    - Low: a `<meta http-equiv=content-type>` or `<meta charset>` naming a
+      legacy multi-byte charset (shift_jis) passes the markup check, but a
+      browser reads other text than the UTF-8 check did (`src/upload/active.ts`).
     - Low: `hostRefusal` passes freebsd and the like; refuse `platform !==
       "linux"` before any audit file is created (`src/cli.ts:145`).
     - Low: `audit.file` or `audit.keyFile` may equal the accepted-state or
