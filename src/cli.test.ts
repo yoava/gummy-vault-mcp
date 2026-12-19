@@ -1,5 +1,5 @@
 import type * as Fs from "node:fs";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -143,13 +143,14 @@ describe("TASK-006 AC-1 (PRD-001.R9): a platform without an open flag", () => {
     ].join("\n");
     const access = `principals:\n  owner: { issuer: https://example.cloudflareaccess.com, email: owner@example.com }\nrules:\n  - { id: owner-all, files: { path: ["**"] }, allow: { owner: [list] } }\n`;
     rules = join(dir, "rules.yaml");
-    writeFileSync(rules, `${head}${access}`);
+    writeFileSync(rules, `${head}${access}`, { mode: 0o600 });
     stated = join(dir, "stated.yaml");
-    writeFileSync(stated, `${head}stateDir: ${join(dir, "state")}\n${access}`);
+    writeFileSync(stated, `${head}stateDir: ${join(dir, "state")}\n${access}`, { mode: 0o600 });
     grants = join(dir, "grants.yaml");
     writeFileSync(
       grants,
       `${head}grants:\n  - issuer: https://example.cloudflareaccess.com\n    email: owner@example.com\n    tools: ["*"]\n    paths: ["**"]\n`,
+      { mode: 0o600 },
     );
   });
 
@@ -252,11 +253,13 @@ describe("TASK-005 AC-1, AC-2, AC-4 (PRD-001.R45): hosts the vault commands refu
     writeFileSync(
       rules,
       `${head}principals:\n  owner: { issuer: https://example.cloudflareaccess.com, email: owner@example.com }\nrules:\n  - { id: owner-all, files: { path: ["**"] }, allow: { owner: [list] } }\n`,
+      { mode: 0o600 },
     );
     grants = join(dir, "grants.yaml");
     writeFileSync(
       grants,
       `${head}grants:\n  - issuer: https://example.cloudflareaccess.com\n    email: owner@example.com\n    tools: ["*"]\n    paths: ["**"]\n`,
+      { mode: 0o600 },
     );
   });
 
@@ -326,5 +329,82 @@ describe("TASK-005 AC-1, AC-2, AC-4 (PRD-001.R45): hosts the vault commands refu
       expect(result.loads).toEqual([rules]);
       expect(result.err.some((l) => l.includes("README"))).toBe(false);
     }
+  });
+});
+
+describe("TASK-006 AC-4 (PRD-001.R9, R47): the configuration file's mode through the commands", () => {
+  let dir: string;
+  let rules: string;
+  let grants: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "gvm-cli-mode-"));
+    mkdirSync(join(dir, "vault"));
+    const head = [
+      `root: ${join(dir, "vault")}`,
+      "audit:",
+      `  file: ${join(dir, "audit.jsonl")}`,
+      `  keyFile: ${join(dir, "audit.key")}`,
+      "cloudflare:",
+      "  teamDomain: https://example.cloudflareaccess.com",
+      "  audience: example-audience",
+      "http:",
+      `  socket: ${join(dir, "mcp.sock")}`,
+      "",
+    ].join("\n");
+    rules = join(dir, "rules.yaml");
+    writeFileSync(
+      rules,
+      `${head}principals:\n  owner: { issuer: https://example.cloudflareaccess.com, email: owner@example.com }\nrules:\n  - { id: owner-all, files: { path: ["**"] }, allow: { owner: [list] } }\n`,
+      { mode: 0o600 },
+    );
+    grants = join(dir, "grants.yaml");
+    writeFileSync(
+      grants,
+      `${head}grants:\n  - issuer: https://example.cloudflareaccess.com\n    email: owner@example.com\n    tools: ["*"]\n    paths: ["**"]\n`,
+      { mode: 0o600 },
+    );
+    chmodSync(rules, 0o664);
+    chmodSync(grants, 0o664);
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  async function runReal(args: readonly string[]) {
+    const { wiring } = await import("./wiring.js");
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await run([...args], { out: (l) => out.push(l), err: (l) => err.push(l) }, {
+      wiring,
+      untilStopped: () => Promise.resolve(),
+      host: { platform: "linux", wsl: "none" },
+    });
+    return { code, out, err };
+  }
+
+  it("TASK-006 AC-4: serve, dry-run, explain and audit refuse a group-writable configuration with one line naming it and the fix", async () => {
+    for (const args of [
+      ["serve", "--config", rules],
+      ["dry-run", "--config", rules],
+      ["explain", "--config", rules, "--as", "owner", "--action", "list", "--path", "a.md"],
+      ["audit", "--config", rules, "--as", "owner"],
+    ]) {
+      const name = args[0] ?? "";
+      expect(await runReal(args), name).toEqual({
+        code: 1,
+        out: [],
+        err: [`${name}: invalid configuration:\n${rules} is writable by group or other; set mode 0600`],
+      });
+    }
+    expect(existsSync(join(dir, "audit.key"))).toBe(false);
+  });
+
+  it("TASK-006 AC-4: diff and migrate-config read a group-writable configuration as before", async () => {
+    expect((await runReal(["diff", "--config", rules])).code).toBe(3);
+    expect((await runReal(["diff", "--config", rules, rules])).out).toEqual(["no widenings"]);
+    const migrated = await runReal(["migrate-config", "--config", grants]);
+    expect([migrated.code, migrated.err]).toEqual([0, []]);
   });
 });

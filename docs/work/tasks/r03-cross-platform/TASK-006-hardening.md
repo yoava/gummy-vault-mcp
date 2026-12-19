@@ -237,7 +237,7 @@ last closes this task.
 | Key | Scope | Status |
 | --- | --- | --- |
 | H1 neutral | `fix(resolver)`: AC-1 to AC-3; `flags.ts`, `fd.ts`, flag users, segment rules, folder check, fork tests, README | landed; Codex review findings fixed |
-| H2 config owner | `fix(config)`: AC-4; `config.ts`, `owner.ts`, `accepted.ts`, `cli.ts` tests, README, runbook | planned |
+| H2 config owner | `fix(config)`: AC-4; `config.ts`, `owner.ts`, `accepted.ts`, `cli.ts` tests, README, runbook | landed |
 | H3 listener | `fix(http)`: AC-5; `listen.ts`, `config.ts` warning, `cli.ts` warnings, tests, example, runbook | planned |
 
 ## Run log
@@ -278,6 +278,18 @@ last closes this task.
     that the configuration is the only file opened.
   - Low: the writer's fork test is one case per operation; on 11c8e61 the
     move from the fork path succeeded.
+- 2026-12-19: H2 landed (AC-4). Its 12 refusal tests failed on 53d8461
+  and pass on the H2 tree; the 7 acceptance cases passed on both.
+  Deviations:
+  - The check sits in `openConfig`, which `loadConfig` and `--prev-config`
+    call; its `owned` argument is required (`DescriptorStat | false`), so
+    each caller chooses, and `readConfigText` (`diff`, `migrate-config`)
+    passes `false`.
+  - `requireOwner`'s owner refusal now names the fix (`chown it to that
+    user`), for the audit files and accepted state too.
+  - `CliDeps.ownerStat` injects the `--prev-config` descriptor stat.
+  - Every test fixture a load reads is written 0600: under umask 002 (the
+    Linux test host) it was 0664, which the check refuses.
 
 ## Independent review
 

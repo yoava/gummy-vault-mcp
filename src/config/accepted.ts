@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 import type { Config } from "../contracts.js";
 import { createFlags, privateReadFlags } from "../fs/flags.js";
-import { requireOwner } from "../fs/owner.js";
+import { GROUP_OTHER_WRITE, requireOwner } from "../fs/owner.js";
 import { type AcceptedConfig, canonicalJson, normalizeConfig } from "../policy/diff.js";
 import { loadRules } from "../policy/rules.js";
 import { errorCode } from "../resolver/fd.js";
@@ -19,8 +19,6 @@ import { isRecord } from "../policy/selectors.js";
 import { uploadExtensions } from "../upload/types.js";
 
 export const ACCEPTED_FILE = "accepted-rules.json";
-
-const GROUP_OTHER_WRITE = 0o022;
 
 /** The parts of a loaded configuration a start accepts. */
 export function acceptedOf(config: Config): AcceptedConfig {

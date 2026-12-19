@@ -1,13 +1,29 @@
-import { access, mkdir, mkdtemp, realpath, rm, rmdir, stat, symlink, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, realpath, rm, rmdir, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ConfigError, DEFAULT_BOUNDS, DEFAULT_TYPES, loadConfig, openConfig, parseConfig, placementProblem, statIdentity } from "./config.js";
+import {
+  ConfigError,
+  DEFAULT_BOUNDS,
+  DEFAULT_TYPES,
+  type DescriptorStat,
+  descriptorStat,
+  loadConfig,
+  openConfig,
+  parseConfig,
+  placementProblem,
+  readConfigResolved,
+  statIdentity,
+} from "./config.js";
+import { hostRootType } from "../fs/root-type.js";
 import { EXT4, V9FS, wsl2RootType } from "../fs/testing.js";
 import { facts } from "../policy/testing.js";
 import { openFileAudit } from "../audit/file-audit.js";
 import { ACCEPTED_FILE, acceptedOf, writeAccepted } from "./accepted.js";
 import { CONVERTED_WARNING } from "./migrate.js";
+
+/** Writes a fixture only its owner may write: the umask may leave a file group-writable, which a load refuses (TASK-006 AC-4). */
+const writePrivate = (path: string, data: string | Uint8Array): Promise<void> => writeFile(path, data, { mode: 0o600 });
 
 const minimal = `
 root: /srv/vault
@@ -145,7 +161,7 @@ describe("configuration file", () => {
 
   it("PRD-001.R47: realpaths the root at load", async () => {
     const path = join(base, "config.yaml");
-    await writeFile(path, minimal.replace("/srv/vault", join(base, "vault", "..", "vault")));
+    await writePrivate(path, minimal.replace("/srv/vault", join(base, "vault", "..", "vault")));
     expect((await loadConfig(path)).root).toBe(join(base, "vault"));
   });
 
@@ -153,7 +169,7 @@ describe("configuration file", () => {
     const path = join(base, "config.yaml");
     const vault = join(base, "vault");
     await symlink(vault, join(base, "alias"));
-    await writeFile(
+    await writePrivate(
       path,
       minimal
         .replace("/srv/vault", vault)
@@ -165,7 +181,8 @@ describe("configuration file", () => {
       (error: unknown) => (error instanceof ConfigError ? error.problems : []),
     );
     expect(problems).toEqual(["audit.file: must be outside root", "audit.keyFile: must be outside root"]);
-    await writeFile(path, minimal.replace("/srv/vault", vault).replace("/etc/gummy/audit.key", "/var/log/gummy/audit.jsonl"));
+    const { audit } = parseConfig(minimal);
+    await writePrivate(path, minimal.replace("/srv/vault", vault).replace(audit.keyFile, audit.file));
     await expect(loadConfig(path)).rejects.toThrow("audit.keyFile: must differ from audit.file");
   });
 
@@ -173,7 +190,7 @@ describe("configuration file", () => {
     const path = join(base, "config.yaml");
     const vault = join(base, "vault");
     await symlink(vault, join(base, "alias"));
-    await writeFile(
+    await writePrivate(
       path,
       minimal
         .replace("/srv/vault", join(base, "alias"))
@@ -196,10 +213,10 @@ describe("configuration file", () => {
 
   it("PRD-001.R9: refuses a missing root, a missing file and invalid UTF-8", async () => {
     const path = join(base, "config.yaml");
-    await writeFile(path, minimal.replace("/srv/vault", join(base, "absent")));
+    await writePrivate(path, minimal.replace("/srv/vault", join(base, "absent")));
     await expect(loadConfig(path)).rejects.toThrow("root: must be an existing folder");
     await expect(loadConfig(join(base, "none.yaml"))).rejects.toThrow(ConfigError);
-    await writeFile(path, new Uint8Array([0xff, 0x0a]));
+    await writePrivate(path, new Uint8Array([0xff, 0x0a]));
     await expect(loadConfig(path)).rejects.toThrow("not readable UTF-8");
   });
 });
@@ -386,10 +403,10 @@ describe("ADR-003 stateDir location", () => {
     await symlink(vault, join(base, "alias"));
     const text = (stateDir: string): string => `${rulesMinimal.replace("/srv/vault", vault)}stateDir: ${stateDir}\n`;
     for (const stateDir of [join(vault, "state"), join(base, "alias"), join(base, "alias", "state"), join(base, "alias", "a", "b")]) {
-      await writeFile(path, text(stateDir));
+      await writePrivate(path, text(stateDir));
       await expect(loadConfig(path)).rejects.toThrow("stateDir: must be outside root");
     }
-    await writeFile(path, text(join(base, "state")));
+    await writePrivate(path, text(join(base, "state")));
     expect((await loadConfig(path)).stateDir).toBe(join(base, "state"));
   });
 });
@@ -409,32 +426,32 @@ describe("ADR-003 codex F2: the configuration file lies outside the vault", () =
     await symlink(join(base, "vault"), join(base, "alias"));
     const text = rulesMinimal.replace("/srv/vault", vault);
     for (const path of [join(vault, "config.yaml"), join(base, "alias", "config.yaml")]) {
-      await writeFile(path, text);
+      await writePrivate(path, text);
       await expect(loadConfig(path)).rejects.toThrow("configuration file: must be outside root");
     }
     // A symlink outside the root to a file inside it is the file inside it.
     await symlink(join(vault, "config.yaml"), join(base, "link.yaml"));
     await expect(loadConfig(join(base, "link.yaml"))).rejects.toThrow("configuration file: must be outside root");
-    await writeFile(join(base, "config.yaml"), text);
+    await writePrivate(join(base, "config.yaml"), text);
     expect((await loadConfig(join(base, "config.yaml"))).root).toBe(vault);
   });
 
   it("ADR-003 codex final recheck A2 (PRD-001.R47, PRD-001.R64): the placement check judges the file that was read", async () => {
     const vault = join(base, "vault");
     const text = rulesMinimal.replace("/srv/vault", vault);
-    await writeFile(join(vault, "planted.yaml"), text);
-    await writeFile(join(base, "outside.yaml"), text);
+    await writePrivate(join(vault, "planted.yaml"), text);
+    await writePrivate(join(base, "outside.yaml"), text);
     const link = join(base, "config.yaml");
     await symlink(join(vault, "planted.yaml"), link);
-    const read = await openConfig(link);
+    const read = await openConfig(link, false);
     // The path is repointed outside the root after the read and before the check.
     await rm(link);
     await symlink(join(base, "outside.yaml"), link);
     expect(await placementProblem(vault, read)).toBe("changed while it was read");
     await rm(link);
     expect(await placementProblem(vault, read)).toBe("changed while it was read");
-    expect(await placementProblem(vault, await openConfig(join(base, "outside.yaml")))).toBeUndefined();
-    expect(await placementProblem(vault, await openConfig(join(vault, "planted.yaml")))).toBe("must be outside root");
+    expect(await placementProblem(vault, await openConfig(join(base, "outside.yaml"), false))).toBeUndefined();
+    expect(await placementProblem(vault, await openConfig(join(vault, "planted.yaml"), false))).toBe("must be outside root");
   });
 });
 
@@ -469,7 +486,7 @@ describe("TASK-005 AC-5: outside-root checks by file identity", () => {
   /** Loads a configuration whose only placement under test is `fields`, from a file outside the root. */
   const load = async (fields: Parameters<typeof configWith>[0]): Promise<readonly string[]> => {
     const path = join(base, "config.yaml");
-    await writeFile(path, configWith(fields));
+    await writePrivate(path, configWith(fields));
     return problemsOf(path);
   };
 
@@ -480,7 +497,7 @@ describe("TASK-005 AC-5: outside-root checks by file identity", () => {
     const rootId = await stat(vault, { bigint: true });
     const identityOf: IdentityOf = async (path) => (path === other ? rootId : stat(path, { bigint: true }));
     const path = join(other, "config.yaml");
-    await writeFile(
+    await writePrivate(
       path,
       configWith({ file: join(other, "audit.jsonl"), keyFile: join(other, "keys", "audit.key"), stateDir: join(other, "state") }),
     );
@@ -494,9 +511,9 @@ describe("TASK-005 AC-5: outside-root checks by file identity", () => {
     expect(await problemsOf(path)).toEqual([]);
     // --prev-config (cli.ts) is placed by placementProblem.
     const prev = join(other, "prev.yaml");
-    await writeFile(prev, configWith({}));
-    expect(await placementProblem(vault, await openConfig(prev), identityOf)).toBe("must be outside root");
-    expect(await placementProblem(vault, await openConfig(prev))).toBeUndefined();
+    await writePrivate(prev, configWith({}));
+    expect(await placementProblem(vault, await openConfig(prev, false), identityOf)).toBe("must be outside root");
+    expect(await placementProblem(vault, await openConfig(prev, false))).toBeUndefined();
   });
 
   it("TASK-005 AC-5 (PRD-001.R19): a symlinked root refuses files under its real path", async () => {
@@ -522,7 +539,7 @@ describe("TASK-005 AC-5: outside-root checks by file identity", () => {
     expect(await load({ stateDir: join(base, "out", "a", "b") })).toEqual([]);
     // The server uses the location it checked: here base/state, not the spelling given.
     const path = join(base, "config.yaml");
-    await writeFile(path, configWith({ stateDir: `${base}/./state` }));
+    await writePrivate(path, configWith({ stateDir: `${base}/./state` }));
     expect((await loadConfig(path)).stateDir).toBe(join(base, "state"));
   });
 
@@ -541,7 +558,7 @@ describe("TASK-005 AC-5: outside-root checks by file identity", () => {
     const rootId = await stat(vault, { bigint: true });
     const identityOf: IdentityOf = (path) => (path === join(base, "magic") ? Promise.resolve(rootId) : stat(path, { bigint: true }));
     const path = join(base, "config.yaml");
-    await writeFile(path, configWith({ file: join(base, "magic", "audit.jsonl"), stateDir: join(base, "magic", "state") }));
+    await writePrivate(path, configWith({ file: join(base, "magic", "audit.jsonl"), stateDir: join(base, "magic", "state") }));
     expect(await problemsOf(path, identityOf)).toEqual([
       "audit.file: opens another place than its resolved path names",
       "stateDir: opens another place than its resolved path names",
@@ -555,7 +572,7 @@ describe("TASK-005 AC-5: outside-root checks by file identity", () => {
     // Lexically inside the root; the kernel follows up out of it first, so these are base/far/...
     const up = join(vault, "up");
     const path = join(base, "config.yaml");
-    await writeFile(path, configWith({ file: `${up}/../audit.jsonl`, keyFile: `${up}/../audit.key`, stateDir: `${up}/../state` }));
+    await writePrivate(path, configWith({ file: `${up}/../audit.jsonl`, keyFile: `${up}/../audit.key`, stateDir: `${up}/../state` }));
     const config = await loadConfig(path);
     expect([config.audit.file, config.audit.keyFile, config.stateDir]).toEqual([
       join(base, "far", "audit.jsonl"),
@@ -589,7 +606,7 @@ describe("TASK-005 AC-5: outside-root checks by file identity", () => {
   it("TASK-005 AC-5 (PRD-001.R9): a location the kernel cannot resolve refuses, naming the field", async () => {
     await symlink(join(base, "none"), join(base, "dangling"));
     await symlink(join(base, "loop"), join(base, "loop"));
-    await writeFile(join(base, "plain"), "");
+    await writePrivate(join(base, "plain"), "");
     expect(await load({ stateDir: join(base, "dangling", "state") })).toEqual(["stateDir: a symlink on its path leads nowhere"]);
     expect(await load({ stateDir: join(base, "dangling") })).toEqual(["stateDir: a symlink on its path leads nowhere"]);
     expect(await load({ stateDir: join(base, "loop", "x") })).toEqual(["stateDir: cannot be resolved (ELOOP)"]);
@@ -598,5 +615,67 @@ describe("TASK-005 AC-5: outside-root checks by file identity", () => {
       "stateDir: has ., .. or an empty name after a missing folder",
     ]);
     expect(await load({ file: `${base}/logs/` })).toEqual(["audit.file: must name a file"]);
+  });
+});
+
+describe("TASK-006 AC-4 (PRD-001.R9, R47): the configuration file's owner and mode", () => {
+  let base: string;
+  let path: string;
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), "config-owner-")));
+    await mkdir(join(base, "vault"));
+    path = join(base, "config.yaml");
+    await writePrivate(path, rulesMinimal.replace("/srv/vault", join(base, "vault")));
+  });
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  /** The problems a load reports, or "loaded". */
+  const problemsOfLoad = (load: Promise<unknown>): Promise<readonly string[] | "loaded"> =>
+    load.then(
+      () => "loaded",
+      (error: unknown) => {
+        if (error instanceof ConfigError) return error.problems;
+        throw error;
+      },
+    );
+
+  /** The descriptor's real stat with `uid` as its owner. */
+  const ownedBy =
+    (uid: number): DescriptorStat =>
+    async (handle) =>
+      Object.assign(await handle.stat(), { uid });
+
+  it.each([0o664, 0o646, 0o666, 0o620, 0o602].map((m) => [m.toString(8), m] as const))("TASK-006 AC-4: mode %s, writable by group or other, is refused with one line naming the file and the fix", async (_octal, mode) => {
+    await chmod(path, mode);
+    expect(await problemsOfLoad(loadConfig(path))).toEqual([`${path} is writable by group or other; set mode 0600`]);
+  });
+
+  it.each([0o600, 0o644, 0o400].map((m) => [m.toString(8), m] as const))("TASK-006 AC-4: mode %s, which only its owner may write, loads", async (_octal, mode) => {
+    await chmod(path, mode);
+    expect(await problemsOfLoad(loadConfig(path))).toBe("loaded");
+  });
+
+  it("TASK-006 AC-4: a file another user owns is refused, checked on the descriptor the text is read from", async () => {
+    await chmod(path, 0o600);
+    const me = process.getuid?.() ?? 0;
+    const line = `${path} is not owned by the server's user; chown it to that user`;
+    expect(await problemsOfLoad(loadConfig(path, statIdentity, hostRootType, ownedBy(me + 1)))).toEqual([line]);
+    expect(await problemsOfLoad(loadConfig(path, statIdentity, hostRootType, ownedBy(me)))).toBe("loaded");
+  });
+
+  it.skipIf(process.getuid?.() === 0)("TASK-006 AC-4 (W30): a file root owns is refused", async () => {
+    await chmod(path, 0o644);
+    expect(await problemsOfLoad(loadConfig(path, statIdentity, hostRootType, ownedBy(0)))).toEqual([
+      `${path} is not owned by the server's user; chown it to that user`,
+    ]);
+  });
+
+  it("TASK-006 AC-4: the owner check runs only when asked; diff's read takes a group-writable file", async () => {
+    await chmod(path, 0o666);
+    expect((await openConfig(path, false)).text).toContain("principals:");
+    expect((await readConfigResolved(path)).root).toBe(join(base, "vault"));
+    await expect(openConfig(path, descriptorStat)).rejects.toThrow(`${path} is writable by group or other; set mode 0600`);
   });
 });
