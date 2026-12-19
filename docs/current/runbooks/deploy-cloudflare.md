@@ -54,12 +54,15 @@ stateDir: /home/notes/.local/state/gummy-vault-mcp
   `http.allowNonLoopback` is true. Keep the Unix socket.
 
 The server's user must own the configuration file and its folder, and no
-one else may write either; pass the file's own path, not a symbolic link.
-A start refuses it otherwise:
+one else may write either. Every folder above them must be owned by that
+user or root and not writable by group or other, unless it is sticky
+(`/tmp`); keep them free of ACLs. Pass the file's own path, not a
+symbolic link. A start refuses it otherwise:
 
 ```sh
 chmod 700 ~/.config/gummy-vault-mcp
 chmod 600 ~/.config/gummy-vault-mcp/config.yaml
+namei -l ~/.config/gummy-vault-mcp/config.yaml  # owner and mode of every folder on the path
 ```
 
 Check what would be served before exposing anything:

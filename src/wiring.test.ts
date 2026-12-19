@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -7,6 +7,27 @@ import { run } from "./cli.js";
 import { validateConfig } from "./config/config.js";
 import { EXT4, heldPaths, V9FS, wsl2RootType } from "./fs/testing.js";
 import { wiring, wiringWith } from "./wiring.js";
+
+/** A configuration serving `root`, its audit files and socket in `base`. */
+function validYaml(root: string, base: string, writes = false): string {
+  return [
+    `root: ${root}`,
+    "audit:",
+    `  file: ${join(base, "audit.jsonl")}`,
+    `  keyFile: ${join(base, "audit.key")}`,
+    "http:",
+    `  socket: ${join(base, "mcp.sock")}`,
+    "cloudflare:",
+    "  teamDomain: https://example.cloudflareaccess.com",
+    "  audience: example-audience",
+    `writes: ${String(writes)}`,
+    "principals:",
+    "  owner: { issuer: https://example.cloudflareaccess.com, email: owner@example.com }",
+    "rules:",
+    '  - { id: owner-all, files: { path: ["**"] }, allow: { owner: [list] } }',
+    "",
+  ].join("\n");
+}
 
 describe.skipIf(process.platform !== "linux")("PRD-001.R33 wiring", () => {
   let root: string;
@@ -42,6 +63,33 @@ describe.skipIf(process.platform !== "linux")("PRD-001.R33 wiring", () => {
   });
 });
 
+describe("TASK-006 AC-4 (PRD-001.R9, R47): the configuration's folder through the real wiring", () => {
+  let base: string;
+
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), "wiring-folder-")));
+  });
+
+  afterEach(async () => {
+    await chmod(base, 0o700);
+    await rm(base, { recursive: true, force: true });
+  });
+
+  it("TASK-006 AC-4 (adversary-2 G3): serve refuses a configuration in a folder group may write, stat'd on the real filesystem", async () => {
+    const file = join(base, "config.yaml");
+    await mkdir(join(base, "vault"));
+    await writeFile(file, validYaml(join(base, "vault"), base), { mode: 0o600 });
+    await chmod(base, 0o770);
+    const err: string[] = [];
+    const code = await run(["serve", "--config", file], { out: () => undefined, err: (l) => err.push(l) }, {
+      wiring: wiringWith(() => Promise.resolve(undefined)),
+      untilStopped: () => Promise.resolve(),
+      host: { platform: "linux", wsl: "none" },
+    });
+    expect([code, err.at(-1)]).toEqual([1, `serve: invalid configuration:\n${file}: its folder ${base} is writable by group or other; move the file to a folder only its owner may write`]);
+  });
+});
+
 describe.skipIf(process.platform !== "linux")("TASK-005 AC-3 (PRD-001.R9): the WSL root allowlist through the real wiring", () => {
   const REFUSAL = `root: filesystem type 0x1021997 is not supported under WSL; keep the vault in the distro's own ext4, btrfs or xfs filesystem (README "Platforms")`;
   const PROC_FD = expect.stringMatching(/^\/proc\/self\/fd\/\d+$/u) as unknown;
@@ -63,28 +111,8 @@ describe.skipIf(process.platform !== "linux")("TASK-005 AC-3 (PRD-001.R9): the W
   /** `serve` under WSL 2 whose statfs answers `types` in order; the run's exit, its last error line and each statfs call. */
   async function serve(types: readonly number[], writes: boolean) {
     const file = join(base, "config.yaml");
-    await writeFile(
-      file,
-      [
-        `root: ${root}`,
-        "audit:",
-        `  file: ${auditFile}`,
-        `  keyFile: ${join(base, "audit.key")}`,
-        "http:",
-        `  socket: ${join(base, "mcp.sock")}`,
-        "cloudflare:",
-        "  teamDomain: https://example.cloudflareaccess.com",
-        "  audience: example-audience",
-        `writes: ${String(writes)}`,
-        "principals:",
-        "  owner: { issuer: https://example.cloudflareaccess.com, email: owner@example.com }",
-        "rules:",
-        '  - { id: owner-all, files: { path: ["**"] }, allow: { owner: [list] } }',
-        "",
-      ].join("\n"),
-      // Private: a load refuses a group-writable configuration, which the umask may leave (TASK-006 AC-4).
-      { mode: 0o600 },
-    );
+    // Private: a load refuses a group-writable configuration, which the umask may leave (TASK-006 AC-4).
+    await writeFile(file, validYaml(root, base, writes), { mode: 0o600 });
     const { rootType, calls } = wsl2RootType(types);
     const err: string[] = [];
     const code = await run(["serve", "--config", file], { out: () => undefined, err: (l) => err.push(l) }, {

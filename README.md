@@ -471,14 +471,19 @@ with that reason, never the content.
 One YAML file outside the root, read once at start; any problem refuses
 the start and lists every problem found. The server's user must own it,
 and group and other must not be able to write it (`chmod 600`). The path
-must name the file itself, not a symbolic link, and its folder must be
-owned by that user or root and not writable by group or other: a note
-the server writes for a caller is a file the user owns, so a link or a
-replaced file could point the start at one. `serve`, `dry-run`,
-`explain` and `audit` refuse the file otherwise, as does a start given
-such a `--prev-config` file, the file checked as opened; a FIFO is
-refused as not a regular file. `diff` and `migrate-config` read without
-these checks. The
+must name the file itself, not a symbolic link. Every folder on the way
+to it, from `/` to the file's real folder and each folder holding a
+symbolic link on the path, must be owned by that user or root and not
+writable by group or other; a folder above the file's own may be
+writable by others when it is sticky (`/tmp`). Each symbolic link on the
+path must be that user's or root's, so system links such as macOS `/var`
+still work. A note the server writes for a caller is a file the user
+owns, so a link or a folder another user could change could point the
+start at one. ACLs are not checked, so keep these folders free of them.
+`serve`, `dry-run`, `explain` and `audit` refuse the file otherwise, as
+does a start given such a `--prev-config` file, the file checked as
+opened; a FIFO is refused as not a regular file. `diff` and
+`migrate-config` read without these checks. The
 file judged outside the root is the file read: a path that names another
 file by the time of the check refuses the start, as does a `--prev-config`
 file inside the root.
