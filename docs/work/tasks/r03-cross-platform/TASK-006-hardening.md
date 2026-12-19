@@ -291,7 +291,7 @@ last closes this task.
   - Every test fixture a load reads is written 0600: under umask 002 (the
     Linux test host) it was 0664, which the check refuses.
 - 2026-12-19: H3 landed (AC-5). Its 18 refusal and predicate tests
-  failed on c2fe7b3 and pass on the H3 tree; the 4 acceptance cases passed
+  failed on the H2 tree and pass on the H3 tree; the 4 acceptance cases passed
   on both. Deviations:
   - `validateConfig` adds no warning to `config.warnings`; `diff` (for the
     new file) and `migrate-config` call `socketModeTooOpen` and print its
@@ -333,6 +333,18 @@ issue, no new route from a refused spelling to an open, walk or git
 probe. A leading space before a device name (` NUL.md`) stays accepted
 on Linux; its Windows parity goes with the native-Windows revision
 (plan backlog item 1).
+
+H2 and H3 review, Fable (same family; other-family: owed, Codex at its
+spend cap), at 4ef2e7c and 2031661: accepted, no High. Each commit built
+and passed alone; removing each check failed only its own tests. M1: the
+runbook's socket folder lacked setgid, so the socket took the server's
+primary group and a non-root cloudflared could not connect (shown on
+Linux); fixed to mode 2750. L1: the configuration's folder is not
+checked, so a writable folder lets someone repoint a symbolic link;
+documented in the README. L3: a stale commit in the Run log; fixed. Not
+changed: L2, `listen` applies any mode but `startServer` is its only
+caller; L4, no symbolic-link configuration test, and a foreign owner
+through `dry-run`, `explain` and `audit` is shown through the mode only.
 
 ## Outcome
 
