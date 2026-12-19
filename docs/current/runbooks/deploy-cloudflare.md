@@ -179,7 +179,8 @@ Route DNS with `cloudflared tunnel route dns <tunnel> mcp.example.com` and
 add the cloudflared service user to the `cloudflared` group named above.
 
 To serve several vaults under one hostname, run one server per vault, give
-each its own socket and `http.paths` (such as `[/notes/mcp]`), and route by
+each its own socket (in its own folder with its own tmpfiles line, as in
+section 2) and `http.paths` (such as `[/notes/mcp]`), and route by
 path; cloudflared passes the path through unchanged and takes the first
 matching rule:
 
