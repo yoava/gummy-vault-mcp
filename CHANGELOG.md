@@ -40,6 +40,13 @@ described in their
   only in a system unit, since a user unit's lands in `/run/user/<uid>`), and a socket inside the vault
   root, where callers could list it.
 
+### Changed
+
+- PDF upload check. The number after the last `startxref` is read as PDF.js
+  reads it, so a comment before the offset counts as no offset and the file
+  passes only if a reader's rebuilt table is safe to trust (as for any
+  unreadable offset).
+
 ## 0.3.0
 
 Breaking changes are marked, each with its migration.

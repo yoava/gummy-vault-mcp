@@ -122,8 +122,6 @@ Highest first. An item leaves in the commit that does it.
       (`src/http/listen.ts:66`).
     - Medium: a note a caller wrote can be passed as the configuration, as
       the server's user owns it (`src/config/config.ts:431`).
-    - Medium: a PDF `startxref` followed by a comment passes without
-      `rebuildable()` (`src/upload/pdf.ts:254`).
     - Low: messages for a `stateDir` with a trailing slash
       (`src/config/config.ts:714`), `socketMode: 0660`
       (`src/config/config.ts:274`), and an `http.origins` trailing slash,

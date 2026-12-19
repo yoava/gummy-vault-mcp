@@ -232,6 +232,24 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
 }
 
 /**
+ * The offset a reader takes from the number after `startxref`, as PDF.js
+ * does (`Document.startXRef`, src/core/document.js): skip space, tab, CR
+ * and LF, then collect bytes 0x20 to 0x39 and `parseInt` them. Anything
+ * else, a comment included, ends the number, so `startxref %c` and then
+ * the offset reads as none. A reader that finds none rebuilds the table,
+ * so that entry is -1, which `checkXref` treats like any unreadable one.
+ */
+function startxrefOffset(text: string, from: number, work: Work): number {
+  let i = from;
+  while ([0x20, 0x09, 0x0d, 0x0a].includes(text.charCodeAt(i))) i += 1;
+  let digits = "";
+  for (let code = text.charCodeAt(i); code >= 0x20 && code <= 0x39; code = text.charCodeAt(++i)) digits += String.fromCharCode(code);
+  work.remaining -= i - from;
+  const value = Number.parseInt(digits, 10);
+  return Number.isNaN(value) ? -1 : value;
+}
+
+/**
  * Refuses a file whose last `startxref` does not lead to cross-reference
  * sections the check can read: a classic `xref` table and its trailer, or
  * a cross-reference stream it decoded, and each `/Prev` or `/XRefStm`
@@ -253,10 +271,8 @@ function checkText(text: string, inflateBytes: number, work: Work): Refusal | un
 function checkXref(text: string, xrefData: ReadonlyMap<number, Buffer>, memberNumbers: ReadonlyMap<number, readonly number[]>, work: Work, rebuildable: () => boolean, linearized: readonly number[]): Refusal | undefined {
   const last = text.lastIndexOf("startxref");
   if (last === -1) return NO_XREF;
-  const first = parseObject(text, last + "startxref".length, work)?.value;
-  if (first?.kind !== "number") return NO_XREF;
   const pending: number[] = [];
-  for (const entry of [first.value, ...linearized]) {
+  for (const entry of [startxrefOffset(text, last + "startxref".length, work), ...linearized]) {
     const at = Number.isInteger(entry) && entry >= 0 && entry < text.length ? skipSpace(text, entry, work) : undefined;
     if (at !== undefined && ((text.startsWith("xref", at) && !isRegular(text.charCodeAt(at + "xref".length))) || headerAt(text, at, work) !== undefined)) pending.push(entry);
     else if (!rebuildable()) return NO_XREF;

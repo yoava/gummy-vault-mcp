@@ -662,6 +662,37 @@ describe("PRD-001.R65 codex: reader-shaped PDFs pass and each cross-reference de
     expect(check(once)).toBeUndefined();
   });
 
+  /** `bytes` with the number after its last `startxref` preceded by `gap`. */
+  const gapped = (bytes: Buffer, gap: string): Buffer => Buffer.from(bytes.toString("latin1").replace(/startxref\n(\d+)\n%%EOF\n$/u, (_, at: string) => `startxref${gap}${at}\n%%EOF\n`), "latin1");
+
+  it("PRD-001.R65 codex: a comment between startxref and its offset refuses unless the body is rebuildable (TASK-018 AC-1)", () => {
+    // PDF.js reads no offset past the comment and rebuilds the table; the chain the offset leads to is never what it reads.
+    expect(check(gapped(updated("(https://example.com/new)"), " %c\n"))).toBe(NO_XREF);
+    expect(check(gapped(compressed(), " %c\n"))).toBe(NO_XREF);
+    expect(check(gapped(classic().writer.bytes(), " %c\n"))).toBeUndefined();
+    expect(check(gapped(classic().writer.bytes(), "\n%c\r"))).toBeUndefined();
+  });
+
+  it("PRD-001.R65 codex: a plain startxref offset is judged as before (TASK-018 AC-2)", () => {
+    expect(check(updated("(https://example.com/new)"))).toBeUndefined();
+    expect(check(compressed())).toBeUndefined();
+    expect(check(classic().writer.bytes())).toBeUndefined();
+  });
+
+  it("PRD-001.R65 codex: the space forms PDF.js reads past startxref still pass, and the offset it parses is the one judged (TASK-018 AC-3)", () => {
+    for (const gap of ["\r\n", " ", "\t\n ", "\n\n\n", "   \r"]) {
+      expect(check(gapped(updated("(https://example.com/new)"), gap))).toBeUndefined();
+      expect(check(gapped(compressed(), gap))).toBeUndefined();
+    }
+    // parseInt stops at the first byte past 0x39, and at the first non-digit.
+    const tail = (suffix: string): Buffer => Buffer.from(updated("(https://example.com/new)").toString("latin1").replace(/(startxref\n\d+)\n%%EOF\n$/u, `$1${suffix}\n%%EOF\n`), "latin1");
+    expect(check(tail(" 7"))).toBeUndefined();
+    expect(check(tail("x"))).toBeUndefined();
+    // A sign or a missing number is no offset: refused unless rebuildable.
+    expect(check(gapped(updated("(https://example.com/new)"), "\n-"))).toBe(NO_XREF);
+    expect(check(gapped(classic().writer.bytes(), "\n-"))).toBeUndefined();
+  });
+
   it("PRD-001.R65 codex: refuses a classic entry at the wrong offset or generation, a malformed entry, and a /Prev to nothing", () => {
     expect(check(classic((writer, n) => (n === 4 ? `${String((writer.offsets.get(4) ?? 0) + 1).padStart(10, "0")} 00000 n \n` : writer.entry(n))).writer.bytes())).toBe(NO_XREF);
     expect(check(classic((writer, n) => (n === 4 ? `${String(writer.offsets.get(4) ?? 0).padStart(10, "0")} 00001 n \n` : writer.entry(n))).writer.bytes())).toBe(NO_XREF);
