@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 import type { Config, ToolName } from "./contracts.js";
 import { acceptedOf, readAccepted, writeAccepted } from "./config/accepted.js";
 import {
+  type DescriptorStat,
+  descriptorStat,
   type IdentityOf,
   openConfig,
   parseConfig,
@@ -34,6 +36,8 @@ export interface CliDeps {
   readonly untilStopped: () => Promise<void>;
   /** Stats a path for the `--prev-config` placement check; real stats when absent. */
   readonly identityOf?: IdentityOf;
+  /** Stats the opened `--prev-config` for its owner check; the real descriptor stat when absent. */
+  readonly ownerStat?: DescriptorStat;
   /** The host the vault commands judge; the running host when absent. */
   readonly host?: Host;
 }
@@ -266,20 +270,15 @@ interface Baseline {
   readonly first?: boolean;
 }
 
-async function baseline(
-  config: Config,
-  prev: string | undefined,
-  io: Output,
-  identityOf: IdentityOf | undefined,
-): Promise<Baseline> {
+async function baseline(config: Config, prev: string | undefined, io: Output, deps: CliDeps): Promise<Baseline> {
   if (config.stateDir !== undefined) {
     if (prev !== undefined) throw new Error("--prev-config: not used when the configuration sets stateDir");
     const previous = await readAccepted(config.stateDir);
     return previous === undefined ? { previous: EMPTY_CONFIG, record: true, first: true } : { previous, record: true };
   }
   if (prev !== undefined) {
-    const read = await openConfig(prev);
-    const placement = await placementProblem(config.root, read, identityOf);
+    const read = await openConfig(prev, deps.ownerStat ?? descriptorStat);
+    const placement = await placementProblem(config.root, read, deps.identityOf);
     if (placement !== undefined) throw new Error(`--prev-config: ${placement}`);
     return { previous: acceptedOf(await withResolvedRoot(parseConfig(read.text))), record: false };
   }
@@ -297,7 +296,7 @@ function unacknowledged(config: Config, base: Baseline): RulesDiff | undefined {
 async function start(command: StartCommand, io: Output, deps: CliDeps): Promise<number> {
   const config = await deps.wiring.loadConfig(command.config);
   for (const warning of config.warnings) io.err(`warning: ${warning}`);
-  const base = await baseline(config, command.prev, io, deps.identityOf);
+  const base = await baseline(config, command.prev, io, deps);
   const pending = unacknowledged(config, base);
   if (command.name === "dry-run") {
     const report = await deps.wiring.dryRun(config);

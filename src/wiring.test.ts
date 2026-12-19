@@ -82,6 +82,8 @@ describe.skipIf(process.platform !== "linux")("TASK-005 AC-3 (PRD-001.R9): the W
         '  - { id: owner-all, files: { path: ["**"] }, allow: { owner: [list] } }',
         "",
       ].join("\n"),
+      // Private: a load refuses a group-writable configuration, which the umask may leave (TASK-006 AC-4).
+      { mode: 0o600 },
     );
     const { rootType, calls } = wsl2RootType(types);
     const err: string[] = [];
