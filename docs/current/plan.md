@@ -43,10 +43,11 @@ Highest first. An item leaves in the commit that does it.
    stateDir against the root by file identity, closing the
    case-insensitive mount gap (WSL drvfs `/mnt/c`: realpath keeps the
    given case, so a differently cased path inside the root passes).
-   TASK-006 slice H1 landed ADR-004 Order of work step 1
-   (platform-neutral fail-closed fixes); its H2 (configuration owner and
-   mode check) and H3 (socket mode bound) wait for W29 to W31.
-   After them: a one-link check on the configuration and accepted-state
+   TASK-006 landed ADR-004 Order of work step 1 (platform-neutral
+   fail-closed fixes), the configuration owner, mode and path check, and
+   the socket mode bound. After it: the same full-path folder walk for
+   `stateDir` and the audit key, still checked one level by path
+   (`accepted.ts`); a one-link check on the configuration and accepted-state
    reads (TASK-005 AC-5's boundary), then an ADR-004 revision for the
    native addon (M2, W2) and CI on all three; Windows parity of a leading
    space before a device name (` NUL.md`, which Windows strips). Development on macOS also fails `make verify` in the

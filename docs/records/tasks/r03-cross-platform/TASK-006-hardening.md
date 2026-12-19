@@ -1,5 +1,5 @@
 ---
-status: active
+status: closed
 release: r03-cross-platform
 number: 006
 size: L
@@ -432,6 +432,23 @@ after a relative link; H2); a file system that ignores ownership passes
 the walk, now in the README (H3). Not attacked here: the `stateDir` and
 audit key folder checks, one level by path (`accepted.ts`).
 
+Reviewer: Codex (other family) for the plan and H1; Fable (same family;
+other-family owed, Codex, Gemini and Grok out) for H2 and H3, an
+adversarial review and three rechecks, the last accepted at 7adde8d.
+Verdict: accepted
+
 ## Outcome
 
-Pending.
+- [x] AC-1: H1, `flags.ts` users refuse without the flag (Run log, H1).
+- [x] AC-2: H1, `validSegment` tests on every platform.
+- [x] AC-3: H1, Linux fork attack tests assert no open.
+- [x] AC-4: `config.test.ts`, `config.descriptor.test.ts`, `wiring.test.ts`
+  and `cli.commands.test.ts`: owner, mode, symlinked leaf, every folder
+  on the path, FIFO, `--prev-config`; `diff` and `migrate-config`
+  unchecked.
+- [x] AC-5: `listen.test.ts`, `config.test.ts`, `server.test.ts`,
+  `cli.test.ts`: 0o660 accepted, 0o604 and 0o666 refused through YAML and
+  a supplied `Config`; `diff` and `migrate-config` warn.
+
+Landed on r03 at 7adde8d under the owner's standing yes ("all-projects
+standing-yes approved-and-reviewed", relayed and verified 2026-12-19).
