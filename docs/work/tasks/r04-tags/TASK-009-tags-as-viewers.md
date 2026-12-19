@@ -526,6 +526,11 @@ No tracker; labels are plan labels, each commit trailed `Task: 009`.
       now opens a block only first on its line, outside containers,
       like `$$`; anything else poisons. 8 tests failed before, pass
       after; `%%a` then a marker line still closes cleanly.
+    - Verified at 2f0da27 at Fable's sizes, 0 hits: fence 5, 6, 8,
+      32, 52, 72; body 2, 3, 31, 51, 71; fm 7, 53, 73; link 0, 3, 41,
+      54, 74; list 4, 42, 55, 75; list2 1, 5, 61, 62, 76; tick 2, 3,
+      63, 77. Regress against d62b3c2 and 8274d20 (seeds 11, 56, 78,
+      body and fm): 0 worse. Linux suite: 1210 passed, exit 0.
   - Speed at 8 MiB after T6, local macOS: 0.5 s nested lists, 0.9 s
     900k distinct tags or link titles, 1.9 s for a loose frontmatter
     marker over a body of tags (two readings scanned; 0.7 s without
