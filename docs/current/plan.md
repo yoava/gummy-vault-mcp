@@ -128,8 +128,6 @@ Highest first. An item leaves in the commit that does it.
       (`src/http/listen.ts:66`).
     - Medium: a note a caller wrote can be passed as the configuration, as
       the server's user owns it (`src/config/config.ts:431`).
-    - Medium: a PDF `startxref` followed by a comment passes without
-      `rebuildable()` (`src/upload/pdf.ts:254`).
     - Medium: `dry-run` builds no writer (`src/wiring.ts:82`), so it checks
       no `mv` for `writes: true` and prints "start would accept" where
       `serve` fails after creating the audit log and key (`src/cli.ts:332`).
