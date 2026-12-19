@@ -3,7 +3,7 @@ import { closeSync, constants as fsConstants, openSync } from "node:fs";
 import { access, chmod, lstat, mkdir, mkdtemp, realpath, rename, rm, rmdir, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ConfigError,
   DEFAULT_BOUNDS,
@@ -815,6 +815,38 @@ describe("TASK-006 AC-4 (PRD-001.R9, R47): the configuration file's owner and mo
       return lstat(path);
     };
     expect(await problemsOfLoad(loadConfig(path, statIdentity, hostRootType, descriptorStat, failing))).toEqual([`${path}: cannot open`]);
+  });
+
+  it("TASK-006 AC-4 (adversary-3 H2): an unsafe / is judged and refused", async () => {
+    const exposedRoot: FolderStat = async (at) => Object.assign(await lstat(at), at === "/" ? { mode: 0o40777 } : {});
+    expect(await problemsOfLoad(loadConfig(path, statIdentity, hostRootType, descriptorStat, exposedRoot))).toEqual([`${path}: folder / on its path ${ANCESTOR_EXPOSED}`]);
+  });
+
+  it("TASK-006 AC-4 (adversary-3 H2): a symbolic link loop on the path is refused, not followed forever", async () => {
+    await symlink(join(base, "loop"), join(base, "loop"));
+    expect(await problemsOfLoad(loadConfig(join(base, "loop", "config.yaml")))).toEqual([`${join(base, "loop", "config.yaml")}: cannot open`]);
+  });
+
+  it("TASK-006 AC-4 (adversary-3 H2): .. after a relative symbolic link steps back along the real path, and that folder is judged", async () => {
+    const exposed = await folder(base, "exposed", 0o777);
+    await folder(exposed, "inner", 0o755);
+    const cfg = await folder(base, "cfg", 0o700);
+    await symlink("../exposed/inner", join(cfg, "l"));
+    await callerNote(exposed, "evil.md");
+    // Built by hand: join would drop `l/..` lexically, as the kernel does not.
+    const file = `${cfg}/l/../evil.md`;
+    expect(await problemsOfLoad(loadConfig(file))).toEqual([`${file}: its folder ${exposed} is writable by group or other; move the file to a folder only its owner may write`]);
+  });
+
+  it("TASK-006 AC-4 (adversary-3 H1): a relative path from a working folder that cannot be read is a configuration error", async () => {
+    const cwd = vi.spyOn(process, "cwd").mockImplementation(() => {
+      throw Object.assign(new Error("uv_cwd"), { code: "ENOENT" });
+    });
+    try {
+      expect(await problemsOfLoad(loadConfig("config.yaml"))).toEqual(["config.yaml: cannot open"]);
+    } finally {
+      cwd.mockRestore();
+    }
   });
 
   it("TASK-006 AC-4 (adversary-2 G1): the open takes the real folder that was checked, not the path as given resolved again", async () => {

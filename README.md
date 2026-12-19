@@ -479,7 +479,9 @@ writable by others when it is sticky (`/tmp`). Each symbolic link on the
 path must be that user's or root's, so system links such as macOS `/var`
 still work. A note the server writes for a caller is a file the user
 owns, so a link or a folder another user could change could point the
-start at one. ACLs are not checked, so keep these folders free of them.
+start at one. ACLs are not checked, so keep these folders free of them,
+and off a file system that ignores ownership (FAT, a mount without
+owners), which reports every folder as the user's own.
 `serve`, `dry-run`, `explain` and `audit` refuse the file otherwise, as
 does a start given such a `--prev-config` file, the file checked as
 opened; a FIFO is refused as not a regular file. `diff` and

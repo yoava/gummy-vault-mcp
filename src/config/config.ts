@@ -482,7 +482,10 @@ interface Step {
 async function safeFolder(path: string, statOf: FolderStat): Promise<string> {
   const leaf = basename(path);
   if (leaf === "" || path.endsWith("/")) throw new ConfigError([`${path}: cannot open`]);
-  const steps = await lookupSteps(isAbsolute(path) ? dirname(path) : `${process.cwd()}/${dirname(path)}`, statOf).catch((error: unknown) => {
+  // process.cwd() throws when the working folder is gone: inside the chain, so the catch maps it.
+  const steps = await Promise.resolve()
+    .then(() => lookupSteps(isAbsolute(path) ? dirname(path) : `${process.cwd()}/${dirname(path)}`, statOf))
+    .catch((error: unknown) => {
     if (error instanceof ConfigError) throw error;
     throw new ConfigError([`${path}: cannot open`]);
   });
