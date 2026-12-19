@@ -53,19 +53,22 @@ stateDir: /home/notes/.local/state/gummy-vault-mcp
 - The server refuses a TCP `host` that is not a loopback literal unless
   `http.allowNonLoopback` is true. Keep the Unix socket.
 
-The server's user must own the configuration file and its folder, and no
+The server's user (or root, for a folder) must own the configuration file and its folder, and no
 one else may write either. Every folder above them must be owned by that
 user or root and not writable by group or other, unless it is sticky
 (`/tmp`); keep them free of ACLs. Pass the file's own path, not a
 symbolic link. A start refuses it otherwise:
 
 ```sh
+chmod go-w ~ ~/.config ~/.local ~/.local/state   # umask 002 creates these 0775, which a start refuses
 chmod 700 ~/.config/gummy-vault-mcp
 chmod 600 ~/.config/gummy-vault-mcp/config.yaml
 namei -l ~/.config/gummy-vault-mcp/config.yaml  # owner and mode of every folder on the path
 ```
 
 Check what would be served before exposing anything:
+
+Commands below write `gummy-vault-mcp` for `node ~/gummy-vault-mcp/dist/cli.js`.
 
 ```sh
 gummy-vault-mcp dry-run --config ~/.config/gummy-vault-mcp/config.yaml
@@ -77,6 +80,26 @@ prints (`start would refuse: set ack: "<hash>"`). Review the widenings it
 lists, set `ack` to that hash, and run dry-run again; it reports that start
 would accept. `gummy-vault-mcp explain --config <file> --as owner --action
 read --path <file>` shows which rules decide one call.
+
+### Upgrade from 0.2
+
+0.3 adds start refusals; fix each before restarting:
+
+1. Configuration: `chown` it to the server's user, `chmod 600` it, and pass
+   its own path, not a symbolic link.
+2. Folders: `chmod go-w` on every folder above the configuration, `stateDir`
+   and `audit.keyFile`, unless sticky (`namei -l <path>` lists them). A
+   folder owned by another user (root allowed) is refused.
+3. Socket: any `http.socketMode` bit for other users (such as `0o666`)
+   refuses the start. Set `socketMode: 0o660`, and make the socket folder
+   `2750 <user> cloudflared` (setgid) in the tmpfiles line of section 2, in
+   place of `0750` without setgid; then `sudo systemd-tmpfiles --create`.
+4. Vault names: files and folders the new name rules refuse (`:`, a `..`
+   prefix, a trailing dot or space, a device name such as `con`, an 8.3
+   shape such as `notes~1.md`) no longer appear; rename them.
+5. Platform: macOS, native Windows and WSL 1 exit 1; under WSL 2 the vault
+   must be on ext4, btrfs or xfs, not `/mnt/c`.
+6. Downgrading to 0.2: remove `http.paths`, which 0.2 refuses as unknown.
 
 ### Upgrade from 0.1
 
@@ -131,6 +154,9 @@ systemctl --user enable --now gummy-vault-mcp
 sudo loginctl enable-linger "$USER"   # keep it running after logout
 journalctl --user -u gummy-vault-mcp -f
 ```
+
+`ExecStart` names the absolute path of the Node 26.15.0 binary (`command -v
+node`); change `/usr/bin/node` if it lives elsewhere.
 
 Keep the audit log and key file under `~/.local/state/gummy-vault-mcp/`,
 outside the vault root.

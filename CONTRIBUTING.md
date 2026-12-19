@@ -37,7 +37,7 @@ HOME.
 
 ## Reporting issues
 
-Include the server version, Node version, transport (stdio or HTTP), your OS
+Include the server version, Node version, transport (HTTP), your OS
 (note WSL setups), and steps to reproduce. For a suspected security issue,
 follow [SECURITY.md](SECURITY.md) and do not open a public issue.
 

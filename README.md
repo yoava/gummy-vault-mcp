@@ -24,9 +24,12 @@ Requires Node 26.15.0 on Linux, or on Windows inside WSL 2 (see
 
 ```sh
 npm ci && npm run build
+chmod 600 config.yaml
+chmod go-w . ~ ~/.config   # every folder above the configuration, stateDir and the audit key: not writable by group or other; `namei -l <path>` lists them
 node dist/cli.js dry-run --config config.yaml   # what would be served, denied counts per rule
 node dist/cli.js serve --config config.yaml     # MCP at /mcp on the configured socket
 node dist/cli.js explain --config config.yaml --as owner --action read --path notes/a.md   # which rules decide
+node dist/cli.js audit --config config.yaml --as owner --list   # what a caller can reach
 node dist/cli.js diff --config old.yaml new.yaml   # what a change widens
 node dist/cli.js migrate-config --config config.yaml   # rewrite 0.1 grants as rules
 node dist/cli.js --version
@@ -51,8 +54,9 @@ into a Linux VM or container from a macOS or Windows host is unsupported.
 
 ### Windows through WSL 2
 
-1. In an administrator PowerShell: `wsl --install -d Ubuntu-24.04`;
-   `wsl --list --verbose` must show the distro at version 2.
+1. In an administrator PowerShell: `wsl --install -d Ubuntu-26.04`;
+   `wsl --list --verbose` must show the distro at version 2. Ubuntu 24.04's
+   coreutils (9.4) is too old for `writes: true`.
 2. In the distro, turn on systemd if it is off: add `[boot]` and
    `systemd=true` to `/etc/wsl.conf`, then run `wsl --shutdown` from
    Windows.
@@ -483,7 +487,7 @@ owns, so a link or a folder another user could change could point the
 start at one. ACLs are not checked, so keep these folders free of them,
 and off a file system that ignores ownership (FAT, a mount without
 owners), which reports every folder as the user's own.
-The same folder checks apply to `audit.keyFile`'s folder, when the key is
+The same folder checks apply to `audit.keyFile`'s folder (not to the audit log's folder, which is not judged), when the key is
 read and when it is created, and to `stateDir` and every folder above it;
 each is then opened in the real folder that was checked. These setups
 are refused, since every folder above them must not be writable by group
