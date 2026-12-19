@@ -133,3 +133,43 @@ Highest first. An item leaves in the commit that does it.
    test, npm and container image.
 12. Further evidence (R54); also a recorded read and write from the
    ChatGPT and Claude mobile apps (the 0.1.0 record covers web only).
+13. Release-pass and TASK-006 review findings, highest first:
+    - High: a write handle opened before `chmod 600` on the configuration
+      survives it (`src/config/config.ts:428`); the docs should say to
+      replace the file, not chmod it.
+    - Medium: the audit log's folder is never judged
+      (`src/config/config.ts:542`, `src/audit/file-audit.ts:35`); add the
+      check.
+    - Medium: the socket's group is not checked under a setgid folder
+      (`src/http/listen.ts:66`).
+    - Medium: `chmod` after bind follows a link swapped into a replaceable
+      folder (`src/http/listen.ts:81`).
+    - Medium: a note a caller wrote can be passed as the configuration, as
+      the server's user owns it (`src/config/config.ts:431`).
+    - Medium: a PDF `startxref` followed by a comment passes without
+      `rebuildable()` (`src/upload/pdf.ts:254`).
+    - Medium: `dry-run` builds no writer (`src/wiring.ts:82`), so it checks
+      no `mv` for `writes: true` and prints "start would accept" where
+      `serve` fails after creating the audit log and key (`src/cli.ts:332`).
+    - Low: `hostRefusal` passes freebsd and the like; refuse `platform !==
+      "linux"` before any audit file is created (`src/cli.ts:145`).
+    - Low: `audit.file` or `audit.keyFile` may equal the accepted-state or
+      configuration file (`src/config/config.ts:544`,
+      `src/config/accepted.ts:106`).
+    - Low: `location` folds `..` past a missing name
+      (`src/fs/trusted-path.ts:168`); `walk` takes no absolute check
+      (`src/fs/trusted-path.ts:62`); no test file.
+    - Low: messages for a `stateDir` with a trailing slash
+      (`src/config/config.ts:714`), `socketMode: 0660`
+      (`src/config/config.ts:274`), and an `http.origins` trailing slash,
+      which never matches (`src/config/config.ts:136`).
+    - Low: upload accepts `use href="data:image/svg+xml..."`, `.xsl` and
+      `.shtml` types, and a dns-prefetch meta (`src/upload/active.ts:58`,
+      `:9`, `:250`).
+    - Low: running as root passes the owner checks
+      (`src/fs/owner.ts:14`); a `close()` rejection hides the refusal
+      (`src/config/config.ts:452`); a missing descendant is reported
+      before the unsafe folder (`src/fs/trusted-path.ts:149`).
+    - Low: pin `ci.yml:17`; add a WSL 2 CI job; the root path is not
+      judged like the configuration (`src/config/config.ts:528`);
+      root-type on Docker Desktop.
