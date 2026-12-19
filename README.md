@@ -1,4 +1,5 @@
-# Gummy Vault MCP
+<!-- Lockup files: Gummy brand kit at 79641fd. -->
+# <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/vault-mcp-white.svg"><img src="docs/assets/brand/vault-mcp-color.svg" alt="Gummy Vault MCP" height="48"></picture>
 
 [![ci](https://github.com/yoava/gummy-vault-mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yoava/gummy-vault-mcp/actions/workflows/ci.yml)
 [![version](https://img.shields.io/github/v/tag/yoava/gummy-vault-mcp?sort=semver&label=version)](https://github.com/yoava/gummy-vault-mcp/tags)
@@ -548,6 +549,16 @@ documents every option. Access is set by rules
   settings. The first start needs the ack `diff --config <file>` prints,
   as does the first start after an upgrade from a state recorded without
   uploads, bounds or origins.
+
+## Security
+
+Report a vulnerability privately; see [SECURITY.md](SECURITY.md). Do not open
+a public issue for one.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Documentation
 

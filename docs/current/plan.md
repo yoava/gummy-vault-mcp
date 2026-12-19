@@ -131,7 +131,5 @@ Highest first. An item leaves in the commit that does it.
 9. Other ways in: stdio (R18), OIDC issuers (R26), static tokens (R28).
 10. Packaging for publish (D-03): `bin`, `files` allowlist, tarball smoke
    test, npm and container image.
-11. Community files and README template (D-04), with the kit's
-    Vault MCP icon and lockup copied from the brand kit at 79641fd.
 12. Further evidence (R54); also a recorded read and write from the
    ChatGPT and Claude mobile apps (the 0.1.0 record covers web only).
