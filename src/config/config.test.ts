@@ -162,7 +162,8 @@ describe("configuration file", () => {
       (error: unknown) => (error instanceof ConfigError ? error.problems : []),
     );
     expect(problems).toEqual(["audit.file: must be outside root", "audit.keyFile: must be outside root"]);
-    await writePrivate(path, minimal.replace("/srv/vault", vault).replace("/etc/gummy/audit.key", "/var/log/gummy/audit.jsonl"));
+    const { audit } = parseConfig(minimal);
+    await writePrivate(path, minimal.replace("/srv/vault", vault).replace(audit.keyFile, audit.file));
     await expect(loadConfig(path)).rejects.toThrow("audit.keyFile: must differ from audit.file");
   });
 
@@ -672,7 +673,7 @@ describe("TASK-006 AC-5 (PRD-001.R9, W31): the socket mode at load", () => {
   });
 
   const withMode = (mode: string): string =>
-    rulesMinimal.replace("/srv/vault", join(base, "vault")).replace("  socket: /run/gummy/mcp.sock\n", `  socket: /run/gummy/mcp.sock\n  socketMode: ${mode}\n`);
+    rulesMinimal.replace("/srv/vault", join(base, "vault")).replace("http:\n", `http:\n  socketMode: ${mode}\n`);
 
   it.each(["0o604", "0o666"])("TASK-006 AC-5: loadConfig refuses socket mode %s as a configuration error", async (mode) => {
     const path = join(base, "config.yaml");
