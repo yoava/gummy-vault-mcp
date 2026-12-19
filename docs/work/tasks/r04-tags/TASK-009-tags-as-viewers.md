@@ -47,12 +47,25 @@ Primary sources, read 2026-12-18:
 A tag is now sure (a viewer reads it), maybe (a viewer might) or absent.
 A `tag` selector is true when a sure tag matches, unknown when only a
 maybe tag matches, false otherwise; so a construct no source settles makes
-a `tag` deny and a `not tag` limit both match (fail closed). Choices made
-where the sources are silent, each fail closed:
+a `tag` deny and a `not tag` limit both match (fail closed).
+
+Guarantees, which bound every choice below (W88 default; the choices
+alone did not converge over six review rounds):
+
+1. No dropped tag. A separate pass reads every `#` run in the body,
+   ignoring context (code, HTML, math, comments, links): its tag
+   characters, and each shorter tag a viewer may end it at (the choices on
+   punctuation and underscores below). Each one the scanner does not call
+   sure is maybe. A note that still starts with a byte order mark after
+   decoding strips one (Obsidian strips a second) has unknown properties
+   and tags.
+
+Choices made where the sources are silent, each fail closed:
 
 - Code blocks: only a closed top-level fence (opener at most 3 spaces
   indented, no container prefix, every line at least as indented as the
-  opener) holds no tag (Search page). An unclosed fence, a fence inside a
+  opener) holds no tag (Search page); guarantee 1 still keeps its tags
+  maybe, and text after its closer may be sure. An unclosed fence, a fence inside a
   block quote or list prefix (a task box included), a fence closer
   holding a list marker (it opens the new item's fence), and a possibly indented code block give
   maybe tags. A backtick run with a backtick after it on its line (no
@@ -145,8 +158,10 @@ where the sources are silent, each fail closed:
 Acceptance:
 
 - AC-1: A `#tag` only inside a closed top-level fenced code block (backtick
-  or tilde) is not a tag: a `not tag` limit matches the note and a `tag`
-  deny does not (`facts.ts`, `selectors.ts`).
+  or tilde) is never sure: it is maybe, so a `not tag` limit matches the
+  note and so does a `tag` deny (guarantee 1). Every `#` run in the body
+  is a sure or maybe tag; a second byte order mark makes tags unknown
+  (`facts.ts`, `markdown-tags.ts`).
 - AC-2: A tag only in an uncertain inline construct (inline code, `%%`
   or HTML comment, inline HTML, math, wikilink, a `#` after a non-space,
   an uncertain terminator) is maybe; the `tag` selector over it is

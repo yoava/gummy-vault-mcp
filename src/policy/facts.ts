@@ -100,10 +100,10 @@ export function pathFacts(rel: string, kind: "file" | "folder"): Pick<FileFacts,
  * writer's callback). `markdown` is the caller's answer to whether the
  * file's configured media type is text/markdown. Non-Markdown files and
  * notes without frontmatter have known-empty properties; unreadable bytes,
- * ciphertext, invalid UTF-8, unparseable frontmatter, a duplicate or
- * non-string top-level key, a YAML merge key (`<<`) anywhere, frontmatter
- * over MAX_FRONTMATTER_BYTES, and notes over `maxBytes` make properties and
- * tags unknown (ADR-003). Where readers may split frontmatter differently
+ * ciphertext, invalid UTF-8, a second byte order mark, unparseable
+ * frontmatter, a duplicate or non-string top-level key, a YAML merge key
+ * (`<<`) anywhere, frontmatter over MAX_FRONTMATTER_BYTES, and notes over
+ * `maxBytes` make properties and tags unknown (ADR-003). Where readers may split frontmatter differently
  * (`otherSplits`), a tag is sure only when every split makes it sure, and
  * a split whose tags are unknown makes the note's tags unknown. A tag or
  * frontmatter key with more than MAX_MARK_RUN combining marks in a row
@@ -119,6 +119,8 @@ export function contentFacts(bytes: Uint8Array | undefined, markdown: boolean, m
   } catch {
     return { ...UNKNOWN, encrypted };
   }
+  // Decoding strips one byte order mark; Obsidian strips a second, other readers none: where the note starts is unsettled.
+  if (text.startsWith("\uFEFF")) return { ...UNKNOWN, encrypted };
   // A reader that ends lines at a lone CR may find other frontmatter, so its declared tags are unknown.
   if (text.startsWith("---") && /\r(?!\n)/u.test(text)) return { ...UNKNOWN, encrypted };
   const split = splitFrontmatter(text);

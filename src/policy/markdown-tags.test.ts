@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 
 import type { AccessRules, FileFacts } from "../contracts.js";
 import { contentFacts } from "./facts.js";
+import { bodyTags } from "./markdown-tags.js";
 import { loadRules } from "./rules.js";
+import { HASH_TAG, isDigits } from "./tags.js";
 import { byEmail, facts, ISSUER } from "./testing.js";
 
 const BOUND = 4 * 1024 * 1024;
@@ -42,16 +44,16 @@ function refusing(text: string): readonly string[] {
   return decision.allowed ? [] : decision.rules;
 }
 
-describe("TASK-009 AC-1: a closed top-level fence holds no tag", () => {
-  it("TASK-009 AC-1 (PRD-001.R62): a tag only in a backtick or tilde fence is not a tag", () => {
-    expect(read("Text\n```\n#public #secret\n```\n")).toEqual({ sure: [], maybe: [] });
-    expect(read("~~~~ js\n#public\n~~~\n~~~~\nafter #real\n")).toEqual({ sure: ["real"], maybe: [] });
-    expect(read("- step\n  ```sh\n  echo #public\n  ```\n- next #real\n")).toEqual({ sure: ["real"], maybe: [] });
+describe("TASK-009 AC-1: a closed top-level fence holds no sure tag", () => {
+  it("TASK-009 AC-1 (PRD-001.R62): a tag only in a backtick or tilde fence is maybe, never sure", () => {
+    expect(read("Text\n```\n#public #secret\n```\n")).toEqual({ sure: [], maybe: ["public", "secret"] });
+    expect(read("~~~~ js\n#public\n~~~\n~~~~\nafter #real\n")).toEqual({ sure: ["real"], maybe: ["public"] });
+    expect(read("- step\n  ```sh\n  echo #public\n  ```\n- next #real\n")).toEqual({ sure: ["real"], maybe: ["public"] });
   });
 
-  it("TASK-009 AC-1 (PRD-001.R7): a not-tag limit matches the note and a tag deny does not", () => {
+  it("TASK-009 AC-1 (PRD-001.R7): a not-tag limit matches the note, and a tag deny matches too", () => {
     expect(refusing("```\n#public\n```\n")).toEqual(["public-only"]);
-    expect(refusing("#public\n```\n#secret\n```\n")).toEqual([]);
+    expect(refusing("#public\n```\n#secret\n```\n")).toEqual(["secret"]);
     expect(refusing("#public\n")).toEqual([]);
   });
 });
@@ -542,7 +544,7 @@ describe("TASK-009 AC-4: frontmatter", () => {
   it("TASK-009 AC-4 (PRD-001.R7): with a loose marker, a #tag in a fence that only the frontmatter split closes is maybe", () => {
     // Read as one body, the fence opened in the YAML closes at the body's first fence line, leaving #x as prose.
     expect(read("--- \ntags: [a]\nnote: |\n  ```\n---\n```\n#x\n```\n")).toEqual({ sure: [], maybe: ["a", "x"] });
-    expect(read("---\ntags: [a]\nnote: |\n  ```\n---\n```\n#x\n```\n")).toEqual({ sure: ["a"], maybe: [] });
+    expect(read("---\ntags: [a]\nnote: |\n  ```\n---\n```\n#x\n```\n")).toEqual({ sure: ["a"], maybe: ["x"] });
   });
 
   it("TASK-009 AC-4 (PRD-001.R7): a note opening with a marker and holding a lone CR has unknown tags", () => {
@@ -552,7 +554,7 @@ describe("TASK-009 AC-4: frontmatter", () => {
 
   it("TASK-009 AC-1 (PRD-001.R7): with a lone CR, a #tag on a fenced line is maybe", () => {
     expect(read("x\r```\n#secret\n```\n")).toEqual({ sure: [], maybe: ["secret"] });
-    expect(read("```\n#secret\n```\n")).toEqual({ sure: [], maybe: [] });
+    expect(read("```\n#secret\n```\n")).toEqual({ sure: [], maybe: ["secret"] });
   });
 
   it.each([
@@ -640,6 +642,62 @@ describe("TASK-009 AC-6: linear scanning", () => {
 
   it("TASK-009 AC-6: a 1 MiB note of escaped reference labels is read in under a second", () => {
     expect(fastest(`[${"\\a".repeat(500_000)}\n#a`)).toBeLessThan(1000);
+  });
+});
+
+/** A deterministic generator of notes from `parts`, so a property test reads the same notes every run. */
+function notes(seed: number, count: number, parts: readonly string[]): string[] {
+  let state = seed >>> 0;
+  const next = (): number => {
+    state = (Math.imul(state ^ (state >>> 15), 2246822507) + 0x9e3779b9) >>> 0;
+    return ((state ^ (state >>> 13)) >>> 0) / 4294967296;
+  };
+  const pick = (): string => parts[Math.floor(next() * parts.length)] ?? "";
+  return Array.from({ length: count }, () => {
+    // Lines of one to three parts, so a line is often a whole fence, marker or tag.
+    const lines = Array.from({ length: 2 + Math.floor(next() * 8) }, () =>
+      Array.from({ length: 1 + Math.floor(next() * 3) }, pick).join(""),
+    );
+    return lines.join("\n");
+  });
+}
+
+describe("TASK-009 no dropped tag (Fable adversary 5, findings 1 to 3)", () => {
+  it.each([
+    ["a table row starting with a tilde fence", "a|b\n-|-\n~~~ c|d\n#x\n~~~"],
+    ["a table row starting with a backtick fence", "a|b\n:-|-:\n``` e|f\n#x\n```"],
+    ["a table row holding a comment marker", "a|b\n-|-\n%%|\n%%\n~~~\n#x\n~~~\n%%\n"],
+    ["a math marker that is a lazy line of a list item", "- a\n$$\n\n$$\n~~~ $$\n#x\n~~~"],
+  ])("TASK-009 AC-3 (PRD-001.R7): a tag a viewer reads after %s is never dropped", (_, text) => {
+    expect(read(text)).toEqual({ sure: [], maybe: ["x"] });
+  });
+
+  it.each([
+    ["frontmatter", "\uFEFF\uFEFF---\ntags: [x]\n---\n"],
+    ["a fence", "\uFEFF\uFEFF~~~\n~~~\n#x\n~~~"],
+    ["indented code", "\uFEFF\uFEFF    #x"],
+  ])("TASK-009 AC-4 (PRD-001.R7): a second byte order mark before %s makes tags unknown", (_, text) => {
+    expect(read(text)).toBe("unknown");
+  });
+
+  it("TASK-009 AC-1 (PRD-001.R7): every hash run a viewer's tag syntax could read is a sure or maybe tag", () => {
+    const parts = [
+      ...["#x", " #x", "#y", " #y ", "#x_", "_a", "__", "\n", "\n", "\n\n", " ", "    ", "\t", "- ", "> ", "1. ", "2. "],
+      ...["~~~", "```", "~~~~", "`", "``", "[a]", "[a]:", "[^1]:", "](", ")", '"', "'", "<", ">", "\\", "[[", "]]"],
+      ...["%%", "$$", "$", "<!--", "-->", "<div>", "<b c=\"", "---", "|", "-|-", "a|b", "# ", "*", "\r\n", "\uFEFF"],
+      ...["\u00A0", "\f", "b", "c d"],
+    ];
+    const missed: string[] = [];
+    for (const note of notes(72, 20_000, parts)) {
+      const found = bodyTags(note);
+      if (found === undefined) continue;
+      const read = new Set([...found.sure, ...found.maybe]);
+      for (const match of note.matchAll(HASH_TAG)) {
+        const tag = match[1] ?? "";
+        if (!isDigits(tag) && !read.has(tag)) missed.push(`${JSON.stringify(note)}: ${tag}`);
+      }
+    }
+    expect(missed.slice(0, 5)).toEqual([]);
   });
 });
 

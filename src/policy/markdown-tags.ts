@@ -10,6 +10,10 @@
  * end; every other tag is maybe, so a selector over it is unknown and
  * every limit and deny using it matches (fail closed). Where the scanner
  * cannot tell where a construct ends, every later line is maybe.
+ *
+ * Guarantee: no dropped tag. A separate pass reads every "#" run in the
+ * body, ignoring context; each one the scanner does not call sure is maybe,
+ * so a misread construct can make a tag maybe but never absent.
  */
 import { HASH_TAG, isDigits, isSureTagBody, unsurePrefix } from "./tags.js";
 
@@ -65,6 +69,47 @@ type Reference =
  */
 export function bodyTags(body: string): BodyTags | undefined {
   if (!body.includes("#")) return { sure: [], maybe: [] };
+  const scanned = scanTags(body);
+  const candidates = tagCandidates(body);
+  if (scanned === undefined || candidates === undefined) return undefined;
+  const sure = new Set(scanned.sure);
+  const maybe = new Set(scanned.maybe);
+  for (const tag of candidates) if (!sure.has(tag)) maybe.add(tag);
+  return { sure: [...sure], maybe: [...maybe] };
+}
+
+/**
+ * Every tag a viewer's tag syntax could read in `body`, wherever it sits:
+ * each "#" run's tag characters and each shorter tag a viewer may end it
+ * at. Undefined when a tag has more than MAX_EMPHASIS_ENDS possible ends.
+ */
+function tagCandidates(body: string): string[] | undefined {
+  const found = new Set<string>();
+  /** Per distinct tag, without and with a double underscore before it: already read. */
+  const seen = [new Set<string>(), new Set<string>()] as const;
+  /** Whether a double underscore came since the last empty line, which ends every paragraph. */
+  let strongSeen = false;
+  for (const line of body.split(/\r\n|\r|\n/u)) {
+    const strongBefore = strongSeen;
+    const firstStrong = line.indexOf("__");
+    strongSeen = line === "" ? false : strongSeen || firstStrong >= 0;
+    if (!line.includes("#")) continue;
+    for (const match of line.matchAll(HASH_TAG)) {
+      const tag = match[1] ?? "";
+      const strong = strongBefore || (firstStrong >= 0 && firstStrong < match.index);
+      const done = seen[strong ? 1 : 0];
+      if (done.has(tag)) continue;
+      done.add(tag);
+      const ends = emphasisEnds(tag, strong);
+      if (ends === undefined) return undefined;
+      for (const part of [tag, unsurePrefix(tag), ...ends]) if (part !== undefined && part !== "" && !isDigits(part)) found.add(part);
+    }
+  }
+  return [...found];
+}
+
+/** The line scanner's sure and maybe tags; undefined as for bodyTags. */
+function scanTags(body: string): BodyTags | undefined {
   const lines = body.split(/\r\n|\r|\n/u);
   const { classes, ranges } = classify(lines);
   // CommonMark ends a line at a lone CR; a viewer that does not would read other blocks.

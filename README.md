@@ -484,18 +484,20 @@ documents every option. Access is set by rules
   `extension` only; limits and denies may also select by frontmatter
   `property`, `tag` and `gitCrypt`, combined with `all`, `any` and `not`.
   Tags are read as Obsidian reads them: the frontmatter `tags` list and
-  `#tag` in prose after a space or line start; none inside a closed
-  fenced code block. A tag a viewer might read differently (inline code,
-  comments, HTML, math, links and reference definitions, a `#` after
-  punctuation, the legacy `tag` key, frontmatter whose markers or keys
-  readers may take another way) makes a `tag` selector naming it unknown,
+  `#tag` in prose after a space or line start. Every other `#tag` in the
+  body, one inside a closed fenced code block included, is maybe, so a
+  misread never drops a tag. A tag a viewer might read differently
+  (inline code, comments, HTML, math, links and reference definitions, a
+  `#` after punctuation, the legacy `tag` key, frontmatter whose markers
+  or keys readers may take another way) makes a `tag` selector naming it unknown,
   so a limit or deny using it matches whether or not it sits under `not`.
   A tag ending in an underscore run that may close emphasis (`_a #x_`)
   is maybe, and so is the part before the run; after `__` earlier in
   its paragraph, so is a tag holding `__` (`__ #x__a`) and each part
   before such a run. A tag or frontmatter key
   with more than 30 combining marks in a row, or a tag with more than 30
-  such underscore runs, makes the note's tags unknown.
+  such underscore runs, makes the note's tags unknown; so does a second
+  byte order mark at the note's start.
   A selector nests at most 32 deep and expands to at most 10,000 tests,
   counting named selectors as written out; a `property` value must be a
   finite number, a string, a boolean or null.
