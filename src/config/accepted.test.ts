@@ -248,6 +248,13 @@ describe("TASK-015 (PRD-001.R9, R47): every folder above stateDir is judged", ()
     expect((await readAccepted(bad))?.root).toBe("/srv/elsewhere");
   });
 
+  it("TASK-016 AC-5: .. after a missing folder is refused by the walk before writeAccepted creates anything", async () => {
+    const base = realpathSync(dir);
+    const state = `${base}/missing/../state`;
+    await expect(writeAccepted(state, accepted)).rejects.toThrow("has .. after a missing folder");
+    expect(readdirSync(base)).toEqual([]);
+  });
+
   it("TASK-015 AC-1, AC-3: the folders passed before a missing component are judged: a missing folder, a dangling link, a link to a missing folder", async () => {
     const base = realpathSync(dir);
     const exposed = folder(base, "exposed", 0o777);

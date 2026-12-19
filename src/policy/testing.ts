@@ -114,7 +114,7 @@ rules:
 
 export function fixtureConfig(root: string, rules = FIXTURE_RULES): Config {
   return parseConfig(`root: ${root}
-audit: { file: /var/log/audit.jsonl, keyFile: /etc/audit.key }
+audit: { file: /var/lib/audit.jsonl, keyFile: /etc/audit.key }
 http: { socket: /run/mcp.sock }
 cloudflare: { teamDomain: "https://example.cloudflareaccess.com", audience: example }
 writes: true

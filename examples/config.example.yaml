@@ -50,8 +50,9 @@ bounds:
   timeMs: 15000              # longest time one request may take
 
 # Audit log (required). Both paths absolute, distinct, and outside root.
+# Keep the log out of /var/log (stock Ubuntu: root:syslog 0775, refused).
 audit:
-  file: /var/log/gummy-vault-mcp/audit.jsonl   # append-only JSON lines
+  file: /var/lib/gummy-vault-mcp/audit.jsonl   # append-only JSON lines
   keyFile: /etc/gummy-vault-mcp/audit.key      # secret for hashing denied paths
 
 # HTTP listener (required). Set socket, or host and port; not both.
