@@ -514,6 +514,9 @@ documents every option. Access is set by rules
   refuses the start. A converted file has no upload types unless it lists
   `uploadTypes`, and a caller with `move` in two grants may now move
   between them, which the start warns about.
+- `http.socketMode` (default `0o600`) may give the socket's group access,
+  such as `0o660` for the `cloudflared` group, but no bit for other users:
+  a start refuses such a mode, and `diff` and `migrate-config` warn about it.
 - `uploadTypes` narrows the types `create` may write from bytes; see
   Uploads.
 - `stateDir` (outside the root, writable only by the server's user) keeps

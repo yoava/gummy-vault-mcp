@@ -660,3 +660,38 @@ describe("TASK-006 AC-4 (PRD-001.R9, R47): the configuration file's owner and mo
     await expect(openConfig(path, descriptorStat)).rejects.toThrow(`${path} is writable by group or other; set mode 0600`);
   });
 });
+
+describe("TASK-006 AC-5 (PRD-001.R9, W31): the socket mode at load", () => {
+  const SOCKET_PROBLEM = "http.socketMode: gives other users access to the socket, which serve refuses; set 0o600, or 0o660 for a group";
+  let base: string;
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), "config-socket-")));
+    await mkdir(join(base, "vault"));
+  });
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  const withMode = (mode: string): string =>
+    rulesMinimal.replace("/srv/vault", join(base, "vault")).replace("http:\n", `http:\n  socketMode: ${mode}\n`);
+
+  it.each(["0o604", "0o666"])("TASK-006 AC-5: loadConfig refuses socket mode %s as a configuration error", async (mode) => {
+    const path = join(base, "config.yaml");
+    await writePrivate(path, withMode(mode));
+    const refused = await loadConfig(path).then(
+      () => [],
+      (error: unknown) => (error instanceof ConfigError ? error.problems : [String(error)]),
+    );
+    expect(refused).toEqual([SOCKET_PROBLEM]);
+  });
+
+  it("TASK-006 AC-5: loadConfig accepts a 0o660 group socket", async () => {
+    const path = join(base, "config.yaml");
+    await writePrivate(path, withMode("0o660"));
+    expect((await loadConfig(path)).http.socketMode).toBe(0o660);
+  });
+
+  it("TASK-006 AC-5: parsing, which diff and migrate-config use, accepts the older wide mode", () => {
+    expect(parseConfig(withMode("0o666")).http.socketMode).toBe(0o666);
+  });
+});

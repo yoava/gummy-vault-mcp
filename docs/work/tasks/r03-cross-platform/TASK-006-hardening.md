@@ -238,7 +238,7 @@ last closes this task.
 | --- | --- | --- |
 | H1 neutral | `fix(resolver)`: AC-1 to AC-3; `flags.ts`, `fd.ts`, flag users, segment rules, folder check, fork tests, README | landed; Codex review findings fixed |
 | H2 config owner | `fix(config)`: AC-4; `config.ts`, `owner.ts`, `accepted.ts`, `cli.ts` tests, README, runbook | landed |
-| H3 listener | `fix(http)`: AC-5; `listen.ts`, `config.ts` warning, `cli.ts` warnings, tests, example, runbook | planned |
+| H3 listener | `fix(http)`: AC-5; `listen.ts`, `config.ts` warning, `cli.ts` warnings, tests, example, runbook | landed |
 
 ## Run log
 
@@ -290,6 +290,17 @@ last closes this task.
   - `CliDeps.ownerStat` injects the `--prev-config` descriptor stat.
   - Every test fixture a load reads is written 0600: under umask 002 (the
     Linux test host) it was 0664, which the check refuses.
+- 2026-12-19: H3 landed (AC-5). Its 18 refusal and predicate tests
+  failed on c2fe7b3 and pass on the H3 tree; the 4 acceptance cases passed
+  on both. Deviations:
+  - `validateConfig` adds no warning to `config.warnings`; `diff` (for the
+    new file) and `migrate-config` call `socketModeTooOpen` and print its
+    line, so they print no other load warning (`migrate-config` would
+    otherwise tell the reader to run itself).
+  - `socketModeTooOpen` takes the `http` settings and is false without a
+    socket: a TCP listener has no mode to judge.
+  - The socket line is one constant, `SOCKET_MODE_TOO_OPEN`, shared by the
+    load problem, the `startServer` error and the warning.
 
 ## Independent review
 
