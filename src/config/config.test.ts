@@ -1154,3 +1154,73 @@ describe("TASK-016 AC-4 (PRD-001.R9, R47): the configuration, audit log, key and
     expect(await problems()).toEqual(["audit.file: must differ from the configuration file"]);
   });
 });
+
+describe("TASK-017 AC-1, AC-2 (PRD-001.R22, PRD-001.R9): the socket's folder is judged at load", () => {
+  let base: string;
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), "config-sockdir-")));
+    await mkdir(join(base, "vault"), { mode: 0o700 });
+  });
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  const configFor = (socket: string): string =>
+    rulesMinimal
+      .replace("/srv/vault", join(base, "vault"))
+      .replace(/^ {2}file: .*$/mu, `  file: ${join(base, "audit.jsonl")}`)
+      .replace(/^ {2}keyFile: .*$/mu, `  keyFile: ${join(base, "audit.key")}`)
+      .replace("socket: /run/gummy/mcp.sock", `socket: ${socket}`);
+
+  const load = async (socket: string): Promise<readonly string[]> => {
+    const path = join(base, "config.yaml");
+    await writePrivate(path, configFor(socket));
+    return loadConfig(path).then(
+      () => [],
+      (error: unknown) => (error instanceof ConfigError ? error.problems : [String(error)]),
+    );
+  };
+
+  const folder = async (name: string, mode: number): Promise<string> => {
+    const path = join(base, name);
+    await mkdir(path, { mode: 0o700 });
+    await chmod(path, mode);
+    return path;
+  };
+
+  it.each([0o770, 0o775, 0o707, 0o777])("TASK-017 AC-1: a socket folder with mode %o is refused, naming the folder and the fix, before any audit file or key", async (mode) => {
+    const dir = await folder("sock", mode);
+    const problems = await load(join(dir, "mcp.sock"));
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain(`http.socket: its folder ${dir}`);
+    expect(problems[0]).toContain("writable by group or other; move the socket to a folder only its owner may write");
+    for (const name of ["audit.jsonl", "audit.key"]) await expect(access(join(base, name))).rejects.toThrow("ENOENT");
+  });
+
+  it("TASK-017 AC-1: a socket directly in a sticky folder (as /tmp) is refused", async () => {
+    const dir = await folder("tmp", 0o1777);
+    const problems = await load(join(dir, "mcp.sock"));
+    expect(problems.join("\n")).toContain(`http.socket: its folder ${dir}`);
+  });
+
+  it("TASK-017 AC-1: a folder others may write above the socket's folder is refused, unless sticky", async () => {
+    const open = await folder("open", 0o777);
+    await mkdir(join(open, "inner"), { mode: 0o700 });
+    expect((await load(join(open, "inner", "mcp.sock"))).join("\n")).toContain(`http.socket: folder ${open} on its path`);
+    await chmod(open, 0o1777);
+    expect(await load(join(open, "inner", "mcp.sock"))).toEqual([]);
+  });
+
+  it("TASK-017 AC-1: a setgid folder that is not group writable passes", async () => {
+    const dir = await folder("run", 0o2750);
+    expect(await load(join(dir, "mcp.sock"))).toEqual([]);
+  });
+
+  it("TASK-017 AC-2: the socket is bound in the real folder judged, not through a link", async () => {
+    const dir = await folder("real", 0o700);
+    await symlink(dir, join(base, "link"));
+    const path = join(base, "config.yaml");
+    await writePrivate(path, configFor(join(base, "link", "mcp.sock")));
+    expect((await loadConfig(path)).http.socket).toBe(join(dir, "mcp.sock"));
+  });
+});

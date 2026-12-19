@@ -120,8 +120,6 @@ Highest first. An item leaves in the commit that does it.
 13. Release-pass and TASK-006 review findings, highest first:
     - Medium: the socket's group is not checked under a setgid folder
       (`src/http/listen.ts:66`).
-    - Medium: `chmod` after bind follows a link swapped into a replaceable
-      folder (`src/http/listen.ts:81`).
     - Medium: a note a caller wrote can be passed as the configuration, as
       the server's user owns it (`src/config/config.ts:431`).
     - Medium: a PDF `startxref` followed by a comment passes without

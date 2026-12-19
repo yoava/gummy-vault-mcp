@@ -28,6 +28,14 @@ described in their
   go-w` any other folder above the log; give each file its own path; fix a
   configuration others could write by replacing it (new file, mode 600,
   `mv` over the old), not by `chmod` alone.
+- Socket folder. A start refuses an `http.socket` whose folder, or any folder
+  or link on its path, is owned by another user (root allowed) or writable by
+  group or other (a sticky folder above the socket's own excepted), such as a
+  folder created under umask 002 or `/tmp` itself. The socket is created at
+  `http.socketMode` in the real folder judged; no `chmod` follows the bind.
+  Migration: `chmod go-w` the socket's folder, or move the socket into a
+  folder only the server's user may write, such as `2750 <user> cloudflared`
+  (setgid) from the runbook.
 
 ## 0.3.0
 

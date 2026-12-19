@@ -3,9 +3,21 @@ import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "../contracts.js";
 import { isLoopback, listen, listenTarget, socketModeTooOpen } from "./listen.js";
+
+const chmodCalls = vi.hoisted(() => ({ count: 0 }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    chmod: (...args: Parameters<typeof actual.chmod>) => {
+      chmodCalls.count++;
+      return actual.chmod(...args);
+    },
+  };
+});
 
 const cloudflare = { teamDomain: "https://example.cloudflareaccess.com", audience: "aud" };
 const http = (o: Partial<Config["http"]>): Config["http"] => ({
@@ -127,5 +139,39 @@ describe("TASK-006 AC-5 (PRD-001.R9, W31): the socket mode bound", () => {
   it("TASK-006 AC-5: listenTarget keeps only the address checks, so an older wide mode still parses", () => {
     expect(listenTarget({ cloudflare, http: http({ socket: "/x.sock", socketMode: 0o666 }) })).toEqual({ kind: "socket", path: "/x.sock", mode: 0o666 });
     expect(() => listenTarget({ cloudflare, http: http({ socket: "/x.sock", socketMode: 0o1000 }) })).toThrow("permission mode");
+  });
+});
+
+describe("TASK-017 AC-2 (PRD-001.R22): the socket is created at its mode", () => {
+  let dir: string;
+  const servers: Server[] = [];
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "gvm-"));
+    chmodCalls.count = 0;
+  });
+  afterEach(async () => {
+    for (const s of servers.splice(0)) await new Promise((r) => s.close(r));
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it.each([0o600, 0o660, 0o640, 0o700])("TASK-017 AC-2: mode %o is the mode right after the bind, with no chmod call", async (mode) => {
+    const path = join(dir, "a.sock");
+    const server = createServer();
+    await listen(server, { kind: "socket", path, mode });
+    servers.push(server);
+    expect(statSync(path).mode & 0o777).toBe(mode);
+    expect(chmodCalls.count).toBe(0);
+  });
+
+  it("TASK-017 AC-2: the umask is restored after the bind, also when the bind fails", async () => {
+    const before = process.umask(0o022);
+    process.umask(before);
+    const server = createServer();
+    await listen(server, { kind: "socket", path: join(dir, "a.sock"), mode: 0o660 });
+    servers.push(server);
+    expect(process.umask(before)).toBe(before);
+    const failing = createServer();
+    await expect(listen(failing, { kind: "socket", path: join(dir, "missing", "a.sock"), mode: 0o660 })).rejects.toThrow();
+    expect(process.umask(before)).toBe(before);
   });
 });

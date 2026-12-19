@@ -129,8 +129,13 @@ d /run/gummy-vault-mcp 2750 notes cloudflared -
 ```
 
 Then `sudo systemd-tmpfiles --create`. The server replaces the socket file at
-start only if it is a socket nobody is listening on, and sets its mode to
-`http.socketMode`. A mode with any bit for other users (such as `0o666`)
+start only if it is a socket nobody is listening on, and creates it at
+`http.socketMode`, in the real folder of `http.socket`. The start judges
+every folder on the socket's path as it does the key's: owned by the user or
+root, not writable by group or other (a sticky folder above the socket's
+own may be). It refuses a socket folder others may write, such as one
+created under umask 002 (`chmod go-w` it), and a socket directly in `/tmp`;
+the `2750` folder above passes. A mode with any bit for other users (such as `0o666`)
 refuses the start; give cloudflared access through the group, as `0o660`
 does.
 

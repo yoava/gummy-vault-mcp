@@ -1,4 +1,4 @@
-import { chmod, lstat, unlink } from "node:fs/promises";
+import { lstat, unlink } from "node:fs/promises";
 import type { Server } from "node:http";
 import { connect, isIP } from "node:net";
 import { isAbsolute } from "node:path";
@@ -63,25 +63,22 @@ export function listenTarget(config: Pick<Config, "http" | "cloudflare">): Liste
   return { kind: "tcp", host, port };
 }
 
-/** Starts `server` on `target`; a socket is replaced only if stale and is chmod'ed to its mode. */
+/**
+ * Starts `server` on `target`; a socket is replaced only if stale and is
+ * created at its mode: the umask removes every bit the mode lacks for the
+ * bind only, so no chmod follows and the socket is never wider.
+ */
 export async function listen(server: Server, target: ListenTarget): Promise<void> {
   if (target.kind === "tcp") {
     await listenOn(server, () => server.listen(target.port, target.host));
     return;
   }
   await removeStaleSocket(target.path);
-  // Narrow the umask so the socket is never wider than 0600 before the chmod below.
-  const previous = process.umask(0o177);
+  const previous = process.umask(0o777 & ~target.mode);
   try {
     await listenOn(server, () => server.listen(target.path));
   } finally {
     process.umask(previous);
-  }
-  try {
-    await chmod(target.path, target.mode);
-  } catch (error) {
-    server.close();
-    throw error;
   }
 }
 
