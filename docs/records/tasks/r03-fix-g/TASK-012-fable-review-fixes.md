@@ -1,5 +1,5 @@
 ---
-status: active
+status: closed
 release: r03-fix-g
 number: 012
 size: M
@@ -39,10 +39,10 @@ is ambiguous, the check refuses.
   (`fd.ts`).
 - AC-7: `FactStore.coverage` throws for a path any segment rule refuses,
   not only for one `parseRel` refuses (`facts.ts`).
-- AC-9 (Codex recheck of H1): `explain` validates both operands before
+- AC-9: (Codex recheck of H1) `explain` validates both operands before
   it reads the configuration, opens the root or probes git (`cli.ts`,
   `policy/explain.ts`).
-- AC-10 (Fable review G, 1): a css file holding a C0 control other than
+- AC-10: (Fable review G, 1) a css file holding a C0 control other than
   tab, line feed, form feed or carriage return refuses, as markup does,
   so an ISO-2022-JP escape (named by `@charset` or the linking page)
   hides no text from the UTF-8 reading (`active.ts`).
@@ -50,24 +50,24 @@ is ambiguous, the check refuses.
   WHATWG Encoding standard, with ASCII the UTF-8 reading lacks; a
   multi-byte decoder may only take one byte 0x40 to 0x7E after a
   non-ASCII character as a trail (`active.test.ts`).
-- AC-12 (Fable review G, 2): a quoted URL from elsewhere that AC-4
+- AC-12: (Fable review G, 2) a quoted URL from elsewhere that AC-4
   refuses in css refuses in any markup attribute value too, raw and
   with references decoded, as svg presentation attributes (`mask`,
   `cursor`) and animation values (`<set to>`, `values`) are css
   (`active.ts`).
-- AC-13 (Fable review G, 3): an upload type configured as a markup or
+- AC-13: (Fable review G, 3) an upload type configured as a markup or
   css media type is checked as that type whatever its extension's class:
   it must be valid UTF-8 and pass `activeContent` (`check.ts`).
-- AC-14 (Fable review H, N1): an unquoted markup attribute value, and
+- AC-14: (Fable review H, N1) an unquoted markup attribute value, and
   the white space before any value, end only at ASCII white space or
   `>`, as HTML reads them, so U+00A0 or another non-ASCII space hides no
   string after it (`active.ts`).
-- AC-15 (Fable review H, N2): a tag name or namespace prefix ends only
+- AC-15: (Fable review H, N2) a tag name or namespace prefix ends only
   at ASCII white space in the markup check, the svg root and svg mention
   scans and the Office XML reader, so a prefix holding U+1680 (an XML
   name character libxml2 accepts) hides no element or `href`
   (`active.ts`, `svg.ts`, `xml.ts`).
-- AC-16 (Fable review H, N3): the `@namespace` `url()` exemption holds
+- AC-16: (Fable review H, N3) the `@namespace` `url()` exemption holds
   only in a style sheet (a css file or style element), never in a
   markup attribute value (`active.ts`).
 - AC-8: each fix has a test named with its acceptance ID that fails
@@ -249,6 +249,36 @@ owner; other-family: owed, to be rerun with Codex when its cap resets.
   only, and the configured-type refusal. Codex declined the bypass
   question (Q2), so the other-family review of these rounds is partial.
 
+Reviewer: Fable (same family; other-family owed, Codex, Gemini and Grok
+out at the time) for rounds G to I, last round with no new bypass in 148
+probes; Codex (other family) on `9c9e130..9ed9ae0`: four Low, all fixed,
+but it declined the bypass question, so the other-family security review
+is partial and still owed.
+Verdict: accepted
+
 ## Outcome
 
-Pending
+- [x] AC-1: 7ae938f, `active.test.ts` (TASK-012 AC-1).
+- [x] AC-2: 7ae938f, `active.test.ts` (TASK-012 AC-2).
+- [x] AC-3: 7ae938f, `active.test.ts` (TASK-012 AC-3).
+- [x] AC-4: 7ae938f, 154f65d, `active.test.ts` (two AC-4 tests, the
+  second from the security review).
+- [x] AC-5: 41f6ec6, `upload.test.ts` and `write-view.test.ts` (TASK-012
+  AC-5).
+- [x] AC-6: 4f27b13, `resolver.test.ts` "TASK-012 AC-6".
+- [x] AC-7: 5dca617, `facts.test.ts` "TASK-012 AC-7".
+- [x] AC-9: 6f5fe8c, `cli.test.ts` "TASK-012 AC-9".
+- [x] AC-10: 49449ad, `active.test.ts` (TASK-012 AC-10).
+- [x] AC-11: 49449ad, `active.test.ts` (TASK-012 AC-11).
+- [x] AC-12: e4b40f6, `active.test.ts` (TASK-012 AC-12).
+- [x] AC-13: 7909820, `upload.test.ts` (TASK-012 AC-13).
+- [x] AC-14: 1c11c23, `active.test.ts` (TASK-012 AC-14).
+- [x] AC-15: 2fb30ee, `active.test.ts` and `upload.test.ts` (TASK-012
+  AC-15).
+- [x] AC-16: 9ed9ae0, `active.test.ts` (TASK-012 AC-16).
+- [x] AC-8: each fix above has a test named with its ID that failed
+  before it (Run log); README and PRD-001 R65 updated in 7ae938f,
+  e4b40f6, 7909820 and the round H commits; plan item 8 states the
+  refusals and accepted false refusals (53d8461).
+
+Targeted Vitest files pass on r03 at 1994478.

@@ -1,5 +1,5 @@
 ---
-status: active
+status: closed
 release: r03-cross-platform
 number: 007
 size: M
@@ -86,8 +86,36 @@ wider and needs no grammar).
   refused).
 ## Independent review
 
-Pending
+Findings came from Codex (other family) at 0.2.0. The fixes were reviewed
+by an automated security review (Medium, AC-3 follow-up, fixed in
+608c760) and by the r03 Fable review (same family; other-family owed,
+Codex, Gemini and Grok out), whose seven "New bypass" items are fixed
+under TASK-012 (see its Independent review). No Codex recheck of these
+fixes alone is on record; the Codex recheck of 9c9e130..9ed9ae0 was
+partial (declined the bypass question).
+
+Reviewer: Fable (same family; other-family owed, Codex, via TASK-012's
+partial recheck) and an automated security review; the findings were
+Codex's.
+Verdict: accepted
 
 ## Outcome
 
-Pending
+- [x] AC-1: 2da836a, `office-hostile.test.ts` "a double quote in a
+  structured reference's column name hides no call, DDE link or document
+  reference (TASK-007 AC-1)".
+- [x] AC-2: 8d9688a, `active.test.ts` "an extension and a configured type
+  of different grammars get both checks (TASK-007 AC-2)".
+- [x] AC-3: 173b885 and 608c760 (detection by name),
+  `pdf-hostile.test.ts` "a linearized file's first-page cross-reference
+  chain is checked too" and the security review test (TASK-007 AC-3);
+  calibration unchanged (2292 files, 183 linearized).
+- [x] AC-4: 15e3fe2, `active.test.ts` "refuses markup and css that load
+  a resource from elsewhere on open (TASK-007 AC-4)"; `review.test.ts`
+  svg-in-Office cases now refuse by the markup rule.
+- [x] AC-5: each test above fails before its fix (Run log); README and
+  PRD-001 R65 updated in 15e3fe2, 173b885, 8d9688a and 2da836a; plan
+  backlog item 2 removed in 15e3fe2, its accepted false refusals moved to
+  item 8.
+
+Targeted Vitest files pass on r03 at 1994478.
