@@ -1,5 +1,5 @@
 ---
-status: active
+status: closed
 release: r04-socket
 number: 018
 size: S
@@ -54,8 +54,15 @@ round.
 
 ## Independent review
 
-Pending
+Reviewer: Claude Fable 5.2 (tier 1, adversarial; other-family review owed while Codex is capped).
+Verdict: accepted
+
+- The r03 exploit (a comment before the offset, with a `javascript:` URI hidden in object streams) is now refused. The control file with a plain offset passes.
+- `startxrefOffset` matched PDF.js `Document.startXRef` on 2,000,000 random gap-byte sequences, with no disagreement. Restoring `parseObject` fails AC-1 and AC-3. The 201 upload tests pass. The check stays linear.
+- One informational Low: poppler and mupdf skip FF and NUL in the gap where PDF.js does not. Such a file reads as rebuild here, so it passes only when `rebuildable()`, which excludes the object streams that could hide content. No change.
 
 ## Outcome
 
-Pending
+- [x] AC-1: a comment between `startxref` and its number is refused unless the body is rebuildable.
+- [x] AC-2: a plain `startxref` offset is judged as before.
+- [x] AC-3: the space forms PDF.js reads still pass.
