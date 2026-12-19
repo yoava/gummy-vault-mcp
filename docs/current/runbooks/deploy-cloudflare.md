@@ -96,7 +96,9 @@ d /run/gummy-vault-mcp 0750 notes cloudflared -
 
 Then `sudo systemd-tmpfiles --create`. The server replaces the socket file at
 start only if it is a socket nobody is listening on, and sets its mode to
-`http.socketMode`.
+`http.socketMode`. A mode with any bit for other users (such as `0o666`)
+refuses the start; give cloudflared access through the group, as `0o660`
+does.
 
 ## 3. systemd user unit
 

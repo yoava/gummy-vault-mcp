@@ -3,7 +3,7 @@ import { type FileHandle, lstat, open, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, sep } from "node:path";
 import { parseDocument } from "yaml";
 import type { AccessRules, Bounds, Config, Grant, Permission, RulesDocument } from "../contracts.js";
-import { listenTarget } from "../http/listen.js";
+import { listenTarget, SOCKET_MODE_TOO_OPEN, socketModeTooOpen } from "../http/listen.js";
 import { loadRules } from "../policy/rules.js";
 import { GROUP_OTHER_WRITE, requireOwner } from "../fs/owner.js";
 import { hostRootType, type RootType } from "../fs/root-type.js";
@@ -492,6 +492,8 @@ export async function loadConfig(
     throw new ConfigError(["root: must be an existing folder"]);
   }
   const problems: string[] = [];
+  // Parsing accepts the mode so diff and migrate-config read an older file; a start refuses it.
+  if (socketModeTooOpen(config.http)) problems.push(SOCKET_MODE_TOO_OPEN);
   const rootProblem = await rootType(root);
   if (rootProblem !== undefined) problems.push(`root: ${rootProblem}`);
   const placement = await placementProblem(root, read, identityOf);
