@@ -38,6 +38,8 @@ export interface Touched {
   readonly entries: readonly { readonly rel: string; readonly kind: "file" | "folder" }[];
   /** Folders the call would make, relative to the root, outermost first. */
   readonly made: readonly string[];
+  /** For a delete: the path, relative to the root, the source is about to be moved to. */
+  readonly trash?: string;
   /**
    * When the call was asked to hold files: each file it would move, by its
    * path relative to the root, read through the descriptor the inspection
@@ -337,9 +339,10 @@ export class LinuxWriter {
       const sourceParent = await this.#openFolders(this.rootHandle, source.folders);
       try {
         const inspected = await this.#inspect(sourceParent, source.name, rel, inspection);
-        const refusal = await approve({ ...inspected.touched, made: [] });
-        if (refusal !== undefined) return { ok: false, reason: "refused", refusal };
+        // Named before the policy decides, so it judges the path the rename will use (TASK-022).
         const stamp = `${now.toISOString().replace(/[-:]|\.\d+/gu, "")}-${randomBytes(4).toString("hex")}`;
+        const refusal = await approve({ ...inspected.touched, made: [], trash: `.trash/${stamp}/${rel}` });
+        if (refusal !== undefined) return { ok: false, reason: "refused", refusal };
         const made: Made[] = [];
         let trash: FileHandle | undefined;
         let call: FileHandle | undefined;

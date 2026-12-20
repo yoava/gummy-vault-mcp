@@ -309,6 +309,23 @@ describe.skipIf(!linux)("writer on Linux", () => {
     expect(await read("notes/a.md")).toBe("alpha");
   });
 
+  it("TASK-022 AC-2: trash names its destination to the approval before anything moves, and uses that path", async () => {
+    const w = await make();
+    const seen: (string | undefined)[] = [];
+    const approve = (refusal?: string): Approve => async (touched) => {
+      seen.push(touched.trash);
+      expect(await read("notes/a.md")).toBe("alpha");
+      return refusal;
+    };
+    expect(await w.trash("notes/a.md", approve("no"))).toEqual({ ok: false, reason: "refused", refusal: "no" });
+    expect(await readdir(root)).not.toContain(".trash");
+    const done = await w.trash("notes/a.md", approve());
+    if (!done.ok) throw new Error("expected the file in the trash");
+    expect(seen[1]).toBe(done.trash);
+    expect(seen[0]).toMatch(/^\.trash\/\d{8}T\d{6}Z-[0-9a-f]{8}\/notes\/a\.md$/u);
+    expect(seen[0]).not.toBe(seen[1]);
+  });
+
   it("PRD-001.R59: trash moves a file or folder under .trash/<UTC time>-<random>/<path>, keeping its content", async () => {
     const w = await make();
     const when = new Date("2026-12-16T10:20:30.456Z");

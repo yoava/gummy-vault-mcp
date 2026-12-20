@@ -219,7 +219,25 @@ rules:
   unknown coverage, so the write is refused. A vault with no `.git`
   entry from its root up counts as in no repository, a work tree whose
   git dir is reached only through `--git-dir` or `core.worktree`
-  included. Delete and paths the attribute does not cover are unaffected.
+  included. Paths the attribute does not cover are unaffected.
+- Whatever the rules, no move or delete takes a file that attribute
+  covers to a path it does not cover, where a later commit would store
+  it in clear text: each file a move takes, and each file a delete
+  takes to its `.trash/<UTC time>-<random>/<path>`, is judged at both
+  ends by the same probe at the write. The writer names the trash path
+  before the approval, so the path judged is the path renamed to. A
+  delete is also allowed when git ignores that trash path
+  (`git check-ignore`, system and global config disabled, asked at the
+  delete); an ignored destination does not allow a move. A covered
+  trash path needs its filter's `required` setting, as any path content
+  lands at does, ignored or not. A file covered at its source is also
+  refused a destination that a different git-crypt filter covers
+  (another key), ignored or not: a later commit would encrypt it for
+  other readers.
+  Unknown coverage at either end refuses. The refusal comes after every
+  other check and names the ways out: uncover the note in
+  `.gitattributes`, do it outside the server, or, for a delete, cover or
+  ignore `.trash/`.
 
 Actions (G10): `list` shows a name; `search` is the right to call search,
 where a name hit also needs `list` and a content hit or snippet also needs
@@ -328,7 +346,8 @@ git-crypt cases stay inexpressible, and git-crypt notes stay served.
   names become public configuration contract; roles, which ADR-002
   leaves to this ADR, are defined here.
 - Harder: with writes on, a vault under git-crypt must set its filter's
-  `required` in the repository, and a vault inside a repository needs a
+  `required` in the repository, cover or ignore `.trash/` before a
+  covered note can be deleted, and a vault inside a repository needs a
   working `git`.
 - Open: the benchmark on the 10k-note fixture; a `reclassify` action.
 

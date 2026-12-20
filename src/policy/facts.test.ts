@@ -759,7 +759,7 @@ describe("TASK-020: the risk of writing at a git-crypt path", () => {
     });
     for (const value of ["false", "no", "off", "0", "maybe", "2", ""]) {
       git(top, "config", "filter.git-crypt.required", value);
-      expect((await store(top).writeRisk([SECRET])).get(SECRET), JSON.stringify(value)).toBe(value === "2" ? "none" : "unrequired");
+      expect((await store(top).writeRisk([SECRET])).get(SECRET), JSON.stringify(value)).toBe(value === "2" ? "required" : "unrequired");
     }
   });
 
@@ -768,13 +768,13 @@ describe("TASK-020: the risk of writing at a git-crypt path", () => {
     for (const value of ["true", "yes", "on", "1", "TRUE"]) {
       git(top, "config", "filter.git-crypt.required", value);
       expect(Object.fromEntries(await store(top).writeRisk([SECRET, KEYED, PLAIN])), value).toEqual({
-        [SECRET]: "none",
+        [SECRET]: "required",
         [KEYED]: "unrequired",
         [PLAIN]: "none",
       });
     }
     git(top, "config", "filter.git-crypt-other.required", "true");
-    expect((await store(top).writeRisk([KEYED])).get(KEYED)).toBe("none");
+    expect((await store(top).writeRisk([KEYED])).get(KEYED)).toBe("required");
   });
 
   it("TASK-020 AC-1: a failing git config read leaves the path at risk and is asked again", async () => {
@@ -788,7 +788,7 @@ describe("TASK-020: the risk of writing at a git-crypt path", () => {
     await rm(failing);
     await writeFile(failing, `#!/bin/sh\nexec '${scratch.git}' "$@"\n`);
     await chmod(failing, 0o755);
-    expect((await facts.writeRisk([SECRET])).get(SECRET)).toBe("none");
+    expect((await facts.writeRisk([SECRET])).get(SECRET)).toBe("required");
   });
 
   it("TASK-020 AC-4: the setting is read on every call that has a covered path, once per filter, and never otherwise", async () => {
@@ -796,7 +796,7 @@ describe("TASK-020: the risk of writing at a git-crypt path", () => {
     git(top, "config", "filter.git-crypt.required", "true");
     const facts = store(top);
     const before = await configReads();
-    expect((await facts.writeRisk([SECRET, "secret/other.md"])).get("secret/other.md")).toBe("none");
+    expect((await facts.writeRisk([SECRET, "secret/other.md"])).get("secret/other.md")).toBe("required");
     // Discovery reads core.attributesFile; two paths under one filter read its setting once.
     expect((await configReads()) - before).toBe(2);
     await facts.writeRisk([SECRET]);
@@ -810,7 +810,7 @@ describe("TASK-020: the risk of writing at a git-crypt path", () => {
   it("TASK-020 AC-4: a change to the main config is seen on the next call", async () => {
     const top = await repo("risk-main-config");
     const facts = store(top);
-    for (const [value, risk] of [["true", "none"], ["false", "unrequired"], ["true", "none"]] as const) {
+    for (const [value, risk] of [["true", "required"], ["false", "unrequired"], ["true", "required"]] as const) {
       git(top, "config", "filter.git-crypt.required", value);
       expect((await facts.writeRisk([SECRET])).get(SECRET), value).toBe(risk);
     }
@@ -826,15 +826,15 @@ describe("TASK-020: the risk of writing at a git-crypt path", () => {
     git(top, "config", "include.path", "extra.config");
     const main = await readFile(join(top, ".git", "config"), "utf8");
     const facts = store(top);
-    expect((await facts.writeRisk([SECRET])).get(SECRET)).toBe("none");
+    expect((await facts.writeRisk([SECRET])).get(SECRET)).toBe("required");
     await writeFile(included, "[filter \"git-crypt\"]\n\trequired = false\n");
     expect((await facts.writeRisk([SECRET])).get(SECRET)).toBe("unrequired");
     await writeFile(included, "");
-    expect((await facts.writeRisk([SECRET])).get(SECRET)).toBe("none");
+    expect((await facts.writeRisk([SECRET])).get(SECRET)).toBe("required");
     const worktree = join(top, ".git", "config.worktree");
     git(top, "config", "extensions.worktreeConfig", "true");
     const withExtension = await readFile(join(top, ".git", "config"), "utf8");
-    expect((await facts.writeRisk([SECRET])).get(SECRET)).toBe("none");
+    expect((await facts.writeRisk([SECRET])).get(SECRET)).toBe("required");
     await writeFile(worktree, "[filter \"git-crypt\"]\n\trequired = false\n");
     expect((await facts.writeRisk([SECRET])).get(SECRET)).toBe("unrequired");
     // The main config held `required = true` throughout.
@@ -883,7 +883,7 @@ describe("TASK-020: the risk of writing at a git-crypt path", () => {
       "sub/x.md": "unknown",
       "sub/deep/y.md": "unknown",
       "sub.md": "none",
-      [SECRET]: "none",
+      [SECRET]: "required",
       [PLAIN]: "none",
     });
     // Review P2: coverage only in the inner repository's info/attributes, which the outer probe never reads.
@@ -944,5 +944,98 @@ describe("TASK-020: the risk of writing at a git-crypt path", () => {
         ["x.bin", false],
       ]),
     );
+  });
+});
+
+describe("TASK-022: both ends of a move or delete, as git sees them", () => {
+  const TRASHED = ".trash/20261220T000000Z-00000000/secret/a.md";
+
+  async function repo(name: string, attributes = "secret/** filter=git-crypt\n"): Promise<string> {
+    const top = await freshDir(name);
+    git(top, "init", "-q");
+    await writeFile(join(top, ".gitattributes"), attributes);
+    return top;
+  }
+
+  const store = (root: string, gitPath = scratch.git): FactStore => new FactStore({ root, maxContentBytes: BOUND, git: gitPath, now: later });
+
+  it("TASK-022 AC-1: a covered path is told from an uncovered one whatever its required setting", async () => {
+    const top = await repo("ends-required");
+    const ends = ["secret/a.md", "notes/a.md"];
+    expect(Object.fromEntries(await store(top).writeRisk(ends))).toEqual({ "secret/a.md": "unrequired", "notes/a.md": "none" });
+    git(top, "config", "filter.git-crypt.required", "true");
+    expect(Object.fromEntries(await store(top).writeRisk(ends))).toEqual({ "secret/a.md": "required", "notes/a.md": "none" });
+  });
+
+  it("TASK-022 AC-2: a trash path is covered only when the attributes cover .trash/, and the answer is fresh", async () => {
+    const top = await repo("ends-trash");
+    const facts = store(top);
+    expect((await facts.writeRisk([TRASHED])).get(TRASHED)).toBe("none");
+    await writeFile(join(top, ".gitattributes"), "secret/** filter=git-crypt\n.trash/** filter=git-crypt\n");
+    expect((await facts.writeRisk([TRASHED])).get(TRASHED)).toBe("unrequired");
+    // A pattern with no anchor covers the trashed copy as it did the note.
+    await writeFile(join(top, ".gitattributes"), "a.md filter=git-crypt\n");
+    expect((await facts.writeRisk([TRASHED])).get(TRASHED)).toBe("unrequired");
+  });
+
+  it("TASK-022 AC-2: ignored paths are those git leaves out of a commit, asked on every call", async () => {
+    const top = await repo("ends-ignored");
+    const facts = store(top);
+    const other = ".trash/20261220T000000Z-00000000/notes/b.md";
+    expect(await facts.ignored([TRASHED, other])).toEqual(new Set());
+    await writeFile(join(top, ".gitignore"), ".trash/\n");
+    expect(await facts.ignored([TRASHED, other, "notes/b.md"])).toEqual(new Set([TRASHED, other]));
+    await writeFile(join(top, ".gitignore"), ".trash/**/a.md\n");
+    expect(await facts.ignored([TRASHED, other])).toEqual(new Set([TRASHED]));
+    await writeFile(join(top, ".gitignore"), "");
+    await writeFile(join(top, ".git", "info", "exclude"), ".trash/\n");
+    expect(await facts.ignored([TRASHED])).toEqual(new Set([TRASHED]));
+    expect(await facts.ignored([])).toEqual(new Set());
+  });
+
+  it("TASK-022 AC-2: a negated pattern, or a tracked file, is not ignored", async () => {
+    const top = await repo("ends-negated");
+    await writeFile(join(top, ".gitignore"), ".trash/**\n!.trash/**/\n!.trash/**/a.md\n");
+    expect(await store(top).ignored([TRASHED])).toEqual(new Set());
+    await writeFile(join(top, ".gitignore"), "kept/\n");
+    await mkdir(join(top, "kept"));
+    await writeFile(join(top, "kept", "t.md"), "x");
+    git(top, "add", "-f", "kept/t.md");
+    expect(await store(top).ignored(["kept/t.md", "kept/new.md"])).toEqual(new Set(["kept/new.md"]));
+  });
+
+  it("TASK-022 AC-3: nothing counts as ignored when git fails, when the vault is in no repository, or under a nested repository", async () => {
+    const top = await repo("ends-ignore-fails");
+    await writeFile(join(top, ".gitignore"), ".trash/\n");
+    expect(await store(top, join(scratch.dir, "no-such-git")).ignored([TRASHED])).toEqual(new Set());
+    const plain = await freshDir("ends-ignore-plain");
+    await writeFile(join(plain, ".gitignore"), ".trash/\n");
+    expect(await store(plain).ignored([TRASHED])).toEqual(new Set());
+    await mkdir(join(top, ".trash"));
+    git(join(top, ".trash"), "init", "-q");
+    expect(await store(top).ignored([TRASHED])).toEqual(new Set());
+    await expect(store(top).ignored(["../x"])).rejects.toThrow(TypeError);
+  });
+
+  it("TASK-022 AC-7: each path's covering filter is named, fresh, and unknown under a nested repository or a failing git", async () => {
+    const top = await repo("ends-filter", "secret/** filter=git-crypt\nvault/** filter=git-crypt-other\n*.bin filter=lfs\n");
+    const facts = store(top);
+    const rels = ["secret/a.md", "vault/a.md", "notes/a.md", "x.bin"];
+    expect(Object.fromEntries(await facts.filterOf(rels))).toEqual({ "secret/a.md": "git-crypt", "vault/a.md": "git-crypt-other", "notes/a.md": "", "x.bin": "" });
+    await writeFile(join(top, ".gitattributes"), "secret/** filter=git-crypt-other\n");
+    expect((await facts.filterOf(["secret/a.md"])).get("secret/a.md")).toBe("git-crypt-other");
+    await mkdir(join(top, "vault"));
+    git(join(top, "vault"), "init", "-q");
+    expect(Object.fromEntries(await facts.filterOf(["vault/a.md", "notes/a.md"]))).toEqual({ "vault/a.md": undefined, "notes/a.md": "" });
+    expect((await store(top, join(scratch.dir, "no-such-git")).filterOf(["secret/a.md"])).get("secret/a.md")).toBeUndefined();
+    const plain = await freshDir("ends-filter-plain");
+    expect((await store(plain, join(scratch.dir, "no-such-git")).filterOf(["secret/a.md"])).get("secret/a.md")).toBe("");
+  });
+
+  it("TASK-022 AC-5: a vault in no repository is judged without git", async () => {
+    const plain = await freshDir("ends-plain");
+    const facts = store(plain, join(scratch.dir, "no-such-git"));
+    expect(Object.fromEntries(await facts.writeRisk(["secret/a.md", TRASHED]))).toEqual({ "secret/a.md": "none", [TRASHED]: "none" });
+    expect(await facts.ignored([TRASHED])).toEqual(new Set());
   });
 });

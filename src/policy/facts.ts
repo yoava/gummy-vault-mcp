@@ -46,13 +46,14 @@ export interface Coverage {
 }
 
 /**
- * Whether content written at a path could later be committed in clear text
- * although a git-crypt filter covers the path: "none" when no git-crypt
- * filter covers it, or the filter's `required` setting is true, so git
- * refuses to commit it when the filter fails; "unrequired" when one covers
- * it without that setting; "unknown" when coverage is.
+ * What git-crypt means for content at a path, as a write must know it:
+ * "none" when no git-crypt filter covers the path, so a commit stores it
+ * in clear text; "required" when one covers it and the filter's `required`
+ * setting is true, so git refuses to commit it when the filter fails;
+ * "unrequired" when one covers it without that setting, so a failed filter
+ * commits it in clear text; "unknown" when coverage is.
  */
-export type WriteRisk = "none" | "unrequired" | "unknown";
+export type WriteRisk = "none" | "required" | "unrequired" | "unknown";
 
 export interface FactStoreOptions {
   /** The vault root, absolute and realpath'd. */
@@ -410,6 +411,7 @@ async function mentionsGitCrypt(path: string): Promise<boolean> {
  * content facts also by the summed size of their files. "No repository" is
  * rechecked on each probe against `.git` and the .gitattributes it saw;
  * with no `.git` entry from the root up it is decided without running git.
+ * Whether git ignores a path (TASK-022) is asked on each call.
  * A covering filter's `required` setting (TASK-020) is never cached: it is
  * read once per `writeRisk` call, since an included or per-worktree config
  * file can change it without the main config changing.
@@ -531,7 +533,7 @@ export class FactStore {
       else if (filter === undefined || repo === undefined) risks.set(rel, "unknown");
       else {
         if (!required.has(filter)) required.set(filter, await this.#required(filter));
-        risks.set(rel, required.get(filter) === true ? "none" : "unrequired");
+        risks.set(rel, required.get(filter) === true ? "required" : "unrequired");
       }
     }
     return risks;
@@ -588,6 +590,51 @@ export class FactStore {
       const probeError = error instanceof Error ? error.message.split("\n")[0] : "probe failed";
       return { filters: new Map(rels.map((rel) => [rel, undefined])), probeError };
     }
+  }
+
+  /**
+   * The git-crypt filter (`git-crypt`, or `git-crypt-<key>` for a named
+   * key) covering each path, "" for none and undefined when unknown, a
+   * path in a repository nested under the root included (TASK-022).
+   * Probed now, as `writeRisk` does. Throws as `coverage` does.
+   */
+  async filterOf(rels: readonly string[]): Promise<ReadonlyMap<string, string | undefined>> {
+    const { filters, repo } = await this.#filters(rels, true);
+    const nested = await this.#nested(rels);
+    return new Map(
+      rels.map((rel) => {
+        const filter = filters.get(rel);
+        return [rel, nested.has(rel) || (filter !== "" && repo === undefined) ? undefined : filter];
+      }),
+    );
+  }
+
+  /**
+   * The vault-relative paths git would leave out of a commit as ignored
+   * (TASK-022), asked now with `git check-ignore`, system and global
+   * config off: `.gitignore` files, `info/exclude` and a repository-local
+   * `core.excludesFile`. None when the vault is in no repository, when
+   * git fails, or for a path it cannot judge or that lies in a
+   * repository nested under the root. Throws as `coverage` does.
+   */
+  async ignored(rels: readonly string[]): Promise<ReadonlySet<string>> {
+    for (const rel of rels) {
+      if (parseRel(rel) !== rel || segmentsOf(rel) === undefined) throw new TypeError(`not a vault path: ${JSON.stringify(rel)}`);
+    }
+    const ignored = new Set<string>();
+    if (rels.length === 0) return ignored;
+    try {
+      if ((await this.#discover()).kind !== "repo") return ignored;
+      const { stdout } = await this.#runGit(["check-ignore", "-z", "--stdin"], `${rels.join("\0")}\0`);
+      // A nested repository commits by its own rules, whatever the outer one ignores.
+      const nested = await this.#nested(rels);
+      const asked = new Set(rels.filter((rel) => !nested.has(rel)));
+      for (const path of stdout.split("\0")) if (asked.has(path)) ignored.add(path);
+    } catch {
+      // Exit status 1 is git's "none is ignored"; any other failure counts the same.
+      return new Set();
+    }
+    return ignored;
   }
 
   /** The paths with a `.git` entry (a folder, or a submodule's file) in a folder below the root on the way to them; a folder that cannot be read counts. */
