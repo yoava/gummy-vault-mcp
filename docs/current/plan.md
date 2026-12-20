@@ -127,6 +127,10 @@ Highest first. An item leaves in the commit that does it.
       browser reads other text than the UTF-8 check did (`src/upload/active.ts`).
     - Low: the extension ehtml and the media type `text/rdf` pass the markup
       check; no source says a browser renders either as markup (unverified).
+    - Low, after GA: the css checks in `src/upload/active.ts` scan with
+      hand-written patterns, and TASK-019's reviews found four scanner gaps
+      (case, quoting, escapes, white space). Screen a css tokenizer library
+      (dependency policy, owner approval) to replace them.
     - Low: messages for a `stateDir` with a trailing slash
       (`src/config/config.ts:714`), `socketMode: 0660`
       (`src/config/config.ts:274`), and an `http.origins` trailing slash,
