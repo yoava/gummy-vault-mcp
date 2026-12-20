@@ -21,7 +21,9 @@ every write route). Where a reading is ambiguous, the check refuses.
   or `application/x-font*` (0.3.0's list); any other type, a missing type
   and any `+xml` subtype but `image/svg+xml` refuse. B. A `#` anywhere in
   the URL (a fragment; `%23` is none) refuses in css, `href`, `xlink:href`,
-  `src` and any attribute. C. `use` refuses every `data:` URL. D. A `link`
+  `src` and any attribute; in css the URL is the whole quoted string or
+  unquoted token, in which a `)`, the other quote or an escape (`\29 `,
+  `\22 `) does not end it, and `\23 ` is a `#`. C. `use` refuses every `data:` URL. D. A `link`
   passes data only when every `rel` is icon, shortcut icon or
   apple-touch-icon, decided once per tag. E. Any `data:` URL after `@import`
   refuses. F. Everything else, an anchor's `data:` href included, behaves as
@@ -93,6 +95,11 @@ adversarial round.
   0.3.0): the per-element raster and media table is replaced by rules A to F
   of AC-1; `isIconLink` runs once per tag; css fragments are found with one
   cached scan. Both quadratic shapes join the linear-time test.
+- Fifth fix round (security review of the fragment rule): a `)` or the other
+  quote inside a quoted css data URL ended the scan before its `#`. The
+  fragment is now found by `cssFragmentRefusal`, which reads escapes with
+  delimiters kept, ends a quoted URL at its own quote and an unquoted one at
+  `)`, and reads each character once.
 
 ## Independent review
 

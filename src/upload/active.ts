@@ -351,6 +351,8 @@ function isIconLink(tag: string): boolean {
 }
 
 const inlineRefusal = (place: string): string => `an inline data URL that is not allowed here (${place})`;
+/** Fragment check for a data URL a css scan finds elsewhere (see `cssFragmentRefusal`). */
+const NO_FRAGMENT = (): boolean => false;
 const fragmentRefusal = (place: string): string => `an inline data URL with a fragment (${place})`;
 
 /** What a URL, as an attribute value with references decoded and lowercased, is refused for at `place`: see `elsewhereRefusal`, once white space and controls go. `hash`: its attribute value holds a `#`. */
@@ -374,25 +376,6 @@ function elsewhereRefusal(text: string, at: number, place: string, fragment: (fr
   const type = INLINE_TYPE.exec(text)?.[1];
   if (type === undefined || (type.endsWith("+xml") && type !== "image/svg+xml")) return inlineRefusal(place);
   return fragment(at) ? fragmentRefusal(place) : undefined;
-}
-
-/**
- * Whether css `text` holds a `#` from a position on before the next `)`,
- * quote or its end, for positions asked in ascending order: the next such
- * character is found once and kept while later positions stay before it.
- */
-function fragmentScan(text: string): (from: number) => boolean {
-  const END = /[#)"']/gu;
-  let since = Number.POSITIVE_INFINITY;
-  let found = -1;
-  return (from) => {
-    if (from < since || (found !== -1 && found < from)) {
-      END.lastIndex = from;
-      found = END.exec(text)?.index ?? -1;
-      since = from;
-    }
-    return found !== -1 && text[found] === "#";
-  };
 }
 
 /**
@@ -557,8 +540,56 @@ export function cssRefusal(text: string, declarations = false): string | undefin
     const folded = squeeze(unescaped);
     const needle = CSS_NEEDLES.find((n) => folded.includes(n));
     if (needle !== undefined) return `css that runs script (${needle})`;
-    const load = cssUrlRefusal(folded, !declarations) ?? quotedUrlRefusal(unescaped);
+    const load = cssUrlRefusal(folded, !declarations) ?? quotedUrlRefusal(unescaped) ?? cssFragmentRefusal(variant);
     if (load !== undefined) return load;
+  }
+  return undefined;
+}
+
+/** An escape's result left as an escape where it would end a URL token: `)`, a quote or a backslash. */
+const DELIMITER = /^[)"'\\]$/u;
+
+/** `cssUnescape`, but an escape that yields a URL delimiter stays a backslash and that character, which the scan in `cssFragmentRefusal` skips. */
+function cssUnescapeKeeping(text: string): string {
+  if (!text.includes("\\")) return text;
+  return text.replace(/\\(?:([0-9a-fA-F]{1,6})[ \t\n\r\f]?|(\r\n|[\n\r\f])|([\s\S])|$)/gu, (_, hex: string | undefined, _line: string | undefined, char: string | undefined) => {
+    let out: string;
+    if (hex !== undefined) {
+      const code = Number.parseInt(hex, 16);
+      out = code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? "�" : String.fromCodePoint(code);
+    } else out = char ?? "";
+    return DELIMITER.test(out) ? `\\${out}` : out;
+  });
+}
+
+/**
+ * Refuses an inline `data:` URL with a `#` in css text, as `cssRefusal`
+ * reads it. A URL starts after `(` or a quote and ends at the matching
+ * quote, or at the first `)` for an unquoted one, not at one a backslash
+ * escapes (an escape, `\)`, `\29 ` or the other quote, never ends it);
+ * a `#` in it, raw or escaped (`\23 `), is a fragment, which loads a
+ * resource document. Reading resumes after each URL, so the scan is
+ * linear.
+ */
+function cssFragmentRefusal(text: string): string | undefined {
+  const kept = squeeze(cssUnescapeKeeping(text));
+  let from = kept.indexOf("data:");
+  while (from !== -1) {
+    const before = kept[from - 1];
+    let end = from + 5;
+    if (before === "(" || before === '"' || before === "'") {
+      const stop = before === "(" ? /\\[\s\S]|#|\)/gu : before === '"' ? /\\[\s\S]|#|"/gu : /\\[\s\S]|#|'/gu;
+      stop.lastIndex = end;
+      end = kept.length;
+      for (let match = stop.exec(kept); match !== null; match = stop.exec(kept)) {
+        if (match[0] === "#") return fragmentRefusal("css");
+        if (!match[0].startsWith("\\")) {
+          end = stop.lastIndex;
+          break;
+        }
+      }
+    }
+    from = kept.indexOf("data:", end);
   }
   return undefined;
 }
@@ -583,12 +614,11 @@ function squeeze(unescaped: string): string {
  */
 function cssUrlRefusal(folded: string, sheet: boolean): string | undefined {
   const block = sheet ? folded.indexOf("{") : 0;
-  const fragment = fragmentScan(folded);
   for (const match of folded.matchAll(CSS_LOAD)) {
     const from = match.index + match[0].length;
     // A style sheet is never a font or image: any data after @import refuses.
     if (folded.startsWith("data:", from) && (match[0].startsWith("@import") || folded.startsWith("@import", match.index - 7))) return inlineRefusal("css");
-    const refusal = elsewhereRefusal(folded, from, "css", fragment);
+    const refusal = elsewhereRefusal(folded, from, "css", NO_FRAGMENT);
     if (refusal === undefined) continue;
     AFTER_NAMESPACE.lastIndex = match.index;
     const namespace = (block === -1 || match.index < block) && folded.startsWith("url(", match.index) && AFTER_NAMESPACE.test(folded);
@@ -619,7 +649,7 @@ function quotedUrlRefusal(css: string): string | undefined {
     while (start < css.length && css.charCodeAt(start) <= 0x20) start += 1;
     STRING_TEXT.lastIndex = start;
     const string = (STRING_TEXT.exec(css)?.[0] ?? "").replace(/[\t\n\r]/gu, "").toLowerCase();
-    const refusal = elsewhereRefusal(string, 0, "css", () => string.includes("#"));
+    const refusal = elsewhereRefusal(string, 0, "css", NO_FRAGMENT);
     if (refusal !== undefined) return refusal;
   }
   return undefined;
@@ -627,7 +657,11 @@ function quotedUrlRefusal(css: string): string | undefined {
 
 /** What `cssStringRefusal` and `cssUrlRefusal` (no `@namespace` exemption) refuse in an attribute value, read only when a quote, `(` or escape can make one. */
 function valueCssRefusal(value: string): string | undefined {
-  return (/["'\\]/u.test(value) ? cssStringRefusal(value) : undefined) ?? (/[(\\]/u.test(value) ? cssUrlRefusal(fold(value), false) : undefined);
+  return (
+    (/["'\\]/u.test(value) ? cssStringRefusal(value) : undefined) ??
+    (/[(\\]/u.test(value) ? cssUrlRefusal(fold(value), false) : undefined) ??
+    (value.includes("data:") || /\\/u.test(value) ? cssFragmentRefusal(value) : undefined)
+  );
 }
 
 /** `quotedUrlRefusal` of css text, escapes undone, with comments kept and (when it has one) removed, as `cssRefusal` reads it. */

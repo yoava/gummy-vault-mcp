@@ -567,6 +567,22 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     expect(check("html", `<a href="${svg}#x">x</a>`)).toBe(FRAGMENT("html", "href"));
     expect(check("html", '<img src="data:image/png;base64,AA#x">')).toBe(FRAGMENT("html", "src"));
     expect(check("html", '<img srcset="a.png 1x, data:image/png,AA#x 2x">')).toBe(FRAGMENT("html", "srcset"));
+    // B: a `)` or the other quote inside a quoted URL, or an escape, does not end it.
+    const hidden: readonly string[] = [
+      '<rect filter="url(&quot;data:image/svg+xml,a)#f&quot;)"/>',
+      '<rect filter="url(\'data:image/svg+xml,&quot;x&quot;#f\')"/>',
+      '<rect filter="url(data:image/svg+xml,a\\29 b#f)"/>',
+      '<rect filter="url(data:image/svg+xml,a\\23 f)"/>',
+      '<rect filter="url(&quot;data:image/svg+xml,a\\22 b#f&quot;)"/>',
+      '<style>rect{filter:url("data:image/svg+xml,a)b#f")}</style>',
+      "<style>rect{filter:url('data:image/svg+xml,\"x\"#f')}</style>",
+      "<style>rect{filter:url(data:image/svg+xml,a\\29 b#f)}</style>",
+      '<style>rect{background:image-set("data:image/svg+xml,a)b#f" 1x)}</style>',
+    ];
+    for (const inner of hidden) expect(check("svg", SVG(inner)), inner).toBe(FRAGMENT("svg", "css"));
+    expect(check("css", 'a{filter:url("data:image/svg+xml,a)b%23f")}')).toBeUndefined();
+    expect(check("css", "a{background:url(data:image/png;base64,AA) no-repeat;fill:url(#g)}")).toBeUndefined();
+    expect(check("svg", SVG('<rect filter="url(&quot;data:image/svg+xml,a)b%23f&quot;)"/>'))).toBeUndefined();
     // C: use refuses every data URL.
     for (const href of [`${svg}#x`, "data:image/png;base64,AA#x", "data:image/png;base64,AA", "data:video/mp4,x"]) {
       const text = SVG(`<use href="${href}"/>`);
@@ -649,6 +665,8 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       ["many icon links with data hrefs in one tag", (n) => `<link ${'rel=icon href="data:image/png,x" '.repeat(n)}>`],
       ["css data urls without an end", (n) => `<style>a{b:${"url(data:image/png,".repeat(n)}`],
       ["css data urls with fragments far off", (n) => `<style>a{b:${"url(data:image/png,x".repeat(n)}#`],
+      ["many parentheses inside one quoted css data url", (n) => `<style>a{b:url("data:image/svg+xml,${")".repeat(n)}`],
+      ["many quoted css data urls with escapes", (n) => `<style>a{b:${'url("data:image/png,\\)\\22 '.repeat(n)}`],
       ["long css data types", (n) => `<style>a{b:url(data:image/${"x".repeat(n)}`],
       ["external links in anchors", (n) => '<a href="https://example.com/">x</a>'.repeat(n)],
       ["css urls", (n) => `<p style="${"url(".repeat(n)}">`],

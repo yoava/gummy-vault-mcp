@@ -294,7 +294,9 @@ with that reason, never the content.
   attributes alike. Refused: any other type, a missing type (`data:,x`),
   and any `+xml` subtype but `image/svg+xml`; a `#` fragment, which a
   browser loads as a resource document (`use`, `filter`, `mask`,
-  `clip-path`, `fill`; `%23` is no fragment), in any `data:` URL; any
+  `clip-path`, `fill`; `%23` is no fragment), anywhere in a `data:` URL
+  (in css, to the end of its quoted string or `)`; an escaped quote or `)`
+  does not end it); any
   `data:` URL on `use`; on a `link` unless its `rel` is icon, shortcut
   icon or apple-touch-icon, whatever the number of `href`s; and after
   `@import`. An anchor's `data:` href is judged as before;
