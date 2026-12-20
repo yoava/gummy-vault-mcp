@@ -59,6 +59,7 @@ audit:
 http:
   socket: /run/gummy-vault-mcp/mcp.sock   # Unix socket, absolute path
   socketMode: 0o600                       # socket permissions; default 0o600; 0o660 adds a group; any bit for other refuses the start
+  # socketGroup: cloudflared              # the group the socket must get, a name or a gid; required when socketMode gives the group a bit
   # host: 127.0.0.1                       # TCP host, a literal IP; needs port
   # port: 8787                            # TCP port, 1-65535; needs host
   allowNonLoopback: false                 # must be true to listen on a host other than 127.x or ::1

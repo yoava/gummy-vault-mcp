@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AuditRecord, Config, Tools } from "./contracts.js";
 import { createAccessAuthenticator } from "./auth/access.js";
 import { AUD, mint, TEAM, teamKeys, type Signer } from "./auth/testing.js";
+import { gidMadeIn } from "./http/testing.js";
 import { rulesFromGrants } from "./policy/testing.js";
 import { startServer, type RunningServer } from "./server.js";
 
@@ -87,6 +88,8 @@ function config(dir: string, overrides: Partial<Config["http"]> = {}): Config {
     http: {
       socket: join(dir, "mcp.sock"),
       socketMode: 0o660,
+      // The group a socket made in `dir` gets, as a load would have resolved it (TASK-021).
+      ...(existsSync(dir) ? { socketGroup: gidMadeIn(dir), socketGid: gidMadeIn(dir) } : { socketGroup: 0, socketGid: 0 }),
       allowNonLoopback: false,
       origins: ["https://claude.example.com"],
       paths: ["/mcp", "/vault-a/mcp"],
@@ -99,6 +102,11 @@ function config(dir: string, overrides: Partial<Config["http"]> = {}): Config {
     usesGitCrypt: false,
     writes: false,
   };
+}
+
+/** `http` without the named keys, as a file that never set them. */
+function without(http: Config["http"], ...keys: (keyof Config["http"])[]): Config["http"] {
+  return Object.fromEntries(Object.entries(http).filter(([key]) => !keys.some((k) => k === key))) as unknown as Config["http"];
 }
 
 describe("PRD-001.R22 start", () => {
@@ -408,7 +416,55 @@ describe("TASK-006 AC-5 (PRD-001.R9, W31): startServer judges the socket mode of
     }
   });
 
-  it("TASK-006 AC-5: a 0o660 group socket starts", async () => {
+  it("TASK-021 AC-2: a group socket without socketGroup is refused before the socket exists, naming the key and both fixes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gvm-mode-"));
+    try {
+      const http = without(config(dir, { socketMode: 0o660 }).http, "socketGroup", "socketGid");
+      await expect(startServer({ ...config(dir), http }, options)).rejects.toThrow(
+        "http.socketGroup: required when http.socketMode gives the group access, so the start can check which group gets it; set socketGroup to the group that may connect (a name or a gid), or set socketMode 0o600",
+      );
+      expect(existsSync(join(dir, "mcp.sock"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("TASK-021 AC-3: a group never resolved by a load, or another group than the socket would get, is refused before the socket exists", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gvm-mode-"));
+    try {
+      const { socketGid } = config(dir).http;
+      const unresolved = without(config(dir).http, "socketGid");
+      await expect(startServer({ ...config(dir), http: { ...unresolved, socketGroup: "mcp" } }, options)).rejects.toThrow("http.socketGroup: mcp was not resolved to a gid");
+      const other = (socketGid ?? 0) + 1;
+      await expect(startServer(config(dir, { socketMode: 0o600, socketGroup: other, socketGid: other }), options)).rejects.toThrow(
+        `not gid ${String(other)}; give the socket's folder that group`,
+      );
+      expect(existsSync(join(dir, "mcp.sock"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("TASK-021 AC-1: socketGroup with TCP listening is refused", async () => {
+    const http = without(config("/nonexistent").http, "socket");
+    await expect(startServer({ ...config("/nonexistent"), http: { ...http, host: "127.0.0.1", port: 0 } }, options)).rejects.toThrow(
+      "http.socketGroup: applies only to http.socket",
+    );
+  });
+
+  it("TASK-021 AC-5: a 0o600 socket without socketGroup starts as before", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gvm-mode-"));
+    try {
+      const http = without(config(dir, { socketMode: 0o600 }).http, "socketGroup", "socketGid");
+      const server = await startServer({ ...config(dir), http }, options);
+      expect(statSync(join(dir, "mcp.sock")).mode & 0o777).toBe(0o600);
+      await server.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("TASK-006 AC-5: a 0o660 group socket starts, its group checked (TASK-021 AC-3)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "gvm-mode-"));
     try {
       const server = await startServer(config(dir, { socketMode: 0o660 }), options);

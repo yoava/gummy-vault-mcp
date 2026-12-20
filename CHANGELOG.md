@@ -7,6 +7,25 @@ described in their
 
 ## Unreleased
 
+### Security
+
+- **Breaking.** Socket group. A socket whose mode gives its group access
+  (such as `0o660`) takes its folder's group under a setgid folder and the
+  server's group otherwise, and nothing checked which group that was: a
+  folder with a broad group (such as `users`) let every member connect. The
+  new key `http.socketGroup` (a group name, resolved with `getent group`, or
+  a numeric gid) names the group the socket must get. A start refuses a
+  socket mode with any group bit and no `http.socketGroup`; a name that does
+  not resolve; a socket that would get another group, before the bind; and a
+  socket that got another group, which it closes and removes. `dry-run`,
+  `explain` and `audit` refuse alike; `diff` and `migrate-config` warn. The
+  key is optional with `0o600` (checked when set) and an error with `host`
+  and `port`.
+  Migration: add `socketGroup: <group>` (for the runbook's setup,
+  `socketGroup: cloudflared`) wherever `http.socketMode` gives the group a
+  bit, or set `socketMode: 0o600`. If the start then names another group,
+  make the socket folder `2750 <user> <group>` (setgid).
+
 ### Changed (breaking)
 
 - Start refusals, each before any audit file, key or accepted state is

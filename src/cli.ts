@@ -24,7 +24,7 @@ import { auditAccess, callerOf, explain, explainOperands, formatAudit, formatExp
 import { uploadExtensions } from "./upload/types.js";
 import { ACTIONS } from "./policy/rules.js";
 import { FileAccess } from "./view/access.js";
-import { SOCKET_MODE_TOO_OPEN, socketModeTooOpen } from "./http/listen.js";
+import { SOCKET_GROUP_REQUIRED, SOCKET_MODE_TOO_OPEN, socketGroupRequired, socketModeTooOpen } from "./http/listen.js";
 import { startServer } from "./server.js";
 import { wiring, type Wiring } from "./wiring.js";
 import { packageVersion } from "./version.js";
@@ -234,6 +234,7 @@ async function migrate(file: string, io: Output): Promise<number> {
 /** Warns, for a command that reads without starting, about a setting `serve` refuses (W31). */
 function warnServeRefuses(config: Config, io: Output): void {
   if (socketModeTooOpen(config.http)) io.err(`warning: ${SOCKET_MODE_TOO_OPEN}`);
+  if (socketGroupRequired(config.http)) io.err(`warning: ${SOCKET_GROUP_REQUIRED}`);
 }
 
 /**

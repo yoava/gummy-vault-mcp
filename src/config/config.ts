@@ -3,7 +3,16 @@ import { type FileHandle, lstat, open, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { parseDocument } from "yaml";
 import type { AccessRules, Bounds, Config, Grant, Permission, RulesDocument } from "../contracts.js";
-import { listenTarget, SOCKET_MODE_TOO_OPEN, socketModeTooOpen } from "../http/listen.js";
+import {
+  listenTarget,
+  SOCKET_GROUP_REQUIRED,
+  SOCKET_MODE_TOO_OPEN,
+  type SocketHost,
+  socketGroupProblem,
+  socketGroupRequired,
+  socketModeTooOpen,
+} from "../http/listen.js";
+import { type GroupLookup, groupNameProblem, lookupGroup, MAX_GID } from "../http/socket-group.js";
 import { loadRules } from "../policy/rules.js";
 import { GROUP_OTHER_WRITE, requireOwner } from "../fs/owner.js";
 import { hostRootType, type RootType } from "../fs/root-type.js";
@@ -280,11 +289,20 @@ function readAccess(r: Reader, top: Fields, grants: readonly Grant[] | undefined
   return { access: loaded.rules, accessSource: source, warnings: [...warnings, ...loaded.warnings], usesGitCrypt: loaded.usesGitCrypt };
 }
 
+/** `http.socketGroup` (W93): a gid when a number, a group name when a string. */
+function readSocketGroup(r: Reader, value: unknown): string | number | undefined {
+  if (typeof value === "number") return r.integer(value, "http.socketGroup", 0, MAX_GID);
+  if (typeof value === "string" && value !== "") return r.string(value, "http.socketGroup", groupNameProblem);
+  r.problem("http.socketGroup", "must be a group name or a gid");
+  return undefined;
+}
+
 function readHttp(r: Reader, value: unknown): Config["http"] | undefined {
-  const fields = r.object(value, "http", ["socket", "socketMode", "host", "port", "allowNonLoopback", "origins", "paths"]);
+  const fields = r.object(value, "http", ["socket", "socketMode", "socketGroup", "host", "port", "allowNonLoopback", "origins", "paths"]);
   if (fields === undefined) return undefined;
   const socket = fields.socket === undefined ? undefined : r.string(fields.socket, "http.socket", absolute);
   const socketMode = fields.socketMode === undefined ? 0o600 : r.integer(fields.socketMode, "http.socketMode", 0, 0o777);
+  const socketGroup = fields.socketGroup === undefined ? undefined : readSocketGroup(r, fields.socketGroup);
   const host = fields.host === undefined ? undefined : r.string(fields.host, "http.host");
   const port = fields.port === undefined ? undefined : r.integer(fields.port, "http.port", 1, 65_535);
   const allowNonLoopback =
@@ -294,9 +312,11 @@ function readHttp(r: Reader, value: unknown): Config["http"] | undefined {
   const pathsProblem = paths === undefined ? undefined : mcpPathsProblem(paths);
   if (pathsProblem !== undefined) r.problems.push(`http.paths: ${pathsProblem}`);
   if (socketMode === undefined || allowNonLoopback === undefined || origins === undefined || paths === undefined) return undefined;
+  if (fields.socketGroup !== undefined && socketGroup === undefined) return undefined;
   return {
     ...(socket === undefined ? {} : { socket }),
     socketMode,
+    ...(socketGroup === undefined ? {} : { socketGroup }),
     ...(host === undefined ? {} : { host }),
     ...(port === undefined ? {} : { port }),
     allowNonLoopback,
@@ -532,6 +552,8 @@ export async function loadConfig(
   rootType: RootType = hostRootType,
   ownerStat: DescriptorStat = descriptorStat,
   folderOf: FolderStat = folderStat,
+  groupOf: GroupLookup = lookupGroup,
+  socketHost?: SocketHost,
 ): Promise<Config> {
   const read = await openConfig(path, ownerStat, folderOf);
   const config = parseConfig(read.text);
@@ -548,6 +570,7 @@ export async function loadConfig(
   const problems: string[] = [];
   // Parsing accepts the mode so diff and migrate-config read an older file; a start refuses it.
   if (socketModeTooOpen(config.http)) problems.push(SOCKET_MODE_TOO_OPEN);
+  if (socketGroupRequired(config.http)) problems.push(SOCKET_GROUP_REQUIRED);
   const rootProblem = await rootType(root);
   if (rootProblem !== undefined) problems.push(`root: ${rootProblem}`);
   const placement = await placementProblem(root, read, identityOf);
@@ -576,6 +599,11 @@ export async function loadConfig(
   }
   // The socket's folder is judged like the key's; the socket is then bound in the real folder judged.
   const socket = config.http.socket === undefined ? undefined : await socketPlace(rootId, config.http.socket, folderOf, identityOf, problems);
+  // The group is judged where the socket will be bound; a start asks again right before the bind.
+  const socketGid =
+    config.http.socket === undefined || config.http.socketGroup === undefined
+      ? undefined
+      : await socketGidOf(config.http.socketGroup, socket, groupOf, socketHost, problems);
   if (problems.length > 0 || file === undefined || keyFile === undefined) throw new ConfigError(problems);
   // Each file is used where it was checked: a lexical join or a link retargeted later cannot move it into the root.
   return {
@@ -583,8 +611,42 @@ export async function loadConfig(
     root,
     audit: { file, keyFile },
     ...(stateDir === undefined ? {} : { stateDir }),
-    ...(socket === undefined ? {} : { http: { ...config.http, socket } }),
+    ...(socket === undefined ? {} : { http: { ...config.http, socket, ...(socketGid === undefined ? {} : { socketGid }) } }),
   };
+}
+
+/**
+ * The gid of `http.socketGroup` (W93), or undefined after adding a problem
+ * naming it: a name the system's group database lacks, or a socket that
+ * would get another group at `place`, its path in the real folder judged
+ * (undefined when that folder was refused, which is already a problem).
+ */
+async function socketGidOf(
+  configured: string | number,
+  place: string | undefined,
+  groupOf: GroupLookup,
+  socketHost: SocketHost | undefined,
+  problems: string[],
+): Promise<number | undefined> {
+  let gid: number | undefined = typeof configured === "number" ? configured : undefined;
+  if (typeof configured === "string") {
+    try {
+      gid = await groupOf(configured);
+    } catch (error) {
+      problems.push(error instanceof Error ? error.message : `http.socketGroup: cannot look up group ${configured}`);
+      return undefined;
+    }
+    if (gid === undefined) {
+      problems.push(`http.socketGroup: the system's group database (getent group) has no group ${configured}; name an existing group, or write its gid as a number`);
+      return undefined;
+    }
+  }
+  if (gid === undefined) return undefined;
+  if (place === undefined) return undefined;
+  const problem = await socketGroupProblem(place, { configured, gid }, socketHost).catch(() => `http.socket: cannot read its folder ${dirname(place)}`);
+  if (problem === undefined) return gid;
+  problems.push(problem);
+  return undefined;
 }
 
 /** The socket's path in the real folder judged (R22), or undefined after adding a problem naming `http.socket`. */

@@ -29,7 +29,8 @@ Only the HTTP, Cloudflare and access parts are shown; see
 ```yaml
 http:
   socket: /run/gummy-vault-mcp/mcp.sock
-  socketMode: 0o660          # owner and the cloudflared group only
+  socketMode: 0o660          # owner and the socket's group only
+  socketGroup: cloudflared   # the start refuses unless the socket gets this group
   origins: []                # a request with any Origin header gets 403
 cloudflare:
   teamDomain: https://example.cloudflareaccess.com
@@ -99,6 +100,8 @@ read --path <file>` shows which rules decide one call.
    refuses the start. Set `socketMode: 0o660`, and make the socket folder
    `2750 <user> cloudflared` (setgid) in the tmpfiles line of section 2, in
    place of `0750` without setgid; then `sudo systemd-tmpfiles --create`.
+   A mode with a group bit also needs `socketGroup: cloudflared`: without
+   it the start refuses, as it does when the socket would get another group.
 4. Vault names: files and folders the new name rules refuse (`:`, a `..`
    prefix, a trailing dot or space, a device name such as `con`, an 8.3
    shape such as `notes~1.md`) no longer appear; rename them.
@@ -137,7 +140,11 @@ own may be). It refuses a socket folder others may write, such as one
 created under umask 002 (`chmod go-w` it), and a socket directly in `/tmp`;
 the `2750` folder above passes. A mode with any bit for other users (such as `0o666`)
 refuses the start; give cloudflared access through the group, as `0o660`
-does.
+does. `http.socketGroup` is required with such a mode: the start refuses
+unless the socket gets exactly that group, which is the folder's group under
+the setgid `2750` folder above and the server's own group in a folder that
+is not setgid. A refusal names the group expected and the group found; fix
+the tmpfiles line, not the socket.
 
 ## 3. systemd user unit
 

@@ -123,8 +123,6 @@ Highest first. An item leaves in the commit that does it.
 12. Further evidence (R54); also a recorded read and write from the
    ChatGPT and Claude mobile apps (the 0.1.0 record covers web only).
 13. Release-pass and TASK-006 review findings, highest first:
-    - Medium: the socket's group is not checked under a setgid folder
-      (`src/http/listen.ts:66`).
     - Low: a `<meta http-equiv=content-type>` or `<meta charset>` naming a
       legacy multi-byte charset (shift_jis) passes the markup check, but a
       browser reads other text than the UTF-8 check did (`src/upload/active.ts`).
@@ -155,4 +153,4 @@ Highest first. An item leaves in the commit that does it.
       judged like the configuration (`src/config/config.ts:528`);
       root-type on Docker Desktop.
 14. Other-family review owed (Codex at its spend cap; each had a Fable
-    review): TASK-005 S2, TASK-007, TASK-012, TASK-014 to TASK-019.
+    review): TASK-005 S2, TASK-007, TASK-012, TASK-014 to TASK-019, TASK-021.

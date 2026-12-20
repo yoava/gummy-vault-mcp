@@ -3,7 +3,7 @@ import type { Audit, Config, Tools } from "./contracts.js";
 import type { Authenticate } from "./auth/access.js";
 import { createHandler } from "./http/handler.js";
 import { mcpPathsProblem } from "./config/config.js";
-import { listen, listenTarget, SOCKET_MODE_TOO_OPEN, socketModeTooOpen } from "./http/listen.js";
+import { listen, listenTarget, SOCKET_GROUP_REQUIRED, SOCKET_MODE_TOO_OPEN, socketGroupRequired, socketModeTooOpen } from "./http/listen.js";
 
 export interface RunningServer {
   readonly address: string;
@@ -21,6 +21,7 @@ export interface ServeOptions {
 export async function startServer(config: Config, options: ServeOptions): Promise<RunningServer> {
   const target = listenTarget(config);
   if (socketModeTooOpen(config.http)) throw new Error(SOCKET_MODE_TOO_OPEN);
+  if (socketGroupRequired(config.http)) throw new Error(SOCKET_GROUP_REQUIRED);
   const { requestBytes, timeMs } = config.bounds;
   if (!Number.isSafeInteger(requestBytes) || requestBytes <= 0) {
     throw new Error("bounds.requestBytes must be a positive integer");
