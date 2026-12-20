@@ -9,18 +9,18 @@ A secure MCP server that lets AI agents read and use a folder of Markdown notes.
 
 ## Phases and roadmap
 
-0.1.0 shipped 2026-12-16 (tag `v0.1.0`), 0.2.0 after it (tag `v0.2.0`).
-Current release: 0.3.0, cross-platform interim (ADR-004 M0 and W0, owner
-W19) with fail-closed start checks; tag `v0.3.0` follows the owner's merge
-of the release PR.
+0.1.0 shipped 2026-12-16, 0.2.0 2026-12-18, 0.3.0 2026-12-20 (tags
+`v0.1.0` to `v0.3.0`). Current release: 0.4.0, general availability on
+Linux and WSL 2 (owner W92 B), installed from the GitHub release source;
+1.0.0 follows packaging and the other platforms (backlog items 1 and 10).
 
-| Phase | 0.3.0 scope | Gate | Status |
+| Phase | 0.4.0 scope | Gate | Status |
 | --- | --- | --- | --- |
-| 1 Requirements | backlog item 1, owner priority 2026-12-17; no PRD change | owner priority | done |
-| 2 Design | ADR-004 M0 and W0 | human ADR approval | done (2026-12-17) |
-| 3 Plan | TASK-006 hardening (H1 before TASK-005 S2), TASK-005 cross-platform interim | plan review by another model family | done (Codex) |
-| 4 Build | slices with evidence and independent review | per-slice acceptance | done |
-| 5 Ship | recorded WSL 2 run, release PR into protected `main`, tag `v0.3.0` | WSL 2 run and the `macos-26` and `windows-2025` jobs pass; owner merge or standing yes | in progress |
+| 1 Requirements | GA on Linux and WSL 2, no new feature (owner W92 B) | owner priority | done |
+| 2 Design | no new ADR; the socket group check waits on an owner decision | owner decision | in progress |
+| 3 Plan | TASK-014, TASK-016 to TASK-019; backlog item 13's open Medium | review | done |
+| 4 Build | slices with evidence and independent review | per-slice acceptance | in progress |
+| 5 Ship | split release pass, README and CHANGELOG for GA, tag `v0.4.0` | release pass clean; CI on Ubuntu, `macos-26`, `windows-2025`; owner yes | planned |
 | 6 Learn | review ADR-003's prediction | 2027-03-01 | planned |
 
 ## Backlog
@@ -37,12 +37,15 @@ Highest first. An item leaves in the commit that does it.
    Windows strips). Development on macOS also fails `make verify` in the
    scaffold's gate scripts (upstream).
 2. Link scrubbing (R8) and attachment visibility (R49): denied targets
-   leak through links once access rules hide files.
+   leak through links once access rules hide files. Plan drafted on
+   branch `r04-link-scrubbing` (TASK-008) with owner questions open.
 3. Writes under git-crypt paths: require `filter.git-crypt.required` or
    refuse (ADR-003 open item; a clear-text commit is possible).
 4. Tags as viewers read them: an inline `#tag` inside fenced code counts
    today, so a restriction over `not` a tag misses a note whose tag sits
-   only in code (0.2.0 Codex review A6).
+   only in code (0.2.0 Codex review A6). The tags scanner (TASK-009,
+   branch `r04-tags`) needs round 7's review and an answer on whether to
+   keep patching it shape by shape (W88).
 5. Resolver hardening: an `openat2`/`renameat2` helper and directory
    anchors (ADR-001, ADR-002 residual risks); `fsync` of new folders'
    ancestors (TASK-002 W5). Also from the 0.2.0 Codex review: a
@@ -52,7 +55,8 @@ Highest first. An item leaves in the commit that does it.
    symlink (A8). Codex final recheck: `--prev-config` is placed by a
    realpath and stat after it is opened, so a path swapped between them
    can pass; kept, as only the local operator starting the server can
-   race it, outside the MCP threat model.
+   race it, outside the MCP threat model. Plan drafted on branch
+   `r04-resolver` (TASK-011) with owner questions open.
 6. Request limits: concurrency limit and refusal auditing; cache growth
    and enumeration bounds (0.1 reviews); rate limits (R31). From the
    0.2.0 Codex review: cancel the vault walk, git subprocesses and upload
@@ -60,7 +64,8 @@ Highest first. An item leaves in the commit that does it.
    bounded under 5 s meanwhile); `diff`'s subject-by-email caller pairs
    stay quadratic (F21). Glob-cache memory grows with the number of
    `path:`/`name:` selectors, each matcher capped on its own (N2); a
-   shared budget would bound the total.
+   shared budget would bound the total. Plan drafted on branch
+   `r04-limits` (TASK-010) with owner questions open.
 7. Full-scan search speed (owner: optimize later): fold each path once
    per request; check the whole text before line-by-line matching; skip
    the EOF read when the post-read stat matches; a file found only by
@@ -120,8 +125,6 @@ Highest first. An item leaves in the commit that does it.
 13. Release-pass and TASK-006 review findings, highest first:
     - Medium: the socket's group is not checked under a setgid folder
       (`src/http/listen.ts:66`).
-    - Medium: a note a caller wrote can be passed as the configuration, as
-      the server's user owns it (`src/config/config.ts:431`).
     - Low: a `<meta http-equiv=content-type>` or `<meta charset>` naming a
       legacy multi-byte charset (shift_jis) passes the markup check, but a
       browser reads other text than the UTF-8 check did (`src/upload/active.ts`).
@@ -131,6 +134,10 @@ Highest first. An item leaves in the commit that does it.
       hand-written patterns, and TASK-019's reviews found four scanner gaps
       (case, quoting, escapes, white space). Screen a css tokenizer library
       (dependency policy, owner approval) to replace them.
+    - Low (was Medium; 0.3.0's link and folder checks leave only an
+      operator placing the configuration inside another instance's vault,
+      which the README forbids): a note a caller wrote passes the owner
+      check, as the server's user owns it (`src/config/config.ts:431`).
     - Low: messages for a `stateDir` with a trailing slash
       (`src/config/config.ts:714`), `socketMode: 0660`
       (`src/config/config.ts:274`), and an `http.origins` trailing slash,
@@ -147,3 +154,5 @@ Highest first. An item leaves in the commit that does it.
     - Low: pin `ci.yml:17`; add a WSL 2 CI job; the root path is not
       judged like the configuration (`src/config/config.ts:528`);
       root-type on Docker Desktop.
+14. Other-family review owed (Codex at its spend cap; each had a Fable
+    review): TASK-005 S2, TASK-007, TASK-012, TASK-014 to TASK-019.

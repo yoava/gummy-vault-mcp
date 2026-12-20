@@ -166,6 +166,10 @@ too, before `serve` creates the audit log or key.
   lists, since a folder named `x.app` runs as a program, or a name holding
   a bidirectional control character (Unicode `Bidi_Control`), which can
   make `x.exe` read as `x.txt`.
+- In a vault under git-crypt, run `git config filter.git-crypt.required
+  true` in its repository before you turn writes on: without it, a failed
+  git-crypt filter lets a later commit store a note the server wrote in
+  clear text. The server does not check this setting.
 - Access rules grant the write actions (`create`, `edit`, `move`,
   `delete`) like the read ones; see the configuration below. The caller must
   be allowed the action on every path a call touches: both ends of a move,
@@ -506,7 +510,9 @@ writable by others when it is sticky (`/tmp`). Each symbolic link on the
 path must be that user's or root's, so system links such as macOS `/var`
 still work. A note the server writes for a caller is a file the user
 owns, so a link or a folder another user could change could point the
-start at one. ACLs are not checked, so keep these folders free of them,
+start at one. Never put a configuration inside a folder any server serves, another
+instance's vault included: a caller there can write a file that passes
+these checks. ACLs are not checked, so keep these folders free of them,
 and off a file system that ignores ownership (FAT, a mount without
 owners), which reports every folder as the user's own.
 The same folder checks apply to the folders of `audit.file` and
