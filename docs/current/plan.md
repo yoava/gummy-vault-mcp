@@ -122,13 +122,15 @@ Highest first. An item leaves in the commit that does it.
       (`src/http/listen.ts:66`).
     - Medium: a note a caller wrote can be passed as the configuration, as
       the server's user owns it (`src/config/config.ts:431`).
+    - Low: a `<meta http-equiv=content-type>` or `<meta charset>` naming a
+      legacy multi-byte charset (shift_jis) passes the markup check, but a
+      browser reads other text than the UTF-8 check did (`src/upload/active.ts`).
+    - Low: the extension ehtml and the media type `text/rdf` pass the markup
+      check; no source says a browser renders either as markup (unverified).
     - Low: messages for a `stateDir` with a trailing slash
       (`src/config/config.ts:714`), `socketMode: 0660`
       (`src/config/config.ts:274`), and an `http.origins` trailing slash,
       which never matches (`src/config/config.ts:136`).
-    - Low: upload accepts `use href="data:image/svg+xml..."`, `.xsl` and
-      `.shtml` types, and a dns-prefetch meta (`src/upload/active.ts:58`,
-      `:9`, `:250`).
     - Low: two start files that do not exist yet are compared by spelling
       only (`src/config/config.ts:574`); refuse names in one folder equal
       after NFC and case folding. Tests for the `baseline` identities of the

@@ -46,6 +46,27 @@ described in their
   reads it, so a comment before the offset counts as no offset and the file
   passes only if a reader's rebuilt table is safe to trust (as for any
   unreadable offset).
+- Upload checks, on every write route (content, bytes, edit, move) and on
+  the svg parts of Office files. Inline `data:` URLs keep passing by type, as
+  in 0.3.0 (`image/*`, `font/*`, `audio/*`, `video/*`, `application/font*`,
+  `application/x-font*`, in css and in attributes). Newly refused: a data
+  URL with a fragment (`#`, which loads a resource document), data on
+  `use`, data on a `link` whose `rel` is not icon, shortcut icon or
+  apple-touch-icon, data after `@import`, and `+xml` subtypes other than
+  `image/svg+xml`. Checked in `href`, `xlink:href`, `src` and the other
+  loading attributes, and in css (`url()`, in `style` elements and
+  attributes and in presentation attributes such as `filter` and `mask`).
+  A raw `#` inside an inline svg in a data URL (`<svg fill='#fff'/>`) counts
+  as a fragment and refuses: encode it as `%23`. The fragment rule holds
+  everywhere, so an anchor to a `data:` URL with `#`, or prose such as
+  `(data: see #3)`, refuses too. A `<meta
+  http-equiv>` naming anything but content-type, content-language,
+  x-ua-compatible or content-security-policy is refused. The markup check
+  also covers the shtml, shtm, xhtm, xsl, xslt, rss, atom, rdf, mml, mathml,
+  xbl and xul extensions and the `text/xsl`, `text/x-server-parsed-html`,
+  `text/xml-external-parsed-entity`, `application/xml-external-parsed-entity`,
+  `multipart/related` and `message/rfc822` media types; mht and mhtml are
+  never writable.
 
 ## 0.3.0
 
