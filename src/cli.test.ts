@@ -370,12 +370,29 @@ describe("TASK-005 AC-1, AC-2, AC-4 (PRD-001.R45): hosts the vault commands refu
 });
 
 describe("TASK-006 AC-4, AC-5 (PRD-001.R9, R47): configuration files through the commands", () => {
-  const SOCKET_WARNING = "http.socketMode: gives other users access to the socket, which serve refuses; set 0o600, or 0o660 for a group";
+  const SOCKET_WARNING = "http.socketMode: gives other users access to the socket, which serve refuses; set 0o600, or 0o660 with http.socketGroup for a group";
+  const GROUP_WARNING =
+    "http.socketGroup: required when http.socketMode gives the group access, so the start can check which group gets it; set socketGroup to the group that may connect (a name or a gid), or set socketMode 0o600";
   let dir: string;
   let rules: string;
   let grants: string;
   let wideRules: string;
   let wideGrants: string;
+  let groupRules: string;
+  let groupGrants: string;
+  let namedGrants: string;
+  let namedRules: string;
+  let otherGroupRules: string;
+  let unknownGroupRules: string;
+  let tcpGroupRules: string;
+  /** A gid a socket made here cannot get: the folder is not setgid, so it gets the process's own. */
+  const egid = process.getegid?.() ?? 0;
+  const startCommands = (file: string): string[][] => [
+    ["serve", "--config", file],
+    ["dry-run", "--config", file],
+    ["explain", "--config", file, "--as", "owner", "--action", "list", "--path", "a.md"],
+    ["audit", "--config", file, "--as", "owner"],
+  ];
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "gvm-cli-mode-"));
@@ -407,6 +424,13 @@ describe("TASK-006 AC-4, AC-5 (PRD-001.R9, R47): configuration files through the
     grants = write("grants.yaml", `${head("0o600")}${legacy}`, 0o664);
     wideRules = write("wide-rules.yaml", `${head("0o666")}${access}`, 0o600);
     wideGrants = write("wide-grants.yaml", `${head("0o604")}${legacy}`, 0o600);
+    groupRules = write("group-rules.yaml", `${head("0o660")}${access}`, 0o600);
+    groupGrants = write("group-grants.yaml", `${head("0o660")}${legacy}`, 0o600);
+    namedGrants = write("named-grants.yaml", `${head("0o660\n  socketGroup: cloudflared")}${legacy}`, 0o600);
+    namedRules = write("named-rules.yaml", `${head("0o660\n  socketGroup: cloudflared")}${access}`, 0o600);
+    otherGroupRules = write("other-group-rules.yaml", `${head(`0o660\n  socketGroup: ${String(egid + 1)}`)}${access}`, 0o600);
+    unknownGroupRules = write("unknown-group-rules.yaml", `${head("0o660\n  socketGroup: no-such-group-task-021")}${access}`, 0o600);
+    tcpGroupRules = write("tcp-group-rules.yaml", `${head("0o600\n  socketGroup: cloudflared").replace(/^ {2}socket: .*$/mu, "  host: 127.0.0.1\n  port: 8080")}${access}`, 0o600);
   });
 
   afterEach(() => {
@@ -457,18 +481,78 @@ describe("TASK-006 AC-4, AC-5 (PRD-001.R9, R47): configuration files through the
       ["audit", "--config", wideRules, "--as", "owner"],
     ]) {
       const name = args[0] ?? "";
-      expect(await runReal(args), name).toEqual({ code: 1, out: [], err: [`${name}: invalid configuration:\n${SOCKET_WARNING}`] });
+      // 0o666 gives the group a bit too, with no socketGroup: both problems are reported (TASK-021 AC-2).
+      expect(await runReal(args), name).toEqual({ code: 1, out: [], err: [`${name}: invalid configuration:\n${SOCKET_WARNING}\n${GROUP_WARNING}`] });
     }
     expect(existsSync(join(dir, "mcp.sock"))).toBe(false);
   });
 
   it("TASK-006 AC-5: diff and migrate-config read such a file as before and warn that serve refuses it", async () => {
     const diffed = await runReal(["diff", "--config", wideRules]);
-    expect([diffed.code, diffed.err]).toEqual([3, [`warning: ${SOCKET_WARNING}`]]);
+    expect([diffed.code, diffed.err]).toEqual([3, [`warning: ${SOCKET_WARNING}`, `warning: ${GROUP_WARNING}`]]);
     expect(diffed.out.at(-1)).toMatch(/^ack: "[0-9a-f]{64}"$/u);
-    expect(await runReal(["diff", "--config", wideRules, wideRules])).toEqual({ code: 0, out: ["no widenings"], err: [`warning: ${SOCKET_WARNING}`] });
+    expect(await runReal(["diff", "--config", wideRules, wideRules])).toEqual({ code: 0, out: ["no widenings"], err: [`warning: ${SOCKET_WARNING}`, `warning: ${GROUP_WARNING}`] });
     const migrated = await runReal(["migrate-config", "--config", wideGrants]);
     expect([migrated.code, migrated.err]).toEqual([0, [`warning: ${SOCKET_WARNING}`]]);
     expect(migrated.out[0]).toContain("socketMode: 0o604");
+  });
+
+  it("TASK-021 AC-4: serve, dry-run, explain and audit refuse a group socket without socketGroup with the same line", async () => {
+    for (const args of startCommands(groupRules)) {
+      const name = args[0] ?? "";
+      expect(await runReal(args), name).toEqual({ code: 1, out: [], err: [`${name}: invalid configuration:\n${GROUP_WARNING}`] });
+    }
+    expect(existsSync(join(dir, "mcp.sock"))).toBe(false);
+    expect(existsSync(join(dir, "audit.key"))).toBe(false);
+  });
+
+  it("TASK-021 AC-4: serve, dry-run, explain and audit refuse a socket that would get another group with the same line, naming both groups", async () => {
+    const folder = realpathSync(dir);
+    const problem = `http.socketGroup: the socket would get group gid ${String(egid)} (the server's group, as its folder ${folder} is not setgid), not gid ${String(egid + 1)}; give the socket's folder that group and the setgid bit (mode 2750), or run the server with that group`;
+    for (const args of startCommands(otherGroupRules)) {
+      const name = args[0] ?? "";
+      expect(await runReal(args), name).toEqual({ code: 1, out: [], err: [`${name}: invalid configuration:\n${problem}`] });
+    }
+    expect(existsSync(join(dir, "mcp.sock"))).toBe(false);
+    expect(existsSync(join(dir, "audit.key"))).toBe(false);
+  });
+
+  it("TASK-021 AC-4: serve, dry-run, explain and audit refuse a group name that does not resolve with the same line", async () => {
+    const lines = new Set<string>();
+    for (const args of startCommands(unknownGroupRules)) {
+      const name = args[0] ?? "";
+      const result = await runReal(args);
+      expect([result.code, result.out, result.err.length], name).toEqual([1, [], 1]);
+      expect(result.err[0]?.startsWith(`${name}: invalid configuration:\nhttp.socketGroup: `), name).toBe(true);
+      lines.add((result.err[0] ?? "").slice(name.length));
+    }
+    expect([...lines]).toHaveLength(1);
+    // A host without getent (this suite also runs on macOS) cannot say the group is unknown; it says the lookup is.
+    expect([...lines][0]).toMatch(/the system's group database \(getent group\) has no group no-such-group-task-021|cannot look up group no-such-group-task-021: no getent at /u);
+    expect(existsSync(join(dir, "audit.key"))).toBe(false);
+  });
+
+  it("TASK-021 AC-4: diff and migrate-config read a group socket without socketGroup as before and warn that serve refuses it", async () => {
+    const diffed = await runReal(["diff", "--config", groupRules]);
+    expect([diffed.code, diffed.err]).toEqual([3, [`warning: ${GROUP_WARNING}`]]);
+    expect(await runReal(["diff", "--config", groupRules, groupRules])).toEqual({ code: 0, out: ["no widenings"], err: [`warning: ${GROUP_WARNING}`] });
+    const migrated = await runReal(["migrate-config", "--config", groupGrants]);
+    expect([migrated.code, migrated.err]).toEqual([0, [`warning: ${GROUP_WARNING}`]]);
+  });
+
+  it("TASK-021 AC-4: diff and migrate-config read socketGroup like the other http keys: no lookup, no warning, kept as written, no widening", async () => {
+    const migrated = await runReal(["migrate-config", "--config", namedGrants]);
+    expect([migrated.code, migrated.err]).toEqual([0, []]);
+    expect(migrated.out[0]).toContain("socketMode: 0o660\n  socketGroup: cloudflared");
+    expect(await runReal(["diff", "--config", groupRules, namedRules])).toEqual({ code: 0, out: ["no widenings"], err: [] });
+    expect(await runReal(["diff", "--config", namedRules, groupRules])).toEqual({ code: 0, out: ["no widenings"], err: [`warning: ${GROUP_WARNING}`] });
+  });
+
+  it("TASK-021 AC-1: every command refuses socketGroup with TCP listening", async () => {
+    const problem = "http.socketGroup: applies only to http.socket; remove it, or listen on a socket";
+    for (const args of [...startCommands(tcpGroupRules), ["diff", "--config", tcpGroupRules]]) {
+      const name = args[0] ?? "";
+      expect(await runReal(args), name).toEqual({ code: 1, out: [], err: [`${name}: invalid configuration:\n${problem}`] });
+    }
   });
 });

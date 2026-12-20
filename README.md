@@ -624,6 +624,25 @@ documents every option. Access is set by rules
   must exist at load: a tmpfiles.d line creates it before the start (a
   systemd user unit's `RuntimeDirectory=` lands in `/run/user/<uid>`, which
   cloudflared cannot traverse; use it only in a system unit), and a socket inside the vault root is refused.
+- `http.socketGroup` names the group the socket must get: a group name,
+  looked up with `getent group` (at `/usr/bin/getent` or `/bin/getent`;
+  write the gid where neither exists, or for a name with other characters
+  than letters, digits, `_`, `.` and `-`), or a gid as a number. It is required when
+  `http.socketMode` gives the group any bit, since every member of the
+  socket's group may then connect; with `0o600` it is optional, and checked
+  when set. On Linux, where serving runs, a socket takes its folder's group
+  when the folder is setgid, and the server's own group otherwise (a mount
+  with `grpid` or `bsdgroups` always gives the folder's, and the start then
+  refuses after the bind). ACLs on the socket folder are not checked and
+  must not be set: a default ACL can give another group access to the
+  socket while its group and mode look right. A start refuses, naming both groups,
+  when that is not the configured group, when the name does not resolve,
+  and when the key is set with `host` and `port`; it checks again after
+  the bind, where the path must still be a socket with that group, and
+  removes a socket that got another. `dry-run`,
+  `explain` and `audit` refuse alike; `diff` and `migrate-config` warn about
+  a missing key. Fix a refusal by making the folder `2750 <user> <group>`,
+  or by setting `socketMode: 0o600`.
 - `uploadTypes` narrows the types `create` may write from bytes; see
   Uploads.
 - `stateDir` (outside the root, owned and writable only by the server's

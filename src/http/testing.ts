@@ -1,5 +1,18 @@
-/** Test support: one MCP JSON-RPC request over a Unix socket. Not used by the server. */
+/** Test support: one MCP JSON-RPC request over a Unix socket, and the group a new file gets. Not used by the server. */
+import { rmSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
+import { join } from "node:path";
+
+/** The gid the kernel gives a file made in `dir` now: the group a socket bound there gets. */
+export function gidMadeIn(dir: string): number {
+  const probe = join(dir, `.gid-probe-${String(process.pid)}`);
+  writeFileSync(probe, "", { mode: 0o600 });
+  try {
+    return statSync(probe).gid;
+  } finally {
+    rmSync(probe);
+  }
+}
 
 export async function postMcp(
   socket: string,

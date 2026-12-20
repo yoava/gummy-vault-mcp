@@ -173,6 +173,10 @@ export interface Config {
   readonly http: {
     readonly socket?: string;
     readonly socketMode: number;
+    /** The group the socket must get, a name or a gid as written; required when `socketMode` grants the group a bit (W93). */
+    readonly socketGroup?: string | number;
+    /** `socketGroup` as a gid, resolved when the configuration is loaded for a start; never read from the file. */
+    readonly socketGid?: number;
     readonly host?: string;
     readonly port?: number;
     readonly allowNonLoopback: boolean;

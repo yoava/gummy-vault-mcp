@@ -123,8 +123,6 @@ Highest first. An item leaves in the commit that does it.
 12. Further evidence (R54); also a recorded read and write from the
    ChatGPT and Claude mobile apps (the 0.1.0 record covers web only).
 13. Release-pass and TASK-006 review findings, highest first:
-    - Medium: the socket's group is not checked under a setgid folder
-      (`src/http/listen.ts:66`).
     - Low: a `<meta http-equiv=content-type>` or `<meta charset>` naming a
       legacy multi-byte charset (shift_jis) passes the markup check, but a
       browser reads other text than the UTF-8 check did (`src/upload/active.ts`).
@@ -141,6 +139,10 @@ Highest first. An item leaves in the commit that does it.
     - Low: a write into a nested repository or submodule is refused even
       without git-crypt; judge it with its own git instead (TASK-020). The
       refusal also tells an allowed writer a hidden `.git` is above the path.
+    - Low: with write access to the socket folder (the server's own user),
+      a socket swapped in at the path passes the post-bind group check,
+      and libuv's unlink on close removes whatever the path names
+      (TASK-021); a fix needs the listening descriptor.
     - Low: messages for a `stateDir` with a trailing slash
       (`src/config/config.ts:714`), `socketMode: 0660`
       (`src/config/config.ts:274`), and an `http.origins` trailing slash,
@@ -160,4 +162,4 @@ Highest first. An item leaves in the commit that does it.
     - Low: a start check instead of a per-write refusal when the
       git-crypt probe fails (TASK-020).
 14. Other-family review owed (Codex at its spend cap; each had a Fable
-    review): TASK-005 S2, TASK-007, TASK-012, TASK-014 to TASK-020.
+    review): TASK-005 S2, TASK-007, TASK-012, TASK-014 to TASK-021.

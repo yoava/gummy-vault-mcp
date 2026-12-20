@@ -19,6 +19,8 @@ import {
   readConfigResolved,
   statIdentity,
 } from "./config.js";
+import { SOCKET_GROUP_REQUIRED, SOCKET_GROUP_WITHOUT_SOCKET, type SocketHost } from "../http/listen.js";
+import type { GroupLookup } from "../http/socket-group.js";
 import { hostRootType } from "../fs/root-type.js";
 import { EXT4, V9FS, wsl2RootType } from "../fs/testing.js";
 import { facts } from "../policy/testing.js";
@@ -241,7 +243,7 @@ describe("example configuration", () => {
     expect(config.types).toEqual(DEFAULT_TYPES);
     expect(Object.hasOwn(config, "grants")).toBe(false);
     expect(config.warnings).toEqual([]);
-    for (const key of ["include", "exclude", "frontmatter", "tags", "socketMode", "host", "port", "allowNonLoopback", "origins", "keyFile", "teamDomain", "audience", "principals", "roles", "selectors", "rules", "issuer", "subject", "email", "stateDir", "ack", "uploadTypes", ...Object.keys(DEFAULT_BOUNDS)]) {
+    for (const key of ["include", "exclude", "frontmatter", "tags", "socketMode", "socketGroup", "host", "port", "allowNonLoopback", "origins", "keyFile", "teamDomain", "audience", "principals", "roles", "selectors", "rules", "issuer", "subject", "email", "stateDir", "ack", "uploadTypes", ...Object.keys(DEFAULT_BOUNDS)]) {
       expect(text).toContain(`${key}:`);
     }
   });
@@ -944,7 +946,7 @@ describe("TASK-006 AC-4 (PRD-001.R9, R47): the configuration file's owner and mo
 });
 
 describe("TASK-006 AC-5 (PRD-001.R9, W31): the socket mode at load", () => {
-  const SOCKET_PROBLEM = "http.socketMode: gives other users access to the socket, which serve refuses; set 0o600, or 0o660 for a group";
+  const SOCKET_PROBLEM = "http.socketMode: gives other users access to the socket, which serve refuses; set 0o600, or 0o660 with http.socketGroup for a group";
   let base: string;
   beforeEach(async () => {
     base = await realpath(await mkdtemp(join(tmpdir(), "config-socket-")));
@@ -964,13 +966,15 @@ describe("TASK-006 AC-5 (PRD-001.R9, W31): the socket mode at load", () => {
       () => [],
       (error: unknown) => (error instanceof ConfigError ? error.problems : [String(error)]),
     );
-    expect(refused).toEqual([SOCKET_PROBLEM]);
+    // 0o666 also gives the group a bit with no socketGroup: every problem is reported (TASK-021 AC-2).
+    expect(refused).toEqual(mode === "0o666" ? [SOCKET_PROBLEM, SOCKET_GROUP_REQUIRED] : [SOCKET_PROBLEM]);
   });
 
-  it("TASK-006 AC-5: loadConfig accepts a 0o660 group socket", async () => {
+  it("TASK-006 AC-5: loadConfig accepts a 0o660 group socket, its group named (TASK-021)", async () => {
     const path = join(base, "config.yaml");
-    await writePrivate(path, withMode("0o660"));
-    expect((await loadConfig(path)).http.socketMode).toBe(0o660);
+    await writePrivate(path, withMode("0o660").replace("http:\n", "http:\n  socketGroup: 989\n"));
+    const host: SocketHost = { lstat, egid: () => 989 };
+    expect((await loadConfig(path, undefined, undefined, undefined, undefined, undefined, host)).http.socketMode).toBe(0o660);
   });
 
   it("TASK-006 AC-5: parsing, which diff and migrate-config use, accepts the older wide mode", () => {
@@ -1260,5 +1264,206 @@ describe("TASK-017 AC-1, AC-2 (PRD-001.R22, PRD-001.R9): the socket's folder is 
     const path = join(base, "config.yaml");
     await writePrivate(path, configFor(join(base, "link", "mcp.sock")));
     expect((await loadConfig(path)).http.socket).toBe(join(dir, "mcp.sock"));
+  });
+});
+
+describe("TASK-021 (PRD-001.R22, PRD-001.R9, W93): http.socketGroup", () => {
+  let base: string;
+  let run: string;
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), "config-sockgroup-")));
+    await mkdir(join(base, "vault"), { mode: 0o700 });
+    run = join(base, "run");
+    await mkdir(run, { mode: 0o700 });
+  });
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  const text = (http: string): string =>
+    rulesMinimal
+      .replace("/srv/vault", join(base, "vault"))
+      .replace(/^ {2}file: .*$/mu, `  file: ${join(base, "audit.jsonl")}`)
+      .replace(/^ {2}keyFile: .*$/mu, `  keyFile: ${join(base, "audit.key")}`)
+      .replace(`  socket: ${SOCKET}\n`, http);
+  const onSocket = (rest: string): string => text(`  socket: ${join(run, "mcp.sock")}\n${rest}`);
+
+  /** The socket folder as it is, but with the given setgid bit and group; the server's group is `egid`. */
+  const hostOf = (egid: number, folder?: { readonly setgid: boolean; readonly gid: number }): SocketHost => ({
+    lstat: async (path) => {
+      const info = await lstat(path);
+      if (folder === undefined) return info;
+      return { gid: folder.gid, mode: folder.setgid ? info.mode | 0o2000 : info.mode & ~0o2000, isDirectory: () => info.isDirectory(), isSocket: () => info.isSocket() };
+    },
+    egid: () => egid,
+  });
+  const noLookup: GroupLookup = () => Promise.reject(new Error("the group database was asked"));
+  const groups = (known: Readonly<Record<string, number>>): GroupLookup => (name) => Promise.resolve(known[name]);
+
+  const load = async (yaml: string, groupOf: GroupLookup = noLookup, host: SocketHost = hostOf(989)): Promise<Awaited<ReturnType<typeof loadConfig>>["http"] | readonly string[]> => {
+    const path = join(base, "config.yaml");
+    await writePrivate(path, yaml);
+    return loadConfig(path, undefined, undefined, undefined, undefined, groupOf, host).then(
+      (config) => config.http,
+      (error: unknown) => (error instanceof ConfigError ? error.problems : [String(error)]),
+    );
+  };
+
+  it("TASK-021 AC-1: parsing accepts a group name or a numeric gid, as written", () => {
+    expect(parseConfig(onSocket("  socketMode: 0o660\n  socketGroup: cloudflared\n")).http.socketGroup).toBe("cloudflared");
+    expect(parseConfig(onSocket("  socketMode: 0o660\n  socketGroup: 989\n")).http.socketGroup).toBe(989);
+    expect(parseConfig(onSocket("  socketMode: 0o660\n  socketGroup: 0\n")).http.socketGroup).toBe(0);
+    expect(parseConfig(onSocket("  socketGroup: 4294967294\n")).http.socketGroup).toBe(4294967294);
+    expect(parseConfig(onSocket("")).http).not.toHaveProperty("socketGroup");
+    expect(parseConfig(onSocket("  socketGroup: mcp\n")).http).not.toHaveProperty("socketGid");
+  });
+
+  it.each([
+    ['"989"', "http.socketGroup: write a gid as a number, without quotes"],
+    ["-1", "http.socketGroup: must be an integer from 0 to 4294967294"],
+    ["4294967295", "http.socketGroup: must be an integer from 0 to 4294967294"],
+    ["1.5", "http.socketGroup: must be an integer from 0 to 4294967294"],
+    ["true", "http.socketGroup: must be a group name or a gid"],
+    ['""', "http.socketGroup: must be a group name or a gid"],
+    ["[mcp]", "http.socketGroup: must be a group name or a gid"],
+    ["~", "http.socketGroup: must be a group name or a gid"],
+    ['"-s"', "http.socketGroup: must be a group name of letters"],
+    ['"a:b"', "http.socketGroup: must be a group name of letters"],
+    ['"two words"', "http.socketGroup: must be a group name of letters"],
+  ])("TASK-021 AC-1: socketGroup %s is refused when parsed", (value, problem) => {
+    const problems = problemsOf(onSocket(`  socketMode: 0o660\n  socketGroup: ${value}\n`));
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain(problem);
+  });
+
+  it("TASK-021 AC-1: socketGroup with TCP listening is an error, also when parsed for diff and migrate-config", async () => {
+    for (const value of ["mcp", "989"]) {
+      const yaml = text(`  host: 127.0.0.1\n  port: 8080\n  socketGroup: ${value}\n`);
+      expect(problemsOf(yaml)).toEqual([SOCKET_GROUP_WITHOUT_SOCKET]);
+      expect(await load(yaml)).toEqual([SOCKET_GROUP_WITHOUT_SOCKET]);
+    }
+  });
+
+  it("TASK-021 AC-1: a name resolves through the group database to the gid a start checks; a gid is never looked up", async () => {
+    expect(await load(onSocket("  socketMode: 0o660\n  socketGroup: cloudflared\n"), groups({ cloudflared: 989 }))).toMatchObject({
+      socketGroup: "cloudflared",
+      socketGid: 989,
+    });
+    expect(await load(onSocket("  socketMode: 0o660\n  socketGroup: 989\n"), noLookup)).toMatchObject({ socketGroup: 989, socketGid: 989 });
+  });
+
+  it("TASK-021 AC-1: a name the group database lacks refuses the load, before any audit file or key", async () => {
+    expect(await load(onSocket("  socketMode: 0o660\n  socketGroup: cloudflared\n"), groups({}))).toEqual([
+      "http.socketGroup: the system's group database (getent group) has no group cloudflared; name an existing group, or write its gid as a number",
+    ]);
+    for (const name of ["audit.jsonl", "audit.key"]) await expect(access(join(base, name))).rejects.toThrow("ENOENT");
+  });
+
+  it("TASK-021 AC-1: a lookup that fails refuses the load with its reason", async () => {
+    const failing: GroupLookup = () => Promise.reject(new Error("http.socketGroup: cannot look up group cloudflared: /usr/bin/getent failed"));
+    expect(await load(onSocket("  socketMode: 0o660\n  socketGroup: cloudflared\n"), failing)).toEqual([
+      "http.socketGroup: cannot look up group cloudflared: /usr/bin/getent failed",
+    ]);
+  });
+
+  it("TASK-021 AC-1: the release lookup is getent; an unknown name refuses on a host with getent, and the lookup is named where there is none", async () => {
+    const path = join(base, "config.yaml");
+    await writePrivate(path, onSocket("  socketMode: 0o660\n  socketGroup: no-such-group-task-021\n"));
+    const problems = await loadConfig(path).then(
+      () => [],
+      (error: unknown) => (error instanceof ConfigError ? error.problems : [String(error)]),
+    );
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/^http\.socketGroup: (?:the system's group database \(getent group\) has no group no-such-group-task-021|cannot look up group no-such-group-task-021: no getent at )/u);
+  });
+
+  it.each(["0o660", "0o640", "0o610", "0o670"])("TASK-021 AC-2: socket mode %s without socketGroup refuses the load, naming the key and both fixes", async (mode) => {
+    expect(await load(onSocket(`  socketMode: ${mode}\n`))).toEqual([SOCKET_GROUP_REQUIRED]);
+    expect(SOCKET_GROUP_REQUIRED).toBe(
+      "http.socketGroup: required when http.socketMode gives the group access, so the start can check which group gets it; set socketGroup to the group that may connect (a name or a gid), or set socketMode 0o600",
+    );
+    for (const name of ["audit.jsonl", "audit.key"]) await expect(access(join(base, name))).rejects.toThrow("ENOENT");
+  });
+
+  it("TASK-021 AC-2: parsing, which diff and migrate-config use, accepts an older group socket without the key", () => {
+    expect(parseConfig(onSocket("  socketMode: 0o660\n")).http.socketMode).toBe(0o660);
+  });
+
+  it("TASK-021 AC-2, AC-5: a 0o600 socket loads without the key, with nothing asked of the group database or the host", async () => {
+    const never: SocketHost = {
+      lstat: () => Promise.reject(new Error("the group checks ran")),
+      egid: () => {
+        throw new Error("the group checks ran");
+      },
+    };
+    for (const yaml of [onSocket(""), onSocket("  socketMode: 0o600\n")]) {
+      const http = await load(yaml, noLookup, never);
+      expect(http).toEqual({ socket: join(run, "mcp.sock"), socketMode: 0o600, allowNonLoopback: false, origins: [], paths: ["/mcp"] });
+    }
+  });
+
+  it("TASK-021 AC-5: a TCP listener loads as before, with nothing asked of the group database or the host", async () => {
+    const never: SocketHost = {
+      lstat: () => Promise.reject(new Error("the group checks ran")),
+      egid: () => {
+        throw new Error("the group checks ran");
+      },
+    };
+    expect(await load(text("  host: 127.0.0.1\n  port: 8080\n"), noLookup, never)).toEqual({
+      socketMode: 0o600,
+      host: "127.0.0.1",
+      port: 8080,
+      allowNonLoopback: false,
+      origins: [],
+      paths: ["/mcp"],
+    });
+  });
+
+  it("TASK-021 AC-2: with 0o600 and the key set, the check still runs", async () => {
+    expect(await load(onSocket("  socketGroup: 989\n"), noLookup, hostOf(989))).toMatchObject({ socketMode: 0o600, socketGid: 989 });
+    expect(await load(onSocket("  socketGroup: 989\n"), noLookup, hostOf(100))).toEqual([
+      `http.socketGroup: the socket would get group gid 100 (the server's group, as its folder ${run} is not setgid), not gid 989; give the socket's folder that group and the setgid bit (mode 2750), or run the server with that group`,
+    ]);
+    expect(await load(onSocket("  socketGroup: mcp\n"), groups({}), hostOf(989))).toHaveLength(1);
+  });
+
+  it("TASK-021 AC-3: a load predicts the group from the folder judged: a setgid folder's group, else the server's, naming expected and actual", async () => {
+    const yaml = onSocket("  socketMode: 0o660\n  socketGroup: cloudflared\n");
+    const known = groups({ cloudflared: 989 });
+    expect(await load(yaml, known, hostOf(100, { setgid: true, gid: 989 }))).toMatchObject({ socketGid: 989 });
+    expect(await load(yaml, known, hostOf(989, { setgid: false, gid: 100 }))).toMatchObject({ socketGid: 989 });
+    expect(await load(yaml, known, hostOf(989, { setgid: true, gid: 100 }))).toEqual([
+      `http.socketGroup: the socket would get group gid 100 (the group of its setgid folder ${run}), not cloudflared (gid 989); give the socket's folder that group and the setgid bit (mode 2750), or run the server with that group`,
+    ]);
+    expect(await load(yaml, known, hostOf(100, { setgid: false, gid: 989 }))).toEqual([
+      `http.socketGroup: the socket would get group gid 100 (the server's group, as its folder ${run} is not setgid), not cloudflared (gid 989); give the socket's folder that group and the setgid bit (mode 2750), or run the server with that group`,
+    ]);
+    for (const name of ["audit.jsonl", "audit.key"]) await expect(access(join(base, name))).rejects.toThrow("ENOENT");
+  });
+
+  it("TASK-021 AC-3: the folder read is the real one judged, not a link to it", async () => {
+    await symlink(run, join(base, "link"));
+    const seen: string[] = [];
+    const host: SocketHost = {
+      lstat: (path) => {
+        seen.push(path);
+        return lstat(path);
+      },
+      egid: () => 989,
+    };
+    const http = await load(text(`  socket: ${join(base, "link", "mcp.sock")}\n  socketMode: 0o660\n  socketGroup: 989\n`), noLookup, host);
+    expect(http).toMatchObject({ socket: join(run, "mcp.sock"), socketGid: 989 });
+    expect(seen).toEqual([run]);
+  });
+
+  it("TASK-021 AC-3: a refused socket folder is one problem; the group is not judged on a folder that failed", async () => {
+    await chmod(run, 0o777);
+    const problems = await load(onSocket("  socketMode: 0o660\n  socketGroup: 989\n"), noLookup, hostOf(100));
+    expect(problems).toHaveLength(1);
+    expect((problems as readonly string[])[0]).toContain(`http.socket: its folder ${run}`);
+  });
+
+  it("TASK-021 AC-2: an unknown key beside it is still refused, so a misspelling never passes as no group", () => {
+    expect(problemsOf(onSocket("  socketMode: 0o600\n  socketgroup: mcp\n"))).toEqual(["http.socketgroup: unknown key"]);
   });
 });
