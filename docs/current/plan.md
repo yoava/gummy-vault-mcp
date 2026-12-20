@@ -133,6 +133,11 @@ Highest first. An item leaves in the commit that does it.
     - Medium: `dry-run` builds no writer (`src/wiring.ts:82`), so it checks
       no `mv` for `writes: true` and prints "start would accept" where
       `serve` fails after creating the audit log and key (`src/cli.ts:332`).
+    - Low: a `<meta http-equiv=content-type>` or `<meta charset>` naming a
+      legacy multi-byte charset (shift_jis) passes the markup check, but a
+      browser reads other text than the UTF-8 check did (`src/upload/active.ts`).
+    - Low: the extension ehtml and the media type `text/rdf` pass the markup
+      check; no source says a browser renders either as markup (unverified).
     - Low: `hostRefusal` passes freebsd and the like; refuse `platform !==
       "linux"` before any audit file is created (`src/cli.ts:145`).
     - Low: `audit.file` or `audit.keyFile` may equal the accepted-state or
@@ -145,9 +150,6 @@ Highest first. An item leaves in the commit that does it.
       (`src/config/config.ts:714`), `socketMode: 0660`
       (`src/config/config.ts:274`), and an `http.origins` trailing slash,
       which never matches (`src/config/config.ts:136`).
-    - Low: upload accepts `use href="data:image/svg+xml..."`, `.xsl` and
-      `.shtml` types, and a dns-prefetch meta (`src/upload/active.ts:58`,
-      `:9`, `:250`).
     - Low: running as root passes the owner checks
       (`src/fs/owner.ts:14`); a `close()` rejection hides the refusal
       (`src/config/config.ts:452`); a missing descendant is reported

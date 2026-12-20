@@ -121,6 +121,8 @@ export const UPLOAD_TYPES: Readonly<Record<string, UploadType>> = {
 export const NEVER_WRITE: readonly string[] = [
   "svgz",
   "xhtml",
+  "mht",
+  "mhtml",
   "js",
   "mjs",
   "cjs",

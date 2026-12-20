@@ -214,9 +214,13 @@ an agent upload into `attachments/` only.
   plus about 64 KiB.
 - svg and html are stored and returned as data, never rendered by the
   server: it serves no pages, only JSON MCP responses marked `nosniff`.
-  They are opt-in, and every write of svg, html, htm or css, of xht,
-  xhtml or xml text, or of any extension `types` maps to `text/css`,
-  `text/html`, `text/xml`, `application/xml` or a `+xml` type (from
+  They are opt-in, and every write of svg, html, htm or css, of shtml,
+  shtm, xht, xhtml, xml, xsl, xslt, rss, atom, rdf, mml, xhtm,
+  mathml, xbl or xul text, or of any
+  extension `types` maps to `text/css`, `text/html`, `text/xml`,
+  `application/xml`, `text/xsl`, `text/x-server-parsed-html`,
+  `text/xml-external-parsed-entity`, `application/xml-external-parsed-entity`,
+  `multipart/related`, `message/rfc822` or a `+xml` type (from
   `bytes`, from `content`, an edit's result, or a move from another
   extension) is refused when it holds something that runs script once
   the file is opened in a browser (see Upload safety); xml gets the
@@ -255,7 +259,9 @@ with that reason, never the content.
   frame, frameset, object, embed, applet, base, foreignObject, handler or
   portal element (any prefix or case); an xml-stylesheet instruction; an
   `on*` event handler, `action` or `formaction` attribute; `http-equiv`
-  naming refresh; `attributeName` naming href or an `on*` attribute; an
+  naming refresh, or any value but content-type, content-language,
+  x-ua-compatible and content-security-policy (so
+  `x-dns-prefetch-control` refuses); `attributeName` naming href or an `on*` attribute; an
   attribute value starting with a `javascript:`, `vbscript:`,
   `data:text/html` or `data:application/xhtml` URL (character references
   decoded, controls and white space dropped); or a style attribute or
@@ -279,10 +285,21 @@ with that reason, never the content.
   diagram exports) produce svg that refuses.
 - svg, html and css are also refused when a browser would fetch something
   from elsewhere on open: a URL with a scheme or host (`https:`,
-  `http:host`, `//`, `\\`, any scheme but `data:` image, font, audio or
-  video) in `src`, `srcset`, `poster`, `background`, `data`, `manifest`
+  `http:host`, `//`, `\\`, any scheme but inline `data:`) in `src`,
+  `srcset`, `poster`, `background`, `data`, `manifest`
   and the like on any element; in an `href` anywhere but an `a` or `area`
   start tag (so a style sheet `link`, an svg `image` or `use` refuse);
+  inline `data:` URLs pass by type: `image/*`, `font/*`, `audio/*`,
+  `video/*`, `application/font*` and `application/x-font*`, in css and in
+  attributes alike. Refused: any other type, a missing type (`data:,x`),
+  and any `+xml` subtype but `image/svg+xml`; a `#` fragment, which a
+  browser loads as a resource document (`use`, `filter`, `mask`,
+  `clip-path`, `fill`; `%23` is no fragment), anywhere in a `data:` URL
+  (in css, to the end of its quoted string or `)`; an escaped quote or `)`
+  does not end it); any
+  `data:` URL on `use`; on a `link` unless its `rel` is icon, shortcut
+  icon or apple-touch-icon, whatever the number of `href`s; and after
+  `@import`. An anchor's `data:` href is judged as before;
   in a css `url()` or `src()` (anywhere in markup text, as presentation
   attributes such as `fill` take one; the name a style sheet's
   `@namespace` declares before its first `{` apart, never in an
@@ -295,8 +312,9 @@ with that reason, never the content.
   `image-set()` through `var()` or `if()`;
   an `xml:base` attribute; `http-equiv` naming Link. css URLs are read as
   a URL parser reads them (escapes undone, leading controls and spaces
-  dropped). Relative references, fragments and inline `data:` images
-  pass. An external link passes only where every tag up to it ends one
+  dropped). Relative references, fragments and the inline `data:` types
+  above pass; an anchor's `data:` href is judged as before. An
+  external link passes only where every tag up to it ends one
   way: no `<` in a tag and no `>` in a quoted value, else it refuses.
 - docx, xlsx, pptx, odt, ods and odp must be strictly structured ZIP files:
   one end record, one disk, no ZIP64, no encryption, stored or deflated

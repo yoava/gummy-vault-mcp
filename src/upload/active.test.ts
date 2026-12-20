@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_BOUNDS } from "../config/config.js";
-import { activeContent } from "./active.js";
+import { activeContent, isActiveType } from "./active.js";
 import { checkUpload } from "./check.js";
 import { CEILING_MS, contentTypes, LINEAR_RATIO, packageRels, scaling, zip } from "./testing.js";
 
@@ -196,7 +196,7 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       '<!-- Created with an editor (https://example.com/) -->',
       SVG(
         '<defs><linearGradient id="g"><stop offset="0" style="stop-color:#fff;stop-opacity:1"/></linearGradient><style>.a { fill: url(#g); }</style></defs>' +
-          '<rect class="a" width="10" height="10" style="fill:url(#g)"/><image xlink:href="data:image/png;base64,iVBORw0KGgo=" width="1" height="1"/>' +
+          '<rect class="a" width="10" height="10" style="fill:url(#g)"/><image xlink:href="p.png" width="1" height="1"/>' +
           '<a href="https://example.com/docs?a=1&amp;b=2"><text>JavaScript: the guide, on one page</text></a><animate attributeName="opacity" values="0;1" dur="1s"/>',
         ' width="10" height="10" viewBox="0 0 10 10" version="1.1"',
       ),
@@ -269,8 +269,8 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       ["html", '<meta x="y attributename=z"http-equiv=refresh content=0>', "html contains a refresh"],
       ["html", "<p> style=a<meta/http-equiv=refresh content=0;url=https://example.com/>", "html contains a refresh"],
       ["svg", SVG('<set x="y style=z"attributeName=href to=https://example.com/ />'), "svg contains an animated link or event handler"],
-      ["svg", SVG("<set x='y http-equiv=z'attributeName=onclick to=alert(1) />"), "svg contains an animated link or event handler"],
-      ["html", '<p x="y http-equiv=z"style=width:expression(alert(1))>x</p>', "html contains css that runs script (expression()"],
+      ["svg", SVG("<set x='y title=z'attributeName=onclick to=alert(1) />"), "svg contains an animated link or event handler"],
+      ["html", '<p x="y title=z"style=width:expression(alert(1))>x</p>', "html contains css that runs script (expression()"],
       ["html", '<p x="y style=a/*"style=width:expr/**/ession(alert(1))>x</p>', "html contains css that runs script (expression()"],
     ];
     for (const [extension, text, reason] of refused) expect(check(extension, text), text).toBe(reason);
@@ -281,10 +281,11 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
 
   it("PRD-001.R65 codex recheck: refuses markup and css that load a resource from elsewhere on open (TASK-007 AC-4)", () => {
     const EXTERNAL = (what: string): string => `contains an external resource (${what})`;
+    const INLINE = (what: string): string => `contains an inline data URL that is not allowed here (${what})`;
     const refused: readonly [string, string, string][] = [
       ["html", '<link rel="stylesheet" href="https://example.com/x.css">', EXTERNAL("href")],
       ["html", "<link rel=stylesheet href=//example.com/x.css>", EXTERNAL("href")],
-      ["html", '<link rel="stylesheet" href="data:text/css,p{}">', EXTERNAL("href")],
+      ["html", '<link rel="stylesheet" href="data:text/css,p{}">', INLINE("href")],
       ["html", '<img src="https://example.com/p.png">', EXTERNAL("src")],
       ["html", '<img src="&#104;ttps://example.com/p.png">', EXTERNAL("src")],
       ["html", '<img src="http:example.com/p.png">', EXTERNAL("src")],
@@ -319,7 +320,7 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       ["html", '<p title="x"><a href="https://example.com/">x</a> <a href=//example.com/b>b</a></p><map><area href="https://example.com/" shape=rect coords="0,0,1,1"></map>'],
       ["html", '<p title="a > b">x</p><a href="#top">top</a>'],
       ["html", '<link rel="stylesheet" href="style.css"><img src="images/p.png" srcset="images/p2.png 2x" alt=""><img src="data:image/png;base64,iVBORw0KGgo="><a href="#top">top</a>'],
-      ["svg", SVG('<a xlink:href="https://example.com/"><text>x</text></a><use href="#icon"/><image href="data:image/png;base64,iVBORw0KGgo=" width="1" height="1"/><rect fill="url(#g)"/>')],
+      ["svg", SVG('<a xlink:href="https://example.com/"><text>x</text></a><use href="#icon"/><image href="p.png" width="1" height="1"/><rect fill="url(#g)"/>')],
       ["css", '@namespace svg url(http://www.w3.org/2000/svg);\n@font-face { font-family: f; src: url(data:font/woff2;base64,AAAA) }\na[href^="http://"]::after { content: " (" attr(href) ")" }'],
     ];
     for (const [extension, text] of passed) expect(check(extension, text), text).toBeUndefined();
@@ -393,9 +394,9 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       'q::before { content: "\\201C" } p::after { content: " (see http://example.com)" } /* don\'t change this: */',
       ':root { --u: "images/p.png" } p { background: image-set(var(--u) 1x) }',
       "/* theme 'A Name'\n   https://example.com/theme */ p { color: red }",
+      "i { background: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' xml:space='preserve'%3E%3C/svg%3E\") }",
       // A comment loads nothing, so a quote after a name or `=` inside one passes since round H (refused before 9c9e130).
       '/*image() x="Note:"*/ p { color: red }',
-      "i { background: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' xml:space='preserve'%3E%3C/svg%3E\") }",
     ];
     for (const css of passed) expect(check("css", css), css).toBeUndefined();
   });
@@ -522,6 +523,145 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     expect(check("svg", SVG('<style>@namespace svg "http://www.w3.org/2000/svg";</style><rect/>'))).toBeUndefined();
   });
 
+  it("TASK-019 AC-1: inline data of an image, font, audio or video type passes, but not a +xml document, a fragment, use, a non-icon link or @import", () => {
+    const BAD = (extension: string, what: string): string => `${extension} contains an inline data URL that is not allowed here (${what})`;
+    const FRAGMENT = (extension: string, what: string): string => `${extension} contains an inline data URL with a fragment (${what})`;
+    const svg = "data:image/svg+xml;base64,PHN2Zy8+";
+    // A: every 0.3.0 type passes, svg included, in css and in attributes.
+    const passed: readonly [string, string][] = [
+      ["css", `i { background: url("${svg}") }`],
+      ["css", "@font-face { font-family: f; src: url(data:font/woff2;base64,AA) }"],
+      ["css", "@font-face { font-family: f; src: url(data:application/font-woff;base64,AA), url(data:application/x-font-ttf;base64,AA) }"],
+      ["css", "a { background: url(data:image/avif;base64,AA), url(data:image/bmp;base64,AA), url(data:image/x-icon;base64,AA), url(data:image/jpg;base64,AA) }"],
+      ["html", `<img src="${svg}"><img src="data:image/avif;base64,AA" srcset="data:image/png;base64,AA 2x">`],
+      ["html", '<video src="data:video/mp4;base64,AA" poster="data:image/png;base64,AA"></video><audio src="data:audio/mpeg;base64,AA"></audio>'],
+      ["html", '<picture><source srcset="data:image/webp;base64,AA"></picture><input type="image" src="data:image/png;base64,AA"><body background="data:image/png;base64,AA">'],
+      ["svg", SVG('<image width="1" height="1" xlink:href="data:image/png;base64,iVBORw0KGgo="/><image href="data:image/svg+xml;base64,PHN2Zy8+"/>')],
+      ["html", '<link rel="icon" href="data:image/x-icon;base64,AA"><link rel="shortcut  ICON" href="data:image/vnd.microsoft.icon;base64,AA"><link rel="apple-touch-icon" href="data:image/png;base64,AA">'],
+      ["html", '<img src="data:image/png;base64,AA%23x">'],
+    ];
+    for (const [extension, text] of passed) expect(check(extension, text), text).toBeUndefined();
+    // A: other types, no type and +xml subtypes (but image/svg+xml) refuse.
+    const types = ["text/css", "text/html", "application/octet-stream", "application/xhtml+xml", "font/svg+xml", "application/font-x+xml", "video/svg+xml", "image/png+xml", "image/foo+xml"];
+    for (const type of types) {
+      expect(check("css", `a { background: url(data:${type},x) }`), type).toBe(BAD("css", "css"));
+      expect(check("html", `<img src="data:${type},x">`), type).toBe(BAD("html", "src"));
+    }
+    expect(check("css", "a { background: url(data:,x) }")).toBe(BAD("css", "css"));
+    expect(check("html", '<video src="data:video/svg+xml,x"></video>')).toBe(BAD("html", "src"));
+    expect(check("html", '<rect style="filter:url(data:font/svg+xml,x#f)"/>')).toBe(BAD("html", "css"));
+    expect(check("svg", SVG('<rect filter="url(data:application/font-x+xml,x#f)"/>'))).toBe(BAD("svg", "css"));
+    // B: a fragment refuses everywhere, `%23` does not.
+    const fragments: readonly string[] = [
+      `<rect filter="url(${svg}#f)"/>`,
+      `<rect mask="url(${svg}#m)"/>`,
+      `<rect fill="url(${svg}#g)"/>`,
+      `<style>rect{clip-path:url(${svg}#c)}</style>`,
+      `<rect style="filter:url('${svg}#f')"/>`,
+      "<rect filter=\"url('data:image/svg+xml,x#f')\"/>",
+    ];
+    for (const inner of fragments) expect(check("svg", SVG(inner)), inner).toBe(FRAGMENT("svg", "css"));
+    expect(check("css", "a { filter: url(data:font/svg+xml,x#f) }")).toBe(BAD("css", "css"));
+    expect(check("css", "a { filter: url(data:image/png,x#f) }")).toBe(FRAGMENT("css", "css"));
+    expect(check("svg", SVG(`<image href="${svg}#x"/>`))).toBe(FRAGMENT("svg", "href"));
+    expect(check("html", `<a href="${svg}#x">x</a>`)).toBe(FRAGMENT("html", "href"));
+    expect(check("html", '<img src="data:image/png;base64,AA#x">')).toBe(FRAGMENT("html", "src"));
+    expect(check("html", '<img srcset="a.png 1x, data:image/png,AA#x 2x">')).toBe(FRAGMENT("html", "srcset"));
+    // Browsers split srcset on ASCII white space only: a no-break space stays inside the URL, before its fragment.
+    expect(check("html", "<img srcset=data:image/svg+xml,x\u00a0#f>")).toBe(FRAGMENT("html", "srcset"));
+    // B: a `)` or the other quote inside a quoted URL, or an escape, does not end it.
+    const hidden: readonly string[] = [
+      '<rect filter="url(&quot;data:image/svg+xml,a)#f&quot;)"/>',
+      '<rect filter="url(\'data:image/svg+xml,&quot;x&quot;#f\')"/>',
+      '<rect filter="url(data:image/svg+xml,a\\29 b#f)"/>',
+      '<rect filter="url(data:image/svg+xml,a\\23 f)"/>',
+      '<rect filter="url(&quot;data:image/svg+xml,a\\22 b#f&quot;)"/>',
+      '<style>rect{filter:url("data:image/svg+xml,a)b#f")}</style>',
+      "<style>rect{filter:url('data:image/svg+xml,\"x\"#f')}</style>",
+      "<style>rect{filter:url(data:image/svg+xml,a\\29 b#f)}</style>",
+      '<style>rect{background:image-set("data:image/svg+xml,a)b#f" 1x)}</style>',
+    ];
+    for (const inner of hidden) expect(check("svg", SVG(inner)), inner).toBe(FRAGMENT("svg", "css"));
+    expect(check("css", 'a{filter:url("data:image/svg+xml,a)b%23f")}')).toBeUndefined();
+    expect(check("css", "a{background:url(data:image/png;base64,AA) no-repeat;fill:url(#g)}")).toBeUndefined();
+    expect(check("svg", SVG('<rect filter="url(&quot;data:image/svg+xml,a)b%23f&quot;)"/>'))).toBeUndefined();
+    // B: the scheme and the attribute may be spelled any way, and each URL is judged alone.
+    const spelled: readonly string[] = [
+      '<rect filter="url(DATA:image/svg+xml,x#f)"/>',
+      '<rect fill="url(Data:image/svg+xml;base64,PHN2Zy8+#g)"/>',
+      '<rect mask="url(&#68;ata:image/svg+xml,x#m)"/>',
+      '<rect><animate attributeName="filter" values="url(DATA:image/svg+xml,x#f)"/></rect>',
+      '<rect filter="url(data:image/png;base64,AA) url(data:image/svg+xml,x#f)"/>',
+      '<rect filter="url(&quot;data:image/png,x&quot;) url(&quot;data:image/svg+xml,x#f&quot;)"/>',
+      '<rect filter="url(&quot;data:image/png,x) url(data:image/svg+xml,x#f)"/>',
+      '<rect filter="/*url(&quot;data:image/png,x*/ url(data:image/svg+xml,x#f)"/>',
+      '<style>rect{filter:url(data:image/png,x);fill:url(DATA:image/svg+xml,x#f)}</style>',
+      // A raw # in an inline svg refuses too (it fails closed); `%23` passes.
+    ];
+    for (const inner of spelled) expect(check("svg", SVG(inner)), inner).toBe(FRAGMENT("svg", "css"));
+    expect(check("css", `a{background:url("data:image/svg+xml;utf8,<svg fill='#fff'/>")}`)).toBe(FRAGMENT("css", "css"));
+    expect(check("svg", SVG('<rect filter="url(data:image/png,x) url(data:image/png,y) url(#g)"/>'))).toBeUndefined();
+    expect(check("svg", SVG('<rect fill="url(DATA:image/svg+xml,%3Csvg fill=%27%23fff%27/%3E)"/>'))).toBeUndefined();
+    // A list's `#` counts only in its own data candidate.
+    expect(check("html", '<img srcset="a.png#x 1x, data:image/png;base64,AA 2x">')).toBeUndefined();
+    expect(check("html", '<img srcset="a.png 1x, data:image/png,AA#x 2x">')).toBe(FRAGMENT("html", "srcset"));
+    expect(check("html", '<img srcset="data:image/svg+xml,x#f 1x">')).toBe(FRAGMENT("html", "srcset"));
+    // C: use refuses every data URL.
+    for (const href of [`${svg}#x`, "data:image/png;base64,AA#x", "data:image/png;base64,AA", "data:video/mp4,x"]) {
+      const text = SVG(`<use href="${href}"/>`);
+      expect(check("svg", text), text).toMatch(/inline data URL/u);
+    }
+    expect(check("svg", SVG('<use href="data:image/png;base64,AA"/>'))).toBe(BAD("svg", "href"));
+    expect(check("svg", SVG('<use xlink:href="data:image/png;base64,AA"/>'))).toBe(BAD("svg", "href"));
+    expect(check("svg", SVG('<use href="https://example.com/x.svg#a"/>'))).toBe("svg contains an external resource (href)");
+    expect(check("svg", SVG('<use href="#x"/><use href="icons.svg#x"/><a href="data:image/png;base64,AA"><text>x</text></a>'))).toBeUndefined();
+    // D: a link passes data only for an icon rel, decided per tag.
+    const links: readonly string[] = [
+      '<link rel="stylesheet" href="data:image/png;base64,AA">',
+      '<link rel="stylesheet" href="data:text/css,p{}">',
+      '<link rel="preload" href="data:image/png;base64,AA" as="image">',
+      '<link rel="prefetch" href="data:font/woff2,x">',
+      '<link rel="manifest" href="data:image/png;base64,AA">',
+      '<link href="data:image/png;base64,AA">',
+      '<link rel="icon stylesheet" href="data:image/png;base64,AA">',
+      '<link title=" rel=icon" rel=stylesheet href="data:image/png;base64,AA">',
+      '<link rel=icon rel=stylesheet href="data:image/png;base64,AA">',
+    ];
+    for (const text of links) expect(check("html", text), text).toBe(BAD("html", "href"));
+    // E: @import refuses any data URL.
+    for (const text of ['@import "data:font/woff2,x";', "@import 'data:font/woff2,x';", "@import url(data:font/woff2,x);", "@import url('data:image/png,x');", "@import\ndata:font/woff2,x;"]) {
+      expect(check("css", text), text).toBe(BAD("css", "css"));
+    }
+    expect(check("css", "@import url(base.css);\na { background: url(data:image/png;base64,AA) }")).toBeUndefined();
+    // The https: use href and an anchor's data: type behave as in 0.3.0.
+    expect(check("html", '<a href="data:text/plain,x">x</a>')).toBeUndefined();
+  });
+
+  it("TASK-019 AC-2: every extension and media type a browser or preview renders as markup gets the markup check", () => {
+    const script = "<p onclick=alert(1)>x</p>";
+    for (const extension of ["svg", "html", "htm", "shtml", "shtm", "xht", "xhtml", "xml", "xsl", "xslt", "rss", "atom", "rdf", "mml", "xhtm", "mathml", "xbl", "xul"]) {
+      expect(activeContent(extension, script)?.message, extension).toBe(`${extension} contains an event handler attribute`);
+    }
+    for (const mediaType of ["text/html", "text/xml", "application/xml", "text/xsl", "text/x-server-parsed-html", "text/xml-external-parsed-entity", "application/xml-external-parsed-entity", "multipart/related", "message/rfc822", "application/xslt+xml", "application/atom+xml"]) {
+      expect(activeContent("txt", script, mediaType)?.message, mediaType).toBe("txt contains an event handler attribute");
+      expect(isActiveType(mediaType), mediaType).toBe(true);
+    }
+    expect(activeContent("txt", script, "text/plain")).toBeUndefined();
+    expect(activeContent("xsl", "<p>plain</p>")).toBeUndefined();
+    expect(activeContent("shtml", "<p>plain</p>", "text/x-server-parsed-html")).toBeUndefined();
+  });
+
+  it("TASK-019 AC-3: http-equiv passes only for an inert value", () => {
+    for (const value of ["x-dns-prefetch-control", "set-cookie", "default-style", "X-DNS-Prefetch-Control", "", "content-type x"]) {
+      expect(check("html", `<meta http-equiv="${value}" content="on">`), value).toBe("html contains an http-equiv value that is not inert");
+    }
+    expect(check("html", '<meta http-equiv="x-dns-prefetch-control" content="on">')).toBe("html contains an http-equiv value that is not inert");
+    expect(check("html", "<meta http-equiv=x-dns-prefetch-control content=on>")).toBe("html contains an http-equiv value that is not inert");
+    for (const value of ["content-type", "Content-Type", " content-type ", "content-language", "x-ua-compatible", "content-security-policy"]) {
+      expect(check("html", `<meta http-equiv="${value}" content="text/html; charset=utf-8">`), value).toBeUndefined();
+    }
+  });
+
   it("PRD-001.R65 review: the markup check scales linearly on hostile shapes", ({ annotate }) => {
     const shapes: readonly [string, (n: number) => string][] = [
       ["tag starts", (n) => "<a ".repeat(n)],
@@ -543,6 +683,17 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       ["long names", (n) => ` ${"x".repeat(n)}`],
       ["doctype starts", (n) => "<!doctype x".repeat(n)],
       ["external links in tags never closed", (n) => "<a href=//x ".repeat(n)],
+      ["data links in tags never closed", (n) => "<a href=data:x ".repeat(n)],
+      ["icon link with many data hrefs", (n) => `<link rel=icon ${'href="data:image/png,x" '.repeat(n)}>`],
+      ["many icon links with data hrefs in one tag", (n) => `<link ${'rel=icon href="data:image/png,x" '.repeat(n)}>`],
+      ["css data urls without an end", (n) => `<style>a{b:${"url(data:image/png,".repeat(n)}`],
+      ["css data urls with fragments far off", (n) => `<style>a{b:${"url(data:image/png,x".repeat(n)}#`],
+      ["many parentheses inside one quoted css data url", (n) => `<style>a{b:url("data:image/svg+xml,${")".repeat(n)}`],
+      ["many quoted css data urls with escapes", (n) => `<style>a{b:${'url("data:image/png,\\)\\22 '.repeat(n)}`],
+      ["many upper-case data values in attributes", (n) => `<rect ${'filter="url(DATA:image/png,x)" '.repeat(n)}/>`],
+      ["many data urls of one kind in one value", (n) => `<rect filter="${"url(data:image/png,x) ".repeat(n)}"/>`],
+      ["many unclosed quoted data urls", (n) => `<style>a{b:${"url('data:image/png,x ".repeat(n)}`],
+      ["long css data types", (n) => `<style>a{b:url(data:image/${"x".repeat(n)}`],
       ["external links in anchors", (n) => '<a href="https://example.com/">x</a>'.repeat(n)],
       ["css urls", (n) => `<p style="${"url(".repeat(n)}">`],
       ["css strings after an image function", (n) => `<style>p{background:image-set(${'"a'.repeat(n)}`],
