@@ -103,7 +103,7 @@ Verification: `src/upload/upload.test.ts`, `src/upload/review.test.ts`
 `src/upload/pdf-hostile.test.ts` and `src/upload/office-hostile.test.ts`
 (all platforms),
 `src/e2e.uploads.test.ts` (Linux, through the MCP server), config, explain
-and server tests; `make verify`; the Linux suite through the t14 helper.
+and server tests; `make verify`; the Linux suite on a Linux host.
 
 Risks: PDF and Office checks are heuristics; exploits of viewer flaws are
 not caught, and loosely checked media signatures admit other content after

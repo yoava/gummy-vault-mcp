@@ -10,12 +10,13 @@ A secure MCP server that lets AI agents read and use a folder of Markdown
 notes. Works with Obsidian vaults (unofficial; not affiliated with or endorsed
 by Obsidian).
 
-**Status:** 0.3.0: list, search, read, create, edit, move and delete (to a
-trash folder) over HTTP behind Cloudflare Access, per-action access rules by
+**Status:** 0.4.0, general availability: list, search, read, create,
+edit, move and delete (to a trash folder) over HTTP behind Cloudflare Access, per-action access rules by
 path, name, type, frontmatter property and tag, and uploads of images,
 audio, video, PDF and Office files; writes are off by default. Runs on
-Linux and on Windows through WSL 2; a start refuses a configuration, folder
-or socket other users could change (see [CHANGELOG.md](CHANGELOG.md)).
+Linux and on Windows through WSL 2. A start refuses a configuration, folder
+or socket other users could change, and a write is refused where git could
+store a git-crypt note in clear text (see [CHANGELOG.md](CHANGELOG.md)).
 Works with Claude and ChatGPT (unofficial; not affiliated
 with or endorsed by Anthropic or OpenAI).
 

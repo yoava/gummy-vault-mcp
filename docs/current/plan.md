@@ -17,10 +17,10 @@ Linux and WSL 2 (owner W92 B), installed from the GitHub release source;
 | Phase | 0.4.0 scope | Gate | Status |
 | --- | --- | --- | --- |
 | 1 Requirements | GA on Linux and WSL 2, no new feature (owner W92 B) | owner priority | done |
-| 2 Design | no new ADR; the socket group check waits on an owner decision | owner decision | in progress |
-| 3 Plan | TASK-014, TASK-016 to TASK-020, TASK-022; backlog item 13's open Medium | review | done |
-| 4 Build | slices with evidence and independent review | per-slice acceptance | in progress |
-| 5 Ship | split release pass, README and CHANGELOG for GA, tag `v0.4.0` | release pass clean; CI on Ubuntu, `macos-26`, `windows-2025`; owner yes | planned |
+| 2 Design | no new ADR; owner W40 A, W93 A, W94 A rewrote ADR-003 and ADR-004 in place | owner decision | done |
+| 3 Plan | TASK-014, TASK-016 to TASK-022 | review | done |
+| 4 Build | TASK-014, TASK-016 to TASK-022, each with an independent review | per-slice acceptance | done |
+| 5 Ship | split release pass, README and CHANGELOG for GA, tag `v0.4.0` | release pass clean; CI on Ubuntu, `macos-26`, `windows-2025`; owner yes | in progress |
 | 6 Learn | review ADR-003's prediction | 2027-03-01 | planned |
 
 ## Backlog
