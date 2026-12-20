@@ -127,9 +127,9 @@ Commit messages follow Conventional Commits and drive SemVer:
 - Every commit in a series builds and passes its targeted tests.
 - A copied or synced file keeps its mode (copy preserving it, or restore it
   from the index); read `git diff --summary` for mode changes before a commit.
-- Default models, which the owner may change: smallest adequate for lookups
-  and mechanical work, one tier up for bookkeeping, top for design, ports and
-  fixes, another family for review.
+- Default models, which the owner may change, set per sub-agent: top for the
+  main thread, tier-1 work, reviews and debugging; one tier below for docs,
+  tests, CI fixes and chores; another family for review when available.
 - An issue key or item ID in a message to the owner carries its title or goal.
 - An agent's issue, comment or pull request names the agent that generated it.
 - Every owner action carries the exact reply text or one complete runnable
