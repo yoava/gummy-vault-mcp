@@ -857,7 +857,7 @@ describe("TASK-006 AC-4 (PRD-001.R9, R47): the configuration file's owner and mo
 
   it("TASK-006 AC-4 (adversary-3 H2): an unsafe / is judged and refused", async () => {
     const exposedRoot: FolderStat = async (at) => Object.assign(await lstat(at), at === "/" ? { mode: 0o40777 } : {});
-    expect(await problemsOfLoad(loadConfig(path, statIdentity, hostRootType, descriptorStat, exposedRoot))).toEqual([`${path}: folder / on its path ${ANCESTOR_EXPOSED}`]);
+    expect(await problemsOfLoad(loadConfig(path, statIdentity, hostRootType, descriptorStat, exposedRoot))).toEqual([`${path}: folder / on its path is writable by group or other without the sticky bit; move the file to a folder only its owner may write, and never chmod a system folder such as /var/log`]);
   });
 
   it("TASK-006 AC-4 (adversary-3 H2): a symbolic link loop on the path is refused, not followed forever", async () => {
