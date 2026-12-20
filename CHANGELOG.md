@@ -7,6 +7,24 @@ described in their
 
 ## Unreleased
 
+### Security
+
+- Writes under git-crypt (breaking for a vault under git-crypt without
+  the setting). `create`, `edit` and `move` refuse to put content at a
+  path a `filter=git-crypt` or `filter=git-crypt-<key>` attribute covers
+  unless the vault's repository sets that filter's `required` to true.
+  Without it, a failed git-crypt filter lets a later commit store the
+  note in clear text. A write is also refused while coverage is unknown:
+  a vault inside a repository where `git` is missing or fails, or a
+  vault outside any repository whose `.gitattributes` names git-crypt.
+  A vault with no `.git` entry from its root up is in no repository:
+  git is not run and writes need no `git`. Reads, `delete` and uncovered
+  paths are unchanged. Migration: in the vault's repository run
+  `git config filter.git-crypt.required true` (for a named key,
+  `git config filter.git-crypt-<key>.required true`), and keep `git` on
+  the server's `PATH` when the vault is in a repository; no restart is
+  needed.
+
 ### Changed (breaking)
 
 - Start refusals, each before any audit file, key or accepted state is

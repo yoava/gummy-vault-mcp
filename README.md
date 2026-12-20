@@ -108,9 +108,11 @@ The server has one mode, HTTP, and no optional modules.
   `COM1`, `LPT²`, `CONIN$`), or is spelled like an 8.3
   short name (`PROGRA~1`); such a file is never served, written, listed or
   searched, and a folder holding one is neither moved nor deleted.
-- **Runs:** with writes on, `mv` to move files; when a rule selects by
-  `gitCrypt`, `git rev-parse` and `git check-attr` in the vault's
-  repository, to learn which files git-crypt covers. Nothing else.
+- **Runs:** with writes on, `mv` to move files; with writes on, or when a
+  rule selects by `gitCrypt`, and only when a `.git` entry exists at the
+  root or above it, `git rev-parse`, `git check-attr` and
+  `git config --get` in the vault's repository, to learn which files
+  git-crypt covers and whether its filter is required. Nothing else.
 - **Writes** (only with `writes: true`; see below): the notes a caller's
   access rules let it create, edit, move or delete, and the vault's `.trash/`
   folder. It never removes note content.
@@ -166,10 +168,37 @@ too, before `serve` creates the audit log or key.
   lists, since a folder named `x.app` runs as a program, or a name holding
   a bidirectional control character (Unicode `Bidi_Control`), which can
   make `x.exe` read as `x.txt`.
-- In a vault under git-crypt, run `git config filter.git-crypt.required
-  true` in its repository before you turn writes on: without it, a failed
-  git-crypt filter lets a later commit store a note the server wrote in
-  clear text. The server does not check this setting.
+- Security feature: no `create`, `edit` or `move` puts content at a path
+  git-crypt covers (a `filter=git-crypt` or `filter=git-crypt-<key>`
+  attribute) unless the vault's repository sets that filter's `required`
+  to true: `git config filter.git-crypt.required true` in the repository
+  (`filter.git-crypt-<key>.required` for a named key). Without the
+  setting, git commits a file in clear text when its git-crypt filter
+  fails (a locked clone, git-crypt not installed), so a later commit
+  could store the note unencrypted; with it, that commit fails. A folder
+  move is refused when any file in it would land at such a path. The
+  server reads the setting from the repository's own configuration
+  (system and global git configuration do not count) on every such
+  write. A write is also refused when coverage cannot be
+  determined: a vault inside a repository where `git` is missing or
+  fails, or a vault outside any repository whose `.gitattributes` names
+  git-crypt, or a path inside a repository or submodule nested under
+  the root, which the vault's repository does not commit. A vault with
+  no `.git` entry from its root up is in no repository: git is not run,
+  and a host without `git` writes there; that includes a work tree whose
+  git dir is reached only through `--git-dir` or `core.worktree`.
+  Coverage counts only the repository's own attributes
+  (`.gitattributes`, `info/attributes`, a repository-local
+  `core.attributesFile`), not a user or global attributes file, and the
+  setting is read as it stands at the write, conditional includes
+  (`includeIf`) included.
+  Reads, `delete`, and paths git-crypt does not cover are unaffected;
+  the refusal tells a caller that the path is covered only once it may
+  otherwise write there.
+- Not checked yet: `delete` moves a note to `.trash/`, and a `move` can
+  take it out of git-crypt coverage; a later commit then stores it in
+  clear text unless `.trash/` is covered by git-crypt or ignored by git,
+  and the move's target is covered.
 - Access rules grant the write actions (`create`, `edit`, `move`,
   `delete`) like the read ones; see the configuration below. The caller must
   be allowed the action on every path a call touches: both ends of a move,

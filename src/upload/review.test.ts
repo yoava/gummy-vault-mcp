@@ -4,7 +4,7 @@ import { FakeAudit } from "../audit/testing.js";
 import { DEFAULT_BOUNDS } from "../config/config.js";
 import type { Identity, WriteTools } from "../contracts.js";
 import { FactStore } from "../policy/facts.js";
-import { rulesFromGrants } from "../policy/testing.js";
+import { fakeCrypt, rulesFromGrants } from "../policy/testing.js";
 import { isTextPath, mediaTypeOf, TypeVault } from "../policy/vault.js";
 import { createTools } from "../view/tools.js";
 import { checkUpload } from "./check.js";
@@ -544,6 +544,7 @@ describe("PRD-001.R65 review: inflate budget", () => {
       bounds: { ...DEFAULT_BOUNDS, uploadBytes: 1024 * 1024 * 1024, fileBytes: 64 * 1024 },
       writes: {
         writer,
+        crypt: fakeCrypt(),
         textPath: (rel) => isTextPath(types, rel),
         mediaType: (rel) => mediaTypeOf(types, rel),
         uploads: new Set(["pdf"]),
@@ -598,7 +599,7 @@ describe("PRD-001.R65 review: write targets", () => {
     access: rulesFromGrants([{ issuer: "https://x.example", subject: "alice", tools: ["*"], paths: ["**"] }]),
     facts: new FactStore({ root: "/private/tmp", maxContentBytes: 1024 }),
     bounds: DEFAULT_BOUNDS,
-    writes: { writer: writer as never, textPath: () => true, mediaType: (rel) => mediaTypeOf(types, rel), uploads: new Set(["js", "pdf"]) },
+    writes: { crypt: fakeCrypt(), writer: writer as never, textPath: () => true, mediaType: (rel) => mediaTypeOf(types, rel), uploads: new Set(["js", "pdf"]) },
   });
   const alice: Identity = { issuer: "https://x.example", subject: "alice", email: "a@example.com" };
   const view = tools.writes as WriteTools;
@@ -737,7 +738,7 @@ describe("PRD-001.R65 review: write target segments", () => {
     access: rulesFromGrants([{ issuer: "https://x.example", subject: "alice", tools: ["*"], paths: ["**"] }]),
     facts: new FactStore({ root: "/private/tmp", maxContentBytes: 1024 }),
     bounds: DEFAULT_BOUNDS,
-    writes: { writer: writer as never, textPath: () => true, mediaType: (rel) => mediaTypeOf(types, rel), uploads: new Set<string>() },
+    writes: { crypt: fakeCrypt(), writer: writer as never, textPath: () => true, mediaType: (rel) => mediaTypeOf(types, rel), uploads: new Set<string>() },
   });
   const alice: Identity = { issuer: "https://x.example", subject: "alice", email: "a@example.com" };
   const view = tools.writes as WriteTools;
@@ -777,7 +778,7 @@ describe("PRD-001.R65 review: write target segments", () => {
       access: rulesFromGrants([{ issuer: "https://x.example", subject: "alice", tools: ["*"], paths: ["**"] }]),
       facts: new FactStore({ root: "/private/tmp", maxContentBytes: 1024 }),
       bounds: DEFAULT_BOUNDS,
-      writes: { writer: folderWriter as never, textPath: () => true, mediaType: (rel) => mediaTypeOf(types, rel), uploads: new Set<string>() },
+      writes: { crypt: fakeCrypt(), writer: folderWriter as never, textPath: () => true, mediaType: (rel) => mediaTypeOf(types, rel), uploads: new Set<string>() },
     }).writes as WriteTools;
     for (const path of ["clients/example.com/a.md", "v1.img/a.md", "run.hta/a.md", "x.command/a.md", "x.zip/a.md"]) {
       expect(await folders.create(alice, { path, content: "x" }), path).toMatchObject({ ok: true });

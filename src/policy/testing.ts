@@ -3,7 +3,8 @@ import type { AccessRules, Config, FileFacts, Grant, Identity } from "../contrac
 import { parseConfig } from "../config/config.js";
 import { migrateGrants } from "../config/migrate.js";
 import type { FactsSource } from "../view/access.js";
-import { contentFacts, pathFacts, type Coverage, type FactsEntry, type FactsResult } from "./facts.js";
+import type { CryptGuard } from "../view/write-view.js";
+import { contentFacts, pathFacts, type Coverage, type FactsEntry, type FactsResult, type WriteRisk } from "./facts.js";
 import { loadRules } from "./rules.js";
 
 export const ISSUER = "https://team.example.com";
@@ -88,6 +89,18 @@ export class FakeFacts implements FactsSource {
   coverage(rels: readonly string[]): Promise<Coverage> {
     return Promise.resolve({ covered: new Map(rels.map((rel) => [rel, this.covered(rel)])), probeError: undefined });
   }
+}
+
+/** A git-crypt guard answering each path from `risk` (default: no path is at risk), recording the paths asked. */
+export function fakeCrypt(risk: (rel: string) => WriteRisk = () => "none"): CryptGuard & { readonly asked: string[] } {
+  const asked: string[] = [];
+  return {
+    asked,
+    writeRisk: (rels) => {
+      asked.push(...rels);
+      return Promise.resolve(new Map(rels.map((rel) => [rel, risk(rel)])));
+    },
+  };
 }
 
 /** The ADR-003 example configuration, the `agents` role its deny names with an allow, and a deny for R63. */

@@ -14,7 +14,7 @@ import type { Writer } from "../write/writer.js";
 import { FileAccess, type FactsSource } from "./access.js";
 import { CallerView, INVALID, type Handled, type Trail } from "./caller-view.js";
 import { LimitError } from "./deadline.js";
-import { WriteView } from "./write-view.js";
+import { WriteView, type CryptGuard } from "./write-view.js";
 
 export const FORBIDDEN = "forbidden";
 export const INTERNAL_ERROR = "internal error";
@@ -37,9 +37,10 @@ export interface ToolsOptions {
   readonly searchable?: (rel: string) => boolean;
   /** Clock for audit timestamps. */
   readonly now?: () => Date;
-  /** Enables the write tools (R33): the writer, the text types create and edit may write, and the extensions create may write from bytes. */
+  /** Enables the write tools (R33): the writer, the git-crypt guard of written paths, the text types create and edit may write, and the extensions create may write from bytes. */
   readonly writes?: {
     readonly writer: Writer;
+    readonly crypt: CryptGuard;
     readonly textPath: (rel: string) => boolean;
     readonly mediaType: (rel: string) => string | undefined;
     readonly uploads?: ReadonlySet<string>;

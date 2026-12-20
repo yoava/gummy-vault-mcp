@@ -731,3 +731,218 @@ describe("ADR-003 codex fixes: the fact store", () => {
     expect(store.size.content).toBe(2);
   });
 });
+
+describe("TASK-020: the risk of writing at a git-crypt path", () => {
+  const SECRET = "secret/a.md";
+  const KEYED = "sub/x.key";
+  const PLAIN = "notes/b.md";
+
+  async function repo(name: string): Promise<string> {
+    const top = await freshDir(name);
+    git(top, "init", "-q");
+    await writeFile(join(top, ".gitattributes"), "secret/** filter=git-crypt\n*.key filter=git-crypt-other\n*.bin filter=lfs\n");
+    return top;
+  }
+
+  const store = (root: string, now: () => bigint = later, gitPath = scratch.git): FactStore =>
+    new FactStore({ root, maxContentBytes: BOUND, git: gitPath, now });
+
+  const configReads = async (): Promise<number> => (await calls()).filter((call) => call === "config").length;
+
+  it("TASK-020 AC-1: a covered path is at risk while its filter's required setting is unset, false or no boolean", async () => {
+    const top = await repo("risk-unset");
+    expect(Object.fromEntries(await store(top).writeRisk([SECRET, KEYED, PLAIN, "x.bin"]))).toEqual({
+      [SECRET]: "unrequired",
+      [KEYED]: "unrequired",
+      [PLAIN]: "none",
+      "x.bin": "none",
+    });
+    for (const value of ["false", "no", "off", "0", "maybe", "2", ""]) {
+      git(top, "config", "filter.git-crypt.required", value);
+      expect((await store(top).writeRisk([SECRET])).get(SECRET), JSON.stringify(value)).toBe(value === "2" ? "none" : "unrequired");
+    }
+  });
+
+  it("TASK-020 AC-2: git's boolean spellings of true lift the risk, each filter by its own setting", async () => {
+    const top = await repo("risk-set");
+    for (const value of ["true", "yes", "on", "1", "TRUE"]) {
+      git(top, "config", "filter.git-crypt.required", value);
+      expect(Object.fromEntries(await store(top).writeRisk([SECRET, KEYED, PLAIN])), value).toEqual({
+        [SECRET]: "none",
+        [KEYED]: "unrequired",
+        [PLAIN]: "none",
+      });
+    }
+    git(top, "config", "filter.git-crypt-other.required", "true");
+    expect((await store(top).writeRisk([KEYED])).get(KEYED)).toBe("none");
+  });
+
+  it("TASK-020 AC-1: a failing git config read leaves the path at risk and is asked again", async () => {
+    const top = await repo("risk-git-error");
+    git(top, "config", "filter.git-crypt.required", "true");
+    const failing = join(top, "git-failing");
+    await writeFile(failing, `#!/bin/sh\nif [ "$2" = "--type=bool" ]; then exit 3; fi\nexec '${scratch.git}' "$@"\n`);
+    await chmod(failing, 0o755);
+    const facts = store(top, later, failing);
+    expect((await facts.writeRisk([SECRET])).get(SECRET)).toBe("unrequired");
+    await rm(failing);
+    await writeFile(failing, `#!/bin/sh\nexec '${scratch.git}' "$@"\n`);
+    await chmod(failing, 0o755);
+    expect((await facts.writeRisk([SECRET])).get(SECRET)).toBe("none");
+  });
+
+  it("TASK-020 AC-4: the setting is read on every call that has a covered path, once per filter, and never otherwise", async () => {
+    const top = await repo("risk-fresh");
+    git(top, "config", "filter.git-crypt.required", "true");
+    const facts = store(top);
+    const before = await configReads();
+    expect((await facts.writeRisk([SECRET, "secret/other.md"])).get("secret/other.md")).toBe("none");
+    // Discovery reads core.attributesFile; two paths under one filter read its setting once.
+    expect((await configReads()) - before).toBe(2);
+    await facts.writeRisk([SECRET]);
+    await facts.writeRisk([SECRET, KEYED]);
+    expect((await configReads()) - before).toBe(5);
+    await facts.writeRisk([PLAIN, "x.bin"]);
+    await facts.coverage([SECRET]);
+    expect((await configReads()) - before).toBe(5);
+  });
+
+  it("TASK-020 AC-4: a change to the main config is seen on the next call", async () => {
+    const top = await repo("risk-main-config");
+    const facts = store(top);
+    for (const [value, risk] of [["true", "none"], ["false", "unrequired"], ["true", "none"]] as const) {
+      git(top, "config", "filter.git-crypt.required", value);
+      expect((await facts.writeRisk([SECRET])).get(SECRET), value).toBe(risk);
+    }
+    git(top, "config", "--unset", "filter.git-crypt.required");
+    expect((await facts.writeRisk([SECRET])).get(SECRET)).toBe("unrequired");
+  });
+
+  it("TASK-020 AC-4: a change only in an included or per-worktree config file is seen on the next call", async () => {
+    const top = await repo("risk-included");
+    git(top, "config", "filter.git-crypt.required", "true");
+    const included = join(top, ".git", "extra.config");
+    await writeFile(included, "");
+    git(top, "config", "include.path", "extra.config");
+    const main = await readFile(join(top, ".git", "config"), "utf8");
+    const facts = store(top);
+    expect((await facts.writeRisk([SECRET])).get(SECRET)).toBe("none");
+    await writeFile(included, "[filter \"git-crypt\"]\n\trequired = false\n");
+    expect((await facts.writeRisk([SECRET])).get(SECRET)).toBe("unrequired");
+    await writeFile(included, "");
+    expect((await facts.writeRisk([SECRET])).get(SECRET)).toBe("none");
+    const worktree = join(top, ".git", "config.worktree");
+    git(top, "config", "extensions.worktreeConfig", "true");
+    const withExtension = await readFile(join(top, ".git", "config"), "utf8");
+    expect((await facts.writeRisk([SECRET])).get(SECRET)).toBe("none");
+    await writeFile(worktree, "[filter \"git-crypt\"]\n\trequired = false\n");
+    expect((await facts.writeRisk([SECRET])).get(SECRET)).toBe("unrequired");
+    // The main config held `required = true` throughout.
+    expect(main).toContain("required = true");
+    expect(await readFile(join(top, ".git", "config"), "utf8")).toBe(withExtension);
+  });
+
+  it("TASK-020 AC-5: unknown coverage is an unknown risk", async () => {
+    const gitlink = await freshDir("risk-gitlink");
+    await writeFile(join(gitlink, ".git"), `gitdir: ${join(scratch.dir, "missing-gitdir")}\n`);
+    expect((await store(gitlink).writeRisk(["a.md"])).get("a.md")).toBe("unknown");
+    const copied = await freshDir("risk-no-repo-mention");
+    await writeFile(join(copied, ".gitattributes"), "secret/** filter=git-crypt\n");
+    expect(Object.fromEntries(await store(copied).writeRisk([SECRET, PLAIN]))).toEqual({ [SECRET]: "unknown", [PLAIN]: "unknown" });
+  });
+
+  it("TASK-020 AC-5: without a git binary, a vault in no repository has no risk and one with a .git entry is unknown", async () => {
+    const missing = join(scratch.dir, "no-such-git");
+    const plain = await freshDir("risk-no-git-plain");
+    const before = (await calls()).length;
+    expect(Object.fromEntries(await store(plain, later, missing).writeRisk([SECRET, PLAIN]))).toEqual({ [SECRET]: "none", [PLAIN]: "none" });
+    // With git present it is not run either: no `.git` entry from the root up settles it.
+    expect((await store(plain).writeRisk([PLAIN])).get(PLAIN)).toBe("none");
+    expect((await calls()).length).toBe(before);
+    expect((await store(await repo("risk-no-git"), later, missing).writeRisk([PLAIN])).get(PLAIN)).toBe("unknown");
+    // A `.git` file (a gitlink) or one in a folder above counts as an entry.
+    const linked = await freshDir("risk-no-git-link");
+    await writeFile(join(linked, ".git"), "gitdir: elsewhere\n");
+    expect((await store(linked, later, missing).writeRisk([PLAIN])).get(PLAIN)).toBe("unknown");
+    const below = join(await repo("risk-no-git-above"), "vault");
+    await mkdir(below);
+    expect((await store(below, later, missing).writeRisk([PLAIN])).get(PLAIN)).toBe("unknown");
+    // A copy without its repository whose .gitattributes names git-crypt stays unknown.
+    await writeFile(join(plain, ".gitattributes"), "secret/** filter=git-crypt\n");
+    expect((await store(plain, later, missing).writeRisk([PLAIN])).get(PLAIN)).toBe("unknown");
+  });
+
+  it("TASK-020 AC-5: a path inside a repository nested under the root is unknown, whatever the outer repository says", async () => {
+    // Review P1: the inner repository covers the path and does not require its filter; the outer one does.
+    const top = await repo("risk-nested");
+    git(top, "config", "filter.git-crypt.required", "true");
+    await mkdir(join(top, "sub", "deep"), { recursive: true });
+    git(join(top, "sub"), "init", "-q");
+    await writeFile(join(top, "sub", ".gitattributes"), "*.md filter=git-crypt\n");
+    expect(Object.fromEntries(await store(top).writeRisk(["sub/x.md", "sub/deep/y.md", "sub.md", SECRET, PLAIN]))).toEqual({
+      "sub/x.md": "unknown",
+      "sub/deep/y.md": "unknown",
+      "sub.md": "none",
+      [SECRET]: "none",
+      [PLAIN]: "none",
+    });
+    // Review P2: coverage only in the inner repository's info/attributes, which the outer probe never reads.
+    const inner = await repo("risk-nested-info");
+    await mkdir(join(inner, "sub"));
+    git(join(inner, "sub"), "init", "-q");
+    await writeFile(join(inner, "sub", ".git", "info", "attributes"), "*.md filter=git-crypt\n");
+    expect((await store(inner).writeRisk(["sub/x.md"])).get("sub/x.md")).toBe("unknown");
+    // Review P2b: a submodule, whose `.git` is a file naming a git dir elsewhere.
+    const linked = await repo("risk-nested-gitlink");
+    const elsewhere = await freshDir("risk-nested-gitdir");
+    git(elsewhere, "init", "-q");
+    await mkdir(join(linked, "sub"));
+    await writeFile(join(linked, "sub", ".git"), `gitdir: ${join(elsewhere, ".git")}\n`);
+    expect((await store(linked).writeRisk(["sub/x.md"])).get("sub/x.md")).toBe("unknown");
+    // Nested under a vault that is in no repository itself, with no git to ask.
+    const plain = await freshDir("risk-nested-plain");
+    await mkdir(join(plain, "sub", ".git"), { recursive: true });
+    expect(Object.fromEntries(await store(plain, later, join(scratch.dir, "no-such-git")).writeRisk(["sub/x.md", "x.md"]))).toEqual({
+      "sub/x.md": "unknown",
+      "x.md": "none",
+    });
+  });
+
+  it("TASK-020 AC-4: coverage is probed on every call, so core.attributesFile set through an included config is seen", async () => {
+    // Review P4: the coverage cache is keyed on the main config, which this change leaves alone.
+    const top = await repo("risk-fresh-coverage");
+    const included = join(top, ".git", "extra.config");
+    await writeFile(included, "");
+    git(top, "config", "include.path", "extra.config");
+    await writeFile(join(top, ".git", "extra-attributes"), "*.md filter=git-crypt\n");
+    const facts = store(top);
+    const probes = async (): Promise<number> => (await calls()).filter((call) => call === "check-attr").length;
+    const before = await probes();
+    expect((await facts.writeRisk([PLAIN])).get(PLAIN)).toBe("none");
+    expect((await facts.writeRisk([PLAIN])).get(PLAIN)).toBe("none");
+    expect((await probes()) - before).toBe(2);
+    expect(facts.size.coverage).toBe(0);
+    await writeFile(included, `[core]\n\tattributesFile = ${join(top, ".git", "extra-attributes")}\n`);
+    expect((await facts.writeRisk([PLAIN])).get(PLAIN)).toBe("unrequired");
+    // Reads keep the cache: a second coverage call for the same path runs no probe.
+    await facts.coverage([SECRET]);
+    const cached = await probes();
+    await facts.coverage([SECRET]);
+    expect((await probes()) - cached).toBe(0);
+  });
+
+  it("TASK-020 AC-6: a vault outside any repository has no risk, and coverage answers as before", async () => {
+    const plain = store(await freshDir("risk-plain"));
+    expect(Object.fromEntries(await plain.writeRisk([SECRET, PLAIN]))).toEqual({ [SECRET]: "none", [PLAIN]: "none" });
+    expect(await plain.writeRisk([])).toEqual(new Map());
+    const top = await repo("risk-coverage");
+    expect((await store(top).coverage([SECRET, KEYED, PLAIN, "x.bin"])).covered).toEqual(
+      new Map([
+        [SECRET, true],
+        [KEYED, true],
+        [PLAIN, false],
+        ["x.bin", false],
+      ]),
+    );
+  });
+});

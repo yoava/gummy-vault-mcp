@@ -18,7 +18,7 @@ Linux and WSL 2 (owner W92 B), installed from the GitHub release source;
 | --- | --- | --- | --- |
 | 1 Requirements | GA on Linux and WSL 2, no new feature (owner W92 B) | owner priority | done |
 | 2 Design | no new ADR; the socket group check waits on an owner decision | owner decision | in progress |
-| 3 Plan | TASK-014, TASK-016 to TASK-019; backlog item 13's open Medium | review | done |
+| 3 Plan | TASK-014, TASK-016 to TASK-020; backlog item 13's open Medium | review | done |
 | 4 Build | slices with evidence and independent review | per-slice acceptance | in progress |
 | 5 Ship | split release pass, README and CHANGELOG for GA, tag `v0.4.0` | release pass clean; CI on Ubuntu, `macos-26`, `windows-2025`; owner yes | planned |
 | 6 Learn | review ADR-003's prediction | 2027-03-01 | planned |
@@ -36,11 +36,11 @@ Highest first. An item leaves in the commit that does it.
    parity of a leading space before a device name (` NUL.md`, which
    Windows strips). Development on macOS also fails `make verify` in the
    scaffold's gate scripts (upstream).
+15. Refuse a delete or move that takes a git-crypt-covered file to an
+   uncovered path (TASK-020 finding; owner W94).
 2. Link scrubbing (R8) and attachment visibility (R49): denied targets
    leak through links once access rules hide files. Plan drafted on
    branch `r04-link-scrubbing` (TASK-008) with owner questions open.
-3. Writes under git-crypt paths: require `filter.git-crypt.required` or
-   refuse (ADR-003 open item; a clear-text commit is possible).
 4. Tags as viewers read them: an inline `#tag` inside fenced code counts
    today, so a restriction over `not` a tag misses a note whose tag sits
    only in code (0.2.0 Codex review A6). The tags scanner (TASK-009,
@@ -138,6 +138,9 @@ Highest first. An item leaves in the commit that does it.
       operator placing the configuration inside another instance's vault,
       which the README forbids): a note a caller wrote passes the owner
       check, as the server's user owns it (`src/config/config.ts:431`).
+    - Low: a write into a nested repository or submodule is refused even
+      without git-crypt; judge it with its own git instead (TASK-020). The
+      refusal also tells an allowed writer a hidden `.git` is above the path.
     - Low: messages for a `stateDir` with a trailing slash
       (`src/config/config.ts:714`), `socketMode: 0660`
       (`src/config/config.ts:274`), and an `http.origins` trailing slash,
@@ -154,5 +157,7 @@ Highest first. An item leaves in the commit that does it.
     - Low: pin `ci.yml:17`; add a WSL 2 CI job; the root path is not
       judged like the configuration (`src/config/config.ts:528`);
       root-type on Docker Desktop.
+    - Low: a start check instead of a per-write refusal when the
+      git-crypt probe fails (TASK-020).
 14. Other-family review owed (Codex at its spend cap; each had a Fable
-    review): TASK-005 S2, TASK-007, TASK-012, TASK-014 to TASK-019.
+    review): TASK-005 S2, TASK-007, TASK-012, TASK-014 to TASK-020.

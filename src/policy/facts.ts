@@ -45,6 +45,15 @@ export interface Coverage {
   readonly probeError: string | undefined;
 }
 
+/**
+ * Whether content written at a path could later be committed in clear text
+ * although a git-crypt filter covers the path: "none" when no git-crypt
+ * filter covers it, or the filter's `required` setting is true, so git
+ * refuses to commit it when the filter fails; "unrequired" when one covers
+ * it without that setting; "unknown" when coverage is.
+ */
+export type WriteRisk = "none" | "unrequired" | "unknown";
+
 export interface FactStoreOptions {
   /** The vault root, absolute and realpath'd. */
   readonly root: string;
@@ -360,6 +369,11 @@ function partialFacts(bytes: Uint8Array, markdown: boolean): ContentFacts {
   return markdown ? { ...UNKNOWN, encrypted } : { properties: EMPTY_PROPERTIES, tags: EMPTY_TAGS, encrypted };
 }
 
+/** Coverage from a path's git-crypt filter as `#filters` gives it. */
+function covers(filter: string | undefined): Tri {
+  return filter === undefined ? undefined : filter !== "";
+}
+
 function noRepoError(repo: NoRepo): string | undefined {
   return repo.crypt === undefined
     ? undefined
@@ -394,7 +408,11 @@ async function mentionsGitCrypt(path: string): Promise<boolean> {
  * `.gitattributes` above a probed path, info/attributes, the config, the
  * index, or a configured core.attributesFile. Both caches are LRU bounded,
  * content facts also by the summed size of their files. "No repository" is
- * rechecked on each probe against `.git` and the .gitattributes it saw.
+ * rechecked on each probe against `.git` and the .gitattributes it saw;
+ * with no `.git` entry from the root up it is decided without running git.
+ * A covering filter's `required` setting (TASK-020) is never cached: it is
+ * read once per `writeRisk` call, since an included or per-worktree config
+ * file can change it without the main config changing.
  * Facts survive a rules reload; decisions are not cached here.
  */
 export class FactStore {
@@ -405,7 +423,8 @@ export class FactStore {
   readonly #maxEntries: number;
   readonly #now: () => bigint;
   readonly #content: Lru<CachedContent>;
-  readonly #coverage: Lru<boolean>;
+  /** The git-crypt filter covering each path, "" for none. */
+  readonly #coverage: Lru<string>;
   /** Bumped whenever cached coverage is dropped, so an answer from before the drop is not cached. */
   #generation = 0;
   /** Absolute attribute file to the stat key it had when coverage was last probed. */
@@ -483,6 +502,55 @@ export class FactStore {
    * so no caller probes git with a spelling the resolver never serves.
    */
   async coverage(rels: readonly string[]): Promise<Coverage> {
+    const { filters, probeError } = await this.#filters(rels);
+    return { covered: new Map(rels.map((rel) => [rel, covers(filters.get(rel))])), probeError };
+  }
+
+  /**
+   * The risk of writing content at each vault-relative path (TASK-020):
+   * coverage as `coverage` gives it, and for a covered path whether the
+   * repository's config, system and global config off, gives its filter's
+   * `required` setting as a git boolean true, read now, once per filter.
+   * Unset, false, a value git does not read as a boolean, or a git error
+   * is "unrequired". Coverage is probed now too, never taken from the
+   * cache, whose keys miss a `core.attributesFile` set through an included
+   * or per-worktree config. A path inside a repository nested under the
+   * root (a `.git` entry in a folder between the root and the path) is
+   * "unknown": that repository, not the one git answers for from the
+   * root, would commit it. Throws as `coverage` does.
+   */
+  async writeRisk(rels: readonly string[]): Promise<ReadonlyMap<string, WriteRisk>> {
+    const { filters, repo } = await this.#filters(rels, true);
+    const nested = await this.#nested(rels);
+    const risks = new Map<string, WriteRisk>();
+    const required = new Map<string, boolean>();
+    for (const rel of rels) {
+      const filter = filters.get(rel);
+      if (nested.has(rel)) risks.set(rel, "unknown");
+      else if (filter === "") risks.set(rel, "none");
+      else if (filter === undefined || repo === undefined) risks.set(rel, "unknown");
+      else {
+        if (!required.has(filter)) required.set(filter, await this.#required(filter));
+        risks.set(rel, required.get(filter) === true ? "none" : "unrequired");
+      }
+    }
+    return risks;
+  }
+
+  /**
+   * The git-crypt filter (`git-crypt` or `git-crypt-<key>`) covering each
+   * path, "" for none and undefined, with `probeError`, when unknown; and
+   * the repository the answers came from, when there is one. `fresh`
+   * probes every path, neither reading nor filling the cache.
+   */
+  async #filters(
+    rels: readonly string[],
+    fresh = false,
+  ): Promise<{
+    readonly filters: ReadonlyMap<string, string | undefined>;
+    readonly probeError: string | undefined;
+    readonly repo?: Repo;
+  }> {
     for (const rel of rels) {
       if (rel !== "" && (parseRel(rel) !== rel || segmentsOf(rel) === undefined)) throw new TypeError(`not a vault path: ${JSON.stringify(rel)}`);
     }
@@ -494,30 +562,64 @@ export class FactStore {
       }
       if (repo.kind === "none") {
         const probeError = noRepoError(repo);
-        return { covered: new Map(rels.map((rel) => [rel, probeError === undefined ? false : undefined])), probeError };
+        return { filters: new Map(rels.map((rel) => [rel, probeError === undefined ? "" : undefined])), probeError };
       }
       const racy = await this.#revalidate(repo, rels);
       const generation = this.#generation;
-      const missing = [...new Set(rels.filter((rel) => this.#coverage.get(rel) === undefined))];
-      const fresh = new Map<string, boolean>();
+      const missing = [...new Set(fresh ? rels : rels.filter((rel) => this.#coverage.get(rel) === undefined))];
+      const probed = new Map<string, string>();
       for (let i = 0; i < missing.length; i += this.#batchSize) {
         const answers = await this.#checkAttr(missing.slice(i, i + this.#batchSize));
         // Attribute files changed while git ran: these answers may predate the change.
         if (generation !== this.#generation) throw new Error("attribute files changed during the coverage probe");
-        for (const [rel, covered] of answers) {
-          fresh.set(rel, covered);
+        for (const [rel, filter] of answers) {
+          probed.set(rel, filter);
           // An input changed too recently to trust its stat key: answer now, but do not cache.
-          if (!racy) this.#coverage.set(rel, covered);
+          if (!racy && !fresh) this.#coverage.set(rel, filter);
         }
       }
       return {
-        covered: new Map(rels.map((rel) => [rel, fresh.get(rel) ?? this.#coverage.get(rel)])),
+        filters: new Map(rels.map((rel) => [rel, probed.get(rel) ?? this.#coverage.get(rel)])),
         probeError: undefined,
+        repo,
       };
     } catch (error) {
       this.#repo = undefined;
       const probeError = error instanceof Error ? error.message.split("\n")[0] : "probe failed";
-      return { covered: new Map(rels.map((rel) => [rel, undefined])), probeError };
+      return { filters: new Map(rels.map((rel) => [rel, undefined])), probeError };
+    }
+  }
+
+  /** The paths with a `.git` entry (a folder, or a submodule's file) in a folder below the root on the way to them; a folder that cannot be read counts. */
+  async #nested(rels: readonly string[]): Promise<ReadonlySet<string>> {
+    const seen = new Map<string, boolean>();
+    const nested = new Set<string>();
+    for (const rel of rels) {
+      for (const folder of ancestors(rel)) {
+        if (folder === "") continue;
+        let found = seen.get(folder);
+        if (found === undefined) {
+          try {
+            found = (await statKey(join(this.#root, folder, ".git"), 0n)).key !== "absent";
+          } catch {
+            found = true;
+          }
+          seen.set(folder, found);
+        }
+        if (found) nested.add(rel);
+      }
+    }
+    return nested;
+  }
+
+  /** Whether the config gives `filter.<filter>.required` as true, by git's own boolean typing. */
+  async #required(filter: string): Promise<boolean> {
+    try {
+      const { stdout } = await this.#runGit(["config", "--type=bool", "--get", `filter.${filter}.required`], "");
+      return stdout === "true\n";
+    } catch {
+      // Unset (exit status 1) or any failure.
+      return false;
     }
   }
 
@@ -551,6 +653,13 @@ export class FactStore {
       if (key.racy) keysRacy = true;
       if (dir === dirname(dir)) break;
     }
+    const none = async (): Promise<NoRepo> => {
+      const racy = { value: keysRacy };
+      const crypt = await gitCryptMention(this.#root, keys, now, racy);
+      return { kind: "none", crypt, keys, racy: racy.value };
+    };
+    // No `.git` entry from the root up: git, run with no GIT_DIR, would find no work tree, so it is not asked (TASK-020).
+    if ([...keys.values()].every((key) => key === "absent")) return await none();
     let stdout: string;
     try {
       ({ stdout } = await this.#runGit(
@@ -561,11 +670,7 @@ export class FactStore {
       const stderr = typeof error === "object" && error !== null && "stderr" in error ? String(error.stderr) : "";
       // Only git's plain no-repository answer means none; a broken gitlink or a
       // filesystem boundary leaves coverage unknown.
-      if (/^fatal: not a git repository \(or any of the parent directories\): \.git$/mu.test(stderr)) {
-        const racy = { value: keysRacy };
-        const crypt = await gitCryptMention(this.#root, keys, now, racy);
-        return { kind: "none", crypt, keys, racy: racy.value };
-      }
+      if (/^fatal: not a git repository \(or any of the parent directories\): \.git$/mu.test(stderr)) return await none();
       throw error;
     }
     const [commonDir, top, index] = stdout.split("\n");
@@ -664,7 +769,8 @@ export class FactStore {
     return racy;
   }
 
-  async #checkAttr(rels: readonly string[]): Promise<Map<string, boolean>> {
+  /** The git-crypt filter of each path, "" when its filter attribute names none. */
+  async #checkAttr(rels: readonly string[]): Promise<Map<string, string>> {
     const asked = rels.map((rel) => (rel === "" ? "." : rel));
     const input = `${asked.join("\0")}\0`;
     const { stdout } = await this.#runGit(["check-attr", "-z", "--stdin", "filter"], input);
@@ -675,11 +781,11 @@ export class FactStore {
       if (path === undefined || attribute !== "filter" || value === undefined) throw new Error("git check-attr output malformed");
       answers.set(path, value);
     }
-    const out = new Map<string, boolean>();
+    const out = new Map<string, string>();
     for (const [i, rel] of rels.entries()) {
       const value = answers.get(asked[i] ?? "");
       if (value === undefined) throw new Error("git check-attr skipped a path");
-      out.set(rel, value === "git-crypt" || value.startsWith("git-crypt-"));
+      out.set(rel, value === "git-crypt" || value.startsWith("git-crypt-") ? value : "");
     }
     return out;
   }
