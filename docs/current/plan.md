@@ -138,6 +138,10 @@ Highest first. An item leaves in the commit that does it.
       browser reads other text than the UTF-8 check did (`src/upload/active.ts`).
     - Low: the extension ehtml and the media type `text/rdf` pass the markup
       check; no source says a browser renders either as markup (unverified).
+    - Low, after GA: the css checks in `src/upload/active.ts` scan with
+      hand-written patterns, and TASK-019's reviews found four scanner gaps
+      (case, quoting, escapes, white space). Screen a css tokenizer library
+      (dependency policy, owner approval) to replace them.
     - Low: `hostRefusal` passes freebsd and the like; refuse `platform !==
       "linux"` before any audit file is created (`src/cli.ts:145`).
     - Low: `audit.file` or `audit.keyFile` may equal the accepted-state or
