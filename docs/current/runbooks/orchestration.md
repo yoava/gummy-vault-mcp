@@ -10,10 +10,14 @@ over the old one, never by editing it in place: bash reads a script while it
 runs, so an in-place edit fails a running job with a false error. No check
 catches an in-place edit.
 
-Prerequisites: a Linux host with bash, `jq`, `flock`, GNU `stat`, `readlink`,
-`date` and `timeout`, and a systemd user session (`systemd-run`, `systemctl`).
-Check each with `command -v` before the first dispatch: no script checks, and
-without `jq` the Stop guard blocks nothing and prints nothing.
+Prerequisites: a Linux or macOS host with bash 4.1 or later, `jq`, `flock`,
+`perl`, `readlink`, `date` and `timeout` (on macOS, bash, `flock` and
+`timeout` come from Homebrew, first on `PATH`: `brew install bash flock
+coreutils`). An orchestrated run (the heartbeat daemon, its process sampling
+and the Stop guard's daemon check) needs Linux with a systemd user session
+(`systemd-run`, `systemctl`). Check each with `command -v` before the first
+dispatch: no script checks, and without `jq` the Stop guard blocks nothing
+and prints nothing.
 
 ## Rules
 

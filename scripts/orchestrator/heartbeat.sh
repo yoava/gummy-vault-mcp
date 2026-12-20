@@ -35,8 +35,15 @@ mkdir -p "$H"; [ -L "$S/reports" ] || mkdir -p "$S/reports"; touch "$IN" "$EV"
 reps() { # job: its reports, newest first: <job>-r<digits>.md and <job>-s<digits>.md only, so fix-s1-r1.md is not job fix's
   local f; ls -t "$S/reports/$1"-[rs][0-9]*.md 2>/dev/null | while IFS= read -r f; do
     [[ ${f#"$S/reports/$1"-} =~ ^[rs][0-9]+\.md$ ]] && printf '%s\n' "$f"; done; }
-ago() { echo $(( ($(date +%s) - $1) / 60 )); }
-hm() { if [ "$1" = - ]; then echo -; else date -d @"$1" +%H:%M; fi; }
+ago() { local t=$1; num t; echo $(( ($(date +%s) - t) / 60 )); }
+# Others may write files under $S: a number read from one is digits, else the default (0), and never reaches $(( )) as text.
+# A leading zero is base 10 too: $(( 09 )) is an error that ends the script.
+num() { local _n=${!1:-}; case "$_n" in ""|*[!0-9]*) _n=${2-0} ;; *) _n=$((10#$_n)) ;; esac; printf -v "$1" %s "$_n"; }
+rd() { local v=''; read -r v _ 2>/dev/null < "$1"; num v "${2:-0}"; echo "$v"; }
+# GNU and BSD (macOS) userlands differ in date and stat flags; perl's localtime, stat and lstat are the same on both.
+hm() { if [ "$1" = - ]; then echo -; else perl -MPOSIX=strftime -e '$ARGV[0] =~ /^[0-9]+$/ or exit 1; print strftime("%H:%M", localtime $ARGV[0]), "\n"' -- "$1"; fi; }
+st() { # m|s|i file: mtime or size of the file itself, or device:inode through links
+  perl -e '($k, $f) = @ARGV; @s = ($k eq "i" ? stat $f : lstat $f) or exit 1; print $k eq "m" ? $s[9] : $k eq "s" ? $s[7] : "$s[0]:$s[1]", "\n"' -- "$1" "$2"; }
 emit() { echo "HB $(date +%H:%M) $*" >> "$EV"; }
 row() { # job [line]: drop job's row, append line if given; atomic for readers, serialized for writers
   ( flock 9 || exit 1; awk -F'\t' -v j="$1" '$1 != j' "$IN" > "$IN.tmp" || exit 1
@@ -45,7 +52,7 @@ bad() { echo "heartbeat.sh: $*" >&2; exit 2; }
 host() { echo "${AGENTIC_HOST:-$(hostname 2>/dev/null || uname -n)}"; }
 pstart() { # pid: the process's start time (/proc/<pid>/stat field 22, else ps lstart); empty once it is gone
   local s f; if s=$(cat "/proc/$1/stat" 2>/dev/null); then read -ra f <<< "${s##*) }"; echo "${f[19]:-}"
-  else ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' _; fi; }
+  else ps -o lstart= -p "$1" 2>/dev/null | awk '{ $1 = $1; gsub(/ /, "_"); print }'; fi; }
 alive() { # job pid: the registered process runs: the pid is live and, when add recorded one, has the same start time
   local r; kill -0 "$2" 2>/dev/null || return 1; r=$(cat "$H/$1.start" 2>/dev/null); [ -z "$r" ] || [ "$(pstart "$2")" = "$r" ]; }
 fresh() { # job [pid]: a new round. Exit and pid markers of an earlier run move aside as <file>.<epoch>, never deleted
@@ -71,15 +78,17 @@ add() { # job kind id dir out due [pid]
   [ "$k" = shell ] && [ "$pid" = - ] && bad "shell job $j needs its pid: \$! at launch"
   if [ "$pid" != - ]; then case "$pid" in *[!0-9]*|""|0*|1) bad "pid '$pid' is not a number above 1" ;; esac
     kill -0 "$pid" 2>/dev/null && st=$(pstart "$pid") && [ -n "$st" ] || bad "pid $pid of $j is not running: read its log or exit marker"; fi
-  case "$due" in -) ;; DUE_*) m=${!due:-}; case "$m" in ""|*[!0-9]*) bad "$due is not set in limits.env" ;; esac
-    due=$(( $(date +%s) + m * 60 )) ;; ""|*[!0-9]*) bad "due '$due': minutes, a DUE_* name or -" ;; *) due=$(( $(date +%s) + due * 60 )) ;; esac
+  case "$due" in -) ;; DUE_*[!A-Z0-9_]*) bad "due '$due': minutes, a DUE_* name or -" ;;
+    DUE_*) m=${!due:-}; case "$m" in ""|*[!0-9]*) bad "$due is not set in limits.env" ;; esac
+    due=$(( $(date +%s) + 10#$m * 60 )) ;; ""|*[!0-9]*) bad "due '$due': minutes, a DUE_* name or -" ;; *) due=$(( $(date +%s) + 10#$due * 60 )) ;; esac
   fresh "$j" "$pid"; if [ -n "$st" ]; then echo "$st" > "$H/$j.start"; else rm -f "$H/$j.start"; fi
   row "$j" "$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s' "$j" "$k" "$id" "$dir" "$out" "$due" "$pid")"; }
 fire() { # job event detail: emit once, again every HB_REPEAT s while it holds; file keeps first and last fire
   local f=$H/$1.ev.$2 now first=; now=$(date +%s); [ -f "$f" ] && read -r first last < "$f"
+  num first ''; num last
   [ -n "$first" ] && [ $((now - last)) -lt "$HB_REPEAT" ] && return 0; echo "${first:-$now} $now" > "$f"; emit "$2 $1 ${3:-}"; }
 quiet() { # job event detail: a read-only agent's notice goes to $S/quiet.log, never to the watch or the alarm
-  local f=$H/$1.quiet.$2 now last=0; now=$(date +%s); [ -f "$f" ] && read -r last < "$f"
+  local f=$H/$1.quiet.$2 now last=0; now=$(date +%s); [ -f "$f" ] && last=$(rd "$f")
   [ $((now - last)) -lt "$HB_REPEAT" ] && return 0; echo "$now" > "$f"; echo "HB $(date +%H:%M) $2 $1 ${3:-}" >> "$S/quiet.log"; }
 transcript() { # job id: the registered transcript path, or the file named exactly by the agent id, cached in $H/<job>.transcript
   local c=$H/$1.transcript t; case "$2" in /*) [ -f "$2" ] && echo "$2"; return ;; esac
@@ -95,32 +104,37 @@ usage() { # transcript: "<tool calls> <context tokens of the last turn>"; a half
     "$1" 2>/dev/null; }
 waiters() { # live gate-slot.sh tickets: epoch<TAB>job<TAB>dir<TAB>repository per line. Live as in gate-slot.sh: the pid in the name has
   # the start time on the third line (a ticket from before 2.8.1 has none: its pid runs gate-slot.sh); others are skipped
-  local t b w j s p g; for t in "$Q"/*-*-*; do [ -f "$t" ] || continue; b=${t##*/} p=${t##*-}
-    case "$p" in ""|*[!0-9]*) continue ;; esac; w='' j='' s='' g=''; { read -r w; read -r j; read -r s; read -r g; } 2>/dev/null < "$t"
+  # Anyone who can write to the queue names its tickets: a name not of gate-slot.sh's shape is skipped, never evaluated.
+  local t e w j s p g; for t in "$Q"/*-*-*; do [ -f "$t" ] || continue
+    [[ ${t##*/} =~ ^[01]-([0-9]{12})-([0-9]{1,10})$ ]] || continue; e=${BASH_REMATCH[1]} p=${BASH_REMATCH[2]}
+    w='' j='' s='' g=''; { read -r w; read -r j; read -r s; read -r g; } 2>/dev/null < "$t"
     if [ -n "$s" ]; then [ "$(pstart "$p")" = "$s" ] || continue
     else case "$(ps -o args= -p "$p" 2>/dev/null)" in *gate-slot.sh*) ;; *) continue ;; esac; fi
-    b=${b#*-}; printf '%s\t%s\t%s\t%s\n' "$((10#${b%-*}))" "$j" "$w" "$g"; done; }
+    printf '%s\t%s\t%s\t%s\n' "$((10#$e))" "$j" "$w" "$g"; done; }
 sample() {
-  local now job kind id dir out due pid G; now=$(date +%s); ps -eo pid=,sid=,times= > "$H/ps"; : > "$H/live.tmp"
+  local now job kind id dir out due pid G nops=; now=$(date +%s); : > "$H/live.tmp"
+  # BSD ps (macOS) has no sid or times field: process counts show as ?, CPU time adds no activity, the CPU baseline stays.
+  ps -eo pid=,sid=,times= > "$H/ps" 2>/dev/null || { : > "$H/ps"; nops=1; }
   waiters > "$H/queued"; G=$(cd "$D" && G=$(git rev-parse --git-common-dir 2>/dev/null) && readlink -f -- "$G")
   while IFS=$'\t' read -r job kind id dir out due pid; do
-    [ -n "$job" ] || continue
+    [ -n "$job" ] || continue; [ "$due" = - ] || num due -
     local f=$H/$job head=- size=0 cpu=0 n=0 act=0 prog=0 pids="" rep la lp ph psz pc pts tr="" ts=0 calls=- tok=- qs qt state=running eff=-
-    [ "$dir" != - ] && pids=$(find /proc -maxdepth 2 -name cwd \( -lname "$dir" -o -lname "$dir/*" \) -printf '%h ' 2>/dev/null | sed 's|/proc/||g')
-    read -r cpu n < <(awk -v p=" $pids " -v s="$pid" 'index(p, " " $1 " ") || $2 == s { c += $3; k++ } END { print c + 0, k + 0 }' "$H/ps")
+    [ "$dir" != - ] && pids=$(find /proc -maxdepth 2 -name cwd \( -lname "$dir" -o -lname "$dir/*" \) -print 2>/dev/null | sed -n 's|^/proc/\([0-9]*\)/cwd$|\1 |p' | tr -d '\n')
+    read -r cpu n < <(awk -v p=" $pids " -v s="$pid" 'index(p, " " $1 " ") || $2 == s { c += $3; k++ } END { print c + 0, k + 0 }' "$H/ps"); num cpu
     [ "$dir" != - ] && head=$(git -C "$dir" rev-parse --short HEAD 2>/dev/null || echo -)
-    [ "$out" != - ] && size=$(stat -c %s "$out" 2>/dev/null || echo 0)
+    [ "$out" != - ] && size=$(st s "$out" 2>/dev/null || echo 0)
     if [ "$kind" != shell ]; then calls='?' tok='?'; tr=$(transcript "$job" "$id")
-      if [ -n "$tr" ]; then ts=$(stat -c %s "$tr" 2>/dev/null || echo 0) # measured again only when the transcript grew
+      if [ -n "$tr" ]; then ts=$(st s "$tr" 2>/dev/null || echo 0) # measured again only when the transcript grew
         [ "$(cut -d' ' -f1 "$f.usage" 2>/dev/null)" = "$ts" ] || echo "$ts $(usage "$tr")" > "$f.usage"
         read -r _ calls tok < "$f.usage"; calls=${calls:-?} tok=${tok:-?}; fi; fi
     if [ -f "$f.prev" ]; then
-      read -r ph psz pc pts < "$f.prev"; [ "$head" != "$ph" ] && prog=1
+      read -r ph psz pc pts < "$f.prev"; num pc; [ "$head" != "$ph" ] && prog=1
       [ "$dir" != - ] && [ -n "$(find "$dir" \( -name .git -o -name node_modules \) -prune -o -type f -newer "$f.prev" -print -quit 2>/dev/null)" ] && prog=1
       [ "$size" != "$psz" ] && { act=1; [ "$kind" = shell ] && prog=1; }
       [ "$ts" != "${pts:-0}" ] && act=1
-      [ $((cpu - pc)) -ge "$HB_CPUMIN" ] && act=1
+      [ -z "$nops" ] && [ $((cpu - pc)) -ge "$HB_CPUMIN" ] && act=1
     else echo "$now" > "$f.act"; echo "$now" > "$f.prog"; fi
+    [ -z "$nops" ] || cpu=${pc:-0}
     echo "$head $size $cpu $ts" > "$f.prev"
     rep=$(reps "$job" | head -1)
     [ -n "$rep" ] && [ ! -e "$f.rep.${rep##*/}" ] && { touch "$f.rep.${rep##*/}"; emit "report $job $rep"; prog=1; }
@@ -129,11 +143,11 @@ sample() {
     # Waiting for a gate slot is neither idle nor stuck, and the wait moves the due time out.
     qs=$(awk -F'\t' -v j="$job" -v d="$dir" -v g="$G" '($2 == j && g != "" && $4 == g) || (d != "-" && ($3 == d || index($3, d "/") == 1)) {
         if (m == "" || $1 < m) m = $1 }
-      END { print m }' "$H/queued"); qt=$(cat "$f.qtotal" 2>/dev/null || echo 0)
-    if [ -n "$qs" ]; then state=queued; [ -f "$f.qstart" ] || echo "$qs" > "$f.qstart"; qt=$((qt + now - $(cat "$f.qstart")))
+      END { print m }' "$H/queued"); qt=$(rd "$f.qtotal")
+    if [ -n "$qs" ]; then state=queued; [ -f "$f.qstart" ] || echo "$qs" > "$f.qstart"; qt=$((qt + now - $(rd "$f.qstart" "$now")))
       echo "$now" > "$f.act"; echo "$now" > "$f.prog"; rm -f "$f.ev.idle" "$f.ev.stuck" "$f.quiet.idle"
-    elif [ -f "$f.qstart" ]; then qt=$((qt + now - $(cat "$f.qstart"))); echo "$qt" > "$f.qtotal"; rm -f "$f.qstart"; fi
-    la=$(cat "$f.act"); lp=$(cat "$f.prog")
+    elif [ -f "$f.qstart" ]; then qt=$((qt + now - $(rd "$f.qstart" "$now"))); echo "$qt" > "$f.qtotal"; rm -f "$f.qstart"; fi
+    la=$(rd "$f.act" "$now"); lp=$(rd "$f.prog" "$now")
     if [ "$kind" != shell ]; then
       if [ $((now - la)) -ge "$HB_PING" ]; then state=idle
         if [ "$kind" = reader ]; then quiet "$job" idle "no activity for $(ago "$la")m"; else fire "$job" idle "no activity for $(ago "$la")m"; fi; fi
@@ -142,6 +156,7 @@ sample() {
         && fire "$job" cap "$calls calls $tok tokens" ;; esac
     elif [ "$pid" != - ] && ! alive "$job" "$pid"; then state=exited
       fire "$job" exited "pid $pid gone, exit $(cat "$H/$job.exit" 2>/dev/null || echo unknown)"; fi
+    [ -z "$nops" ] || n='?'
     [ "$due" != - ] && eff=$((due + qt))
     if [ "$eff" != - ] && [ "$now" -gt "$eff" ]; then fire "$job" due "was due $(hm "$eff")"; else rm -f "$f.ev.due"; fi
     printf '%s %s state=%s head=%s activity=%s progress=%s procs=%s due=%s report=%s calls=%s tokens=%s\n' "$job" "$kind" \
@@ -162,24 +177,24 @@ guard() { # the orchestrator must be listening (a watch armed) and acting (no ev
   if [ ! -s "$IN" ]; then rm -f "$H/lost"; calm; return; fi
   if kill -0 "$(cat "$H/watch.pid" 2>/dev/null)" 2>/dev/null; then rm -f "$H/lost"
   else [ -f "$H/lost" ] || echo "$now" > "$H/lost"
-    [ $((now - $(cat "$H/lost"))) -ge "$HB_STALE" ] && why="no heartbeat watch since $(hm "$(cat "$H/lost")")"; fi
+    [ $((now - $(rd "$H/lost" "$now"))) -ge "$HB_STALE" ] && why="no heartbeat watch since $(hm "$(rd "$H/lost" "$now")")"; fi
   # The session folder's identity and host, recorded by workspace.sh init; a two-field record is this host's.
   id='' hst=''; read -r id _ hst _ 2>/dev/null < "$S/reports.id"
-  [ -d "$S/reports/" ] && { [ -z "$id" ] || { [ "$(stat -L -c %d:%i "$S/reports")" = "$id" ] && { [ -z "$hst" ] || [ "$hst" = "$(host)" ]; }; }; } \
+  [ -d "$S/reports/" ] && { [ -z "$id" ] || { [ "$(st i "$S/reports")" = "$id" ] && { [ -z "$hst" ] || [ "$hst" = "$(host)" ]; }; }; } \
     || why="$why; $S/reports does not resolve to this run's folder (session folder moved?): rerun workspace.sh init <session>"
-  for e in "$H"/*.ev.*; do [ -e "$e" ] || continue; read -r first _ < "$e"
+  for e in "$H"/*.ev.*; do [ -e "$e" ] || continue; first=$(rd "$e")
     [ $((now - first)) -ge "$HB_UNACTED" ] && why="$why; ${e##*/} unhandled since $(hm "$first")"; done
   while IFS=$'\t' read -r j _; do [ -n "$j" ] || continue; r=$(reps "$j" | head -1)
-    [ -n "$r" ] && [ "$r" -nt "$H/$j.ack" ] && [ $((now - $(stat -c %Y "$r"))) -ge "$HB_UNACTED" ] && why="$why; $j report unread"; done < "$IN"
+    [ -n "$r" ] && [ "$r" -nt "$H/$j.ack" ] && [ $((now - $(st m "$r"))) -ge "$HB_UNACTED" ] && why="$why; $j report unread"; done < "$IN"
   why=${why#; }; if [ -z "$why" ]; then calm; return; fi
-  [ "$why" = "$(cat "$H/alarm" 2>/dev/null)" ] && [ $((now - $(stat -c %Y "$H/alarm"))) -lt "$HB_REPEAT" ] && return
-  echo "$why" > "$H/alarm"; echo "$(date -Is) $why" >> "$S/watchdog.log"; sock=$(cat "$H/inbox" 2>/dev/null)
-  n=$(( $(cat "$H/stall" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$H/stall"; [ "$n" -ge "$HB_STALL" ] && stall "$why"
+  [ "$why" = "$(cat "$H/alarm" 2>/dev/null)" ] && [ $((now - $(st m "$H/alarm"))) -lt "$HB_REPEAT" ] && return
+  echo "$why" > "$H/alarm"; echo "$(date -Iseconds) $why" >> "$S/watchdog.log"; sock=$(cat "$H/inbox" 2>/dev/null)
+  n=$(( $(rd "$H/stall") + 1 )); echo "$n" > "$H/stall"; [ "$n" -ge "$HB_STALL" ] && stall "$why"
   [ -S "$sock" ] && printf 'agentic heartbeat: %s. Run heartbeat.sh status, act on every job, re-arm the watch.\n' "$why" \
     | timeout 10 socat - UNIX-CONNECT:"$sock" >> "$S/watchdog.log" 2>&1
   [ -x "$S/render" ] && "$S/render" --alarm "Orchestrator stalled: $why" >/dev/null 2>&1; notify-send -u critical "$P run" "$why" 2>/dev/null
-  [ "${AGENTIC_HEADLESS:-}" = 1 ] && [ -f "$H/lost" ] && [ $((now - $(cat "$H/lost"))) -ge "$HB_KILL" ] && [ -s "$S/claude.pid" ] \
-    && kill "$(cat "$S/claude.pid")" && echo "$(date -Is) killed claude for RESUME" >> "$S/watchdog.log"
+  [ "${AGENTIC_HEADLESS:-}" = 1 ] && [ -f "$H/lost" ] && [ $((now - $(rd "$H/lost" "$now"))) -ge "$HB_KILL" ] && [ -s "$S/claude.pid" ] \
+    && kill "$(cat "$S/claude.pid")" && echo "$(date -Iseconds) killed claude for RESUME" >> "$S/watchdog.log"
 }
 case "${1:-}" in
   # A killed daemon is restarted; one that ended the run itself (exit 0 on DONE or STOPPED) is not.
@@ -195,11 +210,11 @@ case "${1:-}" in
   watch) echo $$ > "$H/watch.pid"; echo "${CLAUDE_CODE_MESSAGING_SOCKET:-}" > "$H/inbox"
          echo "${CLAUDE_CODE_SESSION_ID:-}" > "$H/orchestrator.session"
          lease=$HB_LEASE; [ "${AGENTIC_HEADLESS:-}" = 1 ] && lease=540
-         off=$(cat "$H/watch.off" 2>/dev/null || stat -c %s "$EV")
-         timeout "$lease" tail -c +$((off + 1)) -F "$EV" 2>/dev/null; stat -c %s "$EV" > "$H/watch.off"
-         echo "HB $(date +%H:%M) lease-end: re-arm the watch; last sample $(ago "$(cat "$S/heartbeat.last" 2>/dev/null || echo 0)")m ago"
+         off=$(rd "$H/watch.off" "$(st s "$EV")")
+         timeout "$lease" tail -c +$((off + 1)) -F "$EV" 2>/dev/null; st s "$EV" > "$H/watch.off"
+         echo "HB $(date +%H:%M) lease-end: re-arm the watch; last sample $(ago "$(rd "$S/heartbeat.last")")m ago"
          sed 's/^/  /' "$S/liveness.txt" 2>/dev/null ;;
-  status) echo "sample $(hm "$(cat "$S/heartbeat.last" 2>/dev/null || echo 0)") ($(ago "$(cat "$S/heartbeat.last" 2>/dev/null || echo 0)")m ago)," \
+  status) echo "sample $(hm "$(rd "$S/heartbeat.last")") ($(ago "$(rd "$S/heartbeat.last")")m ago)," \
             "daemon $(systemctl --user is-active "$U")"; cat "$S/liveness.txt" 2>/dev/null; tail -n 5 "$EV" ;;
   # A reset job starts a new round: reports already on disk belong to the round before, so count them read.
   reset) fresh "${2:?job}" "$(awk -F'\t' -v j="$2" '$1 == j { print $7; exit }' "$IN")" ;;

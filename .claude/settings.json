@@ -23,7 +23,12 @@
       "Bash(gh release *)"
     ],
     "deny": [
-      "Bash(git worktree remove *--force*)",
+      "Bash(git worktree add *--f*)",
+      "Bash(git worktree add -f*)",
+      "Bash(git worktree add * -f*)",
+      "Bash(git worktree add -B*)",
+      "Bash(git worktree add * -B*)",
+      "Bash(git worktree remove *--f*)",
       "Bash(git worktree remove -f*)",
       "Bash(git worktree remove * -f*)",
       "Bash(git push *--force*)",

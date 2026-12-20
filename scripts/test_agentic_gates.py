@@ -9,6 +9,7 @@ import fcntl
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,9 @@ from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parent
+# The scripts resolve their paths, and macOS reaches its temporary folder through a link (/var -> /private/var):
+# temporary folders are made under the resolved path, so a path a test builds is the one a script prints.
+tempfile.tempdir = os.path.realpath(tempfile.gettempdir())
 
 
 def load(name: str) -> ModuleType:
@@ -96,8 +100,14 @@ def until(condition: Callable[[], bool], seconds: float = 20) -> bool:
 
 
 def bounds() -> dict[str, Any]:
-    """Four seconds and 1 GiB for a child: a read that never ends fails its test, not the suite."""
+    """Four seconds and 1 GiB for a child: a read that never ends fails its test, not the suite.
+
+    macOS refuses every memory limit (setrlimit of RLIMIT_AS, RLIMIT_DATA and RLIMIT_RSS fails), so there the child
+    has the four seconds only."""
     import resource
+
+    if sys.platform == "darwin":
+        return {"timeout": 4}
 
     def limited() -> None:
         resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
@@ -223,6 +233,8 @@ class ProtectedPathTests(unittest.TestCase):
                 with self.subTest(name=name):
                     self.assertTrue(protected.is_protected(name, ROOT), f"an agent may write {name}")
                     self.assertIn(name, governance.PROTECTED_REQUIRED)
+                    if (root / name).exists() and os.path.samefile(root / name, root / "Makefile"):
+                        self.skipTest(f"{name}: this file system ignores case (macOS), so {name} is the Makefile itself and cannot shadow it")
                     shadow = write(root, name, "verify:\n\t@echo agent\n")
                     self.assertEqual(
                         governance.check_makefile(root),
@@ -232,19 +244,58 @@ class ProtectedPathTests(unittest.TestCase):
         self.assertEqual(governance.check_makefile(ROOT), [])
 
     def test_other_spellings_of_a_protected_path_are_protected(self) -> None:
-        # macOS and Windows file systems ignore case (and macOS ignores Unicode normalization), so these
-        # spellings reach the protected files (security review, 2026-12-16).
+        # macOS and Windows ignore case, macOS the Unicode form, Windows trailing dots and spaces: each of these
+        # spellings writes a protected file there (security review of 2.8.3, 2026-12-16).
         for name in (
-            "MAKEFILE", "GNUMakefile", "Scripts/new_gate.py", "docs/Current/Constitution.md",
-            ".GitHub/workflows/ci.yml", ".Claude/settings.json", ".AGENTIC/version", ".GIT/config",
+            "MAKEFILE", "GNUMakefile", "Makefile.", "Makefile ", "Scripts/new_gate.py", "docs/Current/Constitution.md",
+            ".GitHub/workflows/ci.yml", ".Claude/settings.json", ".AGENTIC/version", ".GIT/config", "D\u0065ny.toml",
         ):
             with self.subTest(name=name):
                 self.assertTrue(protected.is_protected(name, ROOT), f"an agent may write {name}")
         self.assertTrue(protected.needs_confirmation(".Claude/settings.local.json", ROOT))
-        # The exception stays exact: on a case-sensitive file system scripts/Readme.md is another file.
+        self.assertTrue(protected.needs_confirmation("docs/Current/ADR/ADR-001-x.md", ROOT))
+        # The exception stays exact: where case counts, scripts/Readme.md is another file.
         self.assertTrue(protected.is_protected("scripts/Readme.md", ROOT))
         self.assertFalse(protected.is_protected("scripts/README.md", ROOT))
         self.assertFalse(protected.is_protected("src/Main.py", ROOT))
+
+    def test_a_protected_file_under_another_name_is_protected(self) -> None:
+        # A hard link, or a name folding does not know (a Windows short name), reaches the file itself.
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            write(root, ".agentic/version", "2.8.5\n")
+            makefile = write(root, "Makefile", "verify:\n\nMakefile: ;\n")
+            write(root, "scripts/README.md", "notes\n")
+            plain = write(root, "src/plain.py", "")
+            gate = write(root, "scripts/check_x.py", "")
+            os.link(makefile, root / "src" / "linked")
+            os.link(gate, root / "src" / "gate.py")
+            self.assertTrue(protected.is_protected("src/linked", root))
+            # A link to a file inside a protected folder: neither name nor folder shows it, the link count does.
+            self.assertTrue(protected.is_protected("src/gate.py", root))
+            self.assertFalse(protected.is_protected("src/plain.py", root))
+            self.assertFalse(protected.is_protected("scripts/README.md", root))
+            # An exception's name does not open the file it links to.
+            (root / "scripts" / "README.md").unlink()
+            os.link(makefile, root / "scripts" / "README.md")
+            self.assertTrue(protected.is_protected("scripts/README.md", root))
+            self.assertTrue(plain.is_file())
+
+    def test_a_target_whose_status_cannot_be_read_is_blocked(self) -> None:
+        # Only a missing file counts as absent: a lookup that fails otherwise must not let an alias through.
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            write(root, ".agentic/version", "2.8.5\n")
+            closed = root / "closed"
+            closed.mkdir()
+            closed.chmod(0)
+            try:
+                if os.access(closed, os.X_OK):
+                    self.skipTest("root enters a folder without a mode bit")
+                with self.assertRaises(PermissionError):
+                    protected.is_protected("closed/plain.py", root)
+            finally:
+                closed.chmod(0o700)
 
     def test_a_makefile_spelled_in_another_case_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -261,6 +312,8 @@ class ProtectedPathTests(unittest.TestCase):
             root = Path(temp)
             write(root, "makefile", "verify:\n\nMakefile: ;\n")
             self.assertEqual(governance.check_makefile(root), ["makefile: rename it to Makefile"])
+            (root / "makefile").unlink()
+            self.assertEqual(governance.check_makefile(root), ["Makefile: missing"])
 
     def test_make_never_rebuilds_the_makefile_from_a_neighbour(self) -> None:
         # Without its own rule make rebuilds Makefile from a newer Makefile.sh (also .c, .o, s.), then runs that (QA Q-R1).
@@ -1067,10 +1120,50 @@ class OrchestratorTests(unittest.TestCase):
         self.assertIn("Prerequisites:", runbook)
         line = runbook.split("Prerequisites:", 1)[1].split("## Rules", 1)[0]
         scripts = "".join(path.read_text(encoding="utf-8") for path in sorted((SCRIPT_DIR / "orchestrator").glob("*.sh")))
-        for tool in ("jq", "flock", "stat", "readlink", "date", "timeout", "systemd-run", "systemctl"):
+        for tool in ("jq", "flock", "perl", "readlink", "date", "timeout", "systemd-run", "systemctl"):
             with self.subTest(tool=tool):
                 self.assertIn(tool + " ", scripts, "drop a tool no script calls from this test and the runbook")
                 self.assertIn(f"`{tool}`", line)
+
+    def test_orchestrator_scripts_use_no_gnu_only_flag(self) -> None:
+        # macOS has BSD tools, where each of these fails; the scripts use perl for stat, rename, mode copies and times.
+        arg = r"(?:(?!--\s)[^\s;&|]+\s+)*?"  # words of the same command before the flag, up to a --
+        flag = r"['\"]?-"  # an option, quoted or not
+        gnu_only = {  # name: pattern, lines it must catch, portable lines it must pass
+            "mv, cp or ln -T or -t": (rf"\b(?:mv|cp|ln)\s+{arg}(?:{flag}[A-Za-z]*[Tt]\b|--no-target-directory|--target-directory)",
+                                      ["mv -T a b", "mv -fT a b", 'mv "-T" a b', "mv -t dir a", "ln -s --no-target-directory a b"],
+                                      ["mv a b", "ln -sfn a b", "mv -- -t b"]),
+            "stat -c or a GNU long option": (rf"\bstat\s+{arg}(?:{flag}[A-Za-z]*c\b|--(?:format|printf|dereference)\b)",
+                                             ["stat -c %s f", "stat -L -c %d:%i f", "stat --format=%s f"],
+                                             ["perl -e '@s = lstat $f'", "st s f", "stat -- -c"]),
+            "--reference": (r"--reference\b", ["chmod --reference=a b", "touch --reference a b"], ["touch -r a b"]),
+            "date -d, a one-letter -I or %N": (
+                rf"\bdate\s+{arg}(?:{flag}[A-Za-z]*d\b|--date\b|--iso-8601|{flag}[A-Za-z]*I[a-z]\b|['\"]?\+[^\s;&|]*%[0-9]*N)",
+                ["date -d @1 +%H:%M", "date -ud @1", "date -Is", "date -uIs", "date --iso-8601=seconds", "date +%s%3N",
+                 'date "+%s%3N"'],
+                ["date -Iseconds", "date +%s", "date +%Y-%m-%dT%H:%M", "date -u +%F"]),
+            "find -printf": (r"\s-f?printf\b", ["find /proc -printf '%h '", "find . -fprintf x '%p'"], ["find . -print"]),
+            "sed -i without an attached suffix": (rf"\bsed\s+{arg}-[A-Za-z]*i(?=\s|$)", ["sed -i s/a/b/ f", "sed -i '' s/a/b/ f"],
+                                                  ["sed -i.bak s/a/b/ f", "sed -n p f"]),
+            "readlink -e or -m": (rf"\breadlink\s+{arg}-[A-Za-z]*[em][A-Za-z]*\b", ["readlink -e f", "readlink -ef f"],
+                                  ["readlink -f -- f", "readlink f"]),
+        }
+        for name, (pattern, caught, portable) in gnu_only.items():
+            for line in caught:
+                with self.subTest(rule=name, caught=line):
+                    self.assertRegex(line, pattern)
+            for line in portable:
+                with self.subTest(rule=name, portable=line):
+                    self.assertNotRegex(line, pattern)
+        self.assertRegex("mv \\\n  -T a b".replace("\\\n", " "), gnu_only["mv, cp or ln -T or -t"][0])
+        for path in sorted((SCRIPT_DIR / "orchestrator").glob("*.sh")):
+            # A continued line is read as one, so a flag after a backslash-newline is still seen.
+            for number, line in enumerate(path.read_text(encoding="utf-8").replace("\\\n", " ").splitlines(), 1):
+                if line.lstrip().startswith("#"):
+                    continue
+                for name, (pattern, _, _) in gnu_only.items():
+                    with self.subTest(script=path.name, line=number):
+                        self.assertIsNone(re.search(pattern, line), f"{path.name}:{number}: {name} is GNU only")
 
     def test_liveness_files_match_their_manifest(self) -> None:
         self.assertEqual(governance.check_orchestrator(ROOT), [])
@@ -1432,6 +1525,26 @@ class OrchestratorTests(unittest.TestCase):
             beat.wait()
             live.unlink(missing_ok=True)
 
+    def test_heartbeat_counts_processes_only_where_ps_reads_sessions(self) -> None:
+        # BSD ps (macOS) has no sid or times field: the count reads ?, never a false 0.
+        with tempfile.TemporaryDirectory() as temp:
+            env = isolated(temp)
+            worktree = Path(temp) / "wt"
+            worktree.mkdir()
+            scripts = ROOT / "scripts/orchestrator"
+            with self.sleeping(cwd=worktree) as job:
+                added = self.run_script("heartbeat.sh", "add", "J", "shell", "-", str(worktree), "-", "-", str(job.pid), env=env)
+                self.assertEqual(added.returncode, 0, added.stderr)
+                with self.subTest(ps="sessions"):
+                    if not Path("/proc/self").is_dir():
+                        self.skipTest("no /proc (macOS): heartbeat.sh counts a job's processes on Linux only")
+                    self.assertRegex(self.sampled(scripts, env), r"(?m)^J shell .* procs=[1-9][0-9]* ")
+                real = shutil.which("ps")
+                write(Path(temp), "bsd/ps", f'#!/bin/sh\ncase "$*" in *sid=*) echo "ps: sid: keyword not found" >&2; exit 1 ;; esac\n'
+                      f'exec {real} "$@"\n').chmod(0o755)
+                bsd = {**env, "PATH": f"{Path(temp) / 'bsd'}:{env['PATH']}"}
+                self.assertRegex(self.sampled(scripts, bsd), r"(?m)^J shell .* procs=\? ")
+
     def test_heartbeat_matches_a_ticket_by_job_name_only_within_its_repository(self) -> None:
         # The queue is host-wide: another project's gate may carry the same job name.
         with tempfile.TemporaryDirectory() as temp:
@@ -1453,6 +1566,58 @@ class OrchestratorTests(unittest.TestCase):
                         finally:
                             waiting.terminate()
                             waiting.wait(timeout=10)
+
+    def test_heartbeat_never_evaluates_a_ticket_name(self) -> None:
+        # Anyone who can write to the queue names its tickets: a name is data, never arithmetic or code.
+        with tempfile.TemporaryDirectory() as temp:
+            mark = Path(temp) / "ran"
+            env = isolated(temp, GATE_SLOTS="1", GATE_POLL="1", HB_MARK=str(mark))
+            scripts = self.repository(Path(temp) / "repo")
+            waiter = subprocess.Popen(["bash", "-c", "sleep 60; :", "gate-slot.sh"])
+            try:
+                for name in (f"0-1+HOME[$(touch $HB_MARK)]-{waiter.pid}", f"0-x[$(touch $HB_MARK)]-{waiter.pid}", f"0-HOME-{waiter.pid}"):
+                    write(Path(temp) / "locks/queue", name, "/wt\nG\n\n/repo/.git\n")
+                self.sampled(scripts, env)
+                self.assertFalse(mark.exists())
+            finally:
+                waiter.kill()
+                waiter.wait()
+
+    def test_heartbeat_never_evaluates_a_number_read_from_its_state(self) -> None:
+        # The run state folder may be writable by others: every number read back is digits or ignored, never code,
+        # and a leading zero (an octal error in $(( ))) never ends the daemon.
+        for value in ("HOME[$(touch $HB_MARK)]", "09"):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as temp:
+                mark = Path(temp) / "ran"
+                env = isolated(temp, HB_MARK=str(mark), HB_PING="1", HB_STALE="1", HB_UNACTED="1", HB_STALL="1", HB_LEASE="1")
+                state, worktree = Path(temp) / "state", Path(temp) / "wt"
+                worktree.mkdir()
+                for job, kind in (("A", "agent"), ("R", "reader")):
+                    added = self.run_script("heartbeat.sh", "add", job, kind, "-", str(worktree), "-", "1", env=env)
+                    self.assertEqual(added.returncode, 0)
+                rows = [row.split("\t") for row in text_of(state / "inflight.tsv").splitlines()]
+                (state / "inflight.tsv").write_text("".join("\t".join([*r[:5], value, r[6]]) + "\n" for r in rows), encoding="utf-8")
+                hb = state / "hb"
+                old = str(int(time.time()) - 86400)  # a valid, long-past act and prog: idle fires, and reads the payload
+                for job in ("A", "R"):
+                    for name in ("act", "prog"):
+                        write(hb, f"{job}.{name}", f"{old}\n")
+                    for name in ("qtotal", "qstart", "ev.idle", "ev.stuck", "quiet.idle"):
+                        write(hb, f"{job}.{name}", f"{value} {value}\n")
+                    write(hb, f"{job}.prev", f"- 0 {value} 0\n")  # read again: the first sample keeps act and prog
+                for name in ("lost", "stall", "watch.off"):
+                    write(hb, name, f"{value}\n")
+                write(state, "heartbeat.last", f"{value}\n")
+                with self.daemon(env) as beat:
+                    self.assertTrue(until(lambda: "R reader" in text_of(state / "liveness.txt")))
+                    self.assertTrue(until(lambda: (state / "watchdog.log").exists()))  # guard reached the alarm and stall
+                    time.sleep(2)
+                    self.assertIsNone(beat.poll())
+                write(state, "heartbeat.last", f"{value}\n")
+                for mode in ("watch", "status"):
+                    ran = self.run_script("heartbeat.sh", mode, env=env)
+                    self.assertNotIn("syntax error", ran.stderr)
+                self.assertFalse(mark.exists())
 
     def test_heartbeat_finds_a_gate_started_through_a_symlink_to_the_worktree(self) -> None:
         # add stores the worktree resolved, so the ticket must name the gate's directory resolved too.
@@ -1765,10 +1930,11 @@ class OrchestratorTests(unittest.TestCase):
             work, outside, state = base / "work", base / "outside", base / "state"
             work.mkdir()
             outside.mkdir()
-            real = shutil.which("stat")
-            # A stat that swaps the session folder for a symlink once init holds it, before the live note is written.
-            write(base, "swap/stat", f'#!/bin/sh\n{real} "$@"; rc=$?\n'
-                  f'if [ ! -e "{base}/swapped" ]; then touch "{base}/swapped"; mv "{work}/s" "{work}/s.moved"; ln -s "{outside}" "{work}/s"; fi\n'
+            real = shutil.which("perl")
+            # A perl that swaps the session folder for a symlink when init reads the identity of its Reports, once it
+            # holds the folder and before the live note is written.
+            write(base, "swap/perl", f'#!/bin/sh\n{real} "$@"; rc=$?\n'
+                  f'case " $* " in *" Reports "*) [ -e "{base}/swapped" ] || {{ touch "{base}/swapped"; mv "{work}/s" "{work}/s.moved"; ln -s "{outside}" "{work}/s"; }} ;; esac\n'
                   'exit $rc\n').chmod(0o755)
             env = isolated(temp, AGENTIC_WORKSPACE=str(work))
             env["PATH"] = f"{base / 'swap'}:{env['PATH']}"

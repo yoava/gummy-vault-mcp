@@ -27,7 +27,7 @@ body=$(timeout 10 jq -rs '[.[] | select(.type == "assistant") | .message.content
   | if .type == "text" then .text elif (.type == "tool_use" and .name == "SubagentHandback") then .input.message else empty end]
   | last // "(no final message in the transcript)"' "$tr" 2>/dev/null) || exit 0
 id=; read -r id _ 2>/dev/null < "$S/reports.id"; [ -L "$S/reports" ] || mkdir -p "$S/reports" 2>/dev/null
-( cd -P "$S/reports" 2>/dev/null && { [ -z "$id" ] || [ "$(stat -c %d:%i .)" = "$id" ]; } \
-  && t=$(mktemp ".$n.XXXXXX") && printf '%s\n' "$body" > "$t" && chmod "$(printf %o $((0666 & ~0$(umask))))" "$t" && mv -T "$t" "$n" ) \
+( cd -P "$S/reports" 2>/dev/null && { [ -z "$id" ] || [ "$(perl -e '@s = lstat "." or exit 1; print "$s[0]:$s[1]"')" = "$id" ]; } \
+  && t=$(mktemp ".$n.XXXXXX") && printf '%s\n' "$body" > "$t" && chmod "$(printf %o $((0666 & ~0$(umask))))" "$t" && perl -e 'rename $ARGV[0], $ARGV[1] or die "report-capture.sh: $ARGV[0] -> $ARGV[1]: $!\n"' -- "$t" "$n" ) \
   || { mkdir -p "$S/captured" && printf '%s\n' "$body" > "$S/captured/$n"; }
 exit 0

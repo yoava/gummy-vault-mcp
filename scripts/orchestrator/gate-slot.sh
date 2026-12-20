@@ -26,7 +26,7 @@ c=1; [ "${AGENTIC_GATE_CLASS:-}" = landing ] && c=0
 T=$Q/$c-$(printf '%012d' "$(date +%s)")-$$
 pstart() { # pid: the process's start time, as heartbeat.sh reads it; empty once it is gone
   local s f; if s=$(cat "/proc/$1/stat" 2> /dev/null); then read -ra f <<< "${s##*) }"; echo "${f[19]:-}"
-  else ps -o lstart= -p "$1" 2> /dev/null | tr -s ' ' _; fi; }
+  else ps -o lstart= -p "$1" 2> /dev/null | awk '{ $1 = $1; gsub(/ /, "_"); print }'; fi; }
 g=$(git rev-parse --git-common-dir 2> /dev/null) && g=$(readlink -f -- "$g") || g=
 ticket() { printf '%s\n%s\n%s\n%s\n' "$(pwd -P)" "${AGENTIC_JOB:-}" "$(pstart $$)" "$g" > "$T.tmp" && mv "$T.tmp" "$T"; }
 ticket || { echo "gate-slot.sh: cannot write $T" >&2; exit 2; }
@@ -36,7 +36,8 @@ live() { # ticket pid: the waiter runs: the pid has the start time on the ticket
   local s; s=$(sed -n 3p "$1" 2> /dev/null); if [ -n "$s" ]; then [ "$(pstart "$2")" = "$s" ]
   else case "$(ps -o args= -p "$2" 2> /dev/null)" in *gate-slot.sh*) ;; *) false ;; esac; fi; }
 first() { # the ticket that sorts first among those of live waiters; any other waiter's ticket is dropped
-  local LC_COLLATE=C t p; for t in "$Q"/[01]-*-*; do p=${t##*-}; case "$p" in "" | *[!0-9]*) continue ;; esac
+  local LC_COLLATE=C t p; for t in "$Q"/[01]-*-*; do [[ ${t##*/} =~ ^[01]-[0-9]{12}-([0-9]{1,10})$ ]] || continue
+    p=${BASH_REMATCH[1]}
     [ -f "$t" ] || continue; if live "$t" "$p"; then echo "$t"; return; fi; rm -f "$t"; done; }
 while :; do
   # A ticket another waiter dropped (it cannot see this pid: another PID namespace) or a cleanup removed is written

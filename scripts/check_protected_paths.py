@@ -17,6 +17,7 @@ Both the path as written and its symlink target are judged; the stricter wins.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -209,29 +210,68 @@ def local_folders(project_dir: Path) -> list[Path]:
 
 
 def fold(name: str) -> str:
-    """One spelling for names that a case- or normalization-insensitive file system (macOS, Windows) may treat
-    as one file, so MAKEFILE or Scripts/ cannot reach a protected file. On a case-sensitive file system the other
-    spellings are protected too, which fails closed. Exceptions stay exact: folding them would open other files."""
-    return unicodedata.normalize("NFC", name).casefold()
+    """One spelling for the names a file system that ignores case or Unicode form (macOS, Windows) takes as one
+    file: NFC, case folded, and each part without the trailing dots and spaces Windows drops. On a file system
+    that keeps them apart the other spellings are protected too, which fails closed. Exceptions are never folded:
+    that would open other files."""
+    parts = unicodedata.normalize("NFC", name).casefold().split("/")
+    return "/".join(part if part in (".", "..") else part.rstrip(". ") for part in parts)
 
 
 def matches(normalized: str, entries: tuple[str, ...]) -> bool:
     name = fold(normalized)
-    return any(
-        name.startswith(fold(entry)) if entry.endswith("/") else name == fold(entry)
-        for entry in entries
-    )
+    return any(name.startswith(fold(entry)) if entry.endswith("/") else name == fold(entry) for entry in entries)
+
+
+def status_of(path: Path, loop_is_absent: bool = False) -> os.stat_result | None:
+    """None only for a path that is not there (and, when asked, a link loop); any other failure raises, and the
+    hook blocks."""
+    try:
+        return path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as error:
+        if loop_is_absent and error.errno == errno.ELOOP:
+            return None
+        raise
+
+
+def identity(path: Path, loop_is_absent: bool = False) -> tuple[int, int] | None:
+    status = status_of(path, loop_is_absent)
+    return None if status is None else (status.st_dev, status.st_ino)
+
+
+
+
+def aliases_protected(target: Path, names: list[str], project_dir: Path) -> bool:
+    """Whether the target is a protected file, or lies in a protected folder, that exists under another name: a
+    spelling folding does not know (a Windows short name), or a hard link. The file system tells; names cannot.
+    A file with a second hard link is protected wherever it is: the other name may sit in a protected folder."""
+    status = status_of(target)
+    if status is not None and not stat.S_ISDIR(status.st_mode) and status.st_nlink > 1:
+        return True
+    files, folders = set(), set()
+    for root in {project_dir.resolve(), *governed_roots(target)}:
+        for entry in PROTECTED_GOVERNANCE + GIT_ENTRIES:
+            # A protected entry that is a link loop holds no file another name could reach.
+            found = identity(root / entry.rstrip("/"), loop_is_absent=True)
+            if found is not None:
+                (folders if entry.endswith("/") else files).add(found)
+    if identity(target) in files:
+        return True
+    if any(name in PROTECTED_EXCEPTIONS for name in names):
+        return False
+    return any(identity(folder) in folders for folder in (target, *target.parents))
 
 
 def is_protected(raw_path: str, project_dir: Path) -> bool:
     spellings = path_spellings(raw_path, project_dir)
     if spellings is None:
         return True
+    names = [name for absolute in spellings for name in names_of(absolute, project_dir)]
     return any(
-        name not in PROTECTED_EXCEPTIONS and matches(name, PROTECTED_GOVERNANCE + GIT_ENTRIES)
-        for absolute in spellings
-        for name in names_of(absolute, project_dir)
-    )
+        name not in PROTECTED_EXCEPTIONS and matches(name, PROTECTED_GOVERNANCE + GIT_ENTRIES) for name in names
+    ) or aliases_protected(spellings[1], names, project_dir)
 
 
 def confirmation_reason(raw_path: str, project_dir: Path) -> str | None:

@@ -23,16 +23,20 @@ bad() { echo "workspace.sh: $*" >&2; exit 2; }
 # planted symlink, never blocked by a crashed run's leftover), hidden so Obsidian never lists it, given the target's mode
 # (else the umask's), and renamed over the target, which replaces a symlink there instead of following it; inside the
 # session folder every path is relative to the held folder.
+# GNU and BSD (macOS) userlands differ in stat, chmod and mv flags; perl's stat, chmod and rename(2) are the same on both.
+ino() { perl -e '$f = pop; @s = @ARGV ? stat $f : lstat $f; @s or exit 1; print "$s[0]:$s[1]\n"' -- "$@"; } # [-L] path: device:inode, -L through a link
+rn() { perl -e 'rename $ARGV[0], $ARGV[1] or die "$ARGV[0] -> $ARGV[1]: $!\n"' -- "$1" "$2"; } # rename(2): replaces a link at the target, never moves into it
 tmp() { # target: print a new empty temporary file beside it
   local t; t=$(mktemp "$(dirname "$1")/.$(basename "$1").XXXXXX") || return 1
-  { [ -e "$1" ] && chmod --reference="$1" "$t" 2> /dev/null; } || chmod "$(printf %o $((0666 & ~0$(umask))))" "$t"; echo "$t"; }
-put() { local t; t=$(tmp "$1") && cat > "$t" && mv -T "$t" "$1" || { rm -f "${t:-}"; bad "cannot write $1"; }; } # file < content
-jqw() { local f=$1 t; t=$(tmp "$1"); shift; [ -n "$t" ] && jq -j "$@" "$f" > "$t" && mv -T "$t" "$f" || { rm -f "${t:-}"; bad "cannot update $f"; }; }
+  { [ -e "$1" ] && perl -e '@s = stat $ARGV[0] or exit 1; chmod $s[2] & 07777, $ARGV[1] or exit 1' -- "$1" "$t" 2> /dev/null; } \
+    || chmod "$(printf %o $((0666 & ~0$(umask))))" "$t"; echo "$t"; }
+put() { local t; t=$(tmp "$1") && cat > "$t" && rn "$t" "$1" || { rm -f "${t:-}"; bad "cannot write $1"; }; } # file < content
+jqw() { local f=$1 t; t=$(tmp "$1"); shift; [ -n "$t" ] && jq -j "$@" "$f" > "$t" && rn "$t" "$f" || { rm -f "${t:-}"; bad "cannot update $f"; }; }
 now() { date +%Y-%m-%dT%H:%M; }
 host() { echo "${AGENTIC_HOST:-$(hostname 2> /dev/null || uname -n)}"; }
 same() { # folder: a real folder at that very path under $W: no symlink, and the inode its resolved path names
-  local r; r=$(readlink -f -- "$1") && [ "$r" = "$1" ] && [ ! -L "$1" ] && [ -d "$1" ] \
-    && case "$r" in "$W"/*) ;; *) false ;; esac && [ "$(stat -c %d:%i -- "$1")" = "$(stat -L -c %d:%i -- "$r")" ]; }
+  local r a b; r=$(readlink -f -- "$1") && [ "$r" = "$1" ] && [ ! -L "$1" ] && [ -d "$1" ] \
+    && case "$r" in "$W"/*) ;; *) false ;; esac && a=$(ino "$1") && b=$(ino -L "$r") && [ "$a" = "$b" ]; }
 hold() { # folder: make it the working directory once it is verified, so every later write lands in that very folder
   # even if its path is swapped for a symlink afterwards (the working directory is a held reference, not a path)
   cd -P -- "$1" 2> /dev/null && [ "$(pwd -P)" = "$1" ] && [ ! -L "$1" ] && case "$1" in "$W"/*) ;; *) false ;; esac; }
@@ -57,7 +61,7 @@ mine() { # session: this run's folder under $W, found by the identity recorded a
     [ ${#m[@]} -eq 0 ] || { echo "${m[0]}"; return; }
     echo "workspace.sh: no folder of this run in $W on host $(host); starting a fresh folder" >&2; return 0; fi
   c=$(find "$W" -mindepth 2 -maxdepth 2 -type d -name Reports -inum "${id#*:}" -print -quit 2> /dev/null)
-  if [ -n "$c" ] && [ "$(stat -c %d:%i "$c")" = "$id" ] && ours "$c" "$run"; then dirname "$c"
+  if [ -n "$c" ] && [ "$(ino "$c")" = "$id" ] && ours "$c" "$run"; then dirname "$c"
   else echo "workspace.sh: this run's folder is no longer in $W; starting a fresh folder (earlier reports stay where the folder went)" >&2; fi; }
 vok() { # folder: its vault path must not hold a character wiki links or base formulas break on
   [ -n "$V" ] || return 0; case "${1#"$V"/}" in *[\"\\\[\]\|#^:]*) bad "vault path '${1#"$V"/}' holds a character links or formulas break on" ;; esac; }
@@ -70,7 +74,7 @@ pin() { # vault-relative path; adds the pin only when absent, never touches othe
   else
     [ -f "$bm" ] || echo '{"items": []}' | put "$bm"
     jq -e --arg p "$1" '[.. | objects | select(.type? == "file" and .path? == $p)] | length > 0' "$bm" > /dev/null 2>&1 \
-      || jqw "$bm" --arg p "$1" --argjson t "$(date +%s%3N)" '.items += [{"type": "file", "ctime": $t, "path": $p}]'
+      || jqw "$bm" --arg p "$1" --argjson t "$(perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000')" '.items += [{"type": "file", "ctime": $t, "path": $p}]'
   fi
 }
 init() { # session
@@ -90,22 +94,22 @@ init() { # session
   vok "$W/$n"; F=$(mine "$n") || exit 2; [ -z "$F" ] || { vok "$F"; found=1; } # all checked before anything is created; a dated suffix adds safe characters only
   # A real reports folder: an empty one (a heartbeat call before init) goes; reports written before init move aside.
   if [ -d "$S/reports" ] && [ ! -L "$S/reports" ]; then
-    rmdir "$S/reports" 2> /dev/null || mv -T "$S/reports" "$S/reports.$(date +%s)" || bad "cannot move $S/reports aside"; fi
+    rmdir "$S/reports" 2> /dev/null || rn "$S/reports" "$S/reports.$(date +%s)" || bad "cannot move $S/reports aside"; fi
   old=$(cat "$S/live-note" 2> /dev/null)
   if [ -z "$F" ]; then F=$W/$n; i=1; while ! take "$F"; do i=$((i + 1)); F=$W/$n-$(date +%F); [ $i -gt 2 ] && F=$F-$((i - 1)); done
     [ "$F" = "$W/$n" ] || echo "workspace.sh: $W/$n holds another run's files; this session uses $F" >&2
   else hold "$F" || bad "$F changed under init (a symlink?): nothing written"; fi
-  { [ -d Reports ] || mkdir Reports; } && [ ! -L Reports ] && id=$(stat -c %d:%i Reports) || bad "cannot create $F/Reports"
+  { [ -d Reports ] || mkdir Reports; } && [ ! -L Reports ] && id=$(ino Reports) || bad "cannot create $F/Reports"
   # A found folder keeps its run id (a record from before run ids takes the folder's); a new one gets a fresh id.
   # Reports is entered once and checked by identity, so the run id is read from and written into that very folder.
-  run=$(cd -P Reports 2> /dev/null && [ "$(stat -c %d:%i .)" = "$id" ] || bad "$F/Reports changed under init (a symlink?)"
+  run=$(cd -P Reports 2> /dev/null && [ "$(ino .)" = "$id" ] || bad "$F/Reports changed under init (a symlink?)"
     r=; [ -z "$found" ] || r=$(cat .run-id 2> /dev/null)
     [ -z "$r" ] || isrun "$r" || bad "$F/Reports/.run-id holds '$r', not a run id (32 hex digits)"
     [ -n "$r" ] || r=$(runid); isrun "$r" || bad "cannot draw a run id"
     [ -f .run-id ] || echo "$r" | put .run-id; echo "$r") || exit 2
   # The identity first: a crash before the link swap still finds this folder on the next init.
   echo "$id $n $(host) $run" | put "$S/reports.id"
-  ln -sfn "$F/Reports" "$S/reports.tmp.$$" && mv -T "$S/reports.tmp.$$" "$S/reports" || bad "cannot link $S/reports"
+  ln -sfn "$F/Reports" "$S/reports.tmp.$$" && rn "$S/reports.tmp.$$" "$S/reports" || bad "cannot link $S/reports"
   # A folder found again after a rename keeps its live note; a new one names it after the folder.
   if [ -n "$found" ] && [ -f "${old##*/}" ]; then n=${old##*/}; n=${n%.md}; else n=${F##*/}; fi
   echo "$F/$n.md" | put "$S/live-note"
@@ -168,7 +172,7 @@ note() { # the live note path; with a workspace, only while its folder is a real
   local f d id=; f=$(cat "$S/live-note" 2> /dev/null) || { echo "$S/$P.md"; return; }; d=${f%/*}
   read -r id _ 2> /dev/null < "$S/reports.id"
   [ -z "$id" ] || { [ ! -L "$d" ] && [ "$(readlink -f -- "$d")" = "$d" ] && [ ! -L "$f" ] && [ ! -L "$d/Reports" ] \
-    && [ "$(stat -c %d:%i -- "$d/Reports" 2> /dev/null)" = "$id" ]; } \
+    && [ "$(ino "$d/Reports" 2> /dev/null)" = "$id" ]; } \
     || bad "the live note's folder $d is no longer this run's (moved, or a symlink?): rerun workspace.sh init <session>"
   echo "$f"; }
 write() { # stdin: the new live note, renamed into place inside the folder held as the working directory
@@ -176,7 +180,7 @@ write() { # stdin: the new live note, renamed into place inside the folder held 
   # Without a workspace the note sits in the run state folder, which may be reached through a symlink: no identity to keep.
   [ -n "$id" ] || d=$(readlink -f -- "$d") || bad "cannot resolve ${f%/*}"
   cd -P -- "$d" 2> /dev/null && [ "$(pwd -P)" = "$d" ] || bad "cannot enter $d"
-  [ -z "$id" ] || { [ ! -L Reports ] && [ "$(stat -c %d:%i Reports 2> /dev/null)" = "$id" ]; } \
+  [ -z "$id" ] || { [ ! -L Reports ] && [ "$(ino Reports 2> /dev/null)" = "$id" ]; } \
     || bad "$d changed under write (a symlink?): rerun workspace.sh init <session>"
   put "${f##*/}"; }
 case "${1:-}" in
