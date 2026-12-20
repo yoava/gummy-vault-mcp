@@ -71,7 +71,7 @@ export function wiringWith(rootType: RootType, mv?: readonly string[]): Wiring {
           searchable: textPath,
           ...(writer === undefined
             ? {}
-            : { writes: { writer, textPath, mediaType, uploads: uploadExtensions(config.types, config.uploadTypes) } }),
+            : { writes: { writer, crypt: facts, textPath, mediaType, uploads: uploadExtensions(config.types, config.uploadTypes) } }),
         });
         return { tools, close };
       } catch (error) {

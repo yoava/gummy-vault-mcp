@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -13,7 +14,7 @@ import { LinuxResolver } from "../resolver/resolver.js";
 import { LinuxWriter, MAX_HELD_BYTES, type Approve, type Inspection, type Writer, type WriterOptions } from "../write/writer.js";
 import { createTools } from "./tools.js";
 import { WRITES_STOPPED } from "./tools.js";
-import { EXISTS, FILE_LIMIT, MOVED_CONTENT, OLD_ABSENT, OLD_SEVERAL, STALE, TYPE_CHANGE } from "./write-view.js";
+import { CRYPT_UNREQUIRED, EXISTS, FILE_LIMIT, MOVED_CONTENT, OLD_ABSENT, OLD_SEVERAL, STALE, TYPE_CHANGE } from "./write-view.js";
 
 const linux = process.platform === "linux";
 const ISSUER = "https://example.cloudflareaccess.com";
@@ -69,19 +70,20 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     const textPath = (rel: string): boolean => isTextPath(types, rel);
     const audit = new FakeAudit();
     const mediaType = (rel: string): string | undefined => mediaTypeOf(types, rel);
-    let writes: { writer: Writer; textPath: typeof textPath; mediaType: typeof mediaType } | undefined;
+    const fileBytes = options.fileBytes ?? DEFAULT_BOUNDS.fileBytes;
+    const facts = new FactStore({ root, maxContentBytes: fileBytes });
+    let writes: { writer: Writer; crypt: FactStore; textPath: typeof textPath; mediaType: typeof mediaType } | undefined;
     if (options.writes !== false) {
       const writer = await LinuxWriter.create(root, options.writer);
       closers.push(() => writer.close());
-      writes = { writer: options.wrap?.(writer) ?? writer, textPath, mediaType };
+      writes = { writer: options.wrap?.(writer) ?? writer, crypt: facts, textPath, mediaType };
     }
-    const fileBytes = options.fileBytes ?? DEFAULT_BOUNDS.fileBytes;
     const vault = new CountingVault({ types }, resolver);
     const tools = createTools({
       vault,
       audit,
       access: Array.isArray(grants) ? rulesFromGrants(grants) : grants,
-      facts: new FactStore({ root, maxContentBytes: fileBytes }),
+      facts,
       bounds: { ...DEFAULT_BOUNDS, ...options.bounds, fileBytes },
       searchable: textPath,
       now: () => new Date("2026-12-16T10:20:30.000Z"),
@@ -95,6 +97,32 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
   it("PRD-001.R33: with writes off the view offers no write tool", async () => {
     const { tools } = await setup([ALL], { writes: false });
     expect(tools.writes).toBeUndefined();
+  });
+
+  it("TASK-020 AC-1, AC-2: the writer puts content at a git-crypt path only once the filter is required", async () => {
+    const git = (...args: string[]): void => {
+      const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+      execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd: root, env, stdio: "ignore" });
+    };
+    git("init", "-q");
+    await writeFile(join(root, ".gitattributes"), "secret/** filter=git-crypt\n");
+    const { writes } = await setup();
+    const refused = { ok: false, outcome: "forbidden", message: CRYPT_UNREQUIRED };
+    expect(await writes.create(alice, { path: "secret/new.md", content: "x" })).toEqual(refused);
+    expect(await writes.move(alice, { path: "notes/a.md", to: "secret/a.md" })).toEqual(refused);
+    expect(await writes.move(alice, { path: "notes/sub", to: "secret/deep/sub" })).toEqual(refused);
+    // A refused write made no folder and moved nothing.
+    expect((await readdir(root)).sort()).toEqual([".git", ".gitattributes", "notes"]);
+    expect((await readdir(join(root, "notes"))).sort()).toEqual(["a.md", "sub"]);
+    git("config", "filter.git-crypt.required", "true");
+    expect(await writes.create(alice, { path: "secret/new.md", content: "x" })).toMatchObject({ ok: true });
+    expect(await writes.edit(alice, { path: "secret/new.md", revision: sha("x"), append: "y" })).toMatchObject({ ok: true });
+    expect(await writes.move(alice, { path: "notes/sub", to: "secret/deep/sub" })).toMatchObject({ ok: true });
+    expect(await read("secret/new.md")).toBe("xy");
+    expect(await read("secret/deep/sub/b.md")).toBe("beta");
+    git("config", "filter.git-crypt.required", "false");
+    expect(await writes.edit(alice, { path: "secret/new.md", revision: sha("xy"), append: "z" })).toEqual(refused);
+    expect(await read("secret/new.md")).toBe("xy");
   });
 
   it("PRD-001.R34: create writes a new text file and refuses, unchanged, when anything exists there", async () => {

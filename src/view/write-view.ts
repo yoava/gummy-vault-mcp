@@ -3,6 +3,7 @@ import type { Inspection, Touched, Writer, Written } from "../write/writer.js";
 import { isCiphertext, type FileAccess, type Judged } from "./access.js";
 import { invalid, refusedBy, unavailable, type Handled, type Trail } from "./caller-view.js";
 import { LimitError } from "./deadline.js";
+import type { WriteRisk } from "../policy/facts.js";
 import { GAINABLE } from "../policy/rules.js";
 import { extensionOf } from "../policy/vault.js";
 import { base64Length, decodeBase64 } from "../upload/base64.js";
@@ -19,6 +20,9 @@ export const OLD_SEVERAL = "old text occurs more than once";
 export const TYPE_CHANGE = "a moved file keeps its file type";
 export const MOVED_CONTENT = "a moved file must pass the content check of its new type";
 export const BAD_BASE64 = "bytes must be standard base64 with padding";
+export const CRYPT_UNREQUIRED =
+  "refused: git-crypt covers this path and the vault's repository does not set filter.git-crypt.required, so a failed filter could commit it in clear text; run `git config filter.git-crypt.required true` in the vault's repository (for a named key, filter.git-crypt-<key>.required)";
+export const CRYPT_UNKNOWN = "refused: whether git-crypt covers this path could not be determined";
 
 /** An upload check may inflate this many times the largest upload. */
 const INFLATE_FACTOR = 4;
@@ -28,6 +32,10 @@ const REVISION = /^[0-9a-f]{64}$/u;
 const DENIED = "denied";
 /** The writer refusal code for a move whose file fails its new extension's content check. */
 const MOVED = "moved-content";
+/** The writer refusal code, and audit reason, of a write to a git-crypt path whose filter is not required (TASK-020). */
+const UNREQUIRED = "git-crypt-unrequired";
+/** The writer refusal code, and audit reason, of a write to a path whose git-crypt coverage is unknown (TASK-020). */
+const UNKNOWN_COVERAGE = "git-crypt-unknown";
 /** The audit reason of a write refused because it would shed a restriction (R63). */
 const SHEDS = "sheds-restriction";
 /** The audit reason of a move refused because it would give its caller an action it lacked at the source (G7). */
@@ -49,9 +57,16 @@ interface Needed {
   readonly judged: Judged;
 }
 
+/** Where a write learns whether git-crypt keeps what it stores encrypted: the FactStore, or a test fake. */
+export interface CryptGuard {
+  writeRisk(rels: readonly string[]): Promise<ReadonlyMap<string, WriteRisk>>;
+}
+
 export interface WriteViewOptions {
   readonly vault: Vault;
   readonly writer: Writer;
+  /** Asked about every path a create, edit or move would put content at. */
+  readonly crypt: CryptGuard;
   readonly bounds: Bounds;
   readonly access: FileAccess;
   /** True for a path of an allowlisted text type: the only files create and edit write. */
@@ -69,11 +84,15 @@ export interface WriteViewOptions {
  * an edit, judged on the state before and after (ADR-003 G7, G10); no
  * write may make a matching limit or deny stop matching a file (R63), and
  * no move may give its caller an action on a file it lacked at the source.
+ * No create, edit or move puts content at a path git-crypt covers unless
+ * the covering filter is required, or at one whose coverage is unknown
+ * (TASK-020); a caller learns of it only once every other check passed.
  * Every refusal leaves the vault unchanged. Writes run one at a time.
  */
 export class WriteView {
   readonly #vault: Vault;
   readonly #writer: Writer;
+  readonly #crypt: CryptGuard;
   readonly #bounds: Bounds;
   readonly #access: FileAccess;
   readonly #textPath: (rel: string) => boolean;
@@ -84,6 +103,7 @@ export class WriteView {
   constructor(options: WriteViewOptions) {
     this.#vault = options.vault;
     this.#writer = options.writer;
+    this.#crypt = options.crypt;
     this.#bounds = options.bounds;
     this.#access = options.access;
     this.#textPath = options.textPath;
@@ -117,7 +137,7 @@ export class WriteView {
       let denial: Handled<WriteValue> | undefined;
       const written = await this.#writer.create(rel, bytes, async (made) => {
         denial = await this.#approveFolders(caller, rel, made);
-        return denial === undefined ? undefined : DENIED;
+        return denial === undefined ? await this.#cryptRefusal([rel]) : DENIED;
       });
       if (!written.ok) return denial ?? refused(written, rel);
       return {
@@ -178,6 +198,8 @@ export class WriteView {
       const content = this.#access.rules.needsContent;
       const covered = content ? (await this.#access.coverage([rel])).get(rel) : undefined;
       const mediaType = this.#mediaType(rel);
+      // Probed here for the same reason; told only after every other check of the edit.
+      const crypt = await this.#cryptRefusal([rel]);
       let denial: Handled<WriteValue> | undefined;
       // Set by the callbacks, which TypeScript does not follow.
       const state: { judged: boolean; before?: FileFacts; size: number } = { judged: false, size: 0 };
@@ -230,6 +252,7 @@ export class WriteView {
               return DENIED;
             }
           }
+          if (crypt !== undefined) return crypt;
           state.size = bytes.length;
           return bytes;
         },
@@ -512,7 +535,21 @@ export class WriteView {
     }
     // Checked last, so only a caller who may see both paths learns of it.
     if (to !== undefined && touched.kind === "file" && this.#mediaType(from) !== this.#mediaType(to)) return "type-change";
-    return undefined;
+    return await this.#cryptRefusal(targets);
+  }
+
+  /**
+   * The refusal code of a write that would put content at `rels`
+   * (TASK-020): a path's git-crypt coverage is unknown, or a git-crypt
+   * filter that is not required covers it, so a failed filter would let a
+   * later commit store the content in clear text.
+   */
+  async #cryptRefusal(rels: readonly string[]): Promise<string | undefined> {
+    if (rels.length === 0) return undefined;
+    const risks = await this.#crypt.writeRisk(rels);
+    // A path the guard left out counts as unknown.
+    if (rels.some((rel) => (risks.get(rel) ?? "unknown") === "unknown")) return UNKNOWN_COVERAGE;
+    return rels.some((rel) => risks.get(rel) === "unrequired") ? UNREQUIRED : undefined;
   }
 
   /** Runs writes one at a time, so no two of this server's writes interleave. */
@@ -621,6 +658,9 @@ function refused(written: Exclude<Written<object>, { ok: true }>, rel: string, t
       }
       // The file's content is not echoed: the mover may lack read on it.
       if (written.refusal === MOVED) return { ok: false, outcome: "invalid", message: MOVED_CONTENT, trail: trail(MOVED) };
+      // Coverage of a path the caller may write at; the content is not echoed.
+      if (written.refusal === UNREQUIRED) return { ok: false, outcome: "forbidden", message: CRYPT_UNREQUIRED, trail: { ...trail(UNREQUIRED), rule: "git-crypt" } };
+      if (written.refusal === UNKNOWN_COVERAGE) return { ok: false, outcome: "forbidden", message: CRYPT_UNKNOWN, trail: { ...trail(UNKNOWN_COVERAGE), rule: "git-crypt" } };
       return unavailable(trail(written.refusal));
     default:
       return unavailable(trail(written.reason));

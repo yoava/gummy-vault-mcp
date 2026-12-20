@@ -200,6 +200,17 @@ rules:
   (one batched `git check-attr -z --stdin filter`, system and global git
   config disabled) or the content starts with the git-crypt header. If a
   rule uses `gitCrypt` and the probe fails, the server refuses to start.
+- Whatever the rules, no create, edit or move puts content at a path
+  that attribute covers unless the repository's own configuration gives
+  the covering filter's `required` setting (`filter.git-crypt.required`,
+  or `filter.git-crypt-<key>.required`) as a git boolean true, read with
+  `git config --type=bool --get`, system and global config disabled, on
+  every such write and never cached, as an included or per-worktree
+  configuration file can change it. Otherwise a failed
+  git-crypt filter would let a later commit store the content in clear
+  text. Unset, false, a git error or unknown coverage refuses the write,
+  after every other check of the write, with a message naming the
+  setting. Delete and paths the attribute does not cover are unaffected.
 
 Actions (G10): `list` shows a name; `search` is the right to call search,
 where a name hit also needs `list` and a content hit or snippet also needs
@@ -307,10 +318,10 @@ git-crypt cases stay inexpressible, and git-crypt notes stay served.
 - Locked in: the `allow` / `limit` / `deny` vocabulary, selector kinds, and action
   names become public configuration contract; roles, which ADR-002
   leaves to this ADR, are defined here.
-- Open: whether writes under a git-crypt-covered path must require
-  `filter.git-crypt.required` (inferred risk of a clear-text commit by the
-  vault's timer; to check on a deploy host); the benchmark on the 10k-note
-  fixture; a `reclassify` action.
+- Harder: with writes on, a vault under git-crypt must set its filter's
+  `required` in the repository, and a vault inside a repository needs a
+  working `git`.
+- Open: the benchmark on the 10k-note fixture; a `reclassify` action.
 
 Prediction: by the review date, the owner's config has at most six rules,
 no widening reaches production without an `ack`, and warm list and search
