@@ -110,9 +110,10 @@ The server has one mode, HTTP, and no optional modules.
   searched, and a folder holding one is neither moved nor deleted.
 - **Runs:** with writes on, `mv` to move files; with writes on, or when a
   rule selects by `gitCrypt`, and only when a `.git` entry exists at the
-  root or above it, `git rev-parse`, `git check-attr` and
-  `git config --get` in the vault's repository, to learn which files
-  git-crypt covers and whether its filter is required. Nothing else.
+  root or above it, `git rev-parse`, `git check-attr`,
+  `git config --get` and `git check-ignore` in the vault's repository,
+  to learn which files git-crypt covers, whether its filter is required
+  and whether git ignores a trash path. Nothing else.
 - **Writes** (only with `writes: true`; see below): the notes a caller's
   access rules let it create, edit, move or delete, and the vault's `.trash/`
   folder. It never removes note content.
@@ -192,13 +193,44 @@ too, before `serve` creates the audit log or key.
   `core.attributesFile`), not a user or global attributes file, and the
   setting is read as it stands at the write, conditional includes
   (`includeIf`) included.
-  Reads, `delete`, and paths git-crypt does not cover are unaffected;
-  the refusal tells a caller that the path is covered only once it may
-  otherwise write there.
-- Not checked yet: `delete` moves a note to `.trash/`, and a `move` can
-  take it out of git-crypt coverage; a later commit then stores it in
-  clear text unless `.trash/` is covered by git-crypt or ignored by git,
-  and the move's target is covered.
+  Reads and paths git-crypt does not cover are unaffected; the refusal
+  tells a caller that the path is covered only once it may otherwise
+  write there.
+- Security feature: a `move` or `delete` never takes a note out of
+  git-crypt coverage. A `move` is refused when a file it moves (the
+  file, or any file in a moved folder) is covered where it lies and not
+  where it would land; a `delete` is refused when a file it trashes is
+  covered and its `.trash/<UTC time>-<random>/<path>` destination, the
+  exact path the server is about to use, is not. A later commit would
+  store that note in clear text. The ways out are deliberate:
+  - change `.gitattributes` so the note is no longer covered, and the
+    move or delete is then allowed;
+  - move or delete it outside the server, with an editor or git;
+  - for `delete`: cover the trash with git-crypt
+    (`.trash/** filter=git-crypt diff=git-crypt` in `.gitattributes`,
+    under the same key as the note),
+    or ignore it (`.trash/` in `.gitignore`). An ignored trash path
+    allows a delete only: git ignores by its own rules (`.gitignore`,
+    `info/exclude`, a repository-local `core.excludesFile`), read at the
+    delete, and a file already tracked is not ignored.
+
+  A `move` or `delete` is also refused when a file covered where it
+  lies would land at a path a different git-crypt filter covers
+  (another key: `filter=git-crypt` against `filter=git-crypt-<key>`),
+  an ignored trash path included: a later commit would encrypt the note
+  for other readers. Ways out: change `.gitattributes` so both paths
+  are under the same key or the note is no longer covered, or move or
+  delete it outside the server.
+
+  Covered to covered under the same key and uncovered to anywhere are
+  allowed; a covered destination, a trash path included, still needs
+  its filter's `required`, so a delete into a trash covered by a filter
+  without it is refused. Unknown coverage at either end refuses, as
+  above. With no repository, nothing changes. Inside a repository,
+  with or without git-crypt coverage, a delete now needs git to answer
+  like any other write: a write, delete included, is refused while
+  `git` is missing or fails, and so is a write into, or a move or
+  delete of a note in, a repository nested under the root.
 - Access rules grant the write actions (`create`, `edit`, `move`,
   `delete`) like the read ones; see the configuration below. The caller must
   be allowed the action on every path a call touches: both ends of a move,

@@ -18,8 +18,8 @@ described in their
   a vault inside a repository where `git` is missing or fails, or a
   vault outside any repository whose `.gitattributes` names git-crypt.
   A vault with no `.git` entry from its root up is in no repository:
-  git is not run and writes need no `git`. Reads, `delete` and uncovered
-  paths are unchanged. Migration: in the vault's repository run
+  git is not run and writes need no `git`. Reads and uncovered paths
+  are unchanged. Migration: in the vault's repository run
   `git config filter.git-crypt.required true` (for a named key,
   `git config filter.git-crypt-<key>.required true`), and keep `git` on
   the server's `PATH` when the vault is in a repository; no restart is
@@ -40,6 +40,23 @@ described in their
   `socketGroup: cloudflared`) wherever `http.socketMode` gives the group a
   bit, or set `socketMode: 0o600`. If the start then names another group,
   make the socket folder `2750 <user> <group>` (setgid).
+- Moves and deletes out of git-crypt coverage (breaking for a vault
+  under git-crypt whose `.trash/` is neither covered nor ignored).
+  `move` refuses to take a file a git-crypt attribute covers to a path
+  none covers, and `delete` refuses to trash one unless its
+  `.trash/<UTC time>-<random>/<path>` destination is covered or ignored
+  by git; a later commit would store the note in clear text. Every file
+  of a moved or deleted folder is judged, and unknown coverage at either
+  end refuses. Uncovered notes, and vaults without git-crypt or outside
+  a repository, are unchanged. A covered trash path needs its filter's
+  `required` setting, like any covered path content lands at. A
+  covered note is also refused a destination, trash included, under a
+  different git-crypt key. Inside a repository a delete now needs
+  `git` to answer, and a delete in a nested repository is refused.
+  Migration: add
+  `.trash/** filter=git-crypt diff=git-crypt` to `.gitattributes`, or
+  `.trash/` to `.gitignore`; to take one note out of coverage, change
+  `.gitattributes` first or move it outside the server.
 
 ### Changed (breaking)
 

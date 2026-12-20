@@ -14,7 +14,7 @@ import { LinuxResolver } from "../resolver/resolver.js";
 import { LinuxWriter, MAX_HELD_BYTES, type Approve, type Inspection, type Writer, type WriterOptions } from "../write/writer.js";
 import { createTools } from "./tools.js";
 import { WRITES_STOPPED } from "./tools.js";
-import { CRYPT_UNREQUIRED, EXISTS, FILE_LIMIT, MOVED_CONTENT, OLD_ABSENT, OLD_SEVERAL, STALE, TYPE_CHANGE } from "./write-view.js";
+import { CRYPT_MOVE_OUT, CRYPT_TRASH, CRYPT_UNREQUIRED, EXISTS, FILE_LIMIT, MOVED_CONTENT, OLD_ABSENT, OLD_SEVERAL, STALE, TYPE_CHANGE } from "./write-view.js";
 
 const linux = process.platform === "linux";
 const ISSUER = "https://example.cloudflareaccess.com";
@@ -123,6 +123,35 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     git("config", "filter.git-crypt.required", "false");
     expect(await writes.edit(alice, { path: "secret/new.md", revision: sha("xy"), append: "z" })).toEqual(refused);
     expect(await read("secret/new.md")).toBe("xy");
+  });
+
+  it("TASK-022 AC-1, AC-2: the writer takes no covered note to an uncovered path, and trashes one once .trash/ is covered or ignored", async () => {
+    const git = (...args: string[]): void => {
+      const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+      execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd: root, env, stdio: "ignore" });
+    };
+    git("init", "-q");
+    git("config", "filter.git-crypt.required", "true");
+    const attributes = "notes/sub/** filter=git-crypt\n";
+    await writeFile(join(root, ".gitattributes"), attributes);
+    const { writes } = await setup();
+    const moveOut = { ok: false, outcome: "forbidden", message: CRYPT_MOVE_OUT };
+    const trash = { ok: false, outcome: "forbidden", message: CRYPT_TRASH };
+    expect(await writes.move(alice, { path: "notes/sub/b.md", to: "notes/b.md" })).toEqual(moveOut);
+    expect(await writes.move(alice, { path: "notes/sub", to: "open/sub" })).toEqual(moveOut);
+    expect(await writes.delete(alice, { path: "notes/sub/b.md" })).toEqual(trash);
+    expect(await writes.delete(alice, { path: "notes" })).toEqual(trash);
+    // A refused move or delete made no folder and moved nothing.
+    expect((await readdir(root)).sort()).toEqual([".git", ".gitattributes", "notes"]);
+    expect(await read("notes/sub/b.md")).toBe("beta");
+    await writeFile(join(root, ".gitignore"), ".trash/\n");
+    const ignored = await writes.delete(alice, { path: "notes/sub/b.md" });
+    if (!ignored.ok) throw new Error("expected the delete to succeed");
+    expect(await read(ignored.value.trash ?? "")).toBe("beta");
+    await rm(join(root, ".gitignore"));
+    await writeFile(join(root, ".gitattributes"), `${attributes}.trash/** filter=git-crypt\n`);
+    expect(await writes.delete(alice, { path: "notes/sub" })).toMatchObject({ ok: true });
+    expect(await writes.delete(alice, { path: "notes/a.md" })).toMatchObject({ ok: true });
   });
 
   it("PRD-001.R34: create writes a new text file and refuses, unchanged, when anything exists there", async () => {

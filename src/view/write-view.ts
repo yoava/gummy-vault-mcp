@@ -22,6 +22,12 @@ export const MOVED_CONTENT = "a moved file must pass the content check of its ne
 export const BAD_BASE64 = "bytes must be standard base64 with padding";
 export const CRYPT_UNREQUIRED =
   "refused: git-crypt covers this path and the vault's repository does not set filter.git-crypt.required, so a failed filter could commit it in clear text; run `git config filter.git-crypt.required true` in the vault's repository (for a named key, filter.git-crypt-<key>.required)";
+export const CRYPT_MOVE_OUT =
+  "refused: git-crypt covers this note and not the destination, so a later commit would store it in clear text; to allow the move, change .gitattributes so the note is no longer covered, or move it outside this server, with an editor or git";
+export const CRYPT_TRASH =
+  "refused: git-crypt covers this note and not .trash/, where delete moves it, so a later commit would store it in clear text; to allow the delete, cover .trash/ with git-crypt in .gitattributes or ignore it in .gitignore, or change .gitattributes so the note is no longer covered, or delete it outside this server, with an editor or git";
+export const CRYPT_REKEY =
+  "refused: a different git-crypt key covers the destination, so a later commit would encrypt this note for other readers; to allow it, change .gitattributes so both paths are under the same key or the note is no longer covered, or move or delete it outside this server, with an editor or git";
 export const CRYPT_UNKNOWN = "refused: whether git-crypt covers this path could not be determined";
 
 /** An upload check may inflate this many times the largest upload. */
@@ -36,6 +42,10 @@ const MOVED = "moved-content";
 const UNREQUIRED = "git-crypt-unrequired";
 /** The writer refusal code, and audit reason, of a write to a path whose git-crypt coverage is unknown (TASK-020). */
 const UNKNOWN_COVERAGE = "git-crypt-unknown";
+/** The writer refusal code, and audit reason, of a move or delete taking a git-crypt-covered file to a path git-crypt does not cover (TASK-022). */
+const DECRYPTS = "git-crypt-decrypts";
+/** The writer refusal code, and audit reason, of a move or delete taking a git-crypt-covered file to a path another git-crypt filter covers (TASK-022). */
+const REKEYS = "git-crypt-rekeys";
 /** The audit reason of a write refused because it would shed a restriction (R63). */
 const SHEDS = "sheds-restriction";
 /** The audit reason of a move refused because it would give its caller an action it lacked at the source (G7). */
@@ -60,12 +70,16 @@ interface Needed {
 /** Where a write learns whether git-crypt keeps what it stores encrypted: the FactStore, or a test fake. */
 export interface CryptGuard {
   writeRisk(rels: readonly string[]): Promise<ReadonlyMap<string, WriteRisk>>;
+  /** The git-crypt filter covering each path: "" for none, undefined when unknown. */
+  filterOf(rels: readonly string[]): Promise<ReadonlyMap<string, string | undefined>>;
+  /** The paths among `rels` that git ignores, so no commit stores them. */
+  ignored(rels: readonly string[]): Promise<ReadonlySet<string>>;
 }
 
 export interface WriteViewOptions {
   readonly vault: Vault;
   readonly writer: Writer;
-  /** Asked about every path a create, edit or move would put content at. */
+  /** Asked about every path a create, edit or move would put content at, and both ends of every file a move or delete takes. */
   readonly crypt: CryptGuard;
   readonly bounds: Bounds;
   readonly access: FileAccess;
@@ -86,7 +100,10 @@ export interface WriteViewOptions {
  * no move may give its caller an action on a file it lacked at the source.
  * No create, edit or move puts content at a path git-crypt covers unless
  * the covering filter is required, or at one whose coverage is unknown
- * (TASK-020); a caller learns of it only once every other check passed.
+ * (TASK-020), and no move or delete takes a file git-crypt covers to a
+ * path it does not cover, a delete's `.trash/` path included unless git
+ * ignores it (TASK-022); a caller learns of either only once every other
+ * check passed.
  * Every refusal leaves the vault unchanged. Writes run one at a time.
  */
 export class WriteView {
@@ -535,21 +552,51 @@ export class WriteView {
     }
     // Checked last, so only a caller who may see both paths learns of it.
     if (to !== undefined && touched.kind === "file" && this.#mediaType(from) !== this.#mediaType(to)) return "type-change";
-    return await this.#cryptRefusal(targets);
+    if (to !== undefined) return await this.#cryptRefusal(targets, files.map(({ rel }) => rel));
+    // A delete: each file's own path under the trash folder the writer named.
+    const { trash } = touched;
+    if (trash === undefined) return UNKNOWN_COVERAGE;
+    const sources = files.map(({ rel }) => rel);
+    return await this.#cryptRefusal(sources.map((rel) => trash + rel.slice(from.length)), sources, true);
   }
 
   /**
-   * The refusal code of a write that would put content at `rels`
-   * (TASK-020): a path's git-crypt coverage is unknown, or a git-crypt
-   * filter that is not required covers it, so a failed filter would let a
-   * later commit store the content in clear text.
+   * The refusal code of a write that would put content at `rels`, each
+   * taken from the path at the same place in `sources` when the write
+   * moves files. Refused: a path at either end whose git-crypt coverage
+   * is unknown; a file a git-crypt filter covers at its source going to
+   * a path none covers (TASK-022), where a later commit would store it in
+   * clear text, unless `trash` and git ignores that path; one going to
+   * a path another git-crypt filter covers, ignored or not, where a
+   * later commit would encrypt it under another key; and content
+   * at a path whose covering filter is not required (TASK-020), a trash
+   * path included, where a failed filter would do the same.
    */
-  async #cryptRefusal(rels: readonly string[]): Promise<string | undefined> {
+  async #cryptRefusal(rels: readonly string[], sources: readonly string[] = [], trash = false): Promise<string | undefined> {
     if (rels.length === 0) return undefined;
-    const risks = await this.#crypt.writeRisk(rels);
+    const risks = await this.#crypt.writeRisk([...sources, ...rels]);
     // A path the guard left out counts as unknown.
-    if (rels.some((rel) => (risks.get(rel) ?? "unknown") === "unknown")) return UNKNOWN_COVERAGE;
-    return rels.some((rel) => risks.get(rel) === "unrequired") ? UNREQUIRED : undefined;
+    const risk = (rel: string): WriteRisk => risks.get(rel) ?? "unknown";
+    if ([...sources, ...rels].some((rel) => risk(rel) === "unknown")) return UNKNOWN_COVERAGE;
+    const bared = rels.filter((rel, i) => risk(rel) === "none" && risk(sources[i] ?? rel) !== "none");
+    if (bared.length > 0) {
+      if (!trash) return DECRYPTS;
+      const ignored = await this.#crypt.ignored(bared);
+      if (bared.some((rel) => !ignored.has(rel))) return DECRYPTS;
+    }
+    // Both ends covered: the filter, and so the key, must be the same.
+    const kept = sources.flatMap((source, i) => {
+      const rel = rels[i];
+      return rel !== undefined && risk(source) !== "none" && risk(rel) !== "none" ? [[source, rel] as const] : [];
+    });
+    if (kept.length > 0) {
+      const filters = await this.#crypt.filterOf(kept.flat());
+      const filter = (rel: string): string => filters.get(rel) ?? "";
+      // A filter not named for a covered path: coverage changed since it was asked.
+      if (kept.some(([source, rel]) => filter(source) === "" || filter(rel) === "")) return UNKNOWN_COVERAGE;
+      if (kept.some(([source, rel]) => filter(source) !== filter(rel))) return REKEYS;
+    }
+    return rels.some((rel) => risk(rel) === "unrequired") ? UNREQUIRED : undefined;
   }
 
   /** Runs writes one at a time, so no two of this server's writes interleave. */
@@ -660,6 +707,12 @@ function refused(written: Exclude<Written<object>, { ok: true }>, rel: string, t
       if (written.refusal === MOVED) return { ok: false, outcome: "invalid", message: MOVED_CONTENT, trail: trail(MOVED) };
       // Coverage of a path the caller may write at; the content is not echoed.
       if (written.refusal === UNREQUIRED) return { ok: false, outcome: "forbidden", message: CRYPT_UNREQUIRED, trail: { ...trail(UNREQUIRED), rule: "git-crypt" } };
+      if (written.refusal === REKEYS) {
+        return { ok: false, outcome: "forbidden", message: CRYPT_REKEY, trail: { ...trail(REKEYS), rule: "git-crypt" } };
+      }
+      if (written.refusal === DECRYPTS) {
+        return { ok: false, outcome: "forbidden", message: to === undefined ? CRYPT_TRASH : CRYPT_MOVE_OUT, trail: { ...trail(DECRYPTS), rule: "git-crypt" } };
+      }
       if (written.refusal === UNKNOWN_COVERAGE) return { ok: false, outcome: "forbidden", message: CRYPT_UNKNOWN, trail: { ...trail(UNKNOWN_COVERAGE), rule: "git-crypt" } };
       return unavailable(trail(written.refusal));
     default:

@@ -91,11 +91,23 @@ export class FakeFacts implements FactsSource {
   }
 }
 
-/** A git-crypt guard answering each path from `risk` (default: no path is at risk), recording the paths asked. */
-export function fakeCrypt(risk: (rel: string) => WriteRisk = () => "none"): CryptGuard & { readonly asked: string[] } {
+/** A git-crypt guard answering each path from `risk` (default: no path is at risk), under one filter unless `filter` names another, recording the paths asked. */
+export function fakeCrypt(
+  risk: (rel: string) => WriteRisk = () => "none",
+  ignored: (rel: string) => boolean = () => false,
+  filter: (rel: string) => string = () => "git-crypt",
+): CryptGuard & { readonly asked: string[]; readonly askedIgnored: string[] } {
   const asked: string[] = [];
+  const askedIgnored: string[] = [];
   return {
     asked,
+    askedIgnored,
+    filterOf: (rels) =>
+      Promise.resolve(new Map(rels.map((rel) => [rel, risk(rel) === "unknown" ? undefined : risk(rel) === "none" ? "" : filter(rel)]))),
+    ignored: (rels) => {
+      askedIgnored.push(...rels);
+      return Promise.resolve(new Set(rels.filter(ignored)));
+    },
     writeRisk: (rels) => {
       asked.push(...rels);
       return Promise.resolve(new Map(rels.map((rel) => [rel, risk(rel)])));

@@ -18,7 +18,7 @@ Linux and WSL 2 (owner W92 B), installed from the GitHub release source;
 | --- | --- | --- | --- |
 | 1 Requirements | GA on Linux and WSL 2, no new feature (owner W92 B) | owner priority | done |
 | 2 Design | no new ADR; the socket group check waits on an owner decision | owner decision | in progress |
-| 3 Plan | TASK-014, TASK-016 to TASK-020; backlog item 13's open Medium | review | done |
+| 3 Plan | TASK-014, TASK-016 to TASK-020, TASK-022; backlog item 13's open Medium | review | done |
 | 4 Build | slices with evidence and independent review | per-slice acceptance | in progress |
 | 5 Ship | split release pass, README and CHANGELOG for GA, tag `v0.4.0` | release pass clean; CI on Ubuntu, `macos-26`, `windows-2025`; owner yes | planned |
 | 6 Learn | review ADR-003's prediction | 2027-03-01 | planned |
@@ -36,8 +36,6 @@ Highest first. An item leaves in the commit that does it.
    parity of a leading space before a device name (` NUL.md`, which
    Windows strips). Development on macOS also fails `make verify` in the
    scaffold's gate scripts (upstream).
-15. Refuse a delete or move that takes a git-crypt-covered file to an
-   uncovered path (TASK-020 finding; owner W94).
 2. Link scrubbing (R8) and attachment visibility (R49): denied targets
    leak through links once access rules hide files. Plan drafted on
    branch `r04-link-scrubbing` (TASK-008) with owner questions open.
@@ -161,5 +159,11 @@ Highest first. An item leaves in the commit that does it.
       root-type on Docker Desktop.
     - Low: a start check instead of a per-write refusal when the
       git-crypt probe fails (TASK-020).
+    - Low: the write check keeps git discovery cached, so a symlinked
+      attribute or config file whose target changes is seen only after
+      a restart (TASK-022).
+    - Low: the write check keeps git discovery cached, so a `.git` made
+      at the root while a repository above is cached is seen only after
+      a restart (TASK-022).
 14. Other-family review owed (Codex at its spend cap; each had a Fable
-    review): TASK-005 S2, TASK-007, TASK-012, TASK-014 to TASK-021.
+    review): TASK-005 S2, TASK-007, TASK-012, TASK-014 to TASK-022.
