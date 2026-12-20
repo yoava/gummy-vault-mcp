@@ -285,16 +285,22 @@ with that reason, never the content.
   diagram exports) produce svg that refuses.
 - svg, html and css are also refused when a browser would fetch something
   from elsewhere on open: a URL with a scheme or host (`https:`,
-  `http:host`, `//`, `\\`, any scheme but an inline `data:` raster image: png,
-  jpeg, gif or webp, which passes only where an element just shows it: an
-  svg `image` or `feImage`, an html `img` (`src`, `srcset`), a `link`
-  whose `rel` is icon, shortcut icon or apple-touch-icon, and css) in `src`, `srcset`, `poster`, `background`, `data`, `manifest`
+  `http:host`, `//`, `\\`, any scheme but inline `data:`) in `src`,
+  `srcset`, `poster`, `background`, `data`, `manifest`
   and the like on any element; in an `href` anywhere but an `a` or `area`
   start tag (so a style sheet `link`, an svg `image` or `use` refuse);
-  inline `data:` of any other type, or of none (`data:,x`), refuses in the
-  same places (an `href` or `xlink:href` off an `a` or `area`, `src` and
-  the other loading attributes, css), as an svg, html or font loads as a
-  document or resource;
+  inline `data:` URLs are judged by type, with a missing type (`data:,x`)
+  refused as text/plain. In css `url()` they pass as a raster image (png,
+  jpeg, gif, webp, avif, bmp, x-icon, vnd.microsoft.icon), a `font/*` type
+  or an `application/font-*` or `application/x-font-*` type; svg, css,
+  html and every other type refuse. In an attribute a raster image (png,
+  jpeg, gif, webp) passes only where an element just shows it: an svg
+  `image` or `feImage`, an html `img` (`src`, `srcset`), and a `link` whose
+  `rel` is icon, shortcut icon or apple-touch-icon; `audio/*` and `video/*`
+  pass only as the `src` of `audio`, `video`, `source` or `track`. Any
+  other `data:` URL in a non-anchor `href` or `src` refuses (`use`,
+  `pattern`, a stylesheet or preload `link`, `script`), as does one in
+  `poster`, `background` and the other loading attributes;
   in a css `url()` or `src()` (anywhere in markup text, as presentation
   attributes such as `fill` take one; the name a style sheet's
   `@namespace` declares before its first `{` apart, never in an
@@ -307,9 +313,8 @@ with that reason, never the content.
   `image-set()` through `var()` or `if()`;
   an `xml:base` attribute; `http-equiv` naming Link. css URLs are read as
   a URL parser reads them (escapes undone, leading controls and spaces
-  dropped). Relative references, fragments and inline `data:` raster
-  images (png, jpeg, gif, webp, on those elements and in css) pass; an
-  anchor's `data:` href is judged as before. An
+  dropped). Relative references, fragments and the inline `data:` types
+  above pass; an anchor's `data:` href is judged as before. An
   external link passes only where every tag up to it ends one
   way: no `<` in a tag and no `>` in a quoted value, else it refuses.
 - docx, xlsx, pptx, odt, ods and odp must be strictly structured ZIP files:

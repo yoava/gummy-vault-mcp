@@ -68,8 +68,14 @@ const TAG_START = /<([A-Za-z_:\u0080-\uffff][^\t-\r /<>]*)/gu;
 const ELSEWHERE = /[\\/]{2}|[a-z][a-z0-9+.-]*:/uy;
 /** HTML `<meta http-equiv>` values (trimmed, lowercased) that set no header a page acts on: the rest refuse, so an unknown one fails closed. */
 const INERT_HTTP_EQUIV: ReadonlySet<string> = new Set(["content-type", "content-language", "x-ua-compatible", "content-security-policy"]);
-/** The only inline data that passes: a raster image, which no browser reads as a document or style sheet (svg is one). */
+/** Inline data that passes in an attribute, on an element that just shows it: a raster image, which no browser reads as a document or style sheet (svg is one). */
 const RASTER_DATA = /data:image\/(?:png|jpeg|gif|webp)(?=[;,])/uy;
+/** Inline data that passes in css `url()`: a raster image, a font; never svg, css, html or any other type (a missing type is text/plain). */
+const CSS_DATA = /data:(?:image\/(?:png|jpeg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)|font\/[^;,]+|application\/(?:x-)?font-[^;,]+)(?=[;,])/uy;
+/** Inline audio or video, which passes only as the `src` of a media element. */
+const MEDIA_DATA = /data:(?:audio|video)\/[^;,]+(?=[;,])/uy;
+/** Elements (local name) whose `src` plays media. */
+const MEDIA_ELEMENTS: ReadonlySet<string> = new Set(["audio", "video", "source", "track"]);
 const DATA_SCHEME = /data:/uy;
 /** In css with white space removed: a `url(`, `src(` or `@import`, then an optional quote. */
 const CSS_LOAD = /(?:(?:url|src)\(|@import)["']?/gu;
@@ -195,7 +201,7 @@ function named(extension: string, problem: string | undefined): Refusal | undefi
  * data:application/xhtml URL; and css refused by `cssRefusal` in a style
  * attribute or element; and markup whose attribute values take more than
  * VALUE_FACTOR reads of the text to check. Also refused, as a browser
- * fetches it on open: a URL from elsewhere, or inline data that is not a raster image (`valueUrlRefusal`), in a
+ * fetches it on open: a URL from elsewhere, or inline data of a type not allowed there (`valueUrlRefusal`), in a
  * LOADING attribute, or in an `href` outside an `a` or `area` start tag
  * (see `hrefRefusal`), or in a css `url()` anywhere in the text, or in
  * a css string a reader may take as a URL in any attribute value (see
@@ -267,19 +273,25 @@ function attributeRefusal(text: string, hrefs: HrefRefusal[]): string | undefine
     if (local === "http-equiv" && !INERT_HTTP_EQUIV.has(decoded.trim())) return "an http-equiv value that is not inert";
     if (LOADING.has(local)) {
       let raster = false;
+      let media = false;
       for (const url of URL_LISTS.has(local) ? decoded.split(/[\s,]+/u) : [decoded]) {
+        if (local === "src" && isData(url, MEDIA_DATA)) {
+          media = true;
+          continue;
+        }
         const refusal = valueUrlRefusal(url, local);
         if (refusal !== undefined) return refusal;
-        raster ||= isRasterData(url);
+        raster ||= isData(url, RASTER_DATA);
       }
-      // A raster image passes only in an `img` (checked once the element is known), and nowhere else it is loaded.
+      // A raster image passes only in an `img`, audio or video only as the `src` of a media element (checked once the element is known).
       if (raster && local !== "src" && local !== "srcset") return inlineRefusal(local);
       if (raster) hrefs.push({ at: match.index, refusal: inlineRefusal(local), image: "src" });
+      if (media) hrefs.push({ at: match.index, refusal: inlineRefusal(local), image: "media" });
     }
     if (local === "href") {
       const refusal = valueUrlRefusal(decoded, "href");
       if (refusal !== undefined) hrefs.push({ at: match.index, refusal });
-      else if (isRasterData(decoded)) hrefs.push({ at: match.index, refusal: inlineRefusal("href"), image: "href" });
+      else if (isData(decoded, RASTER_DATA)) hrefs.push({ at: match.index, refusal: inlineRefusal("href"), image: "href" });
     }
     if (local === "attributename" && (decoded.includes("href") || /(?:^|[^a-z0-9-])on[a-z]/u.test(decoded))) return "an animated link or event handler";
     if (local === "style") {
@@ -311,8 +323,13 @@ function hrefRefusal(text: string, hrefs: readonly HrefRefusal[]): string | unde
     const local = name.slice(name.lastIndexOf(":") + 1);
     const anchor = ANCHORS.has(local);
     for (let href = hrefs[next]; href !== undefined && href.at < end; href = hrefs[next]) {
-      const shown = href.image === "href" ? IMAGE_HREF.has(local) || (local === "link" && isIconLink(text.slice(tag.index, end))) : href.image === "src" && local === "img";
-      if (!(shown || (anchor && href.image !== "src"))) return href.refusal;
+      const shown =
+        href.image === "href"
+          ? IMAGE_HREF.has(local) || (local === "link" && isIconLink(text.slice(tag.index, end)))
+          : href.image === "src"
+            ? local === "img"
+            : href.image === "media" && MEDIA_ELEMENTS.has(local);
+      if (!(shown || (anchor && (href.image === undefined || href.image === "href")))) return href.refusal;
       next += 1;
     }
   }
@@ -329,7 +346,7 @@ function hrefRefusal(text: string, hrefs: readonly HrefRefusal[]): string | unde
 interface HrefRefusal {
   readonly at: number;
   readonly refusal: string;
-  readonly image?: "href" | "src";
+  readonly image?: "href" | "src" | "media";
 }
 
 /** Elements (local name) whose `href` only displays an image. */
@@ -348,30 +365,30 @@ function isIconLink(tag: string): boolean {
   return any;
 }
 
-const inlineRefusal = (place: string): string => `an inline data URL that is not a raster image (${place})`;
+const inlineRefusal = (place: string): string => `an inline data URL of a type not allowed here (${place})`;
 
-/** Whether a URL, as an attribute value with references decoded and lowercased, is an inline raster image. */
-function isRasterData(value: string): boolean {
-  RASTER_DATA.lastIndex = 0;
-  return RASTER_DATA.test(value.replace(/[\0-\x20]+/gu, ""));
+/** Whether a URL, as an attribute value with references decoded and lowercased, is inline data of a type `allowed` matches. */
+function isData(value: string, allowed: RegExp): boolean {
+  allowed.lastIndex = 0;
+  return allowed.test(value.replace(/[\0-\x20]+/gu, ""));
 }
 
 /** What a URL, as an attribute value with references decoded and lowercased, is refused for at `place`: see `elsewhereRefusal`, once white space and controls go. */
 function valueUrlRefusal(value: string, place: string): string | undefined {
-  return elsewhereRefusal(value.replace(/[\0-\x20]+/gu, ""), 0, place);
+  return elsewhereRefusal(value.replace(/[\0-\x20]+/gu, ""), 0, place, RASTER_DATA);
 }
 
 /**
  * What lowercased `text` is refused for at `at`: a URL from elsewhere (ELSEWHERE), or inline `data:` that
- * is not a raster image (RASTER_DATA), whose media type, missing or not, a browser may read as a document.
+ * is not of a type `allowed` names, whose media type, missing or not, a browser may read as a document.
  */
-function elsewhereRefusal(text: string, at: number, place: string): string | undefined {
+function elsewhereRefusal(text: string, at: number, place: string, allowed: RegExp): string | undefined {
   ELSEWHERE.lastIndex = at;
   if (!ELSEWHERE.test(text)) return undefined;
   DATA_SCHEME.lastIndex = at;
   if (!DATA_SCHEME.test(text)) return `an external resource (${place})`;
-  RASTER_DATA.lastIndex = at;
-  return RASTER_DATA.test(text) ? undefined : inlineRefusal(place);
+  allowed.lastIndex = at;
+  return allowed.test(text) ? undefined : inlineRefusal(place);
 }
 
 /**
@@ -563,7 +580,7 @@ function squeeze(unescaped: string): string {
 function cssUrlRefusal(folded: string, sheet: boolean): string | undefined {
   const block = sheet ? folded.indexOf("{") : 0;
   for (const match of folded.matchAll(CSS_LOAD)) {
-    const refusal = elsewhereRefusal(folded, match.index + match[0].length, "css");
+    const refusal = elsewhereRefusal(folded, match.index + match[0].length, "css", CSS_DATA);
     if (refusal === undefined) continue;
     AFTER_NAMESPACE.lastIndex = match.index;
     const namespace = (block === -1 || match.index < block) && folded.startsWith("url(", match.index) && AFTER_NAMESPACE.test(folded);
@@ -593,7 +610,7 @@ function quotedUrlRefusal(css: string): string | undefined {
     let start = quote.index + 1;
     while (start < css.length && css.charCodeAt(start) <= 0x20) start += 1;
     STRING_TEXT.lastIndex = start;
-    const refusal = elsewhereRefusal((STRING_TEXT.exec(css)?.[0] ?? "").replace(/[\t\n\r]/gu, "").toLowerCase(), 0, "css");
+    const refusal = elsewhereRefusal((STRING_TEXT.exec(css)?.[0] ?? "").replace(/[\t\n\r]/gu, "").toLowerCase(), 0, "css", CSS_DATA);
     if (refusal !== undefined) return refusal;
   }
   return undefined;

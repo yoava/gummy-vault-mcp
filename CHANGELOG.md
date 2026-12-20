@@ -24,14 +24,22 @@ described in their
 ### Changed
 
 - Upload checks, on every write route (content, bytes, edit, move) and on
-  the svg parts of Office files. Inline `data:` passes only as a raster image
-  (png, jpeg, gif, webp), and only where an element just shows an image (svg
-  `image` and `feImage`, html `img`, an icon `link`, css); any other type,
-  or none, and a raster image on any other element (`use`, a stylesheet or
-  preload `link`, `pattern`), is refused in an `href` or `xlink:href` off an
-  `a` or `area`, in `src` and the other loading attributes, and in css (`url()`, in `style` elements and attributes and in
-  presentation attributes such as `filter` and `mask`). An svg that embeds a
-  png still passes; an inline svg or font no longer does. A `<meta
+  the svg parts of Office files. Inline `data:` URLs keep passing as images,
+  fonts and media. The only newly refused inline type is `image/svg+xml`
+  (a document), plus non-media types where they were never valid
+  (`data:text/css` or `data:,x` as an image or font), and any inline type on
+  an element that does not show it (below). In css `url()`
+  a raster image (png, jpeg, gif, webp, avif, bmp, x-icon,
+  vnd.microsoft.icon), `font/*` and `application/(x-)font-*` pass. In an
+  attribute a raster image passes only on an svg `image` or `feImage`, an
+  html `img` or an icon `link`, and `audio/*` and `video/*` only as the
+  `src` of `audio`, `video`, `source` or `track`; a `use`, `pattern`,
+  stylesheet or preload `link` and every other non-anchor `href` or `src`
+  refuse any `data:` URL. Checked in `href`, `xlink:href`, `src` and the
+  other loading attributes, and in css (`url()`, in `style` elements and
+  attributes and in presentation attributes such as `filter` and `mask`).
+presentation attributes such as `filter` and `mask`). An svg that embeds a
+  A `<meta
   http-equiv>` naming anything but content-type, content-language,
   x-ua-compatible or content-security-policy is refused. The markup check
   also covers the shtml, shtm, xhtm, xsl, xslt, rss, atom, rdf, mml, mathml,
