@@ -227,7 +227,13 @@ export function markupRefusal(text: string): string | undefined {
   const href = hrefs.length === 0 ? undefined : hrefRefusal(text, hrefs);
   if (href !== undefined) return href;
   // Presentation attributes (fill, filter, mask, clip-path) take css url()s too, so the whole text is read as css would read it.
-  return styleElementRefusal(text) ?? cssUrlRefusal(fold(text), true) ?? cssUrlRefusal(fold(decodeHtml(text)), true);
+  return (
+    styleElementRefusal(text) ??
+    cssUrlRefusal(fold(text), true) ??
+    cssUrlRefusal(fold(decodeHtml(text)), true) ??
+    cssFragmentRefusal(text) ??
+    cssFragmentRefusal(decodeHtml(text))
+  );
 }
 
 /** Most characters of attribute values read, per character of the text, before the check gives up and refuses. */
@@ -272,10 +278,13 @@ function attributeRefusal(text: string, hrefs: HrefRefusal[]): string | undefine
     if (local === "http-equiv" && decoded.includes("link")) return "a Link header";
     if (local === "http-equiv" && !INERT_HTTP_EQUIV.has(decoded.trim())) return "an http-equiv value that is not inert";
     if (LOADING.has(local)) {
-      const hash = decoded.includes("#");
-      for (const url of URL_LISTS.has(local) ? decoded.split(/[\s,]+/u) : [decoded]) {
-        const refusal = valueUrlRefusal(url, local, hash);
-        if (refusal !== undefined) return refusal;
+      // A list is read as white space separated candidates, whose URL may hold commas; a `#` counts only in the candidate's own URL.
+      for (const candidate of URL_LISTS.has(local) ? decoded.split(/\s+/u) : [decoded]) {
+        const hash = candidate.includes("#");
+        for (const url of URL_LISTS.has(local) ? candidate.split(",") : [candidate]) {
+          const refusal = valueUrlRefusal(url, local, hash);
+          if (refusal !== undefined) return refusal;
+        }
       }
     }
     if (local === "href") {
@@ -546,6 +555,11 @@ export function cssRefusal(text: string, declarations = false): string | undefin
   return undefined;
 }
 
+/** What starts a css URL (`url(` or a quote) and, in the same order, the regular expression for what ends it. */
+const URL_OPENERS = ["(", '"', "'"];
+/** Each skips an escaped character and stops at a `#` or the URL's end. */
+const URL_STOPS: readonly RegExp[] = [/\\[\s\S]|#|\)/gu, /\\[\s\S]|#|"/gu, /\\[\s\S]|#|'/gu];
+
 /** An escape's result left as an escape where it would end a URL token: `)`, a quote or a backslash. */
 const DELIMITER = /^[)"'\\]$/u;
 
@@ -573,23 +587,25 @@ function cssUnescapeKeeping(text: string): string {
  */
 function cssFragmentRefusal(text: string): string | undefined {
   const kept = squeeze(cssUnescapeKeeping(text));
-  let from = kept.indexOf("data:");
-  while (from !== -1) {
-    const before = kept[from - 1];
-    let end = from + 5;
-    if (before === "(" || before === '"' || before === "'") {
-      const stop = before === "(" ? /\\[\s\S]|#|\)/gu : before === '"' ? /\\[\s\S]|#|"/gu : /\\[\s\S]|#|'/gu;
-      stop.lastIndex = end;
-      end = kept.length;
-      for (let match = stop.exec(kept); match !== null; match = stop.exec(kept)) {
-        if (match[0] === "#") return fragmentRefusal("css");
-        if (!match[0].startsWith("\\")) {
-          end = stop.lastIndex;
-          break;
-        }
+  // Per URL kind (open paren, double quote, single quote): where the scan from the last URL start of that kind stands, so no stretch is read twice.
+  const scans: ({ readonly from: number; readonly end: number } | undefined)[] = [undefined, undefined, undefined];
+  for (let from = kept.indexOf("data:"); from !== -1; from = kept.indexOf("data:", from + 5)) {
+    const kind = URL_OPENERS.indexOf(kept[from - 1] ?? "");
+    if (kind === -1) continue;
+    const scan = scans[kind];
+    // A URL that starts inside a stretch already read to its end, with no `#` in it, ends where that stretch does.
+    if (scan !== undefined && from + 5 >= scan.from && from + 5 <= scan.end) continue;
+    const stop = URL_STOPS[kind] ?? URL_STOPS[0] ?? /$/gu;
+    stop.lastIndex = from + 5;
+    let end = kept.length;
+    for (let match = stop.exec(kept); match !== null; match = stop.exec(kept)) {
+      if (match[0] === "#") return fragmentRefusal("css");
+      if (!match[0].startsWith("\\")) {
+        end = stop.lastIndex;
+        break;
       }
     }
-    from = kept.indexOf("data:", end);
+    scans[kind] = { from: from + 5, end };
   }
   return undefined;
 }
@@ -660,7 +676,7 @@ function valueCssRefusal(value: string): string | undefined {
   return (
     (/["'\\]/u.test(value) ? cssStringRefusal(value) : undefined) ??
     (/[(\\]/u.test(value) ? cssUrlRefusal(fold(value), false) : undefined) ??
-    (value.includes("data:") || /\\/u.test(value) ? cssFragmentRefusal(value) : undefined)
+    cssFragmentRefusal(value)
   );
 }
 

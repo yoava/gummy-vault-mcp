@@ -33,7 +33,8 @@ described in their
   `image/svg+xml`. Checked in `href`, `xlink:href`, `src` and the other
   loading attributes, and in css (`url()`, in `style` elements and
   attributes and in presentation attributes such as `filter` and `mask`).
-  A `<meta
+  A raw `#` inside an inline svg in a data URL (`<svg fill='#fff'/>`) counts
+  as a fragment and refuses: encode it as `%23`. A `<meta
   http-equiv>` naming anything but content-type, content-language,
   x-ua-compatible or content-security-policy is refused. The markup check
   also covers the shtml, shtm, xhtm, xsl, xslt, rss, atom, rdf, mml, mathml,

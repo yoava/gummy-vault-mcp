@@ -583,6 +583,27 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     expect(check("css", 'a{filter:url("data:image/svg+xml,a)b%23f")}')).toBeUndefined();
     expect(check("css", "a{background:url(data:image/png;base64,AA) no-repeat;fill:url(#g)}")).toBeUndefined();
     expect(check("svg", SVG('<rect filter="url(&quot;data:image/svg+xml,a)b%23f&quot;)"/>'))).toBeUndefined();
+    // B: the scheme and the attribute may be spelled any way, and each URL is judged alone.
+    const spelled: readonly string[] = [
+      '<rect filter="url(DATA:image/svg+xml,x#f)"/>',
+      '<rect fill="url(Data:image/svg+xml;base64,PHN2Zy8+#g)"/>',
+      '<rect mask="url(&#68;ata:image/svg+xml,x#m)"/>',
+      '<rect><animate attributeName="filter" values="url(DATA:image/svg+xml,x#f)"/></rect>',
+      '<rect filter="url(data:image/png;base64,AA) url(data:image/svg+xml,x#f)"/>',
+      '<rect filter="url(&quot;data:image/png,x&quot;) url(&quot;data:image/svg+xml,x#f&quot;)"/>',
+      '<rect filter="url(&quot;data:image/png,x) url(data:image/svg+xml,x#f)"/>',
+      '<rect filter="/*url(&quot;data:image/png,x*/ url(data:image/svg+xml,x#f)"/>',
+      '<style>rect{filter:url(data:image/png,x);fill:url(DATA:image/svg+xml,x#f)}</style>',
+      // A raw # in an inline svg refuses too (it fails closed); `%23` passes.
+    ];
+    for (const inner of spelled) expect(check("svg", SVG(inner)), inner).toBe(FRAGMENT("svg", "css"));
+    expect(check("css", `a{background:url("data:image/svg+xml;utf8,<svg fill='#fff'/>")}`)).toBe(FRAGMENT("css", "css"));
+    expect(check("svg", SVG('<rect filter="url(data:image/png,x) url(data:image/png,y) url(#g)"/>'))).toBeUndefined();
+    expect(check("svg", SVG('<rect fill="url(DATA:image/svg+xml,%3Csvg fill=%27%23fff%27/%3E)"/>'))).toBeUndefined();
+    // A list's `#` counts only in its own data candidate.
+    expect(check("html", '<img srcset="a.png#x 1x, data:image/png;base64,AA 2x">')).toBeUndefined();
+    expect(check("html", '<img srcset="a.png 1x, data:image/png,AA#x 2x">')).toBe(FRAGMENT("html", "srcset"));
+    expect(check("html", '<img srcset="data:image/svg+xml,x#f 1x">')).toBe(FRAGMENT("html", "srcset"));
     // C: use refuses every data URL.
     for (const href of [`${svg}#x`, "data:image/png;base64,AA#x", "data:image/png;base64,AA", "data:video/mp4,x"]) {
       const text = SVG(`<use href="${href}"/>`);
@@ -667,6 +688,9 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       ["css data urls with fragments far off", (n) => `<style>a{b:${"url(data:image/png,x".repeat(n)}#`],
       ["many parentheses inside one quoted css data url", (n) => `<style>a{b:url("data:image/svg+xml,${")".repeat(n)}`],
       ["many quoted css data urls with escapes", (n) => `<style>a{b:${'url("data:image/png,\\)\\22 '.repeat(n)}`],
+      ["many upper-case data values in attributes", (n) => `<rect ${'filter="url(DATA:image/png,x)" '.repeat(n)}/>`],
+      ["many data urls of one kind in one value", (n) => `<rect filter="${"url(data:image/png,x) ".repeat(n)}"/>`],
+      ["many unclosed quoted data urls", (n) => `<style>a{b:${"url('data:image/png,x ".repeat(n)}`],
       ["long css data types", (n) => `<style>a{b:url(data:image/${"x".repeat(n)}`],
       ["external links in anchors", (n) => '<a href="https://example.com/">x</a>'.repeat(n)],
       ["css urls", (n) => `<p style="${"url(".repeat(n)}">`],

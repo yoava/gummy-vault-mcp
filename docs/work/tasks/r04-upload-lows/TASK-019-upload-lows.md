@@ -101,6 +101,15 @@ adversarial round.
   delimiters kept, ends a quoted URL at its own quote and an unquoted one at
   `)`, and reads each character once.
 
+- Sixth fix round (recheck 2): the fragment check no longer depends on the
+  spelling of `data:` (any case, entity or escape) in any attribute, nor on
+  its location (the whole-text fallback runs it on the text and its decoded
+  form); each css data URL is judged from its own start to its own end, with
+  one cached scan per URL kind; a srcset candidate's `#` counts only in its
+  own URL. No repro of the cross-URL carry-over was found at cd30043
+  (seven shapes tried); the per-URL binding has a test anyway. A raw `#` in
+  an inline svg refuses (fails closed): `%23`.
+
 ## Independent review
 
 ## Outcome
