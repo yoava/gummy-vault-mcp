@@ -15,20 +15,18 @@ accepts" line; `r03/release-pass/slice-upload-policy.md` findings 2 to 4).
 Governing: PRD-001 R65; ADR-003 (an extension's content check applies on
 every write route). Where a reading is ambiguous, the check refuses.
 
-- AC-1: an inline `data:` URL passes only by type, any case; a missing type
-  refuses. In css `url()` (`style` elements and attributes, presentation
-  attributes): a raster image (`image/png`, `jpeg`, `gif`, `webp`, `avif`,
-  `bmp`, `x-icon`, `vnd.microsoft.icon`), `font/*`, `application/font-*` and
-  `application/x-font-*`; svg and everything else refuse. In an attribute:
-  a raster image (png, jpeg, gif, webp) passes only on svg `image` and
-  `feImage` (`href`, `xlink:href`), html `img` (`src`, `srcset`) and a
-  `link` whose `rel` is exactly icon, shortcut icon or apple-touch-icon;
-  `audio/*` and `video/*` pass only in the `src` of `audio`, `video`,
-  `source` and `track`. Every other non-anchor `href` or `src` (`use`,
-  `pattern`, other `link` rels), and any other loading attribute, refuses
-  any `data:` URL, as an inline data URL and not an external resource. An
-  anchor's `data:` href is judged as before. A `use` with an `https:` href
-  refuses, as before; a fragment-only `use` href and an anchor pass.
+- AC-1: inline `data:` URLs, in css and in attributes (any case), pass or
+  refuse by these rules, as an inline data URL and not an external resource:
+  A. the type is `image/*`, `font/*`, `audio/*`, `video/*`, `application/font*`
+  or `application/x-font*` (0.3.0's list); any other type, a missing type
+  and any `+xml` subtype but `image/svg+xml` refuse. B. A `#` anywhere in
+  the URL (a fragment; `%23` is none) refuses in css, `href`, `xlink:href`,
+  `src` and any attribute. C. `use` refuses every `data:` URL. D. A `link`
+  passes data only when every `rel` is icon, shortcut icon or
+  apple-touch-icon, decided once per tag. E. Any `data:` URL after `@import`
+  refuses. F. Everything else, an anchor's `data:` href included, behaves as
+  in 0.3.0; a `use` with an `https:` href refuses, a fragment-only `use`
+  href passes.
 - AC-2: every extension and media type a browser or a server's preview may
   render as markup gets the markup check. Extensions: svg, html, htm, shtml,
   shtm, xht, xhtm, xhtml, xml, xsl, xslt, rss, atom, rdf, mml, mathml, xbl, xul
@@ -90,6 +88,11 @@ adversarial round.
   css `url()` passes raster (extended list), `font/*` and `application/(x-)font-*`;
   audio and video pass as the `src` of audio, video, source and track. Only svg
   is newly refused. Message now reads "of a type not allowed here".
+
+- Fourth fix round (recheck: quadratic `isIconLink`, false refusals against
+  0.3.0): the per-element raster and media table is replaced by rules A to F
+  of AC-1; `isIconLink` runs once per tag; css fragments are found with one
+  cached scan. Both quadratic shapes join the linear-time test.
 
 ## Independent review
 

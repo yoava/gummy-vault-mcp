@@ -136,6 +136,8 @@ Highest first. An item leaves in the commit that does it.
     - Low: a `<meta http-equiv=content-type>` or `<meta charset>` naming a
       legacy multi-byte charset (shift_jis) passes the markup check, but a
       browser reads other text than the UTF-8 check did (`src/upload/active.ts`).
+    - Low: the extension ehtml and the media type `text/rdf` pass the markup
+      check; no source says a browser renders either as markup (unverified).
     - Low: `hostRefusal` passes freebsd and the like; refuse `platform !==
       "linux"` before any audit file is created (`src/cli.ts:145`).
     - Low: `audit.file` or `audit.keyFile` may equal the accepted-state or

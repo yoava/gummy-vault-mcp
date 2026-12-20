@@ -281,7 +281,7 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
 
   it("PRD-001.R65 codex recheck: refuses markup and css that load a resource from elsewhere on open (TASK-007 AC-4)", () => {
     const EXTERNAL = (what: string): string => `contains an external resource (${what})`;
-    const INLINE = (what: string): string => `contains an inline data URL of a type not allowed here (${what})`;
+    const INLINE = (what: string): string => `contains an inline data URL that is not allowed here (${what})`;
     const refused: readonly [string, string, string][] = [
       ["html", '<link rel="stylesheet" href="https://example.com/x.css">', EXTERNAL("href")],
       ["html", "<link rel=stylesheet href=//example.com/x.css>", EXTERNAL("href")],
@@ -394,12 +394,11 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       'q::before { content: "\\201C" } p::after { content: " (see http://example.com)" } /* don\'t change this: */',
       ':root { --u: "images/p.png" } p { background: image-set(var(--u) 1x) }',
       "/* theme 'A Name'\n   https://example.com/theme */ p { color: red }",
+      "i { background: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' xml:space='preserve'%3E%3C/svg%3E\") }",
       // A comment loads nothing, so a quote after a name or `=` inside one passes since round H (refused before 9c9e130).
       '/*image() x="Note:"*/ p { color: red }',
     ];
     for (const css of passed) expect(check("css", css), css).toBeUndefined();
-    // An inline svg is a document, so css refuses it with every inline type but a raster image (TASK-019 AC-1).
-    expect(check("css", "i { background: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3C/svg%3E\") }")).toBe("css contains an inline data URL of a type not allowed here (css)");
   });
 
   it("PRD-001.R65 security review: a quoted URL refuses after any character but a name or =, so { and ; hide none (TASK-012 AC-4)", () => {
@@ -524,115 +523,79 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     expect(check("svg", SVG('<style>@namespace svg "http://www.w3.org/2000/svg";</style><rect/>'))).toBeUndefined();
   });
 
-  it("TASK-019 AC-1: inline data passes only as a raster image, in an href off an anchor, css, src or link; an https: use href and a data: anchor behave as before", () => {
-    const INLINE = (extension: string, what: string): string => `${extension} contains an inline data URL of a type not allowed here (${what})`;
-    const data = "data:image/svg+xml;base64,PHN2Zy8+";
-    const href = [
-      SVG(`<use href="${data}#x"/>`),
-      SVG(`<use xlink:href="${data}#x"/>`),
-      SVG(`<image href="${data}"/>`),
-      SVG(`<image xlink:href="${data}" width="1" height="1"/>`),
-      SVG('<use href="&#100;ata:text/plain;base64,AA"/>'),
-      SVG('<use href=" D\tATA:image/png;base64,AA"/>'.replace("image/png", "image/svg+xml")),
-      SVG('<use href="DATA:IMAGE/SVG+XML,x"/>'),
-      SVG('<use href="data:,x"/>'),
-      SVG('<use href="data:;base64,AA"/>'),
-      SVG('<use href="data:image/png"/>'),
+  it("TASK-019 AC-1: inline data of an image, font, audio or video type passes, but not a +xml document, a fragment, use, a non-icon link or @import", () => {
+    const BAD = (extension: string, what: string): string => `${extension} contains an inline data URL that is not allowed here (${what})`;
+    const FRAGMENT = (extension: string, what: string): string => `${extension} contains an inline data URL with a fragment (${what})`;
+    const svg = "data:image/svg+xml;base64,PHN2Zy8+";
+    // A: every 0.3.0 type passes, svg included, in css and in attributes.
+    const passed: readonly [string, string][] = [
+      ["css", `i { background: url("${svg}") }`],
+      ["css", "@font-face { font-family: f; src: url(data:font/woff2;base64,AA) }"],
+      ["css", "@font-face { font-family: f; src: url(data:application/font-woff;base64,AA), url(data:application/x-font-ttf;base64,AA) }"],
+      ["css", "a { background: url(data:image/avif;base64,AA), url(data:image/bmp;base64,AA), url(data:image/x-icon;base64,AA), url(data:image/jpg;base64,AA) }"],
+      ["html", `<img src="${svg}"><img src="data:image/avif;base64,AA" srcset="data:image/png;base64,AA 2x">`],
+      ["html", '<video src="data:video/mp4;base64,AA" poster="data:image/png;base64,AA"></video><audio src="data:audio/mpeg;base64,AA"></audio>'],
+      ["html", '<picture><source srcset="data:image/webp;base64,AA"></picture><input type="image" src="data:image/png;base64,AA"><body background="data:image/png;base64,AA">'],
+      ["svg", SVG('<image width="1" height="1" xlink:href="data:image/png;base64,iVBORw0KGgo="/><image href="data:image/svg+xml;base64,PHN2Zy8+"/>')],
+      ["html", '<link rel="icon" href="data:image/x-icon;base64,AA"><link rel="shortcut  ICON" href="data:image/vnd.microsoft.icon;base64,AA"><link rel="apple-touch-icon" href="data:image/png;base64,AA">'],
+      ["html", '<img src="data:image/png;base64,AA%23x">'],
     ];
-    for (const text of href) {
-      expect(check("svg", text), text).toBe(INLINE("svg", "href"));
-      expect(check("html", text), text).toBe(INLINE("html", "href"));
+    for (const [extension, text] of passed) expect(check(extension, text), text).toBeUndefined();
+    // A: other types, no type and +xml subtypes (but image/svg+xml) refuse.
+    const types = ["text/css", "text/html", "application/octet-stream", "application/xhtml+xml", "font/svg+xml", "application/font-x+xml", "video/svg+xml", "image/png+xml", "image/foo+xml"];
+    for (const type of types) {
+      expect(check("css", `a { background: url(data:${type},x) }`), type).toBe(BAD("css", "css"));
+      expect(check("html", `<img src="data:${type},x">`), type).toBe(BAD("html", "src"));
     }
-    expect(check("html", `<link rel=icon href="${data}">`)).toBe(INLINE("html", "href"));
-    expect(check("svg", SVG('<use href="data:text/html,x"/>'))).toBe("svg contains a data: URL");
+    expect(check("css", "a { background: url(data:,x) }")).toBe(BAD("css", "css"));
+    expect(check("html", '<video src="data:video/svg+xml,x"></video>')).toBe(BAD("html", "src"));
+    expect(check("html", '<rect style="filter:url(data:font/svg+xml,x#f)"/>')).toBe(BAD("html", "css"));
+    expect(check("svg", SVG('<rect filter="url(data:application/font-x+xml,x#f)"/>'))).toBe(BAD("svg", "css"));
+    // B: a fragment refuses everywhere, `%23` does not.
+    const fragments: readonly string[] = [
+      `<rect filter="url(${svg}#f)"/>`,
+      `<rect mask="url(${svg}#m)"/>`,
+      `<rect fill="url(${svg}#g)"/>`,
+      `<style>rect{clip-path:url(${svg}#c)}</style>`,
+      `<rect style="filter:url('${svg}#f')"/>`,
+      "<rect filter=\"url('data:image/svg+xml,x#f')\"/>",
+    ];
+    for (const inner of fragments) expect(check("svg", SVG(inner)), inner).toBe(FRAGMENT("svg", "css"));
+    expect(check("css", "a { filter: url(data:font/svg+xml,x#f) }")).toBe(BAD("css", "css"));
+    expect(check("css", "a { filter: url(data:image/png,x#f) }")).toBe(FRAGMENT("css", "css"));
+    expect(check("svg", SVG(`<image href="${svg}#x"/>`))).toBe(FRAGMENT("svg", "href"));
+    expect(check("html", `<a href="${svg}#x">x</a>`)).toBe(FRAGMENT("html", "href"));
+    expect(check("html", '<img src="data:image/png;base64,AA#x">')).toBe(FRAGMENT("html", "src"));
+    expect(check("html", '<img srcset="a.png 1x, data:image/png,AA#x 2x">')).toBe(FRAGMENT("html", "srcset"));
+    // C: use refuses every data URL.
+    for (const href of [`${svg}#x`, "data:image/png;base64,AA#x", "data:image/png;base64,AA", "data:video/mp4,x"]) {
+      const text = SVG(`<use href="${href}"/>`);
+      expect(check("svg", text), text).toMatch(/inline data URL/u);
+    }
+    expect(check("svg", SVG('<use href="data:image/png;base64,AA"/>'))).toBe(BAD("svg", "href"));
+    expect(check("svg", SVG('<use xlink:href="data:image/png;base64,AA"/>'))).toBe(BAD("svg", "href"));
     expect(check("svg", SVG('<use href="https://example.com/x.svg#a"/>'))).toBe("svg contains an external resource (href)");
-    const css = [
-      `<rect filter="url(${data}#f)"/>`,
-      `<rect fill="url(${data}#g)"/>`,
-      `<rect mask="url(${data}#m)"/>`,
-      `<rect style="filter:url('${data}#f')"/>`,
-      `<style>rect{clip-path:url(${data}#c)}</style>`,
+    expect(check("svg", SVG('<use href="#x"/><use href="icons.svg#x"/><a href="data:image/png;base64,AA"><text>x</text></a>'))).toBeUndefined();
+    // D: a link passes data only for an icon rel, decided per tag.
+    const links: readonly string[] = [
+      '<link rel="stylesheet" href="data:image/png;base64,AA">',
+      '<link rel="stylesheet" href="data:text/css,p{}">',
+      '<link rel="preload" href="data:image/png;base64,AA" as="image">',
+      '<link rel="prefetch" href="data:font/woff2,x">',
+      '<link rel="manifest" href="data:image/png;base64,AA">',
+      '<link href="data:image/png;base64,AA">',
+      '<link rel="icon stylesheet" href="data:image/png;base64,AA">',
+      '<link title=" rel=icon" rel=stylesheet href="data:image/png;base64,AA">',
+      '<link rel=icon rel=stylesheet href="data:image/png;base64,AA">',
     ];
-    for (const inner of css) expect(check("svg", SVG(inner)), inner).toBe(INLINE("svg", "css"));
-    expect(check("html", `<img src="${data}">`)).toBe(INLINE("html", "src"));
-    expect(check("css", "a { background: url(data:text/html,x) }")).toBe(INLINE("css", "css"));
-    const raster = [
-      SVG('<image width="1" height="1" xlink:href="data:image/png;base64,iVBORw0KGgo="/>'),
-      SVG('<image href="data:image/jpeg;base64,AA"/><image href="data:IMAGE/GIF;base64,AA"/><image href="data:image/webp,AA"/>'),
-      SVG('<rect fill="url(data:image/png;base64,AA)"/>'),
-      SVG('<use href="#x"/><a href="https://example.com/"><text>x</text></a><a href="data:image/png;base64,AA">x</a><a href="data:text/plain,x">y</a>'),
-      SVG('<use href="icons.svg#x"/>'),
-    ];
-    for (const text of raster) expect(check("svg", text), text).toBeUndefined();
-    expect(check("html", '<link rel="icon" href="data:image/png;base64,AA"><img src="data:image/png;base64,iVBORw0KGgo=" alt="x"><a href="https://example.com/">x</a>')).toBeUndefined();
-  });
-
-  it("TASK-019 AC-1: a raster data: URL passes only on an element that just shows an image", () => {
-    const png = "data:image/png;base64,AA";
-    const INLINE = (extension: string, what: string): string => `${extension} contains an inline data URL of a type not allowed here (${what})`;
-    const refusedHref: readonly string[] = [
-      SVG(`<use href="${png}#x"/>`),
-      SVG(`<use xlink:href="${png}#x"/>`),
-      SVG(`<pattern href="${png}"/>`),
-      SVG(`<filter href="${png}"/>`),
-      SVG(`<a><use href="${png}#x"/></a>`),
-      `<link rel="stylesheet" href="${png}">`,
-      `<link rel="preload" href="${png}" as="image">`,
-      `<link rel="prefetch" href="${png}">`,
-      `<link rel="manifest" href="${png}">`,
-      `<link href="${png}">`,
-      `<link rel="icon stylesheet" href="${png}">`,
-      `<link title=" rel=icon" rel=stylesheet href="${png}">`,
-      `<link rel=icon rel=stylesheet href="${png}">`,
-    ];
-    for (const text of refusedHref) expect(check("html", text), text).toBe(INLINE("html", "href"));
-    const refusedSrc: readonly string[] = [`<a src="${png}">x</a>`, `<video poster="${png}"></video>`, `<img src="x.png"><div background="${png}"></div>`];
-    for (const text of refusedSrc) expect(check("html", text), text).toMatch(/inline data URL of a type not allowed here/u);
-    const passed: readonly string[] = [
-      `<img src="${png}" srcset="${png} 2x">`,
-      `<link rel="icon" href="${png}">`,
-      `<link rel="Shortcut  Icon" href="${png}">`,
-      `<link rel="apple-touch-icon" href="${png}">`,
-      SVG(`<image href="${png}"/><image xlink:href="${png}"/><filter><feImage href="${png}"/></filter>`),
-      `<a href="${png}">x</a>`,
-    ];
-    for (const text of passed) expect(check("html", text), text).toBeUndefined();
-  });
-
-  it("TASK-019 AC-1: inline fonts and media keep passing: fonts and rasters in css, audio and video only as the src of a media element", () => {
-    const INLINE = (extension: string, what: string): string => `${extension} contains an inline data URL of a type not allowed here (${what})`;
-    const cssPassed: readonly string[] = [
-      "@font-face { font-family: f; src: url(data:font/woff2;base64,AA) }",
-      "@font-face { font-family: f; src: url(data:application/font-woff;base64,AA) }",
-      "@font-face { font-family: f; src: url(data:application/x-font-ttf;base64,AA) }",
-      "@font-face { font-family: f; src: url('data:font/ttf;base64,AA') }",
-      ...["png", "jpeg", "gif", "webp", "avif", "bmp", "x-icon", "vnd.microsoft.icon"].map((type) => `a { background: url(data:image/${type};base64,AA) }`),
-    ];
-    for (const text of cssPassed) expect(check("css", text), text).toBeUndefined();
-    const cssRefused: readonly string[] = [
-      "a { background: url(data:image/svg+xml,x) }",
-      "a { background: url(DATA:IMAGE/SVG+XML,x) }",
-      "a { background: url(data:text/css,x) }",
-      "a { background: url(data:,x) }",
-      "a { background: url(data:font/,x) }",
-      "a { background: url(data:application/fontx,x) }",
-      "a { background: url(data:audio/mpeg,x) }",
-    ];
-    for (const text of cssRefused) expect(check("css", text), text).toBe(INLINE("css", "css"));
-    for (const tag of ["video", "audio", "source", "track"]) expect(check("html", `<${tag} src="data:video/mp4;base64,AA">`), tag).toBeUndefined();
-    expect(check("html", '<audio src="data:audio/mpeg;base64,AA"></audio>')).toBeUndefined();
-    const refused: readonly [string, string][] = [
-      [SVG('<use href="data:video/mp4,x#a"/>'), "href"],
-      ['<link rel="icon" href="data:video/mp4,x">', "href"],
-      ['<img src="data:video/mp4,x">', "src"],
-      ['<a src="data:audio/mpeg,x">x</a>', "src"],
-      ['<video poster="data:video/mp4,x"></video>', "poster"],
-      ['<video src="data:text/plain,x"></video>', "src"],
-      ['<video src="data:video/,x"></video>', "src"],
-      ['<video src="data:image/svg+xml,x"></video>', "src"],
-      ['<video src="data:font/woff2;base64,AA"></video>', "src"],
-    ];
-    for (const [text, place] of refused) expect(check("html", text), text).toBe(INLINE("html", place));
+    for (const text of links) expect(check("html", text), text).toBe(BAD("html", "href"));
+    // E: @import refuses any data URL.
+    for (const text of ['@import "data:font/woff2,x";', "@import 'data:font/woff2,x';", "@import url(data:font/woff2,x);", "@import url('data:image/png,x');", "@import\ndata:font/woff2,x;"]) {
+      expect(check("css", text), text).toBe(BAD("css", "css"));
+    }
+    expect(check("css", "@import url(base.css);\na { background: url(data:image/png;base64,AA) }")).toBeUndefined();
+    // The https: use href and an anchor's data: type behave as in 0.3.0.
+    expect(check("html", '<a href="data:text/plain,x">x</a>')).toBeUndefined();
   });
 
   it("TASK-019 AC-2: every extension and media type a browser or preview renders as markup gets the markup check", () => {
@@ -682,6 +645,11 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
       ["doctype starts", (n) => "<!doctype x".repeat(n)],
       ["external links in tags never closed", (n) => "<a href=//x ".repeat(n)],
       ["data links in tags never closed", (n) => "<a href=data:x ".repeat(n)],
+      ["icon link with many data hrefs", (n) => `<link rel=icon ${'href="data:image/png,x" '.repeat(n)}>`],
+      ["many icon links with data hrefs in one tag", (n) => `<link ${'rel=icon href="data:image/png,x" '.repeat(n)}>`],
+      ["css data urls without an end", (n) => `<style>a{b:${"url(data:image/png,".repeat(n)}`],
+      ["css data urls with fragments far off", (n) => `<style>a{b:${"url(data:image/png,x".repeat(n)}#`],
+      ["long css data types", (n) => `<style>a{b:url(data:image/${"x".repeat(n)}`],
       ["external links in anchors", (n) => '<a href="https://example.com/">x</a>'.repeat(n)],
       ["css urls", (n) => `<p style="${"url(".repeat(n)}">`],
       ["css strings after an image function", (n) => `<style>p{background:image-set(${'"a'.repeat(n)}`],

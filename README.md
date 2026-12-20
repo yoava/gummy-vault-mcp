@@ -289,18 +289,15 @@ with that reason, never the content.
   `srcset`, `poster`, `background`, `data`, `manifest`
   and the like on any element; in an `href` anywhere but an `a` or `area`
   start tag (so a style sheet `link`, an svg `image` or `use` refuse);
-  inline `data:` URLs are judged by type, with a missing type (`data:,x`)
-  refused as text/plain. In css `url()` they pass as a raster image (png,
-  jpeg, gif, webp, avif, bmp, x-icon, vnd.microsoft.icon), a `font/*` type
-  or an `application/font-*` or `application/x-font-*` type; svg, css,
-  html and every other type refuse. In an attribute a raster image (png,
-  jpeg, gif, webp) passes only where an element just shows it: an svg
-  `image` or `feImage`, an html `img` (`src`, `srcset`), and a `link` whose
-  `rel` is icon, shortcut icon or apple-touch-icon; `audio/*` and `video/*`
-  pass only as the `src` of `audio`, `video`, `source` or `track`. Any
-  other `data:` URL in a non-anchor `href` or `src` refuses (`use`,
-  `pattern`, a stylesheet or preload `link`, `script`), as does one in
-  `poster`, `background` and the other loading attributes;
+  inline `data:` URLs pass by type: `image/*`, `font/*`, `audio/*`,
+  `video/*`, `application/font*` and `application/x-font*`, in css and in
+  attributes alike. Refused: any other type, a missing type (`data:,x`),
+  and any `+xml` subtype but `image/svg+xml`; a `#` fragment, which a
+  browser loads as a resource document (`use`, `filter`, `mask`,
+  `clip-path`, `fill`; `%23` is no fragment), in any `data:` URL; any
+  `data:` URL on `use`; on a `link` unless its `rel` is icon, shortcut
+  icon or apple-touch-icon, whatever the number of `href`s; and after
+  `@import`. An anchor's `data:` href is judged as before;
   in a css `url()` or `src()` (anywhere in markup text, as presentation
   attributes such as `fill` take one; the name a style sheet's
   `@namespace` declares before its first `{` apart, never in an
