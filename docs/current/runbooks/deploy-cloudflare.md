@@ -67,7 +67,8 @@ chmod 600 ~/.config/gummy-vault-mcp/config.yaml
 namei -l ~/.config/gummy-vault-mcp/config.yaml  # owner and mode of every folder on the path
 ```
 
-Check what would be served before exposing anything:
+Check what would be served before exposing anything (the socket folder of
+section 2 must exist first, or dry-run refuses):
 
 Commands below write `gummy-vault-mcp` for `node ~/gummy-vault-mcp/dist/cli.js`.
 
@@ -92,22 +93,47 @@ read --path <file>` shows which rules decide one call.
    alone leaves a write handle opened earlier able to write.
 2. Folders: `chmod go-w` on every folder above the configuration, `stateDir`
    and `audit.keyFile`, unless sticky (`namei -l <path>` lists them). A
-   folder owned by another user (root allowed) is refused. Stock Ubuntu's
-   `/var/log` (`root:syslog` 0775) is refused: keep the audit log out of it
-   (this runbook uses `~/.local/state/gummy-vault-mcp/`), and never
-   `chmod go-w /var/log`, which breaks rsyslog.
+   folder owned by another user (root allowed) is refused.
 3. Socket: any `http.socketMode` bit for other users (such as `0o666`)
    refuses the start. Set `socketMode: 0o660`, and make the socket folder
    `2750 <user> cloudflared` (setgid) in the tmpfiles line of section 2, in
    place of `0750` without setgid; then `sudo systemd-tmpfiles --create`.
-   A mode with a group bit also needs `socketGroup: cloudflared`: without
-   it the start refuses, as it does when the socket would get another group.
+   Then continue with "Upgrade from 0.3".
 4. Vault names: files and folders the new name rules refuse (`:`, a `..`
    prefix, a trailing dot or space, a device name such as `con`, an 8.3
    shape such as `notes~1.md`) no longer appear; rename them.
 5. Platform: macOS, native Windows and WSL 1 exit 1; under WSL 2 the vault
    must be on ext4, btrfs or xfs, not `/mnt/c`.
 6. Downgrading to 0.2: remove `http.paths`, which 0.2 refuses as unknown.
+
+### Upgrade from 0.3
+
+0.4 adds start and write refusals; each migration is in the 0.4.0 section
+of [CHANGELOG.md](../../../CHANGELOG.md):
+
+1. Socket folder (CHANGELOG "Socket folder"): it must exist, be owned by the
+   server's user or root, and not be writable by group or other; make it
+   `2750 <user> cloudflared` (section 2), and keep the socket out of `/tmp`
+   and the vault.
+2. `http.socketGroup` (CHANGELOG "Socket group"): with a `socketMode` that
+   gives the group a bit, set `socketGroup: cloudflared`; the start refuses
+   without it, and when the socket would get another group.
+3. Distinct files (CHANGELOG "Start refusals", under "Changed
+   (breaking)"): the configuration, `--prev-config`, `audit.file`, `audit.keyFile` and the accepted state
+   file each need their own path.
+4. Audit log: move it out of `/var/log` (stock Ubuntu has it `root:syslog`
+   0775; this runbook uses `~/.local/state/gummy-vault-mcp/`), and never
+   `chmod go-w /var/log`, which breaks rsyslog. The folders of `audit.file`
+   and `audit.keyFile` must exist.
+5. git-crypt (CHANGELOG "Writes under git-crypt"): in the vault's repository
+   run `git config filter.git-crypt.required true` (a named key:
+   `filter.git-crypt-<key>.required`); keep `git` on the server's `PATH`.
+6. `.trash/` (CHANGELOG "Moves and deletes out of git-crypt coverage"): add
+   `.trash/** filter=git-crypt diff=git-crypt` to the `.gitattributes` at
+   the vault root, or `.trash/` to `.gitignore` (the only option with more
+   than one git-crypt key).
+7. Downgrading to 0.3: 0.3 refuses `http.socketGroup` as an unknown key, so
+   remove it first.
 
 ### Upgrade from 0.1
 
@@ -123,6 +149,8 @@ read --path <file>` shows which rules decide one call.
 ## 2. Socket directory
 
 cloudflared must be able to connect to the socket and nothing else should.
+Create the group first, `sudo groupadd --system cloudflared`, or name an
+existing group in its place (here and in `http.socketGroup`).
 Create the directory at boot, owned by the server's user with the
 cloudflared group and setgid, so the socket takes that group, in
 `/etc/tmpfiles.d/gummy-vault-mcp.conf`:

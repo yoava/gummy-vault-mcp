@@ -57,9 +57,10 @@ changes are marked, each with its migration.
   different git-crypt key. Inside a repository a delete now needs
   `git` to answer, and a delete in a nested repository is refused.
   Migration: add
-  `.trash/** filter=git-crypt diff=git-crypt` to `.gitattributes`, or
-  `.trash/` to `.gitignore`; to take one note out of coverage, change
-  `.gitattributes` first or move it outside the server.
+  `.trash/** filter=git-crypt diff=git-crypt` to the `.gitattributes` at
+  the vault root, or `.trash/` to `.gitignore` (with more than one
+  git-crypt key, use `.gitignore` only); to take one note out of
+  coverage, change `.gitattributes` first or move it outside the server.
 
 ### Changed (breaking)
 
@@ -82,6 +83,9 @@ changes are marked, each with its migration.
   go-w` any other folder above the log; give each file its own path; fix a
   configuration others could write by replacing it (new file, mode 600,
   `mv` over the old), not by `chmod` alone.
+- Request targets and paths. A request target holding `#` answers 404, and
+  an `http.paths` entry over 256 characters refuses the start.
+  Migration: shorten the entry; clients never send `#` in a target.
 - Socket folder. A start refuses an `http.socket` whose folder, or any folder
   or link on its path, is owned by another user (root allowed) or writable by
   group or other (a sticky folder above the socket's own excepted), such as a

@@ -52,6 +52,7 @@ bounds:
 # Audit log (required). Both paths absolute, distinct, and outside root.
 # Keep the log out of /var/log (stock Ubuntu: root:syslog 0775, refused).
 audit:
+  # The folders of file and keyFile must already exist: the server creates the files, not their folders.
   file: /var/lib/gummy-vault-mcp/audit.jsonl   # append-only JSON lines
   keyFile: /etc/gummy-vault-mcp/audit.key      # secret for hashing denied paths
 

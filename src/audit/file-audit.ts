@@ -127,7 +127,7 @@ interface Key {
  */
 async function trustedFile(file: string, what: string, noun: string, statOf: FolderStat): Promise<string> {
   const walk = await walkTrusted(dirname(file), what, noun, statOf, (cause) => new Error(`${what}: cannot look up its folder`, { cause }));
-  if ("missing" in walk) throw new Error(`${what}: cannot look up its folder`, { cause: walk.missing });
+  if ("missing" in walk) throw new Error(`${what}: folder ${walk.next} does not exist; create it`, { cause: walk.missing });
   return join(walk.real, basename(file));
 }
 

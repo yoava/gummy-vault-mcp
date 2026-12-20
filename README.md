@@ -27,6 +27,7 @@ Requires Node 26.15.0 on Linux, or on Windows inside WSL 2 (see
 
 ```sh
 npm ci && npm run build
+cp examples/config.example.yaml config.yaml   # then edit it
 chmod 600 config.yaml
 chmod go-w . ~ ~/.config   # every folder above the configuration, stateDir and the audit key: not writable by group or other; `namei -l <path>` lists them
 node dist/cli.js dry-run --config config.yaml   # what would be served, denied counts per rule
@@ -109,7 +110,8 @@ The server has one mode, HTTP, and no optional modules.
   `COM1`, `LPT²`, `CONIN$`), or is spelled like an 8.3
   short name (`PROGRA~1`); such a file is never served, written, listed or
   searched, and a folder holding one is neither moved nor deleted.
-- **Runs:** with writes on, `mv` to move files; with writes on, or when a
+- **Runs:** when `http.socketGroup` is a name, `getent group <name>` at
+  load; with writes on, `mv` to move files; with writes on, or when a
   rule selects by `gitCrypt`, and only when a `.git` entry exists at the
   root or above it, `git rev-parse`, `git check-attr`,
   `git config --get` and `git check-ignore` in the vault's repository,
@@ -141,7 +143,9 @@ The server has one mode, HTTP, and no optional modules.
 Off by default. With `writes: true` the server also offers `create`,
 `edit`, `move` and `delete`; it then needs GNU coreutils 9.5 or later (`mv
 --update=none-fail --no-copy`) and refuses to start without it, `dry-run`
-too, before `serve` creates the audit log or key.
+too, before `serve` creates the audit log or key. A vault inside a git
+repository needs that repository to belong to the server's user, and a
+missing or failing `git` there refuses every write.
 
 - `read` returns a `revision`, the SHA-256 of the file's bytes. `edit`
   must cite it and is refused if the file changed since; it takes exactly
@@ -675,7 +679,7 @@ documents every option. Access is set by rules
   removes a socket that got another. `dry-run`,
   `explain` and `audit` refuse alike; `diff` and `migrate-config` warn about
   a missing key. Fix a refusal by making the folder `2750 <user> <group>`,
-  or by setting `socketMode: 0o600`.
+  or by setting `socketMode: 0o600` and removing `socketGroup`.
 - `uploadTypes` narrows the types `create` may write from bytes; see
   Uploads.
 - `stateDir` (outside the root, owned and writable only by the server's

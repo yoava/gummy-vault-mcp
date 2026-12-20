@@ -286,6 +286,24 @@ describe("TASK-015 (PRD-001.R9, R47): every folder on the audit key's path is ju
     await audit.close();
   });
 
+  it("0.4.0 release pass: a root-owned folder above the log that others may write is not advised a chmod", async () => {
+    const base = await realpath(dir);
+    const exposed = await folder(base, "exposed", 0o777);
+    const logs = await folder(exposed, "logs", 0o700);
+    const log = join(logs, "audit.jsonl");
+    const rootOwns: FolderStat = async (path) => Object.assign(await lstat(path), path === exposed ? { uid: 0 } : {});
+    await expect(openFileAudit({ file: log, keyFile, root: ROOT, folderStat: rootOwns })).rejects.toThrow(
+      `audit log ${log}: folder ${exposed} on its path is writable by group or other without the sticky bit; move the log to a folder only its owner may write, and never chmod a system folder such as /var/log`,
+    );
+  });
+
+  it("0.4.0 release pass: a log or key folder that does not exist is named, with the fix", async () => {
+    const base = await realpath(dir);
+    const missing = join(base, "absent");
+    const log = join(missing, "audit.jsonl");
+    await expect(openFileAudit({ file: log, keyFile, root: ROOT })).rejects.toThrow(`audit log ${log}: folder ${missing} does not exist; create it`);
+  });
+
   it("TASK-015 AC-2: the key is created and read in the real folder that was judged, not the path resolved again", async () => {
     const base = await realpath(dir);
     const good = await folder(base, "good", 0o700);

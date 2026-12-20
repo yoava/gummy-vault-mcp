@@ -133,7 +133,9 @@ export function judgeSteps(
 
 /** A folder the lookup passed through: the user's or root's, and not writable by group or other unless sticky. */
 function requireAbove(info: Stats, at: string, what: string, noun: string): void {
-  requireOwner(info, `${what}: folder ${at} on its path`, (info.mode & STICKY) === 0 ? GROUP_OTHER_WRITE : 0, `writable by group or other without the sticky bit; remove that access (chmod go-w) or move ${noun}`, "user or root");
+  // A folder the server's user does not own (root's, such as /var/log) is not theirs to chmod.
+  const fix = info.uid === process.getuid?.() ? `remove that access (chmod go-w) or move ${noun}` : `move ${noun} to a folder only its owner may write, and never chmod a system folder such as /var/log`;
+  requireOwner(info, `${what}: folder ${at} on its path`, (info.mode & STICKY) === 0 ? GROUP_OTHER_WRITE : 0, `writable by group or other without the sticky bit; ${fix}`, "user or root");
 }
 
 /**
