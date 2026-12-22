@@ -9,8 +9,8 @@ A secure MCP server that lets AI agents read and use a folder of Markdown notes.
 
 ## Phases and roadmap
 
-0.1.0 shipped 2026-12-16, 0.2.0 2026-12-18, 0.3.0 2026-12-20 (tags
-`v0.1.0` to `v0.3.0`). Current release: 0.4.0, general availability on
+0.1.0 shipped 2026-12-16, 0.2.0 2026-12-18, 0.3.0 2026-12-20, 0.4.0
+2026-12-22 (tags `v0.1.0` to `v0.4.0`). Current release: 0.4.0, general availability on
 Linux and WSL 2 (owner W92 B), installed from the GitHub release source;
 1.0.0 follows packaging and the other platforms (backlog items 1 and 10).
 
@@ -20,7 +20,7 @@ Linux and WSL 2 (owner W92 B), installed from the GitHub release source;
 | 2 Design | no new ADR; owner W40 A, W93 A, W94 A rewrote ADR-003 and ADR-004 in place | owner decision | done |
 | 3 Plan | TASK-014, TASK-016 to TASK-022 | review | done |
 | 4 Build | TASK-014, TASK-016 to TASK-022, each with an independent review | per-slice acceptance | done |
-| 5 Ship | split release pass, README and CHANGELOG for GA, tag `v0.4.0` | release pass clean; CI on Ubuntu, `macos-26`, `windows-2025`; owner yes | in progress |
+| 5 Ship | split release pass, README and CHANGELOG for GA, tag `v0.4.0` | release pass clean; CI on Ubuntu, `macos-26`, `windows-2025`; owner yes | done (owner W95 A) |
 | 6 Learn | review ADR-003's prediction | 2027-03-01 | planned |
 
 ## Backlog
@@ -173,6 +173,9 @@ Highest first. An item leaves in the commit that does it.
       repository-local `core.excludesFile`.
     - Low: no integration test of an inline image through create, edit,
       move and an Office SVG part.
+    - Low: PRD-001.R19 and "Failure and recovery" say a call whose audit
+      record fails is refused; ADR-002 and the code report a committed
+      write with the failure flagged. Align the PRD with ADR-002.
 14. Other-family security review owed (each had a Fable review): TASK-005
     S2, TASK-007, TASK-012, TASK-014 to TASK-022. Codex reviewed the 0.4.0
     range for documentation, tests and correctness, and declined vulnerability
