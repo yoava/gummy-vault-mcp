@@ -480,7 +480,9 @@ export async function openConfig(path: string, owned: DescriptorStat | false, fo
     return { path, text, dev: info.dev, ino: info.ino };
   } catch (error) {
     if (error instanceof ConfigError) throw error;
-    throw new ConfigError([`${path}: not readable UTF-8`]);
+    // Only the decoder's refusal is a text problem; a failed stat or read is the file system's.
+    if (errorCode(error) === "ERR_ENCODING_INVALID_ENCODED_DATA") throw new ConfigError([`${path}: not readable UTF-8`]);
+    throw new ConfigError([`${path}: cannot be read (${errorCode(error) ?? "file-system error"})`]);
   } finally {
     await handle.close();
   }

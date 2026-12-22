@@ -13,7 +13,7 @@ import type { OpenStatus, StatusResolver } from "../resolver/resolver.js";
 import { revisionOf } from "../write/revision.js";
 import type { Approve, ApproveFolders, Inspection, Judgment, Writer, Written } from "../write/writer.js";
 import { createTools } from "./tools.js";
-import { CRYPT_MOVE_OUT, CRYPT_REKEY, CRYPT_TRASH, CRYPT_UNKNOWN, CRYPT_UNREQUIRED, STALE, type CryptGuard } from "./write-view.js";
+import { CRYPT_MOVE_OUT, CRYPT_REKEY, CRYPT_TRASH, CRYPT_UNKNOWN, CRYPT_UNREADABLE, CRYPT_UNREQUIRED, STALE, type CryptGuard } from "./write-view.js";
 
 const ISSUER = "https://example.cloudflareaccess.com";
 const alice: Identity = { issuer: ISSUER, subject: "alice", email: "alice@example.com" };
@@ -201,6 +201,14 @@ describe("TASK-020: writes at git-crypt paths need the filter's required setting
     expect(CRYPT_UNREQUIRED).toContain("`git config filter.git-crypt.required true` in the vault's repository");
     // A fixed text: no path, key name or content is put into it.
     expect(CRYPT_UNKNOWN).not.toMatch(/secret|sigma/u);
+  });
+
+  it("TASK-020 AC-3: a setting git could not read is refused with a message and reason that say so, naming no key", async () => {
+    const { writes, audit } = setup({ crypt: fakeCrypt(() => "unreadable") });
+    expect(await writes.move(alice, { path: "notes/a.md", to: "secret/a.md" })).toMatchObject({ ok: false, outcome: "forbidden", message: CRYPT_UNREADABLE });
+    expect(audit.records.map((record) => record.reason)).toEqual(["git-crypt-unreadable"]);
+    expect(CRYPT_UNREADABLE).toContain("could not be read");
+    expect(CRYPT_UNREADABLE).not.toMatch(/filter\.|required|missing|not set/u);
   });
 
   it("TASK-020 AC-3: the audit record hashes the paths and names the reason", async () => {

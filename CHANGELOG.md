@@ -36,7 +36,8 @@ changes are marked, each with its migration.
   socket mode with any group bit and no `http.socketGroup`; a name that does
   not resolve; a socket that would get another group, before the bind; and a
   socket that got another group, which it closes and removes. `dry-run`,
-  `explain` and `audit` refuse alike; `diff` and `migrate-config` warn. The
+  `explain` and `audit` refuse alike; `diff` and `migrate-config` warn only of
+  a mode that gives the group access with no `http.socketGroup`. The
   key is optional with `0o600` (checked when set) and an error with `host`
   and `port`.
   Migration: add `socketGroup: <group>` (for the runbook's setup,
@@ -70,7 +71,8 @@ changes are marked, each with its migration.
   `audit.file` folder or link on its path owned by another user (root
   allowed) or writable by group or other without the sticky bit; the
   configuration, `--prev-config`, `audit.file`, `audit.keyFile` or the
-  accepted state file coinciding; a path that is not absolute; and `..`
+  accepted state file coinciding; a path in the configuration that is not
+  absolute (the configuration filename on the command line may be relative); and `..`
   after a folder that does not exist. `dry-run` with `writes: true` now
   refuses without a GNU `mv`, as `serve` does, and `serve` checks `mv`
   before it creates the audit log or key.
@@ -83,7 +85,8 @@ changes are marked, each with its migration.
   go-w` any other folder above the log; give each file its own path; fix a
   configuration others could write by replacing it (new file, mode 600,
   `mv` over the old), not by `chmod` alone.
-- Request targets and paths. A request target holding `#` answers 404, and
+- Request targets and paths. A request target holding `#` answers 404 once the origin and
+  authentication checks pass, and
   an `http.paths` entry over 256 characters refuses the start.
   Migration: shorten the entry; clients never send `#` in a target.
 - Socket folder. A start refuses an `http.socket` whose folder, or any folder

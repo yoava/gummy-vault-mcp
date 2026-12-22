@@ -165,5 +165,15 @@ Highest first. An item leaves in the commit that does it.
     - Low: the write check keeps git discovery cached, so a `.git` made
       at the root while a repository above is cached is seen only after
       a restart (TASK-022).
-14. Other-family review owed (Codex at its spend cap; each had a Fable
-    review): TASK-005 S2, TASK-007, TASK-012, TASK-014 to TASK-022.
+    - Low: `100 Continue` is sent before the declared-size check
+      (`src/http/handler.ts:79-80`; predates 0.4).
+    - Low: a PDF offset with a leading `+` is accepted by `parseInt`
+      (`src/upload/pdf.ts:242-250`); check what PDF.js does.
+    - Low: no tests for `includeIf` configuration changes or a
+      repository-local `core.excludesFile`.
+    - Low: no integration test of an inline image through create, edit,
+      move and an Office SVG part.
+14. Other-family security review owed (each had a Fable review): TASK-005
+    S2, TASK-007, TASK-012, TASK-014 to TASK-022. Codex reviewed the 0.4.0
+    range for documentation, tests and correctness, and declined vulnerability
+    discovery; next, Gemini.

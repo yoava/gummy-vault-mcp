@@ -22,6 +22,8 @@ export const MOVED_CONTENT = "a moved file must pass the content check of its ne
 export const BAD_BASE64 = "bytes must be standard base64 with padding";
 export const CRYPT_UNREQUIRED =
   "refused: git-crypt covers this path and the vault's repository does not set filter.git-crypt.required, so a failed filter could commit it in clear text; run `git config filter.git-crypt.required true` in the vault's repository (for a named key, filter.git-crypt-<key>.required)";
+export const CRYPT_UNREADABLE =
+  "refused: git-crypt covers this path and the vault's repository configuration could not be read, so it is not known that a failed filter would stop a commit of it in clear text; retry once git can read the repository's configuration";
 export const CRYPT_MOVE_OUT =
   "refused: git-crypt covers this note and not the destination, so a later commit would store it in clear text; to allow the move, change .gitattributes so the note is no longer covered, or move it outside this server, with an editor or git";
 export const CRYPT_TRASH =
@@ -40,6 +42,8 @@ const DENIED = "denied";
 const MOVED = "moved-content";
 /** The writer refusal code, and audit reason, of a write to a git-crypt path whose filter is not required (TASK-020). */
 const UNREQUIRED = "git-crypt-unrequired";
+/** The writer refusal code, and audit reason, of a write to a git-crypt path whose filter setting could not be read. */
+const UNREADABLE = "git-crypt-unreadable";
 /** The writer refusal code, and audit reason, of a write to a path whose git-crypt coverage is unknown (TASK-020). */
 const UNKNOWN_COVERAGE = "git-crypt-unknown";
 /** The writer refusal code, and audit reason, of a move or delete taking a git-crypt-covered file to a path git-crypt does not cover (TASK-022). */
@@ -596,6 +600,7 @@ export class WriteView {
       if (kept.some(([source, rel]) => filter(source) === "" || filter(rel) === "")) return UNKNOWN_COVERAGE;
       if (kept.some(([source, rel]) => filter(source) !== filter(rel))) return REKEYS;
     }
+    if (rels.some((rel) => risk(rel) === "unreadable")) return UNREADABLE;
     return rels.some((rel) => risk(rel) === "unrequired") ? UNREQUIRED : undefined;
   }
 
@@ -707,6 +712,7 @@ function refused(written: Exclude<Written<object>, { ok: true }>, rel: string, t
       if (written.refusal === MOVED) return { ok: false, outcome: "invalid", message: MOVED_CONTENT, trail: trail(MOVED) };
       // Coverage of a path the caller may write at; the content is not echoed.
       if (written.refusal === UNREQUIRED) return { ok: false, outcome: "forbidden", message: CRYPT_UNREQUIRED, trail: { ...trail(UNREQUIRED), rule: "git-crypt" } };
+      if (written.refusal === UNREADABLE) return { ok: false, outcome: "forbidden", message: CRYPT_UNREADABLE, trail: { ...trail(UNREADABLE), rule: "git-crypt" } };
       if (written.refusal === REKEYS) {
         return { ok: false, outcome: "forbidden", message: CRYPT_REKEY, trail: { ...trail(REKEYS), rule: "git-crypt" } };
       }

@@ -51,9 +51,10 @@ export interface Coverage {
  * in clear text; "required" when one covers it and the filter's `required`
  * setting is true, so git refuses to commit it when the filter fails;
  * "unrequired" when one covers it without that setting, so a failed filter
- * commits it in clear text; "unknown" when coverage is.
+ * commits it in clear text; "unreadable" when one covers it and git could
+ * not read the setting; "unknown" when coverage is.
  */
-export type WriteRisk = "none" | "required" | "unrequired" | "unknown";
+export type WriteRisk = "none" | "required" | "unrequired" | "unreadable" | "unknown";
 
 export interface FactStoreOptions {
   /** The vault root, absolute and realpath'd. */
@@ -513,8 +514,8 @@ export class FactStore {
    * coverage as `coverage` gives it, and for a covered path whether the
    * repository's config, system and global config off, gives its filter's
    * `required` setting as a git boolean true, read now, once per filter.
-   * Unset, false, a value git does not read as a boolean, or a git error
-   * is "unrequired". Coverage is probed now too, never taken from the
+   * Unset, false or a value git does not read as a boolean is "unrequired";
+   * a git error reading it is "unreadable". Coverage is probed now too, never taken from the
    * cache, whose keys miss a `core.attributesFile` set through an included
    * or per-worktree config. A path inside a repository nested under the
    * root (a `.git` entry in a folder between the root and the path) is
@@ -525,7 +526,7 @@ export class FactStore {
     const { filters, repo } = await this.#filters(rels, true);
     const nested = await this.#nested(rels);
     const risks = new Map<string, WriteRisk>();
-    const required = new Map<string, boolean>();
+    const required = new Map<string, WriteRisk>();
     for (const rel of rels) {
       const filter = filters.get(rel);
       if (nested.has(rel)) risks.set(rel, "unknown");
@@ -533,7 +534,7 @@ export class FactStore {
       else if (filter === undefined || repo === undefined) risks.set(rel, "unknown");
       else {
         if (!required.has(filter)) required.set(filter, await this.#required(filter));
-        risks.set(rel, required.get(filter) === true ? "required" : "unrequired");
+        risks.set(rel, required.get(filter) ?? "unreadable");
       }
     }
     return risks;
@@ -659,14 +660,17 @@ export class FactStore {
     return nested;
   }
 
-  /** Whether the config gives `filter.<filter>.required` as true, by git's own boolean typing. */
-  async #required(filter: string): Promise<boolean> {
+  /** The risk of a path under `filter`: its `filter.<filter>.required` as git's own boolean typing reads it, "unreadable" when git fails to. */
+  async #required(filter: string): Promise<WriteRisk> {
     try {
       const { stdout } = await this.#runGit(["config", "--type=bool", "--get", `filter.${filter}.required`], "");
-      return stdout === "true\n";
-    } catch {
-      // Unset (exit status 1) or any failure.
-      return false;
+      return stdout === "true\n" ? "required" : "unrequired";
+    } catch (error) {
+      // Unset is exit status 1; a value that is no boolean is a readable setting git rejects.
+      const { code, stderr } = error as { code?: unknown; stderr?: unknown };
+      if (code === 1) return "unrequired";
+      if (code === 128 && typeof stderr === "string" && stderr.includes("bad boolean config value")) return "unrequired";
+      return "unreadable";
     }
   }
 

@@ -31,6 +31,7 @@ cp examples/config.example.yaml config.yaml   # then edit it
 chmod 600 config.yaml
 chmod go-w . ~ ~/.config   # every folder above the configuration, stateDir and the audit key: not writable by group or other; `namei -l <path>` lists them
 node dist/cli.js dry-run --config config.yaml   # what would be served, denied counts per rule
+node dist/cli.js diff --config config.yaml      # prints the `ack:` line; set it in config.yaml, or the first serve refuses (exit 3)
 node dist/cli.js serve --config config.yaml     # MCP at /mcp on the configured socket
 node dist/cli.js explain --config config.yaml --as owner --action read --path notes/a.md   # which rules decide
 node dist/cli.js audit --config config.yaml --as owner --list   # what a caller can reach
@@ -162,8 +163,9 @@ missing or failing `git` there refuses every write.
   across file systems, and keeps a file's type: `a.md` cannot become
   `a.txt`. `delete` moves the file or folder to
   `.trash/<UTC time>-<random>/<path>`; restore it by moving it back.
-  `.trash/` is hidden, so callers never see it; the result and the audit
-  record both carry that `.trash` path, so the owner can undo the delete.
+  `.trash/` is excluded from listing and reading; the result returns that
+  `.trash` path to the caller, and the audit record carries it too, so the
+  delete can be undone.
 - Writes keep the read rules: text types only for `edit`, text or upload
   types for `create`, no dot segment (so nothing under `.obsidian/` is ever
   written), the file size bound, no symlink, hard link, special file or
@@ -275,7 +277,8 @@ an agent upload into `attachments/` only.
   rpm, whl, dmg, pkg); executables, scripts and shortcuts (exe, dll, com,
   scr, pif, cpl, msc, app, jar, sh, bash, zsh, fish, bat, cmd, ps1, psm1,
   vbs, vbe, jse, wsf, wsh, hta, py, rb, pl, php, scpt, applescript,
-  workflow, terminal, command, lnk, url, reg, inf). A folder (one a create
+  workflow, terminal, command, lnk, url, reg, inf); web archives (mht,
+  mhtml). A folder (one a create
   makes, or a moved folder) is refused only when it ends in a macOS
   bundle extension that runs code: app, workflow, action, bundle, plugin,
   kext, prefpane, saver, qlgenerator, framework, scptd, mpkg, pkg, xpc or
@@ -603,8 +606,9 @@ hard link, another spelling on a case-insensitive volume), exits 1 naming
 both. Files that do not exist yet are compared by spelling only, so on a
 case-insensitive volume give them names that differ in more than case. The
 check runs at start; a change between it and the open is not covered. A
-path must be absolute, and `..` after a folder that does not exist is
-refused.
+path in the configuration must be absolute, and `..` after a folder that
+does not exist is refused; the configuration's own filename on the command
+line may be relative.
 `serve`, `dry-run`, `explain` and `audit` refuse the file otherwise, as
 does a start given such a `--prev-config` file, the file checked as
 opened; a FIFO is refused as not a regular file. `diff` and
@@ -663,10 +667,12 @@ documents every option. Access is set by rules
   cloudflared cannot traverse; use it only in a system unit), and a socket inside the vault root is refused.
 - `http.socketGroup` names the group the socket must get: a group name,
   looked up with `getent group` (at `/usr/bin/getent` or `/bin/getent`;
-  write the gid where neither exists, or for a name with other characters
-  than letters, digits, `_`, `.` and `-`), or a gid as a number. It is required when
-  `http.socketMode` gives the group any bit, since every member of the
-  socket's group may then connect; with `0o600` it is optional, and checked
+  write the gid where neither exists, or for a name outside the grammar: at
+  most 32 characters, the first a letter or `_`, then letters, digits,
+  `_`, `.` or `-`, with an optional trailing `$`), or a gid as a number. It
+  is required when `http.socketMode` gives the group any bit, since the
+  start must know which group that is (on Linux, connecting needs write
+  permission, so a group write bit is what admits its members); with `0o600` it is optional, and checked
   when set. On Linux, where serving runs, a socket takes its folder's group
   when the folder is setgid, and the server's own group otherwise (a mount
   with `grpid` or `bsdgroups` always gives the folder's, and the start then

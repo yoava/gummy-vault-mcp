@@ -688,7 +688,7 @@ describe("PRD-001.R65 codex: reader-shaped PDFs pass and each cross-reference de
     const tail = (suffix: string): Buffer => Buffer.from(updated("(https://example.com/new)").toString("latin1").replace(/(startxref\n\d+)\n%%EOF\n$/u, `$1${suffix}\n%%EOF\n`), "latin1");
     expect(check(tail(" 7"))).toBeUndefined();
     expect(check(tail("x"))).toBeUndefined();
-    // A sign or a missing number is no offset: refused unless rebuildable.
+    // A negative offset (a leading minus) is no offset: refused unless rebuildable.
     expect(check(gapped(updated("(https://example.com/new)"), "\n-"))).toBe(NO_XREF);
     expect(check(gapped(classic().writer.bytes(), "\n-"))).toBeUndefined();
   });

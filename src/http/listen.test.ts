@@ -90,7 +90,7 @@ describe("PRD-001.R22 Unix socket", () => {
     return server;
   };
 
-  it("chmods the socket to the configured mode", async () => {
+  it("creates the socket with the configured mode", async () => {
     const path = join(dir, "a.sock");
     await start(path, 0o660);
     expect(statSync(path).mode & 0o777).toBe(0o660);
@@ -305,6 +305,37 @@ describe("TASK-021 AC-3 (PRD-001.R22, W93): the socket's group is predicted, the
       expect(await get(path)).toBe(204);
     });
 
+    it("TASK-021 AC-3 (review M1): a refused verification leaves no connection listener, so the same server serves on a retry", async () => {
+      const path = join(dir, "a.sock");
+      const server = createServer((_req, res) => res.writeHead(204).end());
+      const before = server.listenerCount("connection");
+      const target = { kind: "socket", path, mode: 0o660, group: { configured: made, gid: made } } as const;
+      const wrong: SocketHost = {
+        lstat: async (at): Promise<GroupStat> => (at === path ? { gid: made + 1, mode: 0o140660, isDirectory: () => false, isSocket: () => true } : await real(made).lstat(at)),
+        egid: () => made,
+      };
+      await expect(listen(server, target, wrong)).rejects.toThrow("http.socketGroup: the socket got group gid");
+      expect(server.listening).toBe(false);
+      expect(server.listenerCount("connection")).toBe(before);
+      await listen(server, target, real(made));
+      servers.push(server);
+      expect(await get(path)).toBe(204);
+    });
+
+    it("TASK-021 AC-3 (review M1): a failed bind leaves no connection listener, so the same server serves on a retry", async () => {
+      const path = join(dir, "a.sock");
+      const server = createServer((_req, res) => res.writeHead(204).end());
+      const before = server.listenerCount("connection");
+      // A path longer than a socket address holds: the bind fails after the listener is installed.
+      const tooLong = join(dir, `${"a".repeat(200)}.sock`);
+      await expect(listen(server, { kind: "socket", path: tooLong, mode: 0o660, group: { configured: made, gid: made } }, real(made))).rejects.toThrow();
+      expect(server.listening).toBe(false);
+      expect(server.listenerCount("connection")).toBe(before);
+      await listen(server, { kind: "socket", path, mode: 0o660, group: { configured: made, gid: made } }, real(made));
+      servers.push(server);
+      expect(await get(path)).toBe(204);
+    });
+
     it("TASK-021 AC-3: a predicted mismatch refuses before the socket exists, naming both groups, and leaves a stale socket alone", async () => {
       const path = join(dir, "a.sock");
       const server = createServer();
@@ -383,7 +414,7 @@ describe("TASK-021 AC-3 (PRD-001.R22, W93): the socket's group is predicted, the
       };
     };
 
-    it("TASK-021 AC-3 (review L2): a path that is no longer a socket after the bind is refused though its group is right; the file there is left and nobody is served", async () => {
+    it("TASK-021 AC-3 (review L2): a path that is no longer a socket after the bind is refused though its group is right; nothing is left at its path and nobody is served", async () => {
       const path = join(dir, "a.sock");
       const moved = join(dir, "moved.sock");
       let served = 0;

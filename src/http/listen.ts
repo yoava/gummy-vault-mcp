@@ -38,7 +38,7 @@ export const SOCKET_GROUP_REQUIRED =
 /** What a load and a start say of a socket group when the server listens on a host and port. */
 export const SOCKET_GROUP_WITHOUT_SOCKET = "http.socketGroup: applies only to http.socket; remove it, or listen on a socket";
 
-/** Mode bits for the group: any of them lets every member of the socket's group connect. */
+/** Mode bits for the group: any of them, with the folder's access, may let a member of the socket's group connect. */
 const GROUP_BITS = 0o070;
 const SETGID = 0o2000;
 const GROUP_FIX = "give the socket's folder that group and the setgid bit (mode 2750), or run the server with that group";
@@ -166,6 +166,10 @@ export async function listen(server: Server, target: ListenTarget, host: SocketH
   const previous = process.umask(0o777 & ~target.mode);
   try {
     await listenOn(server, () => server.listen(target.path));
+  } catch (error) {
+    // A failed bind leaves no listener on a server the caller may reuse.
+    server.off("connection", drop);
+    throw error;
   } finally {
     process.umask(previous);
   }
@@ -181,6 +185,8 @@ export async function listen(server: Server, target: ListenTarget, host: SocketH
       resolve();
     });
   });
+  // Only now: until the server is closed, a connection must still be dropped.
+  server.off("connection", drop);
   throw new Error(`${problem}; ${await leftover(target.path, failure)}`);
 }
 

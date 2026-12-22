@@ -19,7 +19,7 @@ const run = promisify(execFile);
 export function groupNameProblem(name: string): string | undefined {
   if (/^[0-9]+$/u.test(name)) return "write a gid as a number, without quotes";
   if (name.length > 32 || !/^[A-Za-z_][A-Za-z0-9_.-]*\$?$/u.test(name)) {
-    return "must be a group name of letters, digits, '_', '.' and '-' (at most 32, not starting with a digit, '.' or '-'), or a gid";
+    return "must be a group name of letters, digits, '_', '.' and '-' (at most 32, starting with a letter or '_', with an optional trailing '$'), or a gid";
   }
   return undefined;
 }

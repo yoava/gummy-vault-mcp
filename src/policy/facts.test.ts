@@ -777,14 +777,14 @@ describe("TASK-020: the risk of writing at a git-crypt path", () => {
     expect((await store(top).writeRisk([KEYED])).get(KEYED)).toBe("required");
   });
 
-  it("TASK-020 AC-1: a failing git config read leaves the path at risk and is asked again", async () => {
+  it("TASK-020 AC-1: a failing git config read is told from an unset one, leaves the path at risk and is asked again", async () => {
     const top = await repo("risk-git-error");
     git(top, "config", "filter.git-crypt.required", "true");
     const failing = join(top, "git-failing");
     await writeFile(failing, `#!/bin/sh\nif [ "$2" = "--type=bool" ]; then exit 3; fi\nexec '${scratch.git}' "$@"\n`);
     await chmod(failing, 0o755);
     const facts = store(top, later, failing);
-    expect((await facts.writeRisk([SECRET])).get(SECRET)).toBe("unrequired");
+    expect((await facts.writeRisk([SECRET])).get(SECRET)).toBe("unreadable");
     await rm(failing);
     await writeFile(failing, `#!/bin/sh\nexec '${scratch.git}' "$@"\n`);
     await chmod(failing, 0o755);

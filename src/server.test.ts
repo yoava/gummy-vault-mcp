@@ -378,6 +378,19 @@ describe("PRD-001.R22 walking skeleton over a Unix socket", () => {
     expect((await rpc({ jsonrpc: "2.0", id: 24, method: "ping" }, [], "/vault-a/mcp?x=1")).status).toBe(200);
   });
 
+  it("serves a query holding an encoded %23, which is no fragment", async () => {
+    expect((await rpc({ jsonrpc: "2.0", id: 26, method: "ping" }, [], "/mcp?x=%23f")).status).toBe(200);
+  });
+
+  it("PRD-001.R25: answers 401, not the fragment's 404, to a target holding # without an assertion", async () => {
+    const reply = await send(socket, {
+      path: "/mcp#f",
+      headers: MCP_HEADERS,
+      body: JSON.stringify({ jsonrpc: "2.0", id: 27, method: "ping" }),
+    });
+    expect(reply.status).toBe(401);
+  });
+
   it.each(["/x/../mcp", "/vault-a/%2e%2e/mcp", "/./mcp", "//x/mcp", "http://x/mcp", "/vault-a\\mcp", "/mcp#f", "/mcp?#f", "/mcp?x#f"])(
     "answers 404 for %s, which a URL parser would resolve onto a configured path",
     async (path) => {

@@ -116,6 +116,13 @@ describe("configuration", () => {
     expect(problems.join("\n")).toMatch(/http\.paths/u);
   });
 
+  it("PRD-001.R22: an http path of exactly 256 characters is accepted", () => {
+    const path = `/${"a".repeat(255)}`;
+    expect(path).toHaveLength(256);
+    const config = parseConfig(minimal.replace(`  socket: ${SOCKET}\n`, `  socket: ${SOCKET}\n  paths: [${path}]\n`));
+    expect(config.http.paths).toEqual([path]);
+  });
+
   it("PRD-001.R52: every bound is configurable", () => {
     const config = parseConfig(`${minimal}bounds:\n  fileBytes: 10\n  timeMs: 5\n`);
     expect(config.bounds).toEqual({ ...DEFAULT_BOUNDS, fileBytes: 10, timeMs: 5 });
@@ -231,6 +238,17 @@ describe("configuration file", () => {
     await expect(loadConfig(join(base, "none.yaml"))).rejects.toThrow(ConfigError);
     await writePrivate(path, new Uint8Array([0xff, 0x0a]));
     await expect(loadConfig(path)).rejects.toThrow("not readable UTF-8");
+  });
+
+  it("PRD-001.R9: a failed descriptor stat is a file-system error, not invalid UTF-8", async () => {
+    const path = join(base, "config.yaml");
+    await writePrivate(path, minimal);
+    const failing: DescriptorStat = () => Promise.reject(Object.assign(new Error("stat failed"), { code: "EIO" }));
+    const problems = await loadConfig(path, statIdentity, hostRootType, failing).then(
+      () => [],
+      (error: unknown) => (error instanceof ConfigError ? error.problems : []),
+    );
+    expect(problems).toEqual([`${path}: cannot be read (EIO)`]);
   });
 });
 
