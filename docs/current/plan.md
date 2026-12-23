@@ -161,6 +161,22 @@ Highest first. An item leaves in the commit that does it.
     - Low: no integration test of an inline image through create, edit,
       move and an Office SVG part.
 14. Other-family security review owed (each had a Fable review): TASK-005
-    S2, TASK-007, TASK-012, TASK-014 to TASK-022. Codex reviewed the 0.4.0
+    S2, TASK-007, TASK-012, TASK-014 to TASK-025. Codex reviewed the 0.4.0
     range for documentation, tests and correctness, and declined vulnerability
-    discovery; next, Gemini.
+    discovery; Gemini reviewed the HTTP entry of 0.4.0 (its two Lows fixed
+    in TASK-025) and owes the path, policy and upload components.
+15. Findings of the Claude-only security reviews of 0.4.0 (2026-12-23),
+    fixed on unmerged branches, each owing its tier-1 review and the
+    owner's answers on the limits it adds:
+    - TASK-026, branch `r05-path-bounds`: `move` and `delete` probes tell
+      a hidden folder from a missing one through an over-long segment
+      (Medium); a deep folder chain makes every `list` and `search` time
+      out (Medium); a moved chain past `PATH_MAX` turns off writes outside
+      git; the entry bound counts hidden entries. Bound creates so every
+      created file can be trashed.
+    - TASK-027, branch `r05-policy-fold`: on a casefold folder, limits,
+      denies and the dot rule miss kernel-equal spellings (Medium); a limit
+      keeps actions for a caller named only by folded email; `?` misses an
+      astral character; 64 KiB of frontmatter blocks for about 0.8 s.
+      Also refuse a casefold vault at start, so git-crypt coverage is
+      asked of one spelling.
