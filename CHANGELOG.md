@@ -56,6 +56,34 @@ described in their
   at once.
 - A request pipelined behind a refusal that closes the connection no longer
   runs.
+- **Breaking.** Path limits. Every tool refuses a path segment over 255
+  UTF-8 bytes, a path over 4096 bytes (both measured in NFC) and a path
+  over 32 segments as "not found"; `list` and `search` skip a folder
+  deeper than 32 segments, and the vault walk holds at most 32 folders
+  open, so a deep chain of folders no longer makes every `list` and
+  `search` time out. No write makes or moves anything (each entry of a
+  moved folder, a delete's `.trash/` path) to a path whose absolute form
+  with `/.gitattributes` appended exceeds 4095 bytes, and a `create` or
+  `move` keeps 33 bytes more for the `.trash/` path, so every note the
+  server makes can be deleted through it. Migration: move a note deeper
+  than 32 segments, under a longer name, or within 33 bytes of the limit
+  to a shorter path outside the server; after upgrading from 0.4.0,
+  remove by hand any folder chain whose absolute path passes 4095 bytes.
+- `move` and `delete` no longer tell a hidden folder from a missing one.
+  Dot and refused segments are refused before anything is opened, and any
+  failure before the policy allows a write answers "not found" instead of
+  "internal error"; the audit record names the hashed path.
+- A folder `move` or `delete` past `bounds.searchFiles` entries answers
+  "not found" instead of "file limit reached", which let a caller count
+  the entries hidden from it.
+- A vault outside git no longer loses content writes after a folder chain
+  past the system's path limit is moved in: the git-crypt scan skips a
+  folder too long to open by name.
+- `mv`'s failure message is matched only where no file name can reach, so
+  a name can no longer turn another failure into "already exists" or
+  "not found".
+- The audit record of a call that failed with an error carries the hash
+  of each path it named.
 
 ## 0.4.0
 

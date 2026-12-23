@@ -26,14 +26,19 @@ export const REFUSED_SEGMENT_RULES = {
   shortName: /^(?=[^.]*~)(?=[^.]*[0-9])[^.]{1,8}(?:\.[^.]{1,3})?$/u,
 } as const satisfies Record<string, RegExp>;
 
+/** Longest name, in UTF-8 bytes, a Linux filesystem stores (NAME_MAX); a longer one is never opened. */
+export const MAX_SEGMENT_BYTES = 255;
+
 /**
- * True for a name the resolver can serve: well-formed Unicode, NFC, no
- * control character (U+0000-U+001F, U+007F), slash, backslash or replacement
- * character, not "." or "..", and none of the REFUSED_SEGMENT_RULES.
+ * True for a name the resolver can serve: well-formed Unicode, NFC, at most
+ * MAX_SEGMENT_BYTES, no control character (U+0000-U+001F, U+007F), slash,
+ * backslash or replacement character, not "." or "..", and none of the
+ * REFUSED_SEGMENT_RULES.
  */
 export function validSegment(segment: string): boolean {
   return (
     segment !== "" &&
+    Buffer.byteLength(segment, "utf8") <= MAX_SEGMENT_BYTES &&
     segment.isWellFormed() &&
     segment !== "." &&
     segment !== ".." &&
@@ -139,17 +144,16 @@ export interface HeldEntry {
   readonly handle?: FileHandle;
 }
 
-/**
- * Every entry beneath `dir` in path order, never following a symlink; a
- * folder is yielded, open, before its contents. Dot entries are skipped
- * unless `includeDot(rel)`; an invalid name, a path over 4096 bytes or an
- * unopenable folder is "special".
- */
-export async function* heldEntries(
-  dir: FileHandle,
-  prefix: string,
-  includeDot: (rel: string) => boolean,
-): AsyncIterable<HeldEntry> {
+/** A folder the walk has listed and not finished: its sorted children and the next one to visit. */
+interface Frame {
+  readonly dir: FileHandle;
+  readonly prefix: string;
+  readonly children: readonly { readonly name: string; readonly kind: "dir" | "file" | "special" }[];
+  next: number;
+}
+
+/** Lists a held folder's children in path order (a folder sorts as its name plus "/"). */
+async function frameOf(dir: FileHandle, prefix: string): Promise<Frame> {
   const children: { name: string; key: string; kind: "dir" | "file" | "special" }[] = [];
   const listing = await opendir(procPath(dir));
   for await (const dirent of listing) {
@@ -157,32 +161,66 @@ export async function* heldEntries(
     children.push({ name: dirent.name, key: kind === "dir" ? `${dirent.name}/` : dirent.name, kind });
   }
   children.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-  for (const child of children) {
-    const rel = prefix === "" ? child.name : `${prefix}/${child.name}`;
-    const base = { rel, name: child.name, parent: dir };
-    if (child.name.startsWith(".") && !includeDot(rel)) continue;
-    // A path parseRel refuses (over 4096 bytes) could never be asked for: special, like an invalid name.
-    if (!validSegment(child.name) || child.kind === "special" || parseRel(rel) !== rel) {
-      yield { ...base, kind: "special" };
-      continue;
+  return { dir, prefix, children, next: 0 };
+}
+
+/**
+ * Every entry beneath `dir` in path order, never following a symlink; a
+ * folder is yielded, open, before its contents. Dot entries are skipped
+ * unless `includeDot(rel)`. An invalid name, an unopenable folder, or a path
+ * `parseRel` refuses once `under` (the root-relative path of `dir`) is
+ * prepended (over 4096 bytes or MAX_DEPTH segments) is "special" and never
+ * opened, so a walk holds at most MAX_DEPTH folders open. Iterative, with an
+ * explicit stack: an entry at any depth costs one step (TASK-026).
+ */
+export async function* heldEntries(
+  dir: FileHandle,
+  prefix: string,
+  includeDot: (rel: string) => boolean,
+  under = "",
+): AsyncIterable<HeldEntry> {
+  const stack: Frame[] = [await frameOf(dir, prefix)];
+  try {
+    for (let top = stack.at(-1); top !== undefined; top = stack.at(-1)) {
+      const child = top.children[top.next];
+      top.next += 1;
+      if (child === undefined) {
+        stack.pop();
+        if (top.dir !== dir) await closeQuietly(top.dir);
+        continue;
+      }
+      const rel = top.prefix === "" ? child.name : `${top.prefix}/${child.name}`;
+      const base = { rel, name: child.name, parent: top.dir };
+      if (child.name.startsWith(".") && !includeDot(rel)) continue;
+      const full = under === "" ? rel : `${under}/${rel}`;
+      // A path parseRel refuses could never be asked for: special, like an invalid name.
+      if (!validSegment(child.name) || child.kind === "special" || parseRel(full) !== full) {
+        yield { ...base, kind: "special" };
+        continue;
+      }
+      if (child.kind === "file") {
+        yield { ...base, kind: "file" };
+        continue;
+      }
+      let sub: FileHandle;
+      try {
+        sub = await openFolder(top.dir, child.name);
+      } catch (error) {
+        const code = errorCode(error);
+        if (code !== "ENOENT" && code !== "ENOTDIR") yield { ...base, kind: "special" };
+        continue;
+      }
+      let held = false;
+      try {
+        yield { ...base, kind: "folder", handle: sub };
+        stack.push(await frameOf(sub, rel));
+        held = true;
+      } finally {
+        // Not on the stack when the consumer stopped at this folder or its listing failed.
+        if (!held) await closeQuietly(sub);
+      }
     }
-    if (child.kind === "file") {
-      yield { ...base, kind: "file" };
-      continue;
-    }
-    let sub: FileHandle | undefined;
-    try {
-      sub = await openFolder(dir, child.name);
-    } catch (error) {
-      const code = errorCode(error);
-      if (code !== "ENOENT" && code !== "ENOTDIR") yield { ...base, kind: "special" };
-      continue;
-    }
-    try {
-      yield { ...base, kind: "folder", handle: sub };
-      yield* heldEntries(sub, rel, includeDot);
-    } finally {
-      await closeQuietly(sub);
-    }
+  } finally {
+    for (const frame of stack) if (frame.dir !== dir) await closeQuietly(frame.dir);
   }
 }

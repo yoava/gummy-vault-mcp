@@ -110,7 +110,9 @@ The server has one mode, HTTP, and no optional modules.
   extension, spaces before its dot included (`CON`, `NUL.md`, `NUL .md`,
   `COM1`, `LPT²`, `CONIN$`), or is spelled like an 8.3
   short name (`PROGRA~1`); such a file is never served, written, listed or
-  searched, and a folder holding one is neither moved nor deleted.
+  searched, and a folder holding one is neither moved nor deleted. The same
+  holds for a segment over 255 UTF-8 bytes and for a path over 32 segments
+  or 4096 bytes: a deeper folder is neither listed nor searched.
 - **Runs:** when `http.socketGroup` is a name, `getent group <name>` at
   load; with writes on, `mv` to move files; with writes on, or when a
   rule selects by `gitCrypt`, and only when a `.git` entry exists at the
@@ -159,9 +161,16 @@ missing or failing `git` there refuses every write.
   `content`, or an attachment from `bytes` (see Uploads below).
 - Write refusals reveal, at names the caller supplied, what the caller may
   not see: a file at a create or move target; a file where the caller named
-  a folder in a create or move path; that a folder being moved or deleted
-  holds a file hidden from the caller; and that a folder over the entry or
-  size bound of a move or delete exists.
+  a folder in a create or move path; and that a folder being moved or
+  deleted holds a file hidden from the caller. A move or delete of a folder
+  holding more than `bounds.searchFiles` entries answers "not found", as
+  the count includes entries hidden from the caller.
+- No write makes or moves anything to a path whose absolute form, with
+  `/.gitattributes` appended and room for its `.trash/` path (33 bytes
+  longer), exceeds 4095 bytes; such a write is refused as "not found".
+  A note made outside the server within 33 bytes of that limit cannot be
+  deleted through the server; move it to a shorter path outside the
+  server.
 - `move` (also rename) never replaces an existing path, never copies
   across file systems, and keeps a file's type: `a.md` cannot become
   `a.txt`. `delete` moves the file or folder to

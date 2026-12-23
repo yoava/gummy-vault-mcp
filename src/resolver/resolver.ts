@@ -12,6 +12,7 @@ import {
 } from "./fd.js";
 import { fileFlags } from "../fs/flags.js";
 import { hostRootType, type RootType } from "../fs/root-type.js";
+import { MAX_DEPTH } from "../view/path.js";
 
 export { segmentsOf, validSegment } from "./fd.js";
 
@@ -87,7 +88,8 @@ export class LinuxResolver implements StatusResolver {
 
   async openStatus(rel: string, maxBytes: number): Promise<OpenStatus> {
     const segments = segmentsOf(rel);
-    if (segments === undefined || !Number.isSafeInteger(maxBytes) || maxBytes < 0) {
+    // Deeper than any path a caller may name or the walk serves (TASK-026).
+    if (segments === undefined || segments.length > MAX_DEPTH || !Number.isSafeInteger(maxBytes) || maxBytes < 0) {
       return { ok: false, reason: "outside-root" };
     }
     const flags = fileFlags();

@@ -16,6 +16,7 @@ import { createFlags, dirFlags, fileFlags } from "../fs/flags.js";
 import { hostRootType, type RootType } from "../fs/root-type.js";
 import type { FileFacts } from "../contracts.js";
 import { readChecked, type OpenStatus } from "../resolver/resolver.js";
+import { parsePath, parseRel } from "../view/path.js";
 import { revisionOf } from "./revision.js";
 
 /** Why a write did not happen; the vault is unchanged in every case. */
@@ -108,6 +109,15 @@ export interface WriterOptions {
 }
 
 const DEFAULT_MV = ["/usr/bin/mv", "/bin/mv"];
+/**
+ * Most bytes of the absolute path of anything a write makes or moves, with
+ * room for a `.gitattributes` beneath it: PATH_MAX less its NUL, so every
+ * path the git-crypt probes stat stays openable by name (TASK-026).
+ */
+const MAX_ABSOLUTE_BYTES = 4095;
+const ATTRIBUTES = "/.gitattributes";
+/** Bytes a delete puts before a path: `.trash/` (7), a `trashStamp` (25), `/` (1). */
+const TRASH_PREFIX_BYTES = 33;
 /** Never replace, never fall back to copying across file systems, the target is never a folder to move into. */
 const MV_FLAGS = ["--update=none-fail", "--no-copy", "-T"];
 const run = promisify(execFile);
@@ -204,6 +214,7 @@ export class LinuxWriter {
   async create(rel: string, bytes: Uint8Array, approve: ApproveFolders = allowAll): Promise<Written<{ revision: string }>> {
     return this.#attempt<{ revision: string }>(async () => {
       const { folders, name } = split(rel);
+      this.#bounded([rel]);
       const from = await this.#firstMissing(this.rootHandle, folders);
       const refusal = await approve(prefixes(folders, from));
       if (refusal !== undefined) return { ok: false, reason: "refused", refusal };
@@ -300,6 +311,7 @@ export class LinuxWriter {
       const sourceParent = await this.#openFolders(this.rootHandle, source.folders);
       try {
         const inspected = await this.#inspect(sourceParent, source.name, from, inspection);
+        this.#bounded(beneath(to, inspected.touched));
         const firstMissing = await this.#firstMissing(this.rootHandle, target.folders);
         const refusal = await approve({ ...inspected.touched, made: prefixes(target.folders, firstMissing) });
         if (refusal !== undefined) return { ok: false, reason: "refused", refusal };
@@ -340,7 +352,9 @@ export class LinuxWriter {
       try {
         const inspected = await this.#inspect(sourceParent, source.name, rel, inspection);
         // Named before the policy decides, so it judges the path the rename will use (TASK-022).
-        const stamp = `${now.toISOString().replace(/[-:]|\.\d+/gu, "")}-${randomBytes(4).toString("hex")}`;
+        const stamp = trashStamp(now);
+        // Two segments deeper than the source: never served, so only the byte bound applies.
+        this.#bounded(beneath(`.trash/${stamp}/${rel}`, inspected.touched), false);
         const refusal = await approve({ ...inspected.touched, made: [], trash: `.trash/${stamp}/${rel}` });
         if (refusal !== undefined) return { ok: false, reason: "refused", refusal };
         const made: Made[] = [];
@@ -408,6 +422,20 @@ export class LinuxWriter {
     } catch (error) {
       if (errorCode(error) === "ENOENT") return;
       await remove(path);
+    }
+  }
+
+  /**
+   * Refuses, like a path `parseRel` refuses, unless each of `rels` is one
+   * (any depth unless `served`) and its absolute path with
+   * `/.gitattributes` appended fits MAX_ABSOLUTE_BYTES. A served path also
+   * keeps room for a delete's `.trash/<stamp>/` prefix, so every path a
+   * write makes stays deletable.
+   */
+  #bounded(rels: readonly string[], served = true): void {
+    const room = MAX_ABSOLUTE_BYTES - Buffer.byteLength(this.root, "utf8") - 1 - ATTRIBUTES.length - (served ? TRASH_PREFIX_BYTES : 0);
+    for (const rel of rels) {
+      if ((served ? parseRel(rel) : parsePath(rel)) !== rel || Buffer.byteLength(rel, "utf8") > room) throw new Refusal("outside-root");
     }
   }
 
@@ -545,7 +573,7 @@ export class LinuxWriter {
         return { touched: { kind: "file", entries: [], ...touched }, dev, ino, folder: false };
       }
       const entries: { rel: string; kind: "file" | "folder" }[] = [];
-      for await (const entry of heldEntries(handle, "", () => true)) {
+      for await (const entry of heldEntries(handle, "", () => true, rel)) {
         checkpoint?.();
         if (entries.length >= maxEntries) throw new Refusal("too-large");
         if (entry.kind === "special") throw new Refusal("special");
@@ -604,11 +632,35 @@ export class LinuxWriter {
       child.once("close", resolve);
     });
     if (code === 0) return;
-    if (code === 1 && stderr.includes("not replacing")) throw new Refusal("exists");
-    if (code === 1 && stderr.includes("No such file or directory")) throw new Refusal("missing");
+    const reason = code === 1 ? mvFailure(stderr) : undefined;
+    if (reason !== undefined) throw new Refusal(reason);
     // Anything else, a cross-device move included (never copied), fails closed.
     throw new Error("mv failed");
   }
+}
+
+/** The `.trash/` folder name of a delete: UTC time to the second, then 8 random hex digits, 25 bytes. */
+export function trashStamp(now: Date): string {
+  return `${now.toISOString().replace(/[-:]|\.\d+/gu, "")}-${randomBytes(4).toString("hex")}`;
+}
+
+/**
+ * What a failed mv's message (`LC_ALL=C`) says, read only where no file name
+ * can reach: the message after the program name, for "not replacing", and the
+ * error text after the last quoted name, for "No such file or directory". A
+ * name is always quoted, in `'` (any `'` in it escaped) or, when it holds a
+ * `'` and no `"`, in `"`, and the error text comes last, so a name holding
+ * either phrase changes nothing. Undefined for any other failure.
+ */
+export function mvFailure(stderr: string): "exists" | "missing" | undefined {
+  const line = stderr.trimEnd();
+  // The program name is the mv path this server passed, which holds no ": ".
+  const colon = line.indexOf(": ");
+  if (colon === -1) return undefined;
+  const message = line.slice(colon + 2);
+  if (message.startsWith("not replacing ")) return "exists";
+  // A message ending in a name ends in a quote character, never in this text.
+  return /['"]: No such file or directory$/u.test(message) ? "missing" : undefined;
 }
 
 /** The first candidate whose mv accepts --update=none-fail and --no-copy (GNU coreutils 9.5 or later). */
@@ -665,6 +717,11 @@ async function unmake(made: Made[]): Promise<void> {
 /** Relative paths (from the root) of `folders[from..]`, each with its parents. */
 function prefixes(folders: readonly string[], from: number): string[] {
   return folders.slice(from).map((_, index) => folders.slice(0, from + index + 1).join("/"));
+}
+
+/** `top` and, beneath it, every entry a move or delete takes there. */
+function beneath(top: string, touched: Omit<Touched, "made">): string[] {
+  return [top, ...touched.entries.map((entry) => `${top}/${entry.rel}`)];
 }
 
 function joinRel(base: string | undefined, folders: readonly string[]): string {

@@ -1039,3 +1039,31 @@ describe("TASK-022: both ends of a move or delete, as git sees them", () => {
     expect(await facts.ignored([TRASHED])).toEqual(new Set());
   });
 });
+
+describe("TASK-026 AC-3: the git-crypt mention scan past PATH_MAX", () => {
+  /** Makes `depth` nested folders named `segment` under `dir` by relative steps, so no absolute path is ever named; `inner` runs in the deepest. */
+  const chain = (dir: string, segment: string, depth: number, inner: string): void => {
+    const steps = Array.from({ length: depth }, () => `mkdir ${segment} && cd ${segment}`).join(" && ");
+    execFileSync("/bin/sh", ["-c", `cd "$1" && ${steps} && ${inner}`, "sh", dir]);
+  };
+  /** Removes a chain made by `chain`, one level at a time from the top, through relative paths only. */
+  const unchain = (dir: string, segment: string): void => {
+    const s = segment;
+    execFileSync("/bin/sh", ["-c", `cd "$1" && while [ -d ${s} ]; do if [ -d ${s}/${s} ]; then mv ${s}/${s} t && rm -f ${s}/.gitattributes && rmdir ${s} && mv t ${s}; else rm -f ${s}/.gitattributes && rmdir ${s}; fi; done`, "sh", dir]);
+  };
+
+  it("TASK-026 AC-3: a folder too long to open by name is skipped, as the resolver serves nothing there", async () => {
+    const dir = await freshDir("past-path-max");
+    const segment = "c".repeat(203);
+    // 20 segments: a path parseRel accepts (4079 bytes), whose absolute form passes PATH_MAX on Linux and macOS.
+    chain(dir, segment, 20, "printf '* filter=git-crypt\\n' > .gitattributes");
+    try {
+      expect(Buffer.byteLength(dir) + 1 + 20 * 204 - 1).toBeGreaterThan(4095);
+      const store = new FactStore({ root: dir, maxContentBytes: BOUND, git: scratch.git, now: later });
+      expect(await store.coverage(["a.md"])).toEqual({ covered: new Map([["a.md", false]]), probeError: undefined });
+      expect(await store.probe()).toBeUndefined();
+    } finally {
+      unchain(dir, segment);
+    }
+  });
+});

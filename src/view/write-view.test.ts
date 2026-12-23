@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -784,14 +784,104 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     expect(await writes.delete(alice, { path: "moved" })).toMatchObject({ ok: true });
   });
 
-  it("ADR-003 review3 F6 (PRD-001.R52): a move or delete inspects at most bounds.searchFiles entries", async () => {
-    const { writes } = await setup([ALL], { bounds: { searchFiles: 1 } });
-    const limited = { ok: false, outcome: "limit", message: FILE_LIMIT };
-    // notes holds a.md, sub and sub/b.md.
-    expect(await writes.move(alice, { path: "notes", to: "moved" })).toEqual(limited);
-    expect(await writes.delete(alice, { path: "notes" })).toEqual(limited);
+  it("ADR-003 review3 F6 (PRD-001.R52), TASK-026 AC-4: a move or delete inspects at most bounds.searchFiles entries, and past them answers not found", async () => {
+    const { writes, audit } = await setup([ALL], { bounds: { searchFiles: 1 } });
+    // notes holds a.md, sub and sub/b.md: past the bound, whatever is hidden there, the answer tells no count.
+    expect(await writes.move(alice, { path: "notes", to: "moved" })).toEqual(NOT_FOUND);
+    expect(await writes.delete(alice, { path: "notes" })).toEqual(NOT_FOUND);
+    expect(audit.records.map((record) => [record.reason, record.pathHash !== undefined])).toEqual([
+      ["file-limit", true],
+      ["file-limit", true],
+    ]);
     expect(await read("notes/a.md")).toBe("alpha\nbeta\n");
     expect(await writes.move(alice, { path: "notes/sub", to: "moved" })).toMatchObject({ ok: true });
+  });
+
+  it("TASK-026 AC-4: the entry bound gives no count of hidden entries: adding notes until it passes changes no answer", async () => {
+    await mkdir(join(root, "box"));
+    await writeFile(join(root, "box", "h1.md"), "h");
+    await writeFile(join(root, "box", "v1.md"), "v");
+    const { writes } = await setup([{ issuer: ISSUER, subject: "alice", tools: ["*"], paths: ["**", "!box/h*"] }], { bounds: { searchFiles: 2 } });
+    const answers = async (): Promise<string> =>
+      JSON.stringify([await writes.move(alice, { path: "box", to: "moved" }), await writes.delete(alice, { path: "box" })]);
+    // Within the bound the hidden h1.md refuses the folder; one note more passes the bound, which once answered "file limit reached".
+    const within = await answers();
+    expect(JSON.parse(within)).toEqual([NOT_FOUND, NOT_FOUND]);
+    expect(await writes.create(alice, { path: "box/v2.md", content: "v" })).toMatchObject({ ok: true });
+    expect(await answers()).toBe(within);
+    expect(await read("box/h1.md")).toBe("h");
+  });
+
+  it("TASK-026 AC-1: move and delete answer byte-equal for a hidden folder and a missing one, a 300-byte segment included", async () => {
+    await mkdir(join(root, ".obsidian"));
+    await mkdir(join(root, "secret", "inner"), { recursive: true });
+    await writeFile(join(root, "secret", "inner", "s.md"), "s");
+    const long = "x".repeat(300);
+    const { writes, audit } = await setup([{ issuer: ISSUER, subject: "alice", tools: ["*"], paths: ["**", "!secret/", "!gone/"] }]);
+    const del = (path: string) => (): Promise<unknown> => writes.delete(alice, { path });
+    const move = (path: string, to: string) => (): Promise<unknown> => writes.move(alice, { path, to });
+    // Each pair: a path through a folder that exists, then the same through one that does not.
+    const pairs: [string, () => Promise<unknown>, () => Promise<unknown>][] = [
+      ["dot folder", del(`.obsidian/${long}`), del(`.gone/${long}`)],
+      ["hidden folder", del(`secret/${long}`), del(`gone/${long}`)],
+      ["hidden subfolder", del(`secret/inner/${long}`), del(`gone/inner/${long}`)],
+      ["visible folder", del(`notes/${long}`), del(`nothere/${long}`)],
+      ["hidden source", move(`secret/inner/${long}`, "m.md"), move(`gone/inner/${long}`, "m.md")],
+      ["long target", move("notes/a.md", `secret/${long}/a.md`), move("notes/a.md", `gone/${long}/a.md`)],
+      ["target to make", move("notes/a.md", "secret/inner/new/a.md"), move("notes/a.md", "gone/inner/new/a.md")],
+      ["target under a file", move("notes/a.md", "secret/inner/s.md/a.md"), move("notes/a.md", "gone/inner/s.md/a.md")],
+      ["dot target", move("notes/a.md", ".obsidian/x/a.md"), move("notes/a.md", ".gone/x/a.md")],
+    ];
+    for (const [name, present, absent] of pairs) {
+      const answer = JSON.stringify(await present());
+      expect(answer, name).toBe(JSON.stringify(await absent()));
+      expect(JSON.parse(answer), name).toEqual(NOT_FOUND);
+    }
+    expect(audit.records.filter((record) => record.pathHash === undefined)).toEqual([]);
+    expect(await read("notes/a.md")).toBe("alpha\nbeta\n");
+    expect(await read("secret/inner/s.md")).toBe("s");
+  });
+
+  it.skipIf(process.getuid?.() === 0)("TASK-026 AC-1: an open the server may not make before the decision answers as missing, audited with the path hash", async () => {
+    await mkdir(join(root, "secret", "inner"), { recursive: true });
+    await chmod(join(root, "secret", "inner"), 0o000);
+    try {
+      const { writes, audit } = await setup([{ issuer: ISSUER, subject: "alice", tools: ["*"], paths: ["**", "!secret/", "!gone/"] }]);
+      expect(await writes.delete(alice, { path: "secret/inner/x.md" })).toEqual(NOT_FOUND);
+      expect(await writes.delete(alice, { path: "gone/inner/x.md" })).toEqual(NOT_FOUND);
+      expect(await writes.move(alice, { path: "notes/a.md", to: "secret/inner/x/a.md" })).toEqual(NOT_FOUND);
+      const [probe] = audit.records;
+      expect(probe).toMatchObject({ outcome: "unavailable", reason: "error", pathHash: expect.any(String) as string });
+    } finally {
+      await chmod(join(root, "secret", "inner"), 0o755);
+    }
+  });
+
+  it("TASK-026 AC-2: a write path deeper than 32 segments is refused as not found", async () => {
+    const { writes } = await setup();
+    const deep = (depth: number): string => [...Array.from({ length: depth - 1 }, () => "d"), "x.md"].join("/");
+    expect(await writes.create(alice, { path: deep(33), content: "x" })).toEqual(NOT_FOUND);
+    expect(await writes.move(alice, { path: "notes/a.md", to: deep(33) })).toEqual(NOT_FOUND);
+    expect(await writes.create(alice, { path: deep(32), content: "x" })).toMatchObject({ ok: true });
+    expect(await read(deep(32))).toBe("x");
+  });
+
+  it("TASK-026 AC-3: a note at depth 32 and one at the byte bound are created, then deleted", async () => {
+    const { writes } = await setup();
+    const deep = [...Array.from({ length: 31 }, () => "d"), "x.md"].join("/");
+    // The longest path a write makes: the absolute path, a delete's 33-byte trash prefix and /.gitattributes fit 4095 bytes.
+    const room = 4095 - Buffer.byteLength(root) - 1 - "/.gitattributes".length - 33;
+    const long = (length: number): string => {
+      const folders = Math.floor((length - 4) / 201);
+      return [...Array.from({ length: folders }, () => "l".repeat(200)), "x".repeat(length - 201 * folders - 3) + ".md"].join("/");
+    };
+    expect(Buffer.byteLength(long(room))).toBe(room);
+    expect(await writes.create(alice, { path: long(room + 1), content: "x" })).toEqual(NOT_FOUND);
+    for (const path of [deep, long(room)]) {
+      expect(await writes.create(alice, { path, content: "x" }), path).toMatchObject({ ok: true });
+      expect(await writes.delete(alice, { path }), path).toMatchObject({ ok: true });
+      await expect(readFile(join(root, path))).rejects.toMatchObject({ code: "ENOENT" });
+    }
   });
 
   it("PRD-001.R65 review: html, svg and css written from content or by an edit hold nothing that runs script", async () => {

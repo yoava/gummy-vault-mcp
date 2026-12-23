@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mountId, procPath } from "../resolver/fd.js";
 import { LinuxResolver } from "../resolver/resolver.js";
-import { LinuxWriter, type Approve, type Touched, type WriterOptions } from "./writer.js";
+import { LinuxWriter, mvFailure, trashStamp, type Approve, type Touched, type WriterOptions } from "./writer.js";
 import { EXT4, heldPaths, V9FS, wsl2RootType } from "../fs/testing.js";
 
 const linux = process.platform === "linux";
@@ -32,6 +32,49 @@ const sha = (text: string): string => createHash("sha256").update(text).digest("
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
 const allow: Approve = () => Promise.resolve(undefined);
 const strace = linux && existsSync("/usr/bin/strace");
+/** A path of exactly `length` bytes: 200-byte folders, then a last segment of `leaf` padded with "x" (TASK-026). */
+const pathOf = (length: number, leaf = ".md"): string => {
+  const folders = Math.floor((length - leaf.length - 1) / 201);
+  return [...Array.from({ length: folders }, () => "d".repeat(200)), "x".repeat(length - 201 * folders - leaf.length) + leaf].join("/");
+};
+/** A path `depth` segments deep ending in `leaf`. */
+const depthOf = (depth: number, leaf = "x.md"): string => [...Array.from({ length: depth - 1 }, () => "d"), leaf].join("/");
+
+describe("TASK-026 AC-5: mv's failure message", () => {
+  it("TASK-026 AC-5: only the message after the program name and the error text after the last ': ' map a failure", () => {
+    expect(mvFailure("/usr/bin/mv: not replacing '/proc/self/fd/4/b.md'\n")).toBe("exists");
+    expect(mvFailure("/usr/bin/mv: cannot stat '/proc/self/fd/3/a.md': No such file or directory\n")).toBe("missing");
+    expect(mvFailure("mv: cannot move '/proc/self/fd/3/a' to '/proc/self/fd/4/b': No such file or directory")).toBe("missing");
+    // GNU mv puts a name holding ' and no " in double quotes.
+    expect(mvFailure(`/usr/bin/mv: cannot stat "/proc/self/fd/3/it's.md": No such file or directory\n`)).toBe("missing");
+    expect(mvFailure(`mv: cannot move "/proc/self/fd/3/it's" to "/proc/self/fd/4/b's": No such file or directory`)).toBe("missing");
+    // A caller's file name holding either phrase changes nothing.
+    for (const stderr of [
+      "/usr/bin/mv: cannot move '/proc/self/fd/3/not replacing' to '/proc/self/fd/4/b': Permission denied",
+      "/usr/bin/mv: cannot move '/proc/self/fd/3/No such file or directory' to '/proc/self/fd/4/b': Permission denied",
+      "/usr/bin/mv: cannot move '/proc/self/fd/3/a'\\'': No such file or directory' to '/proc/self/fd/4/b': Invalid argument",
+      "/usr/bin/mv: cannot move '/proc/self/fd/3/a' to '/proc/self/fd/4/b': No such file or directory'",
+      `/usr/bin/mv: cannot move '/proc/self/fd/3/a": No such file or directory' to '/proc/self/fd/4/b': Permission denied`,
+      `/usr/bin/mv: cannot move "/proc/self/fd/3/it's: No such file or directory" to '/proc/self/fd/4/b': Invalid argument`,
+      `/usr/bin/mv: cannot move '/proc/self/fd/3/a' to "/proc/self/fd/4/b's: No such file or directory"`,
+      "No such file or directory",
+      "",
+    ]) {
+      expect(mvFailure(stderr), stderr).toBeUndefined();
+    }
+  });
+});
+
+describe("TASK-026 AC-3: the trash stamp", () => {
+  it("TASK-026 AC-3: a trash stamp is 25 bytes, so a delete's .trash/<stamp>/ prefix is the 33 bytes the served bound reserves", () => {
+    for (const now of [new Date(0), new Date("2026-12-23T10:20:30.456Z"), new Date("9999-12-31T23:59:59.999Z")]) {
+      const stamp = trashStamp(now);
+      expect(stamp).toMatch(/^\d{8}T\d{6}Z-[0-9a-f]{8}$/u);
+      expect(Buffer.byteLength(stamp)).toBe(25);
+      expect(Buffer.byteLength(`.trash/${stamp}/`)).toBe(33);
+    }
+  });
+});
 
 describe.skipIf(!linux)("writer on Linux", () => {
   let base: string;
@@ -529,6 +572,56 @@ describe.skipIf(!linux)("writer on Linux", () => {
     await expect(LinuxWriter.create(root, { mv: ["/nonexistent/mv", "/bin/true"] })).rejects.toThrow(
       "writes need GNU coreutils mv with --update=none-fail",
     );
+  });
+
+  it("TASK-026 AC-5: an mv failure whose message carries the phrases only in file names fails closed", async () => {
+    const lying = join(base, "mv-lying");
+    await writeFile(
+      lying,
+      `#!/bin/sh\ncase "$*" in *--version*) exec /usr/bin/mv "$@";; esac\necho "mv: cannot move '/proc/self/fd/3/not replacing' to '/proc/self/fd/4/No such file or directory': Permission denied" >&2\nexit 1\n`,
+    );
+    await chmod(lying, 0o755);
+    const w = await make({ mv: [lying] });
+    await expect(w.move("notes/a.md", "m.md", allow)).rejects.toThrow("mv failed");
+    expect(await read("notes/a.md")).toBe("alpha");
+  });
+
+  it("TASK-026 AC-3: every path a write makes or moves keeps root, path, a delete's 33-byte trash prefix and /.gitattributes within 4095 bytes", async () => {
+    const w = await make();
+    const room = 4095 - Buffer.byteLength(root) - 1 - "/.gitattributes".length - 33;
+    const refused = { ok: false, reason: "outside-root" };
+    expect(Buffer.byteLength(pathOf(room))).toBe(room);
+    let before = await tree();
+    expect(await w.create(pathOf(room + 1), bytes("x"))).toEqual(refused);
+    expect(await tree()).toEqual(before);
+    expect(await w.create(pathOf(room), bytes("x"))).toMatchObject({ ok: true });
+    // A moved folder: its deepest entry, sub/b.md, is the one past the bound.
+    const target = (length: number): string => pathOf(length, "t");
+    before = await tree();
+    expect(await w.move("notes", target(room - "/sub/b.md".length + 1), allow)).toEqual(refused);
+    expect(await tree()).toEqual(before);
+    expect(await w.move("notes", target(room - "/sub/b.md".length), allow)).toEqual({ ok: true });
+    expect(await read(`${target(room - "/sub/b.md".length)}/sub/b.md`)).toBe("beta");
+    // A delete makes .trash/<stamp>/<path>, 33 bytes longer: the longest path a write makes stays deletable.
+    const trashed = await w.trash(pathOf(room), allow);
+    expect(trashed).toMatchObject({ ok: true });
+    expect(trashed.ok && Buffer.byteLength(trashed.trash)).toBe(room + 33);
+    expect(trashed.ok && (await read(trashed.trash))).toBe("x");
+  });
+
+  it("TASK-026 AC-2: no write makes a path deeper than 32 segments, and a folder holding one is never moved", async () => {
+    const w = await make();
+    const refused = { ok: false, reason: "outside-root" };
+    expect(await w.create(depthOf(33), bytes("x"))).toEqual(refused);
+    expect(await w.create(depthOf(32), bytes("x"))).toMatchObject({ ok: true });
+    // notes/sub/b.md lands two segments beneath the target.
+    expect(await w.move("notes", depthOf(31, "t"), allow)).toEqual(refused);
+    expect(await w.move("notes", depthOf(30, "t"), allow)).toEqual({ ok: true });
+    // Made beside the server: the walk of a source stops at depth 32 and refuses the rest as special.
+    await mkdir(join(root, ...depthOf(34, "e").split("/")), { recursive: true });
+    const before = await tree();
+    expect(await w.trash("d", allow)).toEqual({ ok: false, reason: "special" });
+    expect(await tree()).toEqual(before);
   });
 
   it.skipIf(!strace)("ADR-002: mv --update=none-fail refuses with renameat2(RENAME_NOREPLACE)", async () => {

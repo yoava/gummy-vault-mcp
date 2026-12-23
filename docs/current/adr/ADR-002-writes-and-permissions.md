@@ -135,10 +135,19 @@ A grant names its identity by `subject` or by `email`: the token's
 One grant's paths must cover every path an operation touches (both ends
 of a move, every descendant of a folder), exclusions winning as for reads.
 Writes keep the read view: no hidden segment, allowlisted types, the file
-size bound, regular files with one link. Writes are off unless
-`writes: true` (R33). Every write is audited with path, move target, bytes
-and outcome, never content; a write that committed but failed to audit is
-reported to the caller as committed, with the audit failure flagged.
+size bound, regular files with one link, segments of at most 255 UTF-8
+bytes and paths of at most 32 segments. Every path a write makes or moves
+(each entry of a moved folder, a delete's `.trash/` path) keeps its
+absolute form with `/.gitattributes` appended within 4095 bytes; a path a
+create or move makes also keeps room for the 33 bytes a delete puts before
+it, so it stays deletable. Until the policy has allowed a write (for an
+edit, judged its file), any failure but a limit answers as a missing
+path, and past `bounds.searchFiles` entries a folder move or delete
+answers not found, so neither tells what lies at a hidden path. Writes
+are off unless `writes: true` (R33). Every write is audited with path,
+move target, bytes and outcome, never content; a write that committed but
+failed to audit is reported to the caller as committed, with the audit
+failure flagged.
 
 Per connection and choice at sign-in, later: Cloudflare Access's consent
 page offers no scope choice and its token names the user, not the

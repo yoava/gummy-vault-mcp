@@ -154,6 +154,12 @@ Highest first. An item leaves in the commit that does it.
     - Low: the write check keeps git discovery cached, so a `.git` made
       at the root while a repository above is cached is seen only after
       a restart (TASK-022).
+    - Low: a file whose absolute path exceeds 4095 bytes, made outside
+      the server, is listed but never read (the kernel path check fails),
+      and in a vault outside git a `coverage` batch holding it answers
+      unknown for every path and drops the cached repository, so the next
+      call rescans (`src/policy/facts.ts` `#noRepoChanged`); walk it as
+      special (TASK-026).
     - Low: a PDF offset with a leading `+` is accepted by `parseInt`
       (`src/upload/pdf.ts:242-250`); check what PDF.js does.
     - Low: no tests for `includeIf` configuration changes or a
@@ -164,19 +170,13 @@ Highest first. An item leaves in the commit that does it.
       nor `--prev-config` checks no widenings and only warns
       (`src/cli.ts:309`); refusing it would fail closed.
 14. Other-family security review owed (each had a Fable review): TASK-005
-    S2, TASK-007, TASK-012, TASK-014 to TASK-025. Codex reviewed the 0.4.0
+    S2, TASK-007, TASK-012, TASK-014 to TASK-026. Codex reviewed the 0.4.0
     range for documentation, tests and correctness, and declined vulnerability
     discovery; Gemini reviewed the HTTP entry of 0.4.0 (its two Lows fixed
     in TASK-025) and owes the path, policy and upload components.
 15. Findings of the Claude-only security reviews of 0.4.0 (2026-12-23),
-    fixed on unmerged branches, each owing its tier-1 review and the
+    fixed on an unmerged branch that owes its tier-1 review and the
     owner's answers on the limits it adds:
-    - TASK-026, branch `r05-path-bounds`: `move` and `delete` probes tell
-      a hidden folder from a missing one through an over-long segment
-      (Medium); a deep folder chain makes every `list` and `search` time
-      out (Medium); a moved chain past `PATH_MAX` turns off writes outside
-      git; the entry bound counts hidden entries. Bound creates so every
-      created file can be trashed.
     - TASK-027, branch `r05-policy-fold`: on a casefold folder, limits,
       denies and the dot rule miss kernel-equal spellings (Medium); a limit
       keeps actions for a caller named only by folded email; `?` misses an

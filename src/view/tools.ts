@@ -14,6 +14,7 @@ import type { Writer } from "../write/writer.js";
 import { FileAccess, type FactsSource } from "./access.js";
 import { CallerView, INVALID, type Handled, type Trail } from "./caller-view.js";
 import { LimitError } from "./deadline.js";
+import { parseFolder } from "./path.js";
 import { WriteView, type CryptGuard } from "./write-view.js";
 
 export const FORBIDDEN = "forbidden";
@@ -79,6 +80,7 @@ export function createTools(options: ToolsOptions): Tools {
   async function run<T>(
     caller: Identity,
     tool: ToolName,
+    args: PathArgs,
     handle: (signal: AbortSignal) => Promise<Handled<T>>,
   ): Promise<ToolResult<T>> {
     // No change is made once its record could not be kept (ADR-002).
@@ -94,7 +96,7 @@ export function createTools(options: ToolsOptions): Tools {
       try {
         handled = await handle(AbortSignal.timeout(bounds.timeMs));
       } catch (error) {
-        handled = failure(error);
+        handled = failure(error, args);
       }
     }
     let result: ToolResult<T>;
@@ -134,17 +136,17 @@ export function createTools(options: ToolsOptions): Tools {
       return result;
     };
     writes = {
-      create: (caller, args) => serial(() => run(caller, "create", () => writeView.create(caller, args))),
-      edit: (caller, args) => serial(() => run(caller, "edit", () => writeView.edit(caller, args))),
-      move: (caller, args) => serial(() => run(caller, "move", (signal) => writeView.move(caller, args, signal))),
-      delete: (caller, args) => serial(() => run(caller, "delete", (signal) => writeView.delete(caller, args, signal))),
+      create: (caller, args) => serial(() => run(caller, "create", args, () => writeView.create(caller, args))),
+      edit: (caller, args) => serial(() => run(caller, "edit", args, () => writeView.edit(caller, args))),
+      move: (caller, args) => serial(() => run(caller, "move", args, (signal) => writeView.move(caller, args, signal))),
+      delete: (caller, args) => serial(() => run(caller, "delete", args, (signal) => writeView.delete(caller, args, signal))),
     };
   }
 
   return {
-    list: (caller, args) => run(caller, "list", (signal) => view.list(caller, args, signal)),
-    search: (caller, args) => run(caller, "search", (signal) => view.search(caller, args, signal)),
-    read: (caller, args) => run(caller, "read", (signal) => view.read(caller, args, signal)),
+    list: (caller, args) => run(caller, "list", args, (signal) => view.list(caller, args, signal)),
+    search: (caller, args) => run(caller, "search", args, (signal) => view.search(caller, args, signal)),
+    read: (caller, args) => run(caller, "read", args, (signal) => view.read(caller, args, signal)),
     ...(writes === undefined ? {} : { writes }),
     invalid: (caller, tool) =>
       audit.append(
@@ -160,13 +162,27 @@ function forbidden<T>(reason: "no-grant" | "tool-not-granted"): Handled<T> {
   return { ok: false, outcome: "forbidden", message: FORBIDDEN, trail: { rules: [], reason } };
 }
 
-function failure<T>(error: unknown): Handled<T> {
+/** The path arguments a tool call names, whichever tool it is. */
+interface PathArgs {
+  readonly path?: unknown;
+  readonly to?: unknown;
+}
+
+/** The answer to a call that threw, audited with the hash of each path it names that parses (TASK-026). */
+function failure<T>(error: unknown, args: PathArgs): Handled<T> {
+  const named = (input: unknown): string | undefined => {
+    const rel = parseFolder(input);
+    return rel === "" ? undefined : rel;
+  };
+  const hidden = named(args.path);
+  const toHidden = named(args.to);
+  const paths = { ...(hidden === undefined ? {} : { hidden }), ...(toHidden === undefined ? {} : { toHidden }) };
   if (error instanceof LimitError) {
     return error.kind === "search"
-      ? { ok: false, outcome: "limit", message: SEARCH_LIMIT, trail: { reason: "search-limit" } }
-      : { ok: false, outcome: "limit", message: TIME_LIMIT, trail: { reason: "time-limit" } };
+      ? { ok: false, outcome: "limit", message: SEARCH_LIMIT, trail: { ...paths, reason: "search-limit" } }
+      : { ok: false, outcome: "limit", message: TIME_LIMIT, trail: { ...paths, reason: "time-limit" } };
   }
-  return { ok: false, outcome: "error", message: INTERNAL_ERROR, trail: { reason: "error" } };
+  return { ok: false, outcome: "error", message: INTERNAL_ERROR, trail: { ...paths, reason: "error" } };
 }
 
 function serializedBytes(value: unknown): number {

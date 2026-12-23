@@ -1,18 +1,29 @@
 const MAX_PATH_BYTES = 4096;
+/** Most segments a vault path holds: bounds the descriptors a walk holds and the folders one write makes (TASK-026). */
+export const MAX_DEPTH = 32;
 // Control characters and backslash never name a vault path.
 // eslint-disable-next-line no-control-regex
 const FORBIDDEN = /[\u0000-\u001f\u007f\\]/u;
 
 /**
  * Parses a caller path into a root-relative rel: well-formed Unicode, NFC,
- * "/"-separated, no empty, "." or ".." segment. Undefined when invalid. A
- * lone surrogate is refused: the filesystem would store it as U+FFFD, a
- * different name from the one authorized.
+ * "/"-separated, no empty, "." or ".." segment, at most 4096 bytes in NFC and
+ * MAX_DEPTH segments. Undefined when invalid. A lone surrogate is refused:
+ * the filesystem would store it as U+FFFD, a different name from the one
+ * authorized.
  */
 export function parseRel(input: unknown): string | undefined {
+  const rel = parsePath(input);
+  return rel !== undefined && rel.split("/").length <= MAX_DEPTH ? rel : undefined;
+}
+
+/** `parseRel` without the depth bound: for a path the server makes but never serves, such as a delete's `.trash/` path. */
+export function parsePath(input: unknown): string | undefined {
   if (typeof input !== "string" || input === "" || !input.isWellFormed()) return undefined;
+  // A cheap guard before normalizing; the bound itself holds for the NFC form, which may be longer.
   if (Buffer.byteLength(input, "utf8") > MAX_PATH_BYTES) return undefined;
   const rel = input.normalize("NFC");
+  if (Buffer.byteLength(rel, "utf8") > MAX_PATH_BYTES) return undefined;
   if (FORBIDDEN.test(rel)) return undefined;
   for (const segment of rel.split("/")) {
     if (segment === "" || segment === "." || segment === "..") return undefined;

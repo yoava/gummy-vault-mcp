@@ -156,10 +156,18 @@ export class WriteView {
       const refusal = this.#contentRefusal(rel, bytes, upload);
       if (refusal !== undefined) return contentRefused(rel, refusal, upload ? `upload-${refusal.code}` : refusal.code);
       let denial: Handled<WriteValue> | undefined;
-      const written = await this.#writer.create(rel, bytes, async (made) => {
-        denial = await this.#approveFolders(caller, rel, made);
-        return denial === undefined ? await this.#cryptRefusal([rel]) : DENIED;
-      });
+      let allowed = false;
+      const written = await guarded(
+        () =>
+          this.#writer.create(rel, bytes, async (made) => {
+            denial = await this.#approveFolders(caller, rel, made);
+            const refusal = denial === undefined ? await this.#cryptRefusal([rel]) : DENIED;
+            allowed = refusal === undefined;
+            return refusal;
+          }),
+        () => allowed,
+      );
+      if (written === undefined) return unavailable({ hidden: rel, reason: "error" });
       if (!written.ok) return denial ?? refused(written, rel);
       return {
         ok: true,
@@ -230,55 +238,65 @@ export class WriteView {
           denial = unavailable({ hidden: rel, rule: "git-crypt", reason: "denied" });
           return DENIED;
         }
-        state.judged = true;
-        if (!content) return undefined;
-        const before = this.#access.ofBytes(rel, mediaType, current, covered);
-        state.before = before;
-        const refusedBefore = this.#denial(caller, needed, before);
-        if (refusedBefore === undefined) return undefined;
-        denial = refusedBy(rel, refusedBefore);
-        return DENIED;
-      };
-      const written = await this.#writer.update(
-        rel,
-        args.revision,
-        this.#bounds.fileBytes,
-        (current) => {
-          let text: string;
-          try {
-            text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(current);
-          } catch {
-            return "unparseable";
-          }
-          const next = change(text);
-          if (next === "absent" || next === "several") return next;
-          // The caller's own edit: the reason reveals nothing it did not send.
-          const active = activeContent(this.#extension(rel), next, mediaType);
-          if (active !== undefined) {
-            denial = contentRefused(rel, active, active.code);
+        if (content) {
+          const before = this.#access.ofBytes(rel, mediaType, current, covered);
+          state.before = before;
+          const refusedBefore = this.#denial(caller, needed, before);
+          if (refusedBefore !== undefined) {
+            denial = refusedBy(rel, refusedBefore);
             return DENIED;
           }
-          const bytes = Buffer.from(next, "utf8");
-          const { before } = state;
-          if (before !== undefined) {
-            const after = this.#access.ofBytes(rel, mediaType, bytes, covered);
-            const refusedAfter = this.#denial(caller, needed, after);
-            if (refusedAfter !== undefined) {
-              denial = refusedBy(rel, refusedAfter);
-              return DENIED;
-            }
-            const shed = this.#shed(before, after);
-            if (shed.length > 0) {
-              denial = unavailable({ hidden: rel, rules: shed, reason: SHEDS });
-              return DENIED;
-            }
-          }
-          if (crypt !== undefined) return crypt;
-          state.size = bytes.length;
-          return bytes;
-        },
-        judge,
+        }
+        // Only now may the caller see the file, so a later failure is an internal error.
+        state.judged = true;
+        return undefined;
+      };
+      const revision = args.revision;
+      const written = await guarded(
+        () =>
+          this.#writer.update(
+            rel,
+            revision,
+            this.#bounds.fileBytes,
+            (current) => {
+              let text: string;
+              try {
+                text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(current);
+              } catch {
+                return "unparseable";
+              }
+              const next = change(text);
+              if (next === "absent" || next === "several") return next;
+              // The caller's own edit: the reason reveals nothing it did not send.
+              const active = activeContent(this.#extension(rel), next, mediaType);
+              if (active !== undefined) {
+                denial = contentRefused(rel, active, active.code);
+                return DENIED;
+              }
+              const bytes = Buffer.from(next, "utf8");
+              const { before } = state;
+              if (before !== undefined) {
+                const after = this.#access.ofBytes(rel, mediaType, bytes, covered);
+                const refusedAfter = this.#denial(caller, needed, after);
+                if (refusedAfter !== undefined) {
+                  denial = refusedBy(rel, refusedAfter);
+                  return DENIED;
+                }
+                const shed = this.#shed(before, after);
+                if (shed.length > 0) {
+                  denial = unavailable({ hidden: rel, rules: shed, reason: SHEDS });
+                  return DENIED;
+                }
+              }
+              if (crypt !== undefined) return crypt;
+              state.size = bytes.length;
+              return bytes;
+            },
+            judge,
+          ),
+        () => state.judged,
       );
+      if (written === undefined) return unavailable({ hidden: rel, reason: "error" });
       // A file too large to read has unknown content: one the caller may not
       // see with unknown content answers as missing, not as a limit.
       if (!written.ok && written.reason === "too-large" && !state.judged) {
@@ -304,25 +322,39 @@ export class WriteView {
       const to = parseRel(args.to);
       if (from === undefined || to === undefined || hasBidiControl(to)) return unavailable({ reason: "invalid-path" });
       if (within(from, to)) return invalid({ hidden: from, toHidden: to, reason: "into-itself" });
+      // Before the writer opens anything, so a dot or refused segment is never probed (TASK-026).
+      const rule = this.#vault.folderRule(from) ?? this.#vault.folderRule(to);
+      if (rule !== undefined) return unavailable({ hidden: from, toHidden: to, rule, reason: "denied" });
       let denied: Denied | undefined;
       // A file moved to another extension must pass that extension's content check, as a create there would; the caller then needs read on it, as the answer tells of its content.
       const checked = this.#extension(from) !== this.#extension(to);
       let held: Uint8Array | undefined;
-      const written = await this.#writer.move(
-        from,
-        to,
-        async (touched) => {
-          const content = checked && touched.kind === "file";
-          const outcome = await this.#approve(caller, "move", touched, from, to, signal, content);
-          if (typeof outcome === "object") denied = outcome;
-          if (typeof outcome === "object") return DENIED;
-          if (outcome !== undefined || !content) return outcome;
-          // Checked after every other decision, so only a caller who may move and read the file learns of it, and no one else costs the check.
-          return held === undefined || this.#contentRefusal(to, held, UPLOAD_TYPES[this.#extension(to)] !== undefined) !== undefined ? MOVED : undefined;
-        },
-        this.#inspection(caller, "move", from, signal, (decision) => (denied = { decision }), checked ? (bytes) => (held = bytes) : undefined),
+      let allowed = false;
+      const approve = async (touched: Touched): Promise<string | undefined> => {
+        const content = checked && touched.kind === "file";
+        const outcome = await this.#approve(caller, "move", touched, from, to, signal, content);
+        if (typeof outcome === "object") denied = outcome;
+        if (typeof outcome === "object") return DENIED;
+        if (outcome !== undefined || !content) return outcome;
+        // Checked after every other decision, so only a caller who may move and read the file learns of it, and no one else costs the check.
+        return held === undefined || this.#contentRefusal(to, held, UPLOAD_TYPES[this.#extension(to)] !== undefined) !== undefined ? MOVED : undefined;
+      };
+      const written = await guarded(
+        () =>
+          this.#writer.move(
+            from,
+            to,
+            async (touched) => {
+              const refusal = await approve(touched);
+              allowed = refusal === undefined;
+              return refusal;
+            },
+            this.#inspection(caller, "move", from, signal, (decision) => (denied = { decision }), checked ? (bytes) => (held = bytes) : undefined),
+          ),
+        () => allowed,
       );
-      if (!written.ok) return denied === undefined ? refused(written, from, to) : deniedAnswer(denied, from, to);
+      if (written === undefined) return unavailable({ hidden: from, toHidden: to, reason: "error" });
+      if (!written.ok) return denied === undefined ? walkRefused(written, from, to) : deniedAnswer(denied, from, to);
       return {
         ok: true,
         value: { path: from, to, ...cleanup(written) },
@@ -335,18 +367,28 @@ export class WriteView {
     return this.#serial(async () => {
       const rel = parseRel(args.path);
       if (rel === undefined) return unavailable({ reason: "invalid-path" });
+      // Before the writer opens anything, so a dot or refused segment is never probed (TASK-026).
+      const rule = this.#vault.folderRule(rel);
+      if (rule !== undefined) return unavailable({ hidden: rel, rule, reason: "denied" });
       let denied: Denied | undefined;
-      const written = await this.#writer.trash(
-        rel,
-        async (touched) => {
-          const outcome = await this.#approve(caller, "delete", touched, rel, undefined, signal);
-          if (typeof outcome === "object") denied = outcome;
-          return typeof outcome === "object" ? DENIED : outcome;
-        },
-        undefined,
-        this.#inspection(caller, "delete", rel, signal, (decision) => (denied = { decision })),
+      let allowed = false;
+      const written = await guarded(
+        () =>
+          this.#writer.trash(
+            rel,
+            async (touched) => {
+              const outcome = await this.#approve(caller, "delete", touched, rel, undefined, signal);
+              if (typeof outcome === "object") denied = outcome;
+              allowed = outcome === undefined;
+              return typeof outcome === "object" ? DENIED : outcome;
+            },
+            undefined,
+            this.#inspection(caller, "delete", rel, signal, (decision) => (denied = { decision })),
+          ),
+        () => allowed,
       );
-      if (!written.ok) return denied === undefined ? refused(written, rel) : deniedAnswer(denied, rel);
+      if (written === undefined) return unavailable({ hidden: rel, reason: "error" });
+      if (!written.ok) return denied === undefined ? walkRefused(written, rel) : deniedAnswer(denied, rel);
       return {
         ok: true,
         value: { path: rel, trash: written.trash, ...cleanup(written) },
@@ -610,6 +652,34 @@ export class WriteView {
     this.#queue = result.catch(() => undefined);
     return result;
   }
+}
+
+/**
+ * Runs a writer call. Until `allowed()` (the policy allowed the call, or
+ * judged the file it reads) an error other than a limit is undefined, which
+ * the caller answers as a missing path with the path hashed in the audit:
+ * an error an open before the decision raises (a name too long, a folder
+ * the server cannot search) would tell what is at a path the caller may not
+ * see (TASK-026). Later errors are thrown.
+ */
+async function guarded<T>(call: () => Promise<Written<T>>, allowed: () => boolean): Promise<Written<T> | undefined> {
+  try {
+    return await call();
+  } catch (error) {
+    if (error instanceof LimitError || allowed()) throw error;
+    return undefined;
+  }
+}
+
+/**
+ * A move or delete refusal not decided by an access rule. Past the entry
+ * bound it answers as missing: the walk counted entries hidden from the
+ * caller, so "file limit reached" would let a caller that adds files count
+ * them (TASK-026).
+ */
+function walkRefused(written: Exclude<Written<object>, { ok: true }>, rel: string, to?: string): Handled<WriteValue> {
+  if (written.reason === "too-large") return unavailable({ hidden: rel, ...(to === undefined ? {} : { toHidden: to }), reason: "file-limit" });
+  return refused(written, rel, to);
 }
 
 /** An access-rule refusal of a move or delete, answered as not found with the deciding rule ids. */

@@ -285,8 +285,10 @@ describe("TASK-020: writes at git-crypt paths need the filter's required setting
     const silent = setup({ crypt: { writeRisk: () => Promise.resolve(new Map()), ignored, filterOf } });
     expect(await silent.writes.create(alice, { path: "notes/new.md", content: "x" })).toEqual(UNKNOWN);
     const failing = setup({ crypt: { writeRisk: () => Promise.reject(new Error("probe")), ignored, filterOf } });
-    expect(await failing.writes.create(alice, { path: "notes/new.md", content: "x" })).toMatchObject({ ok: false, outcome: "error" });
-    expect(await failing.writes.move(alice, { path: "notes/a.md", to: "notes/z.md" })).toMatchObject({ ok: false, outcome: "error" });
+    // A failure before the policy allowed the write answers as missing (TASK-026 AC-1), audited as an error.
+    expect(await failing.writes.create(alice, { path: "notes/new.md", content: "x" })).toEqual(NOT_FOUND);
+    expect(await failing.writes.move(alice, { path: "notes/a.md", to: "notes/z.md" })).toEqual(NOT_FOUND);
+    expect(failing.audit.records.map((record) => record.reason)).toEqual(["error", "error"]);
     expect(failing.writer.paths).toEqual(Object.keys(FILES).sort());
   });
 
@@ -575,14 +577,15 @@ describe("TASK-022: a move or delete never takes a note out of git-crypt coverag
     const silent = setup({ crypt: { writeRisk: () => Promise.resolve(new Map()), ignored, filterOf } });
     expect(await silent.writes.delete(alice, { path: "notes/a.md" })).toEqual(UNKNOWN);
     const failing = setup({ crypt: { writeRisk: () => Promise.reject(new Error("probe")), ignored, filterOf } });
-    expect(await failing.writes.delete(alice, { path: "notes/a.md" })).toMatchObject({ ok: false, outcome: "error" });
+    // A failure before the policy allowed the write answers as missing (TASK-026 AC-1).
+    expect(await failing.writes.delete(alice, { path: "notes/a.md" })).toEqual(NOT_FOUND);
     const gitless = setup({ git: join(top, "no-such-git") });
     expect(await gitless.writes.delete(alice, { path: "notes/a.md" })).toEqual(UNKNOWN);
     expect(await gitless.writes.move(alice, { path: "secret/s.md", to: "notes/s.md" })).toEqual(UNKNOWN);
     const unignorable = setup({
       crypt: { writeRisk: (rels) => Promise.resolve(new Map(rels.map((rel) => [rel, rel.startsWith("secret/") ? "required" : "none"]))), ignored: () => Promise.reject(new Error("probe")), filterOf },
     });
-    expect(await unignorable.writes.delete(alice, { path: "secret/s.md" })).toMatchObject({ ok: false, outcome: "error" });
+    expect(await unignorable.writes.delete(alice, { path: "secret/s.md" })).toEqual(NOT_FOUND);
     for (const { writer } of [silent, failing, gitless, unignorable]) expect(writer.paths).toEqual(UNCHANGED);
   });
 

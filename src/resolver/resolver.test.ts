@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { link, lstat, mkdir, mkdtemp, open, realpath, rename, rm, symlink, utimes, writeFile, type FileHandle } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, symlink, utimes, writeFile, type FileHandle } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -90,6 +90,41 @@ describe.skipIf(!linux)("resolver on Linux", () => {
     resolver = await LinuxResolver.create(root, hooks);
     return resolver;
   }
+
+  it("TASK-026 AC-2: a 1900-level folder chain walks fast, deeper than 32 segments as special, holding at most 32 folders", async () => {
+    // 1900 levels keep the deepest absolute path under PATH_MAX for a temp root of up to about 280 bytes.
+    const chain = Array.from({ length: 1900 }, () => "d");
+    await mkdir(join(root, ...chain), { recursive: true });
+    await writeFile(join(root, ...chain.slice(0, 9), "ten.md"), "10");
+    await writeFile(join(root, ...chain.slice(0, 31), "edge.md"), "32");
+    await writeFile(join(root, ...chain.slice(0, 32), "x.md"), "33");
+    await writeFile(join(root, ...chain, "bottom.md"), "1901");
+    const r = await make();
+    const fds = async (): Promise<number> => (await readdir("/proc/self/fd")).length;
+    const idle = await fds();
+    let most = idle;
+    const entries: WalkEntry[] = [];
+    const started = performance.now();
+    for await (const entry of r.entries(() => false)) {
+      entries.push(entry);
+      most = Math.max(most, await fds());
+    }
+    // Generous: the nested-generator walk this replaced took seconds per few thousand levels.
+    expect(performance.now() - started).toBeLessThan(5000);
+    const at = (depth: number, leaf: string): string => [...chain.slice(0, depth - 1), leaf].join("/");
+    expect(entries).toEqual([
+      { rel: at(33, "d"), kind: "special" },
+      { rel: at(33, "x.md"), kind: "special" },
+      { rel: at(32, "edge.md"), kind: "file" },
+      { rel: at(10, "ten.md"), kind: "file" },
+      { rel: "a/b/deep.md", kind: "file" },
+      { rel: "note.md", kind: "file" },
+    ].sort((x, y) => (x.rel < y.rel ? -1 : 1)));
+    expect(most - idle).toBeLessThanOrEqual(32 + 1);
+    expect(await fds()).toBe(idle);
+    expect(await r.openStatus(at(33, "x.md"), 10)).toEqual({ ok: false, reason: "outside-root" });
+    expect((await r.openStatus(at(32, "edge.md"), 10)).ok).toBe(true);
+  });
 
   it("TASK-005 AC-3 (PRD-001.R9): under WSL 2 the root type is judged on the held descriptor, closed when refused", async () => {
     const refused = wsl2RootType([V9FS]);

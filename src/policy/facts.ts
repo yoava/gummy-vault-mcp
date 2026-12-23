@@ -9,7 +9,7 @@ import type { FileFacts, Tri } from "../contracts.js";
 import { closeQuietly, errorCode, segmentsOf, validSegment } from "../resolver/fd.js";
 import { fileFlags } from "../fs/flags.js";
 import { fold } from "../view/fold.js";
-import { parseRel } from "../view/path.js";
+import { parsePath, parseRel } from "../view/path.js";
 import { INLINE_TAG, normalizeTag } from "./tags.js";
 import { extensionOf } from "./vault.js";
 
@@ -334,9 +334,12 @@ function ancestors(rel: string): string[] {
 
 /**
  * The first .gitattributes under `root` that mentions git-crypt, walking as
- * the resolver does: dot folders and refused names skipped, symlinks never followed. Each
- * file's stat key goes into `keys` before it is read, and its racy state
- * into `racy`.
+ * the resolver does: dot folders, refused names and paths `parseRel` refuses
+ * skipped, symlinks never followed. A folder or `.gitattributes` whose
+ * absolute path is too long to open by name (ENAMETOOLONG) is skipped: the
+ * resolver serves nothing beneath it and no write reaches it (TASK-026).
+ * Each file's stat key goes into `keys` before it is read, and its racy
+ * state into `racy`.
  */
 async function gitCryptMention(root: string, keys: Map<string, string>, now: bigint, racy: { value: boolean }): Promise<string | undefined> {
   const pending = [""];
@@ -346,17 +349,24 @@ async function gitCryptMention(root: string, keys: Map<string, string>, now: big
       children = await readdir(rel === "" ? root : join(root, rel), { withFileTypes: true });
     } catch (error) {
       const code = errorCode(error);
-      if (code === "ENOENT" || code === "ENOTDIR") continue;
+      if (code === "ENOENT" || code === "ENOTDIR" || code === "ENAMETOOLONG") continue;
       throw error;
     }
     for (const child of children) {
       const path = rel === "" ? child.name : `${rel}/${child.name}`;
       if (child.name === ".gitattributes" && child.isFile()) {
-        const key = await statKey(join(root, path), now);
-        keys.set(join(root, path), key.key);
-        if (key.racy) racy.value = true;
-        if (await mentionsGitCrypt(join(root, path))) return path;
-      } else if (child.isDirectory() && !child.name.startsWith(".") && validSegment(child.name)) {
+        let mentions: boolean;
+        try {
+          const key = await statKey(join(root, path), now);
+          keys.set(join(root, path), key.key);
+          if (key.racy) racy.value = true;
+          mentions = await mentionsGitCrypt(join(root, path));
+        } catch (error) {
+          if (errorCode(error) === "ENAMETOOLONG") continue;
+          throw error;
+        }
+        if (mentions) return path;
+      } else if (child.isDirectory() && !child.name.startsWith(".") && validSegment(child.name) && parseRel(path) === path) {
         // A folder the resolver refuses (TASK-006 AC-2) holds nothing it serves, so its attributes are never read.
         pending.push(path);
       }
@@ -501,8 +511,9 @@ export class FactStore {
    * each vault-relative path: false for every path when the vault is not in
    * a git work tree and no .gitattributes under the root mentions
    * git-crypt; undefined with `probeError` when it does or the probe fails.
-   * Throws for a path `parseRel` or a segment rule (`segmentsOf`) refuses,
-   * so no caller probes git with a spelling the resolver never serves.
+   * Throws for a path `parsePath` or a segment rule (`segmentsOf`) refuses,
+   * so no caller probes git with a spelling the resolver never serves; any
+   * depth passes, for a delete's `.trash/` path.
    */
   async coverage(rels: readonly string[]): Promise<Coverage> {
     const { filters, probeError } = await this.#filters(rels);
@@ -555,7 +566,7 @@ export class FactStore {
     readonly repo?: Repo;
   }> {
     for (const rel of rels) {
-      if (rel !== "" && (parseRel(rel) !== rel || segmentsOf(rel) === undefined)) throw new TypeError(`not a vault path: ${JSON.stringify(rel)}`);
+      if (rel !== "" && (parsePath(rel) !== rel || segmentsOf(rel) === undefined)) throw new TypeError(`not a vault path: ${JSON.stringify(rel)}`);
     }
     try {
       let repo = await this.#discover();
@@ -620,7 +631,7 @@ export class FactStore {
    */
   async ignored(rels: readonly string[]): Promise<ReadonlySet<string>> {
     for (const rel of rels) {
-      if (parseRel(rel) !== rel || segmentsOf(rel) === undefined) throw new TypeError(`not a vault path: ${JSON.stringify(rel)}`);
+      if (parsePath(rel) !== rel || segmentsOf(rel) === undefined) throw new TypeError(`not a vault path: ${JSON.stringify(rel)}`);
     }
     const ignored = new Set<string>();
     if (rels.length === 0) return ignored;
