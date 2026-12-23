@@ -2,23 +2,39 @@ import ignore, { type Ignore } from "ignore";
 
 import type { FileFacts, Tri } from "../contracts.js";
 import { patternProblem } from "../view/grants.js";
-import { fold } from "../view/fold.js";
+import { fold, skeleton } from "../view/fold.js";
 import { isTagBody } from "./tags.js";
 import { spelledExtension } from "./vault.js";
 
-/** What a selector may test (ADR-003); "not" marks a negation anywhere below. */
-export type SelectorKind = "path" | "name" | "extension" | "property" | "tag" | "gitCrypt" | "not";
+/**
+ * What a selector may test (ADR-003); "not" marks a negation anywhere below,
+ * "?" a path or name glob using "?".
+ */
+export type SelectorKind = "path" | "name" | "extension" | "property" | "tag" | "gitCrypt" | "not" | "?";
 
 /** Selector kinds an allow may not use: content facts and negation (ADR-003). */
 export const ALLOW_FORBIDDEN: readonly SelectorKind[] = ["property", "tag", "gitCrypt", "not"];
 
 /**
+ * A limit or deny may not use "?": the matcher takes it for one UTF-16
+ * code unit, so it misses a character outside the BMP (an emoji), and
+ * after folding or removing ignorables a name's length changes.
+ */
+export const RESTRICTION_FORBIDDEN: readonly SelectorKind[] = ["?"];
+
+/** True when a glob holds an unescaped "?". */
+export function hasSingleWildcard(pattern: string): boolean {
+  return /(?<!\\)(?:\\\\)*\?/u.test(pattern);
+}
+
+/**
  * A compiled selector. `match` is three-valued: undefined when a fact it
  * needs is unknown. `wide` is true for limits and denies, where a path or
- * name matches when its exact or its case-folded form matches; false for
- * allows, where both must match. `not` flips `wide` below it, so a negated
- * path in a restriction is read narrowly and the restriction still matches
- * every case variant.
+ * name matches when its exact, its case-folded form or its skeleton (as a
+ * Linux casefold folder compares names) matches; false for allows, where
+ * the exact and the case-folded form must both match. `not` flips `wide`
+ * below it, so a negated path in a restriction is read narrowly and the
+ * restriction still matches every case variant.
  */
 export interface Selector {
   match(facts: FileFacts, wide: boolean): Tri;
@@ -266,6 +282,8 @@ interface Globs {
   readonly lower: Matcher;
   /** The library's own case-insensitive match, whose "?" covers a letter that lowercases to two ("İ"). */
   readonly caseless: Matcher;
+  /** The skeleton (`skeleton` in fold.ts): the spellings a Linux casefold folder opens as the same name. */
+  readonly skeleton: Matcher;
 }
 
 /**
@@ -314,7 +332,7 @@ function globSelector(kind: "path" | "name", value: unknown, where: string, prob
   const before = problems.length;
   patterns.forEach((pattern, index) => {
     // Each form the matchers compile is checked, so normalizing cannot uncover a "!" the raw pattern hid.
-    const problem = [pattern, exactForm(pattern), fold(pattern), lowerForm(pattern)]
+    const problem = [pattern, exactForm(pattern), fold(pattern), lowerForm(pattern), skeleton(pattern)]
       .map((form) => globProblem(kind, form))
       .find((found) => found !== undefined);
     if (problem !== undefined) {
@@ -329,6 +347,7 @@ function globSelector(kind: "path" | "name", value: unknown, where: string, prob
     folded: matcher(false, fold),
     lower: matcher(false, lowerForm),
     caseless: matcher(true, exactForm),
+    skeleton: matcher(false, skeleton),
   };
   const subject = kind === "path" ? pathSubject : nameSubject;
   return {
@@ -337,11 +356,17 @@ function globSelector(kind: "path" | "name", value: unknown, where: string, prob
       const exact = test(globs.exact, exactForm(rel));
       const folded = test(globs.folded, fold(rel));
       if (!wide) return and([exact, folded]);
-      return or([exact, folded, test(globs.lower, lowerForm(rel)), test(globs.caseless, exactForm(rel))]);
+      return or([
+        exact,
+        folded,
+        test(globs.lower, lowerForm(rel)),
+        test(globs.caseless, exactForm(rel)),
+        test(globs.skeleton, skeleton(rel)),
+      ]);
     },
     depth: 1,
     size: 1,
-    uses: new Set([kind]),
+    uses: new Set<SelectorKind>(patterns.some(hasSingleWildcard) ? [kind, "?"] : [kind]),
   };
 }
 
@@ -387,13 +412,15 @@ function test(globs: Matcher, rel: string): Tri {
 
 /**
  * Extensions are written with or without the leading dot. Like paths, a
- * restriction matches the exact or the case-folded extension, an allow both.
+ * restriction matches the exact or the case-folded extension or its
+ * skeleton, an allow the exact and the case-folded one.
  */
 function extensionSelector(value: unknown, where: string, problems: string[]): Selector | undefined {
   const items = strings(value, where, problems);
   if (items === undefined) return undefined;
   const exact = new Set<string>();
   const folded = new Set<string>();
+  const skeletons = new Set<string>();
   const before = problems.length;
   items.forEach((item, index) => {
     const bare = item.startsWith(".") ? item.slice(1) : item;
@@ -402,6 +429,7 @@ function extensionSelector(value: unknown, where: string, problems: string[]): S
     }
     exact.add(exactForm(bare));
     folded.add(fold(bare));
+    skeletons.add(skeleton(bare));
   });
   if (problems.length > before) return undefined;
   return {
@@ -409,7 +437,7 @@ function extensionSelector(value: unknown, where: string, problems: string[]): S
       const extension = rawExtension(facts);
       if (extension === undefined) return false;
       const matches = [exact.has(exactForm(extension)), folded.has(fold(extension))];
-      return wide ? or(matches) : and(matches);
+      return wide ? or([...matches, skeletons.has(skeleton(extension))]) : and(matches);
     },
     depth: 1,
     size: 1,

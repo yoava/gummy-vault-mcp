@@ -71,3 +71,19 @@ describe("TASK-026: path segment and depth bounds", () => {
     expect(parsePath(deep(33).replace("x.md", ".."))).toBeUndefined();
   });
 });
+
+describe("TASK-027 AC-1: segment rules judge the name as a Linux casefold folder compares it", () => {
+  it("TASK-027 AC-1 (PRD-001.R2): a segment whose skeleton is empty, \".\" or \"..\" is refused by the parser and the resolver", () => {
+    for (const bad of ["\u200B", "a/\u00AD\u200D/b.md", "\u200B./x.md", ".\u2060./x.md", "a/\uFE0F/b.md"]) {
+      expect(parseRel(bad), bad).toBeUndefined();
+      expect(segmentsOf(bad), bad).toBeUndefined();
+    }
+  });
+
+  it("TASK-027 AC-1 (PRD-001.R2): the refused-segment rules apply to the skeleton", () => {
+    for (const bad of [".\u200B.namedfork", "note.md.\u200B", "note \u00AD", "N\u200BUL.md", "C\u00ADON", "PROG\u200BRA~1"]) {
+      expect(validSegment(bad), bad).toBe(false);
+    }
+    for (const good of ["a\u200Bb.md", "\u{1F468}\u200D\u{1F469}.md", "café.md", "STRAẞE.md"]) expect(validSegment(good), good).toBe(true);
+  });
+});

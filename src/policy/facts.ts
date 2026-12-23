@@ -9,7 +9,7 @@ import type { FileFacts, Tri } from "../contracts.js";
 import { closeQuietly, errorCode, segmentsOf, validSegment } from "../resolver/fd.js";
 import { fileFlags } from "../fs/flags.js";
 import { fold } from "../view/fold.js";
-import { parsePath, parseRel } from "../view/path.js";
+import { isDotName, parsePath, parseRel } from "../view/path.js";
 import { INLINE_TAG, normalizeTag } from "./tags.js";
 import { extensionOf } from "./vault.js";
 
@@ -86,10 +86,12 @@ const EMPTY_PROPERTIES: ReadonlyMap<string, unknown> = new Map();
 
 /**
  * Frontmatter longer than this, in UTF-8 bytes, is not parsed: its
- * properties and tags are unknown. YAML parsing grows faster than linearly
- * and runs synchronously, so one large note would stall every request.
+ * properties and tags are unknown. YAML parsing with unique keys grows
+ * faster than linearly and runs synchronously: at 64 KiB one note stalled
+ * every request for up to a second, at this bound the worst measured shape
+ * (thousands of keys, anchors or aliases) parses in tens of milliseconds.
  */
-export const MAX_FRONTMATTER_BYTES = 64 * 1024;
+export const MAX_FRONTMATTER_BYTES = 8 * 1024;
 const EMPTY_TAGS: ReadonlySet<string> = new Set();
 const UNKNOWN: ContentFacts = { properties: "unknown", tags: "unknown", encrypted: undefined };
 const run = promisify(execFile);
@@ -366,7 +368,7 @@ async function gitCryptMention(root: string, keys: Map<string, string>, now: big
           throw error;
         }
         if (mentions) return path;
-      } else if (child.isDirectory() && !child.name.startsWith(".") && validSegment(child.name) && parseRel(path) === path) {
+      } else if (child.isDirectory() && !isDotName(child.name) && validSegment(child.name) && parseRel(path) === path) {
         // A folder the resolver refuses (TASK-006 AC-2) holds nothing it serves, so its attributes are never read.
         pending.push(path);
       }

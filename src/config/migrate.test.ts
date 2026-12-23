@@ -216,6 +216,14 @@ describe("PRD-001.R30: the 0.1 conversion", () => {
     expect(migration.problems[2]).toMatch(/^grants\[2\]: no grant for this identity allows any path/u);
   });
 
+  it('TASK-027 AC-3 (PRD-001.R30): a "?" in a 0.1 exclusion refuses the conversion, as the limit it becomes would be refused', () => {
+    const migration = migrateGrants([{ issuer: ISSUER, subject: "alice", tools: ["read"], paths: ["**", "!draft-?.md", "notes/?.md"] }]);
+    if (migration.ok) throw new Error("expected the conversion to be refused");
+    expect(migration.problems).toEqual([
+      'grants[0].paths[1]: "!draft-?.md" uses "?" in an exclusion, which converts to a limit, and a limit may not use "?"; write "*"',
+    ]);
+  });
+
   it("AC-15: the conversion warning names migrate-config", () => {
     expect(CONVERTED_WARNING).toContain("migrate-config");
   });

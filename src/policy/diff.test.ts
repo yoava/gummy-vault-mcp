@@ -332,11 +332,40 @@ describe("ADR-003 review2: diff decides callers, extensions and the hash as rule
 
   it("ADR-003 review2 F1 (PRD-001.R64): a limit entry for a case variant of the caller's email gaining actions widens", () => {
     const before = variants();
+    before.rules.push({ id: "secret", files: { path: ["secret/"] }, limit: { a: ["list", "read"], b: [] } });
+    const after = structuredClone(before);
+    rule(after, "secret").limit = { a: ["list", "read"], b: ["list", "read"] };
+    expect([allowed(before, "read", "secret/x.md"), allowed(after, "read", "secret/x.md")]).toEqual([false, true]);
+    expect(texts(before, after)).toEqual(['limit-action-added: limit "secret" now keeps list, read for a+b']);
+  });
+
+  it("TASK-027 AC-2 (PRD-001.R61): a limit naming only a case variant of the caller's email keeps nothing, so its actions never widen", () => {
+    const before = variants();
     before.rules.push({ id: "secret", files: { path: ["secret/"] }, limit: { b: [] } });
     const after = structuredClone(before);
     rule(after, "secret").limit = { b: ["list", "read"] };
-    expect([allowed(before, "read", "secret/x.md"), allowed(after, "read", "secret/x.md")]).toEqual([false, true]);
-    expect(texts(before, after)).toEqual(['limit-action-added: limit "secret" now keeps list, read for a+b']);
+    expect([allowed(before, "read", "secret/x.md"), allowed(after, "read", "secret/x.md")]).toEqual([false, false]);
+    expect(texts(before, after)).toEqual([]);
+  });
+
+  it("TASK-027 AC-2 (PRD-001.R64): diff models the reviewer's configuration as rules.ts decides it", () => {
+    const before: Doc = {
+      principals: {
+        a: { issuer: "https://t.example.com", email: "strasse@example.com" },
+        b: { issuer: "https://t.example.com", email: "straße@example.com" },
+      },
+      roles: {},
+      selectors: {},
+      rules: [
+        { id: "all", files: { path: ["**"] }, allow: { a: ["*"] } },
+        { id: "priv", files: { path: ["/private/"] }, limit: { b: [] } },
+      ],
+    };
+    const after = structuredClone(before);
+    rule(after, "priv").limit = { b: ["list", "read"] };
+    expect(texts(before, after)).toEqual([]);
+    rule(after, "priv").limit = { a: ["list"], b: ["list", "read"] };
+    expect(texts(before, after)).toEqual(['limit-entry-added: limit "priv" now keeps list for a+b']);
   });
 
   it("ADR-003 review2 F1 (PRD-001.R64): a deny entry for a case variant of the caller's email removed widens", () => {

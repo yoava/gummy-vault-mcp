@@ -240,3 +240,92 @@ describe("ADR-003 review fixes: rules", () => {
     expect(rules.decide(alice, "list", facts("a.md")).allowed).toBe(true);
   });
 });
+
+describe("TASK-027: restrictions as the kernel and the rule text read them", () => {
+  it("TASK-027 AC-1 (PRD-001.R62): the reviewer's casefold spellings of a limited folder are denied", () => {
+    const rules = load([
+      { id: "all", files: { path: ["**"] }, allow: { alice: ["*"] } },
+      { id: "L", files: { path: ["/passwords/"] }, limit: {} },
+    ]);
+    for (const spelling of ["passwords", "PassWords", "paßwords", "paẞwords", "pass\u00ADwords", "pass\u200Bwords", "pass\u200Dwords", "pass\uFE0Ewords", "pass\uFEFFwords"]) {
+      expect(rules.decide(alice, "read", facts(`${spelling}/x.md`)), spelling).toEqual({ allowed: false, rules: ["L"], reason: "limit" });
+    }
+  });
+
+  it("TASK-027 AC-1 (PRD-001.R62): U+0345, an ignorable, then an accent spells the limited name the kernel opens", () => {
+    const rules = load([
+      { id: "all", files: { path: ["**"] }, allow: { alice: ["*"] } },
+      { id: "L", files: { path: ["/υγεία/"] }, limit: {} },
+      { id: "N", files: { name: ["αῖδης.md"] }, limit: {} },
+    ]);
+    for (const ignorable of ["\u034F", "\u00AD", "\u200D"]) {
+      const spelling = `υγε\u0345${ignorable}\u0301α/x.md`;
+      expect(rules.decide(alice, "read", facts(spelling)), spelling).toEqual({ allowed: false, rules: ["L"], reason: "limit" });
+    }
+    expect(rules.decide(alice, "read", facts("ᾳ\u034F\u0342δης.md"))).toEqual({ allowed: false, rules: ["N"], reason: "limit" });
+  });
+
+  it("TASK-027 AC-2 (PRD-001.R61): a limit keeps nothing for a caller only a folded email match names", () => {
+    const rules = loadRules({
+      principals: {
+        a: { issuer: "https://t.example.com", email: "strasse@example.com" },
+        b: { issuer: "https://t.example.com", email: "straße@example.com" },
+      },
+      rules: [
+        { id: "all", files: { path: ["**"] }, allow: { a: ["*"] } },
+        { id: "priv", files: { path: ["/private/"] }, limit: { b: ["list", "read"] } },
+      ],
+    });
+    if (!rules.ok) throw new Error(rules.problems.join("\n"));
+    const caller = { issuer: "https://t.example.com", subject: "s", email: "strasse@example.com" };
+    for (const action of ["list", "read"] as const) {
+      expect(rules.rules.decide(caller, action, facts("private/x.md"))).toEqual({ allowed: false, rules: ["priv"], reason: "limit" });
+    }
+    expect(rules.rules.decide(caller, "read", facts("public/x.md")).allowed).toBe(true);
+  });
+
+  it("TASK-027 AC-2 (PRD-001.R61): once an entry names the caller exactly, entries naming it by folded email still narrow", () => {
+    const doc = (limit: Record<string, string[]>) => ({
+      principals: {
+        a: { issuer: ISSUER, email: "alice@example.com" },
+        b: { issuer: ISSUER, email: "ALICE@example.com" },
+      },
+      rules: [
+        { id: "all", files: { path: ["**"] }, allow: { a: ["*"] } },
+        { id: "priv", files: { path: ["/private/"] }, limit },
+      ],
+    });
+    const decide = (limit: Record<string, string[]>, action: "list" | "read") => {
+      const loaded = loadRules(doc(limit));
+      if (!loaded.ok) throw new Error(loaded.problems.join("\n"));
+      return loaded.rules.decide(alice, action, facts("private/x.md")).allowed;
+    };
+    expect(decide({ a: ["list", "read"], b: ["list"] }, "list")).toBe(true);
+    expect(decide({ a: ["list", "read"], b: ["list"] }, "read")).toBe(false);
+    // A deny still names the caller by folded email.
+    const denied = loadRules({ ...doc({}), rules: [doc({}).rules[0], { id: "d", files: { path: ["**"] }, deny: { b: ["read"] } }] });
+    if (!denied.ok) throw new Error(denied.problems.join("\n"));
+    expect(denied.rules.decide(alice, "read", facts("x.md"))).toEqual({ allowed: false, rules: ["d"], reason: "deny" });
+  });
+
+  it('TASK-027 AC-3 (PRD-001.R62): a limit or deny using "?" in a path or name glob is refused, through names and not too', () => {
+    const refused = (files: unknown, effect: "limit" | "deny", selectors: Record<string, unknown> = {}) =>
+      problems({ ...base, selectors, rules: [{ id: "r", files, [effect]: { alice: ["list"] } }] });
+    for (const effect of ["limit", "deny"] as const) {
+      expect(refused({ name: ["draft-?.md"] }, effect).join("\n")).toContain(`rules[0].files: a ${effect} must not use "?"`);
+      expect(refused({ path: ["a/?/"] }, effect).join("\n")).toContain('use "*"');
+      expect(refused({ not: { all: [{ name: ["x?.md"] }, { tag: ["t"] }] } }, effect).join("\n")).toContain('must not use "?"');
+      expect(refused("drafts", effect, { drafts: { any: [{ path: ["drafts/"] }, { name: ["d?.md"] }] } }).join("\n")).toContain(
+        'must not use "?"',
+      );
+    }
+    // An allow may keep "?": missing an emoji there only grants less. An escaped "\?" is a literal question mark.
+    expect(() => load([{ id: "a", files: { name: ["draft-?.md"] }, allow: { alice: ["read"] } }])).not.toThrow();
+    const literal = load([
+      { id: "all", files: { path: ["**"] }, allow: { alice: ["*"] } },
+      { id: "q", files: { name: ["why\\?.md"] }, limit: {} },
+    ]);
+    expect(literal.decide(alice, "read", facts("why?.md")).allowed).toBe(false);
+    expect(literal.decide(alice, "read", facts("whyx.md")).allowed).toBe(true);
+  });
+});

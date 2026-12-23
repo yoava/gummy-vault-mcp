@@ -163,7 +163,11 @@ rules:
   meaning: allows add up, and any one matching limit or deny vetoes.
 - Within one limit, a caller named by several entries (directly and
   through roles) keeps the intersection of those entries; a caller named
-  by none keeps nothing. Load warns when one caller matches several
+  by none keeps nothing. Whether a limit names the caller at all is
+  decided as an allow names it (subject, or exact email); once it does,
+  every entry naming the caller by case-folded email narrows too, so a
+  folded email can only narrow. A deny names the caller by subject or
+  case-folded email. Load warns when one caller matches several
   entries. Union would let an added role entry silently restore an action
   (Codex refutation).
 - Algorithm for caller P, action A, file F: (1) a built-in restriction
@@ -171,12 +175,13 @@ rules:
   unknown; (3) unless an allow matching F (unknown: no match) grants A to
   P directly or through a role, deny; (4) for every limit and deny
   matching F (unknown: match), a limit keeps for P the intersection of
-  the entries naming P, nothing if none, and a deny removes what it lists
-  for P; if any removes A, deny; (5) allow. The result names the deciding
-  rule ids.
+  the entries naming P, nothing if none names P exactly, and a deny
+  removes what it lists for P; if any removes A, deny; (5) allow. The
+  result names the deciding rule ids.
 - Built-in restrictions, not configurable: dot segments (R55), types
   outside the allowlist, the trash, and ciphertext on disk (read, content
-  search, edit).
+  search, edit). A segment is a dot segment when it or its skeleton
+  (below) starts with `.`.
 - Selectors: `path` (gitignore globs), `name` (final segment), `property`
   (frontmatter key and value), `tag` (frontmatter `tags` and inline
   `#tag`), `gitCrypt`, `extension`; combined with `all`, `any`, `not`.
@@ -184,11 +189,31 @@ rules:
   A rule's `files` is a selector written inline or the name of one under
   `selectors`; a name may appear inside `all`, `any` and `not`. Names are
   for reuse; `diff` and `explain` identify rules by `id` either way.
-  Paths compare after NFC; a limit matches the exact or the case-folded
-  path, an allow must match both (0.1 rule, `src/view/grants.ts` 107-113).
+  Paths compare after NFC without U+FE0F. A limit or deny matches when
+  the exact path, its case-folded form or its skeleton matches; an allow
+  must match the exact and the case-folded form (0.1 rule,
+  `src/view/grants.ts` 107-113). Folding is upper then lower case and
+  final sigma to sigma, repeated until stable, so `ẞ`, `ß` and `ss` fold
+  alike. The skeleton folds, drops every Unicode
+  Default_Ignorable_Code_Point and folds again, until stable: it is how a
+  Linux casefold folder (ext4 or f2fs `+F`) compares names, so a spelling
+  that opens the same file there matches a restriction, with two
+  exceptions. NFC can compose across a glob's literal and wildcard once an
+  ignorable drops or a letter folds, so `name: e*` misses `éx.md` asked
+  for a file named `e\u200B\u0301x.md`; and `not` is decided on the
+  spelling asked, so `not: { path: [/shared/] }` lets `shared/x.md` reach
+  a folder named `Shared`. Only refusing a casefold vault at start, or
+  checking the on-disk name, closes them (plan backlog item 1). The dot
+  rule and the refused-segment rules judge the
+  skeleton too; a segment whose skeleton is empty, `.` or `..` is
+  refused. A limit or deny may not use `?` in a `path` or `name` glob,
+  through named selectors too: the matcher reads `?` as one UTF-16 code
+  unit, so it would miss an emoji, and folding or dropping ignorables
+  changes a name's length. `*` matches more and so restricts more. An
+  allow may use `?`, where missing a name only grants less.
 - Facts are three-valued. Unparseable frontmatter, duplicate keys, a
   YAML merge key (`<<`), an alias or non-scalar mapping key at any depth,
-  frontmatter over 64 KiB of UTF-8 or a note over
+  frontmatter over 8 KiB of UTF-8 or a note over
   the size bound make property and tag facts unknown; notes without
   frontmatter and non-Markdown files have known-empty properties.
   Values compare typed (`true` is not `"true"`); a mismatch is unknown.

@@ -1,3 +1,5 @@
+import { skeleton } from "./fold.js";
+
 const MAX_PATH_BYTES = 4096;
 /** Most segments a vault path holds: bounds the descriptors a walk holds and the folders one write makes (TASK-026). */
 export const MAX_DEPTH = 32;
@@ -7,10 +9,10 @@ const FORBIDDEN = /[\u0000-\u001f\u007f\\]/u;
 
 /**
  * Parses a caller path into a root-relative rel: well-formed Unicode, NFC,
- * "/"-separated, no empty, "." or ".." segment, at most 4096 bytes in NFC and
- * MAX_DEPTH segments. Undefined when invalid. A lone surrogate is refused:
- * the filesystem would store it as U+FFFD, a different name from the one
- * authorized.
+ * "/"-separated, no segment that is, or whose skeleton is, empty, "." or
+ * "..", at most 4096 bytes in NFC and MAX_DEPTH segments. Undefined when
+ * invalid. A lone surrogate is refused: the filesystem would store it as
+ * U+FFFD, a different name from the one authorized.
  */
 export function parseRel(input: unknown): string | undefined {
   const rel = parsePath(input);
@@ -26,9 +28,22 @@ export function parsePath(input: unknown): string | undefined {
   if (Buffer.byteLength(rel, "utf8") > MAX_PATH_BYTES) return undefined;
   if (FORBIDDEN.test(rel)) return undefined;
   for (const segment of rel.split("/")) {
-    if (segment === "" || segment === "." || segment === "..") return undefined;
+    if (isNoName(segment) || isNoName(skeleton(segment))) return undefined;
   }
   return rel;
+}
+
+/** True for "", "." or "..": a segment that names no entry of its folder. */
+export function isNoName(segment: string): boolean {
+  return segment === "" || segment === "." || segment === "..";
+}
+
+/**
+ * True for a dot name (R55): one starting with "." as written or as a
+ * casefold folder compares it, so `\u200B.obsidian` is a dot name too.
+ */
+export function isDotName(segment: string): boolean {
+  return segment.startsWith(".") || skeleton(segment).startsWith(".");
 }
 
 /**

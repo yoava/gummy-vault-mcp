@@ -1,7 +1,8 @@
 import { lstat, open, opendir, readFile, readlink, realpath, type FileHandle } from "node:fs/promises";
 import { dirFlags } from "../fs/flags.js";
 import type { RootType } from "../fs/root-type.js";
-import { parseRel } from "../view/path.js";
+import { skeleton } from "../view/fold.js";
+import { isDotName, isNoName, parseRel } from "../view/path.js";
 
 // Control characters never name a vault path (parseRel refuses them), so such names walk as special.
 // eslint-disable-next-line no-control-regex
@@ -33,18 +34,15 @@ export const MAX_SEGMENT_BYTES = 255;
  * True for a name the resolver can serve: well-formed Unicode, NFC, at most
  * MAX_SEGMENT_BYTES, no control character (U+0000-U+001F, U+007F), slash,
  * backslash or replacement character, not "." or "..", and none of the
- * REFUSED_SEGMENT_RULES.
+ * REFUSED_SEGMENT_RULES; its skeleton (how a Linux casefold folder compares
+ * it) neither.
  */
 export function validSegment(segment: string): boolean {
-  return (
-    segment !== "" &&
-    Buffer.byteLength(segment, "utf8") <= MAX_SEGMENT_BYTES &&
-    segment.isWellFormed() &&
-    segment !== "." &&
-    segment !== ".." &&
-    !FORBIDDEN_IN_SEGMENT.test(segment) &&
-    segment === segment.normalize("NFC") &&
-    !Object.values(REFUSED_SEGMENT_RULES).some((rule) => rule.test(segment))
+  if (segment === "" || Buffer.byteLength(segment, "utf8") > MAX_SEGMENT_BYTES || !segment.isWellFormed() || FORBIDDEN_IN_SEGMENT.test(segment) || segment !== segment.normalize("NFC")) {
+    return false;
+  }
+  return [segment, skeleton(segment)].every(
+    (form) => !isNoName(form) && !Object.values(REFUSED_SEGMENT_RULES).some((rule) => rule.test(form)),
   );
 }
 
@@ -191,7 +189,7 @@ export async function* heldEntries(
       }
       const rel = top.prefix === "" ? child.name : `${top.prefix}/${child.name}`;
       const base = { rel, name: child.name, parent: top.dir };
-      if (child.name.startsWith(".") && !includeDot(rel)) continue;
+      if (isDotName(child.name) && !includeDot(rel)) continue;
       const full = under === "" ? rel : `${under}/${rel}`;
       // A path parseRel refuses could never be asked for: special, like an invalid name.
       if (!validSegment(child.name) || child.kind === "special" || parseRel(full) !== full) {

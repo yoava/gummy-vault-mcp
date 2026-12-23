@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { LinuxResolver } from "../resolver/resolver.js";
 import { FakeResolver, statOf } from "../resolver/testing.js";
+import { ignorables } from "./testing.js";
 import { isTextPath, TypeVault } from "./vault.js";
 
 const types = { md: "text/markdown", json: "application/json", png: "image/png" };
@@ -24,6 +25,23 @@ describe("type vault", () => {
     expect(vault.pathRule("a/.obsidian/x.json")).toBe("dot");
     expect(vault.pathRule("a/.note.md")).toBe("dot");
     expect(vault.pathRule("a/b.md")).toBeUndefined();
+  });
+
+  it("TASK-027 AC-1 (PRD-001.R55): a segment that is a dot name once ignorables drop out is a dot segment", () => {
+    const vault = new TypeVault({ types }, new FakeResolver({}));
+    expect(vault.pathRule("\u200B.obsidian/workspace.json")).toBe("dot");
+    expect(vault.pathRule("\u00AD.trash/20261223T000000Z-x/note.md")).toBe("dot");
+    expect(vault.pathRule("a/\uFEFF\u2060.git/config.md")).toBe("dot");
+    expect(vault.folderRule("\u200D.trash")).toBe("dot");
+    expect(ignorables().filter((c) => vault.pathRule(`${c}.obsidian/a.json`) !== "dot")).toEqual([]);
+    expect(vault.pathRule("a\u200B.md")).toBeUndefined();
+  }, 60_000);
+
+  it("TASK-027 AC-1 (PRD-001.R55): candidates skip an ignorable-prefixed dot folder", async () => {
+    const vault = new TypeVault({ types }, new FakeResolver({ "\u200B.obsidian/a.json": encode("{}"), "b.md": encode("") }));
+    const paths: string[] = [];
+    for await (const rel of vault.candidates()) paths.push(rel);
+    expect(paths).toEqual(["b.md"]);
   });
 
   it("PRD-001.R3: denies an extension outside config.types, matched case-insensitively", () => {

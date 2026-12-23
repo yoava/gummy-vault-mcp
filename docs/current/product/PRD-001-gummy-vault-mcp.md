@@ -126,7 +126,8 @@ the gummy-vault-mcp system.
     caches built under the previous policy before it answers the next
     request.
 - **PRD-001.R55** — Dot folders. Priority: P1.
-  - The server shall skip every file or folder whose name starts with `.`.
+  - The server shall skip every file or folder whose name starts with `.`,
+    before or after its default-ignorable code points are removed.
 - **PRD-001.R56** — Hidden content. Priority: P2.
   - WHERE a matching limit keeps `list` and not `read` for a caller, the
     server shall list and find by name the file and withhold its content
@@ -163,7 +164,13 @@ the gummy-vault-mcp system.
     or as the name of a selector defined once and reused.
   - The server shall compare paths and names after NFC normalization.
   - WHEN a limit or deny selector is checked, the server shall match the
-    exact or the case-folded path.
+    exact path, its case-folded form, or its skeleton: case-folded with
+    every default-ignorable code point removed, as a Linux casefold folder
+    compares names.
+  - WHEN an allow selector is checked, the server shall match only a path
+    whose exact and case-folded forms both match.
+  - IF a limit or deny uses `?` in a path or name glob, directly or
+    through a named selector, THEN the server shall refuse to start.
   - WHEN a selector contains an emoji, the server shall match that emoji
     with or without a following variation selector.
   - IF a selector's fact cannot be evaluated for a file, THEN the server

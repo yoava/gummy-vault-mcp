@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { Tri } from "../contracts.js";
-import { LINEAR_RATIO, scaling } from "../upload/testing.js";
+import { cpuTime, LINEAR_RATIO, scaling } from "../upload/testing.js";
 import { contentFacts, FactStore, MAX_FRONTMATTER_BYTES, pathFacts, type FactsEntry, type FileStat } from "./facts.js";
 
 const BOUND = 4096;
@@ -560,6 +560,15 @@ describe("ADR-003 review fixes: coverage", () => {
     expect(await store.probe()).toBeUndefined();
   });
 
+  it("TASK-027 AC-1 (PRD-001.R55): without a repository, a .gitattributes in a folder that is a dot name once ignorables drop is skipped", async () => {
+    const dir = await freshDir("copy-dot-skeleton");
+    await mkdir(join(dir, "\u200B.obsidian"), { recursive: true });
+    await writeFile(join(dir, "\u200B.obsidian", ".gitattributes"), "* filter=git-crypt\n");
+    const store = new FactStore({ root: dir, maxContentBytes: BOUND, git: scratch.git });
+    expect(await store.coverage(["a.md"])).toEqual({ covered: new Map([["a.md", false]]), probeError: undefined });
+    expect(await store.probe()).toBeUndefined();
+  });
+
   it("TASK-006 AC-2 (PRD-001.R2): without a repository, a .gitattributes in a folder with a refused name is never read, as the resolver never walks it", async () => {
     const dir = await freshDir("copy-refused");
     for (const folder of ["CON", "a:b", "PROGRA~1"]) {
@@ -628,6 +637,35 @@ describe("ADR-003 review fixes: coverage", () => {
     expect(facts.properties).toBe("unknown");
     expect(facts.tags).toBe("unknown");
     expect(note(`---\n${line(0)}---\n`).properties).not.toBe("unknown");
+  });
+
+  it("TASK-027 AC-4 (ADR-003 cap): the worst frontmatter shapes at the bound parse well inside the request budget", () => {
+    /** Lines from `line` up to `bytes` UTF-8 bytes of frontmatter. */
+    const fill = (bytes: number, line: (i: number) => string, head = ""): string => {
+      let yaml = head;
+      for (let i = 0; ; i++) {
+        const next = line(i);
+        if (Buffer.byteLength(yaml + next, "utf8") > bytes) return yaml;
+        yaml += next;
+      }
+    };
+    const shapes: Record<string, string> = {
+      keys: fill(MAX_FRONTMATTER_BYTES, (i) => `k${String(i)}: 1\n`),
+      shortKeys: fill(MAX_FRONTMATTER_BYTES, (i) => `${i.toString(36)}: 1\n`),
+      anchors: fill(MAX_FRONTMATTER_BYTES, (i) => `k${String(i)}: &a${String(i)} v\n`),
+      aliases: fill(MAX_FRONTMATTER_BYTES, (i) => `k${String(i)}: *x\n`, "a: &x v\n"),
+      nestedKeys: fill(MAX_FRONTMATTER_BYTES, (i) => `  k${String(i)}: 1\n`, "k:\n"),
+      flowMap: `k: {${fill(MAX_FRONTMATTER_BYTES - 8, (i) => `k${String(i)}: 1, `)}}`,
+    };
+    expect(MAX_FRONTMATTER_BYTES).toBe(8 * 1024);
+    for (const [name, yaml] of Object.entries(shapes)) {
+      expect(Buffer.byteLength(yaml, "utf8"), name).toBeLessThanOrEqual(MAX_FRONTMATTER_BYTES);
+      expect(Buffer.byteLength(yaml, "utf8"), name).toBeGreaterThan(MAX_FRONTMATTER_BYTES - 64);
+      const bytes = utf8(`---\n${yaml}\n---\nbody\n`);
+      contentFacts(bytes, true, 1 << 20);
+      // Measured under 30 ms on the development host; a generous CPU budget, so a loaded CI host does not fail it.
+      expect(cpuTime(() => contentFacts(bytes, true, 1 << 20)), `${name}: CPU ms`).toBeLessThan(250);
+    }
   });
 
   it("ADR-003 codex F27 (ADR-003 cap): the frontmatter bound counts UTF-8 bytes, not UTF-16 units", () => {

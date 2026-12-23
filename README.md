@@ -663,6 +663,21 @@ documents every option. Access is set by rules
   A selector nests at most 32 deep and expands to at most 10,000 tests,
   counting named selectors as written out; a `property` value must be a
   finite number, a string, a boolean or null.
+- `path` and `name` are gitignore globs compared after NFC. An allow
+  matches a path only as spelled and case-folded both; a limit or deny
+  matches any case variant (`ẞ`, `ß` and `ss` included) and ignores
+  invisible default-ignorable characters such as U+00AD and U+200B, so it
+  covers the spellings a Linux casefold folder (`chattr +F`) opens as the
+  same file, with two exceptions there: a glob whose literal meets a
+  wildcard (`e*`) misses a spelling that composes across it, when the
+  restricted file's own name holds an invisible character or a folding
+  letter (`éx.md` for a file named `e\u200B\u0301x.md`); and a `not`
+  selector is decided on the spelling asked. Dot folders are judged the
+  same way. A limit or deny may not
+  use `?` in a glob, since it matches one UTF-16 code unit, half of an
+  emoji; write `*`.
+- A note whose frontmatter exceeds 8 KiB has unknown properties and tags:
+  every limit or deny over them matches it.
 - `search` needs `search` and `list` on a file; it matches the content of
   a text file the caller may also `read`, and the name of any other file
   (no `read`, git-crypt ciphertext, an image or PDF).

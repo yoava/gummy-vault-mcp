@@ -84,6 +84,44 @@ described in their
   "not found".
 - The audit record of a call that failed with an error carries the hash
   of each path it named.
+- Casefold spellings. A limit, a deny and the built-in dot-folder rule
+  now match the spellings a Linux casefold folder (ext4 or f2fs
+  `chattr +F`) opens as the same file: case folding is repeated until
+  stable (`ẞ` matched neither `ss` nor `SS` before), and invisible
+  default-ignorable characters (U+00AD, U+200B and others) are dropped
+  between folds, so `pass\u00ADwords/`, `\u200B.obsidian/` or
+  `υγε\u0345\u034F\u0301α/` no longer escapes a restriction there. A
+  path segment that is empty, `.` or `..` once they are dropped is
+  refused. Allows still need the exact spelling. Two spellings still
+  escape on such a folder: one composing across a glob's literal and
+  wildcard (`e*` misses `éx.md` for a file named `e\u200B\u0301x.md`),
+  and one a `not` selector exempts because it is decided on the spelling
+  asked (`not: { path: [/shared/] }` lets `shared/x.md` reach a folder
+  named `Shared`); refusing a casefold vault at start is planned to close
+  both.
+- Limits name callers exactly. A limit keeps actions only for a caller an
+  entry names by subject or exact email; an entry naming another
+  principal whose email only folds to the caller's (`straße` and
+  `strasse`) no longer keeps that principal's actions for the caller.
+  Denies still match the folded email.
+- Frontmatter bound. Frontmatter over 8 KiB (was 64 KiB) is not parsed;
+  its properties and tags are unknown, so every limit or deny over them
+  matches the note. Parsing 64 KiB of crafted YAML blocked every request
+  for up to a second.
+
+### Changed (breaking)
+
+- `?` in restrictions. A limit or deny using `?` in a `path` or `name`
+  glob, directly or through a named selector, refuses the start: `?`
+  matched one UTF-16 code unit, so `draft-?.md` missed `draft-😀.md`. A
+  0.1 `!` exclusion using `?` no longer converts. Migration: write `*`.
+- A file or folder whose name starts with `.` once its default-ignorable
+  characters are dropped (`\u200B.obsidian`), or whose name is empty,
+  `.`, `..` or a refused name once they are, is no longer served on any
+  filesystem. Migration: rename it.
+- Frontmatter between 8 and 64 KiB now has unknown properties and tags,
+  so every limit or deny over them matches the note. Migration: shorten
+  the frontmatter.
 
 ## 0.4.0
 

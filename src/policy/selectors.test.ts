@@ -15,7 +15,8 @@ import {
   type Selector,
   Selectors,
 } from "./selectors.js";
-import { facts, props } from "./testing.js";
+import { parseRel } from "../view/path.js";
+import { caseVariants, codePoints, facts, ignorables, props } from "./testing.js";
 
 function parse(input: unknown, named?: unknown): { selector: Selector | undefined; problems: string[] } {
   const problems: string[] = [];
@@ -429,6 +430,64 @@ describe("ADR-003 codex fixes: selectors", () => {
 function cacheOf(matcher: Ignore | undefined): Record<string, unknown> {
   return (matcher as unknown as { _ignoreCache: Record<string, unknown> })._ignoreCache;
 }
+
+/** Whole-Unicode sweeps take a second or two alone and longer beside other test files. */
+const SWEEP_MS = 60_000;
+
+describe("TASK-027 AC-1: a restriction matches the spellings a Linux casefold folder opens as the same name", () => {
+  it("TASK-027 AC-1 (PRD-001.R62): pair sweep: a name pattern and a name differing by any case variant match in a restriction", () => {
+    // Pattern char against path char, both ways; `p<i>-` keeps each pair's pattern the only one its name can match.
+    const pairs: [string, string][] = [];
+    for (const c of codePoints()) {
+      for (const variant of caseVariants(c)) {
+        const [a, b] = [`-${c}y.md`, `-${variant}y.md`];
+        if (parseRel(`p${a}`) !== `p${a}` || parseRel(`p${b}`) !== `p${b}` || /[*?[\\!#/]/u.test(a + b)) continue;
+        pairs.push([a, b], [b, a]);
+      }
+    }
+    const misses: string[] = [];
+    const GROUP = 64;
+    for (let start = 0; start < pairs.length; start += GROUP) {
+      const group = pairs.slice(start, start + GROUP);
+      const selector = compile({ name: group.map(([pattern], i) => `p${String(start + i)}${pattern}`) });
+      group.forEach(([pattern, name], i) => {
+        if (selector.match(facts(`p${String(start + i)}${name}`), true) !== true) misses.push(`${pattern} ~ ${name}`);
+      });
+    }
+    expect(misses).toEqual([]);
+    expect(pairs.length).toBeGreaterThan(4000);
+  }, SWEEP_MS);
+
+  it("TASK-027 AC-1 (PRD-001.R62): the reviewer's spellings of a limited folder match, in path and name selectors", () => {
+    const path = compile({ path: ["/passwords/"] });
+    const name = compile({ name: ["passwords.md"] });
+    for (const spelling of ["passwords", "PassWords", "paßwords", "paſſwords", "paẞwords", "pass\u00ADwords", "pass\u200Bwords", "pass\u200Dwords", "pass\uFE0Ewords", "pass\uFEFFwords", "pass\uFE0Fwords"]) {
+      expect(path.match(facts(`${spelling}/x.md`), true), spelling).toBe(true);
+      expect(name.match(facts(`a/${spelling}.md`), true), spelling).toBe(true);
+    }
+  });
+
+  it("TASK-027 AC-1 (PRD-001.R62): every default-ignorable code point inside a name still matches a restriction", () => {
+    const path = compile({ path: ["/passwords/"] });
+    const misses = ignorables().filter((c) => path.match(facts(`pass${c}words/x.md`), true) !== true);
+    expect(misses).toEqual([]);
+    // An ignorable in the pattern drops out too.
+    expect(compile({ path: ["/pass\u00ADwords/"] }).match(facts("passwords/x.md"), true)).toBe(true);
+  }, SWEEP_MS);
+
+  it("TASK-027 AC-1 (PRD-001.R62): an allow still needs the exact and the folded spelling; U+FE0F stays optional in both", () => {
+    expect(both({ path: ["passwords/**"] }, facts("pass\u00ADwords/x.md"))).toEqual([false, true]);
+    expect(both({ path: ["passwords/**"] }, facts("paẞwords/x.md"))).toEqual([false, true]);
+    expect(both({ extension: ["md"] }, facts("x.m\u200Bd"))).toEqual([false, true]);
+    expect(both({ name: ["\u263A\uFE0F.md"] }, facts("\u263A.md"))).toEqual([true, true]);
+    expect(both({ name: ["\u263A.md"] }, facts("\u263A\uFE0F.md"))).toEqual([true, true]);
+  });
+
+  it("TASK-027 AC-1 (PRD-001.R62): a pattern whose skeleton is a negation or comment is refused", () => {
+    expect(parse({ path: ["\u200B!x/"] }).problems.join("\n")).toContain('must not start with "!"');
+    expect(parse({ path: ["\u00AD#x/"] }).problems.join("\n")).toContain('must not start with "#"');
+  });
+});
 
 /** The library's cache as cacheCost counts it: two bytes a key character plus the entry overhead. */
 function retained(matcher: Ignore | undefined): number {

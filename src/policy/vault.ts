@@ -1,7 +1,7 @@
 import type { Config, OpenedFile, RuleType, Vault, Verdict } from "../contracts.js";
 import { segmentsOf, type StatusResolver } from "../resolver/resolver.js";
 import { hasGitCryptHeader } from "./facts.js";
-import { parseRel } from "../view/path.js";
+import { isDotName, parseRel } from "../view/path.js";
 
 /** Media types served as decoded text; every other configured type is served as bytes. */
 export function isTextType(mediaType: string): boolean {
@@ -48,7 +48,7 @@ export class TypeVault implements Vault {
   folderRule(rel: string): RuleType | undefined {
     const segments = segmentsOf(rel);
     if (segments === undefined) return "outside-root";
-    return segments.some((segment) => segment.startsWith(".")) ? "dot" : undefined;
+    return segments.some(isDotName) ? "dot" : undefined;
   }
 
   async get(rel: string, maxBytes: number): Promise<Verdict> {

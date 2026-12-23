@@ -279,7 +279,9 @@ function changes(old: Model, now: Model, ownOld: Own, ownNew: Own): readonly Cha
     const refsOld = naming(old, was, ownOld.wide);
     const refsNew = naming(now, rule, ownNew.wide);
     const actions =
-      was.effect === "limit" ? minus(kept(rule, refsNew), kept(was, refsOld)) : minus(union(was, refsOld), union(rule, refsNew));
+      was.effect === "limit"
+        ? minus(kept(rule, refsNew, naming(now, rule, ownNew.exact)), kept(was, refsOld, naming(old, was, ownOld.exact)))
+        : minus(union(was, refsOld), union(rule, refsNew));
     out.push({ rule: id, kind, actions });
   }
   return out;
@@ -323,9 +325,13 @@ function union(rule: Rule, refs: readonly string[]): ReadonlySet<ToolName> {
   return new Set(refs.flatMap((ref) => [...(rule.entries.get(ref) ?? [])]));
 }
 
-/** A limit keeps the intersection of the entries naming the caller, nothing if none. */
-function kept(rule: Rule, refs: readonly string[]): ReadonlySet<ToolName> {
-  if (refs.length === 0) return new Set();
+/**
+ * A limit keeps nothing unless an entry names the caller exactly (`exact`),
+ * then the intersection of the entries naming it widely (`refs`), as
+ * `AccessRules` decides.
+ */
+function kept(rule: Rule, refs: readonly string[], exact: readonly string[]): ReadonlySet<ToolName> {
+  if (exact.length === 0 || refs.length === 0) return new Set();
   return new Set(ACTIONS.filter((action) => refs.every((ref) => rule.entries.get(ref)?.has(action) === true)));
 }
 

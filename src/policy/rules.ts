@@ -10,7 +10,7 @@
  */
 import type { AccessDecision, AccessRules, FileFacts, Identity, ToolName } from "../contracts.js";
 import { fold } from "../view/fold.js";
-import { ALLOW_FORBIDDEN, at, isRecord, type Selector, type SelectorKind, Selectors } from "./selectors.js";
+import { ALLOW_FORBIDDEN, at, isRecord, RESTRICTION_FORBIDDEN, type Selector, type SelectorKind, Selectors } from "./selectors.js";
 
 /** Every action, in the order "*" expands to (G10). */
 export const ACTIONS: readonly ToolName[] = ["list", "search", "read", "create", "edit", "move", "delete"];
@@ -205,6 +205,12 @@ function loadRuleList(
         ok = false;
       }
     }
+    if (effect !== undefined && effect !== "allow" && selector !== undefined && RESTRICTION_FORBIDDEN.some((kind) => selector.uses.has(kind))) {
+      problems.push(
+        `${at(where, "files")}: a ${effect} must not use "?" in a path or name glob, through named selectors too: it matches one UTF-16 code unit, so it misses an emoji; use "*", which matches more and so restricts more`,
+      );
+      ok = false;
+    }
     const entries = effects.map((e) => loadEntries(e, raw[e], at(where, e), principals, roles, problems));
     const loaded = entries[0];
     if (loaded === undefined) ok = false;
@@ -289,7 +295,8 @@ function warnOverlaps(rule: Rule, principals: ReadonlyMap<string, Principal>, wa
  * True when the principal names the caller by subject, or by the token's
  * email claim. `wide` (limits and denies) compares the whole address
  * case-insensitively, so a case variant of a token's email cannot escape a
- * restriction; an allow compares it exactly. Subjects compare exactly.
+ * restriction; an allow, and whether a limit names the caller at all,
+ * compare it exactly. Subjects compare exactly.
  */
 function names(principal: Principal, caller: Identity, wide: boolean): boolean {
   if (principal.issuer !== caller.issuer) return false;
@@ -349,10 +356,11 @@ class Rules implements AccessRules {
 
   /** The denial by those of `restrictions` that match and remove the action, or undefined when none does. */
   #veto(restrictions: readonly Rule[], caller: Identity, action: ToolName, facts: FileFacts): AccessDecision | undefined {
+    const exact = this.#own(caller, false);
     const restricted = this.#own(caller, true);
     const vetoes = restrictions
       .filter((rule) => rule.selector.match(facts, true) !== false)
-      .filter((rule) => removes(rule, naming(rule, restricted), action));
+      .filter((rule) => removes(rule, naming(rule, exact).length > 0, naming(rule, restricted), action));
     if (vetoes.length === 0) return undefined;
     return {
       allowed: false,
@@ -377,8 +385,13 @@ function naming(rule: Rule, own: ReadonlySet<string>): readonly Entry[] {
   return rule.entries.filter((entry) => [...entry.principals].some((id) => own.has(id)));
 }
 
-/** A limit keeps the intersection of the entries naming the caller, nothing if none; a deny removes what they list. */
-function removes(rule: Rule, entries: readonly Entry[], action: ToolName): boolean {
+/**
+ * A deny removes what the entries naming the caller widely list. A limit
+ * keeps nothing unless an entry names the caller exactly (`named`), then
+ * the intersection of the entries naming it widely: a folded email match
+ * may only narrow, never keep an action for a principal no entry names.
+ */
+function removes(rule: Rule, named: boolean, entries: readonly Entry[], action: ToolName): boolean {
   if (rule.effect === "deny") return entries.some((entry) => entry.actions.has(action));
-  return !entries.every((entry) => entry.actions.has(action)) || entries.length === 0;
+  return !named || !entries.every((entry) => entry.actions.has(action));
 }

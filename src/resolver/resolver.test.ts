@@ -264,6 +264,15 @@ describe.skipIf(!linux)("resolver on Linux", () => {
     expect(entries.filter((e) => e.kind === "special").map((e) => e.rel)).toEqual(["link", "ln.md", "pipe.md"]);
   });
 
+  it("TASK-027 AC-1 (PRD-001.R55): the walk does not enter a folder whose skeleton is a dot name", async () => {
+    await mkdir(join(root, "\u200B.obsidian"));
+    await writeFile(join(root, "\u200B.obsidian", "x.md"), "x");
+    const r = await make();
+    const walked: string[] = [];
+    for await (const rel of r.walk(() => false)) walked.push(rel);
+    expect(walked).toEqual(["a/b/deep.md", "note.md"]);
+  });
+
   /** A handle on `rel` whose first `times` reads (a read of the whole file takes two) first rewrite it in place: same size, a new mtime. */
   async function rewrittenOnRead(rel: string, text: string, times: number): Promise<FileHandle> {
     const handle = await open(join(root, rel), "r");

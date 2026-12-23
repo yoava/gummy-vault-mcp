@@ -35,7 +35,22 @@ Highest first. An item leaves in the commit that does it.
    disk is refused, where it could compare by file identity; Windows
    parity of a leading space before a device name (` NUL.md`, which
    Windows strips). Development on macOS also fails `make verify` in the
-   scaffold's gate scripts (upstream).
+   scaffold's gate scripts (upstream). On a Linux casefold folder
+   (`chattr +F`), git-crypt attribute coverage is asked of the caller's
+   spelling, so a variant of a covered path (default-ignorable
+   characters; case too unless git's `core.ignorecase` is on) may read as
+   uncovered: a `gitCrypt` limit would miss an unlocked note and a write
+   skip the `required` check (TASK-027, not reproduced on such a volume).
+   Two restriction gaps there need the same remedy (TASK-027 review L1,
+   L2): NFC composes across a glob's literal and wildcard once an
+   ignorable drops or a letter folds, so a limit `name: e*` misses
+   `éx.md` asked for a restricted file named `e\u200B\u0301x.md`; and a
+   `not` selector is decided on the spelling asked, so a limit
+   `not: { path: [/shared/] }` lets `shared/x.md` open a folder named
+   `Shared` or `sha\u00ADred`. No matching closes either: only the on-disk
+   name tells which spelling is the file's. Refusing a casefold vault at
+   start closes all three; probing coverage and matching under the
+   on-disk name would too (owner decision).
 2. Link scrubbing (R8) and attachment visibility (R49): denied targets
    leak through links once access rules hide files. Plan drafted on
    branch `r04-link-scrubbing` (TASK-008) with owner questions open.
@@ -170,16 +185,7 @@ Highest first. An item leaves in the commit that does it.
       nor `--prev-config` checks no widenings and only warns
       (`src/cli.ts:309`); refusing it would fail closed.
 14. Other-family security review owed (each had a Fable review): TASK-005
-    S2, TASK-007, TASK-012, TASK-014 to TASK-026. Codex reviewed the 0.4.0
+    S2, TASK-007, TASK-012, TASK-014 to TASK-027. Codex reviewed the 0.4.0
     range for documentation, tests and correctness, and declined vulnerability
     discovery; Gemini reviewed the HTTP entry of 0.4.0 (its two Lows fixed
     in TASK-025) and owes the path, policy and upload components.
-15. Findings of the Claude-only security reviews of 0.4.0 (2026-12-23),
-    fixed on an unmerged branch that owes its tier-1 review and the
-    owner's answers on the limits it adds:
-    - TASK-027, branch `r05-policy-fold`: on a casefold folder, limits,
-      denies and the dot rule miss kernel-equal spellings (Medium); a limit
-      keeps actions for a caller named only by folded email; `?` misses an
-      astral character; 64 KiB of frontmatter blocks for about 0.8 s.
-      Also refuse a casefold vault at start, so git-crypt coverage is
-      asked of one spelling.

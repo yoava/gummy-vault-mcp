@@ -18,6 +18,7 @@ import { parseDocument } from "yaml";
 
 import type { Grant, PrincipalSpec, RuleSpec, RulesDocument } from "../contracts.js";
 import { ACTIONS } from "../policy/rules.js";
+import { hasSingleWildcard } from "../policy/selectors.js";
 
 export type Migration =
   | { readonly ok: true; readonly rules: RulesDocument; readonly warnings: readonly string[] }
@@ -134,6 +135,9 @@ function unconvertible(pattern: string): string | undefined {
   }
   if (pattern.includes("️")) {
     return "contains U+FE0F; access rules ignore it, which would change what it matches, so remove it";
+  }
+  if (pattern.startsWith("!") && hasSingleWildcard(pattern)) {
+    return 'uses "?" in an exclusion, which converts to a limit, and a limit may not use "?"; write "*"';
   }
   return undefined;
 }

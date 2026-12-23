@@ -164,3 +164,29 @@ export function fixtureFiles(): Record<string, Uint8Array> {
     "tool.exe": text("x"),
   };
 }
+
+/** Every Unicode scalar value. */
+export function* codePoints(): Generator<string> {
+  for (let c = 0; c <= 0x10ffff; c += 1) if (c < 0xd800 || c > 0xdfff) yield String.fromCodePoint(c);
+}
+
+/** Every NFC string reachable from `text` by upper- and lowercasing, the text itself excluded. */
+export function caseVariants(text: string): ReadonlySet<string> {
+  const seen = new Set([text]);
+  const pending = [text];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    for (const variant of [next.toLowerCase(), next.toUpperCase()].map((s) => s.normalize("NFC"))) {
+      if (!seen.has(variant)) {
+        seen.add(variant);
+        pending.push(variant);
+      }
+    }
+  }
+  seen.delete(text);
+  return seen;
+}
+
+/** Every Default_Ignorable_Code_Point: the code points a Linux casefold folder drops from a name. */
+export function ignorables(): readonly string[] {
+  return [...codePoints()].filter((c) => /\p{Default_Ignorable_Code_Point}/u.test(c));
+}
