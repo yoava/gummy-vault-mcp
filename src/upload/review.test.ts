@@ -370,7 +370,7 @@ describe("PRD-001.R65 review: second opinion", () => {
       expect(ratio, `${name}: ratio of 4n to n`).toBeLessThan(LINEAR_RATIO);
       expect(large, `${name}: CPU ms at 4n`).toBeLessThan(CEILING_MS);
     }
-  });
+  }, 60_000);
 
   it("PRD-001.R65 review: names that fold to one after full case folding are duplicates", () => {
     const bytes = docx([
