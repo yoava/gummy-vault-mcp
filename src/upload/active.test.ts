@@ -712,3 +712,135 @@ describe("PRD-001.R65 review: svg, html and css hold nothing that runs script", 
     void annotate(notes.join("; "));
   }, 300_000);
 });
+
+describe("TASK-024 markup declares no encoding but UTF-8", () => {
+  const META = "a meta charset other than UTF-8 (save the file as UTF-8 and declare utf-8, or remove the meta)";
+  const XML = "an XML encoding other than UTF-8 (save the file as UTF-8 and declare utf-8, or remove the encoding)";
+  const HTTP = (content: string): string => `<meta http-equiv="Content-Type" content="${content}">`;
+
+  it("TASK-024 AC-1: refuses a meta that declares another charset, in every form a browser reads", () => {
+    const refused = [
+      ...LEGACY_ENCODINGS.map((name) => `<meta charset="${name}">`),
+      ...LEGACY_ENCODINGS.map((name) => HTTP(`text/html; charset=${name}`)),
+      "<META CHARSET=Shift_JIS>",
+      "<meta charset='shift_jis'>",
+      "<meta\tcharset\n=\r\"\fshift_jis \">",
+      "<meta/charset=shift_jis>",
+      "<meta / / charset=shift_jis/>",
+      '<meta a=">" charset=shift_jis>',
+      "<meta a charset=shift_jis>",
+      '<meta a="1"charset=shift_jis>',
+      "<meta charset=utf-8 charset=big5>",
+      '<meta charset="shift&#95;jis">',
+      '<meta charset="">',
+      "<meta charset=unicode-1-1-utf-8>",
+      "<meta content='text/html;charset=euc-jp' http-equiv=content-type>",
+      "<meta http-equiv=CONTENT-TYPE content=text/html;charset=big5>",
+      HTTP("text/html; CharSet = 'gb18030'"),
+      HTTP("text/html; charset x; charset=big5"),
+      HTTP("text/html; charset='big5"),
+      HTTP("text/html; charset&equals;big5"),
+      HTTP("text/html; charset&#11;=shift_jis"),
+      HTTP("text/html; charset&#x1;=&#x1f;shift_jis"),
+      HTTP("text/html; charset&#x1f; = &#x1f;big5"),
+      HTTP("text/html; charset=&#x1f;big5"),
+      '<!-- <meta charset=big5> -->',
+      '<p title="<meta charset=big5>">x</p>',
+      `${" ".repeat(2000)}<meta charset=big5>`,
+    ];
+    for (const html of refused) expect(check("html", html), html).toBe(`html contains ${META}`);
+    expect(check("svg", SVG('<meta charset="big5"/>'))).toBe(`svg contains ${META}`);
+    expect(activeContent("xhtml", "<meta charset=big5 />")?.message).toBe(`xhtml contains ${META}`);
+  });
+
+  it("TASK-024 AC-1: a text of many open meta tags is refused, not read without end", () => {
+    expect(check("html", `${"<meta a='".repeat(2)}${"<meta ".repeat(2000)}`)).toBe("html contains meta or link tags too complex to check");
+  });
+
+  it("TASK-024 AC-1: a long run of white space in a label is read in linear time", () => {
+    const start = performance.now();
+    expect(check("html", `<meta charset="a${" ".repeat(500_000)}a">`)).toBe(`html contains ${META}`);
+    expect(performance.now() - start).toBeLessThan(CEILING_MS);
+  });
+
+  it("TASK-024 AC-2: utf-8, no declaration and charset= outside a meta tag pass", () => {
+    const passed = [
+      '<meta charset="utf-8"><p>x</p>',
+      HTTP("text/html; charset&#11;=&#11;utf-8&#11;;x"),
+      "<meta charset=UTF8>",
+      "<meta charset=' Utf-8 ' />",
+      HTTP("text/html; charset=utf-8"),
+      HTTP("text/html;charset='UTF8';x=y"),
+      HTTP("text/html"),
+      '<meta name="description" content="about charset=shift_jis">',
+      "<p>Set charset=shift_jis in the header.</p>",
+      `<p data-js="var s = 'charset=big5';">x</p>`,
+      "<style>p::after { content: 'charset=big5' }</style>",
+      "<metadata charset=big5></metadata>",
+      "<p>x</p>",
+    ];
+    for (const html of passed) expect(check("html", html), html).toBeUndefined();
+  });
+
+  it("TASK-024 AC-3: a UTF-16 or UTF-32 byte order mark is refused on upload and on a move to markup", () => {
+    const le16 = Buffer.from("\ufeff<p>x</p>", "utf16le");
+    const be16 = Buffer.from(le16).swap16();
+    const units = [...Buffer.from("<p>x</p>")];
+    const le32 = Buffer.from([0xff, 0xfe, 0, 0, ...units.flatMap((b) => [b, 0, 0, 0])]);
+    const be32 = Buffer.from([0, 0, 0xfe, 0xff, ...units.flatMap((b) => [0, 0, 0, b])]);
+    for (const bytes of [le16, be16, le32, be32]) {
+      expect(checkUpload("html", bytes, LIMITS)?.code).toBe("not-utf8");
+      // A move to a markup type that is not uploadable reads the bytes as this.
+      expect(activeContent("shtml", bytes.toString("utf8"))?.message).toBe("shtml contains a control character");
+    }
+  });
+
+  it("TASK-024 AC-4: refuses an XML declaration that names another encoding", () => {
+    for (const declaration of [
+      '<?xml version="1.0" encoding="shift_jis"?>',
+      "<?xml version='1.0' encoding = 'ISO-8859-1'?>",
+      '\ufeff<?xml version="1.0" encoding="utf-16"?>',
+      '\n<?xml version="1.0"\nencoding="big5"?>',
+    ]) {
+      expect(check("svg", `${declaration}${SVG("")}`), declaration).toBe(`svg contains ${XML}`);
+      for (const extension of ["xhtml", "xml", "html"]) expect(activeContent(extension, `${declaration}<p/>`)?.message, declaration).toBe(`${extension} contains ${XML}`);
+    }
+    for (const passed of ['<?xml version="1.0" encoding="UTF-8"?>', "<?xml version='1.0' encoding='utf8'?>", '<?xml version="1.0"?>', "<!-- encoding=big5 -->"]) {
+      expect(check("svg", `${passed}${SVG("")}`), passed).toBeUndefined();
+    }
+  });
+
+  it("TASK-024 AC-5: refuses a css file whose @charset names another encoding", () => {
+    const CSS = "an @charset other than UTF-8 (save the file as UTF-8 and declare utf-8, or remove the @charset)";
+    for (const css of [
+      ...LEGACY_ENCODINGS.map((name) => `@charset "${name}";\na{}`),
+      '\ufeff@charset "shift_jis";',
+      "@CHARSET 'big5';",
+      '@charset"gbk";',
+      '@charset "";',
+    ]) {
+      expect(check("css", css), css).toBe(`css contains ${CSS}`);
+    }
+    expect(activeContent("txt", '@charset "big5";', "text/css")?.message).toBe(`txt contains ${CSS}`);
+    for (const css of ['@charset "utf-8";\na{}', '@charset "UTF8";', "a::after { content: 'charset=big5' }", '/* @charset "big5"; */', 'a::after { content: \'@charset "big5"\' }', '@charset "utf-8";\n@charset "big5";']) expect(check("css", css), css).toBeUndefined();
+    // A document's own encoding reads its style elements and attributes: a browser ignores @charset there.
+    expect(check("html", '<style>@charset "big5";</style><p style=\'@charset "big5";\'>x</p>')).toBeUndefined();
+  });
+
+  it("TASK-024 AC-6: refuses a link or script charset other than utf-8", () => {
+    const LINK = "a link charset other than UTF-8 (save the file as UTF-8 and declare utf-8, or remove the attribute)";
+    for (const link of [
+      '<link rel=stylesheet href="a.css" charset="shift_jis">',
+      "<LINK CHARSET=gbk rel=stylesheet href=a.css>",
+      '<link/charset="big5"/>',
+      '<link rel=stylesheet charset="shift&#95;jis">',
+      '<h:link xmlns:h="http://www.w3.org/1999/xhtml" rel="stylesheet" charset="big5"/>',
+    ]) {
+      expect(check("html", link), link).toBe(`html contains ${LINK}`);
+    }
+    expect(check("html", '<script charset="shift_jis" src="a.js"></script>')).toBe("html contains a script element");
+    for (const passed of ['<link rel=stylesheet href="a.css" charset="UTF-8">', '<link rel=stylesheet href="a.css">', '<a href="a.html" charset="big5">x</a>']) {
+      expect(check("html", passed), passed).toBeUndefined();
+    }
+  });
+});

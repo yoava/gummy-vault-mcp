@@ -356,7 +356,13 @@ with that reason, never the content.
   text never hides an attribute after its quote or `<`, an unquoted value
   ends only at ASCII white space or `>` (U+00A0 stays inside), and markup whose
   attribute values take more than four reads of the text refuses; escaped
-  markup (`&lt;script&gt;`) passes. Editors that write labels as `foreignObject` (such as
+  markup (`&lt;script&gt;`) passes. Markup that declares an encoding
+  other than `utf-8` or `utf8` is refused: a `<meta charset>`, the charset
+  of a `http-equiv=content-type` meta, a `<link charset>` (tags in comments
+  and values count), or an XML declaration's `encoding`
+  (save the file as UTF-8 and declare `utf-8`, or remove the
+  declaration). A css file is also refused for an opening `@charset` other
+  than UTF-8. Editors that write labels as `foreignObject` (such as
   diagram exports) produce svg that refuses.
 - svg, html and css are also refused when a browser would fetch something
   from elsewhere on open: a URL with a scheme or host (`https:`,

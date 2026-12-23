@@ -1,3 +1,4 @@
+import { charsetRefusal, styleCharsetRefusal } from "./charset.js";
 import type { Refusal } from "./refusal.js";
 
 /**
@@ -176,10 +177,11 @@ export function activeContent(extension: string, text: string, mediaType = ""): 
  * What in a style sheet file could run script or load from elsewhere: a
  * control character (CONTROL), as in markup, since `@charset` or the
  * linking document may name an encoding whose escapes hide text from this
- * UTF-8 reading (ISO-2022-JP); then `cssRefusal`.
+ * UTF-8 reading (ISO-2022-JP); an `@charset` other than UTF-8 (see
+ * `styleCharsetRefusal`); then `cssRefusal`.
  */
 function styleSheetRefusal(text: string): string | undefined {
-  return CONTROL.test(text) ? CONTROL_CHARACTER : cssRefusal(text);
+  return CONTROL.test(text) ? CONTROL_CHARACTER : (styleCharsetRefusal(text) ?? cssRefusal(text));
 }
 
 function named(extension: string, problem: string | undefined): Refusal | undefined {
@@ -205,7 +207,8 @@ function named(extension: string, problem: string | undefined): Refusal | undefi
  * LOADING attribute, or in an `href` outside an `a` or `area` start tag
  * (see `hrefRefusal`), or in a css `url()` anywhere in the text, or in
  * a css string a reader may take as a URL in any attribute value (see
- * `quotedUrlRefusal`); an `xml:base` attribute; `http-equiv` naming Link.
+ * `quotedUrlRefusal`); an `xml:base` attribute; `http-equiv` naming Link;
+ * and a declared encoding other than UTF-8 (see `charsetRefusal`).
  * Linear in the text.
  */
 export function markupRefusal(text: string): string | undefined {
@@ -219,6 +222,8 @@ export function markupRefusal(text: string): string | undefined {
     return `${/^[aeiou]/u.test(name) ? "an" : "a"} ${name} element`;
   }
   if (STYLESHEET_PI.test(text)) return "an xml-stylesheet instruction";
+  const charset = charsetRefusal(text, decodeHtml);
+  if (charset !== undefined) return charset;
   const hrefs: HrefRefusal[] = [];
   const attribute = attributeRefusal(text, hrefs);
   if (attribute !== undefined) return attribute;

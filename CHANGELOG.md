@@ -33,6 +33,16 @@ described in their
 - `--prev-config` is compared with the configuration file that was read,
   even if its path names another file by then.
 
+### Security
+
+- svg, html and other markup that declares an encoding other than UTF-8
+  (a `<meta>` or `<link>` charset, or an XML declaration's `encoding`) is
+  refused as active content: a browser would read other text than the
+  server checked. Save the file as UTF-8 and declare `utf-8`, or remove
+  the declaration.
+- A css file that opens with an `@charset` other than UTF-8 is refused the
+  same way. Save it as UTF-8 and declare `utf-8`, or remove the `@charset`.
+
 ## 0.4.0
 
 General availability on Linux and on Windows through WSL 2. Breaking
