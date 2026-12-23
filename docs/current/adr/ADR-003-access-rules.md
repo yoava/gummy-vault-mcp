@@ -276,9 +276,11 @@ also cover `writes` turned on, a type added to `types` or served as
 another media type, a type made uploadable, a raised `bounds.fileBytes`,
 `bounds.responseBytes`, `bounds.requestBytes` or upload bound, an origin
 added to `http.origins`, and any change of `root`,
-`cloudflare.teamDomain` or `cloudflare.audience`; with no accepted state
-the baseline is an empty configuration, and a bound the accepted state
-lacks reads as zero. A reload whose config widens loads only if its `ack:`
+`cloudflare.teamDomain` or `cloudflare.audience`; when `stateDir` holds no
+accepted state the baseline is an empty configuration, and a bound the
+accepted state lacks reads as zero. With neither `stateDir` nor
+`--prev-config` there is no baseline: a start checks no widenings and
+warns. A reload whose config widens loads only if its `ack:`
 equals the hash `diff` prints. `explain --as P --action A --path F [--to G]`
 prints the decision, the deciding rule ids and each fact's value; `audit
 --as P` counts files per action and per limit. All are local CLIs, never

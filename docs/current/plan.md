@@ -160,6 +160,9 @@ Highest first. An item leaves in the commit that does it.
       repository-local `core.excludesFile`.
     - Low: no integration test of an inline image through create, edit,
       move and an Office SVG part.
+    - Low (Gemini, owner decision W104): a start with neither `stateDir`
+      nor `--prev-config` checks no widenings and only warns
+      (`src/cli.ts:309`); refusing it would fail closed.
 14. Other-family security review owed (each had a Fable review): TASK-005
     S2, TASK-007, TASK-012, TASK-014 to TASK-025. Codex reviewed the 0.4.0
     range for documentation, tests and correctness, and declined vulnerability

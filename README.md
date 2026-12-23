@@ -710,7 +710,8 @@ documents every option. Access is set by rules
   adds an `http.origins` entry, or changes the root or Cloudflare
   settings. The first start needs the ack `diff --config <file>` prints,
   as does the first start after an upgrade from a state recorded without
-  uploads, bounds or origins.
+  uploads, bounds or origins. With neither `stateDir` nor `--prev-config`,
+  a start checks no widenings and prints a warning.
 
 ## Security
 
