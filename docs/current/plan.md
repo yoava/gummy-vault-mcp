@@ -133,7 +133,7 @@ Highest first. An item leaves in the commit that does it.
     - Low (was Medium; 0.3.0's link and folder checks leave only an
       operator placing the configuration inside another instance's vault,
       which the README forbids): a note a caller wrote passes the owner
-      check, as the server's user owns it (`src/config/config.ts:431`).
+      check, as the server's user owns it (`src/config/config.ts:520`).
     - Low: a write into a nested repository or submodule is refused even
       without git-crypt; judge it with its own git instead (TASK-020). The
       refusal also tells an allowed writer a hidden `.git` is above the path.
@@ -141,21 +141,13 @@ Highest first. An item leaves in the commit that does it.
       a socket swapped in at the path passes the post-bind group check,
       and libuv's unlink on close removes whatever the path names
       (TASK-021); a fix needs the listening descriptor.
-    - Low: messages for a `stateDir` with a trailing slash
-      (`src/config/config.ts:714`), `socketMode: 0660`
-      (`src/config/config.ts:274`), and an `http.origins` trailing slash,
-      which never matches (`src/config/config.ts:136`).
-    - Low: two start files that do not exist yet are compared by spelling
-      only (`src/config/config.ts:574`); refuse names in one folder equal
-      after NFC and case folding. Tests for the `baseline` identities of the
-      configuration and `audit.keyFile` (`src/cli.ts:299-301`), and take the
-      configuration's identity there from the read descriptor.
+    - Low: a configuration path through a file or a link loop under an
+      unsafe folder reports `cannot open`, not the folder
+      (`safeFolder`, `walkTrusted`).
     - Low: running as root passes the owner checks
-      (`src/fs/owner.ts:14`); a `close()` rejection hides the refusal
-      (`src/config/config.ts:452`); a missing descendant is reported
-      before the unsafe folder (`src/fs/trusted-path.ts:149`).
+      (`src/fs/owner.ts:14`).
     - Low: pin `ci.yml:17`; add a WSL 2 CI job; the root path is not
-      judged like the configuration (`src/config/config.ts:528`);
+      judged like the configuration (`src/config/config.ts:612`);
       root-type on Docker Desktop.
     - Low: a start check instead of a per-write refusal when the
       git-crypt probe fails (TASK-020).

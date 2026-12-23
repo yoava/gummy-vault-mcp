@@ -1,7 +1,7 @@
 import type { Stats } from "node:fs";
 import { type FileHandle, lstat, open, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
-import { parseDocument } from "yaml";
+import { type Document, isScalar, parseDocument } from "yaml";
 import type { AccessRules, Bounds, Config, Grant, Permission, RulesDocument } from "../contracts.js";
 import {
   listenTarget,
@@ -19,8 +19,9 @@ import { hostRootType, type RootType } from "../fs/root-type.js";
 import { uploadProblem } from "../upload/types.js";
 import { errorCode } from "../resolver/fd.js";
 import { privateReadFlags } from "../fs/flags.js";
-import { type FolderStat, folderStat, judgeSteps, lookupSteps, walkTrusted } from "../fs/trusted-path.js";
+import { type FolderStat, folderStat, judgePassed, judgeSteps, lookupSteps, walkTrusted } from "../fs/trusted-path.js";
 import { ACCEPTED_FILE, stateFolderRule } from "./accepted.js";
+import { fold } from "../view/fold.js";
 import { patternProblem } from "../view/grants.js";
 import { CONVERTED_WARNING, migrateGrants } from "./migrate.js";
 
@@ -128,6 +129,32 @@ class Reader {
     if (value === undefined) return;
     if (!Array.isArray(value) || value.length > 0) this.problem(path, "not supported in this release; leave it empty");
   }
+}
+
+/** How the file's `http.socketMode` must be written, and whether the number it is written as is misread. */
+interface ModeSource {
+  readonly form: string;
+  readonly misread: boolean;
+}
+
+const MODE_RANGE = "http.socketMode: must be a permission mode from 0 to 0o777, written as";
+const MODE_1_2: ModeSource = { form: `${MODE_RANGE} 0o660 is: 0660 and 660 are read as decimal numbers`, misread: false };
+
+/** A number written with a leading zero: YAML 1.2 reads it as decimal though it looks octal. */
+const LEADING_ZERO = /^[-+]?0_*[0-9]/u;
+
+/** What a `%YAML 1.1` document reads as octal. */
+const OCTAL_1_1 = /^[-+]?0[0-7_]+$/u;
+
+/** Only the source text shows a leading zero: 0400 would load as 400, which is 0o620. */
+function modeSource(doc: Document): ModeSource {
+  const yaml11 = doc.directives?.yaml.version === "1.1";
+  const node = doc.getIn(["http", "socketMode"], true);
+  const source = isScalar(node) ? (node.source ?? "") : "";
+  return {
+    form: yaml11 ? `${MODE_RANGE} 0660 is under %YAML 1.1` : MODE_1_2.form,
+    misread: LEADING_ZERO.test(source) && !(yaml11 && OCTAL_1_1.test(source)),
+  };
 }
 
 const absolute = (s: string): string | undefined => (isAbsolute(s) ? undefined : "must be an absolute path");
@@ -297,11 +324,17 @@ function readSocketGroup(r: Reader, value: unknown): string | number | undefined
   return undefined;
 }
 
-function readHttp(r: Reader, value: unknown): Config["http"] | undefined {
+function readSocketMode(r: Reader, value: unknown, mode: ModeSource): number | undefined {
+  if (!mode.misread && typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0o777) return value;
+  r.problems.push(mode.form);
+  return undefined;
+}
+
+function readHttp(r: Reader, value: unknown, mode: ModeSource): Config["http"] | undefined {
   const fields = r.object(value, "http", ["socket", "socketMode", "socketGroup", "host", "port", "allowNonLoopback", "origins", "paths"]);
   if (fields === undefined) return undefined;
   const socket = fields.socket === undefined ? undefined : r.string(fields.socket, "http.socket", absolute);
-  const socketMode = fields.socketMode === undefined ? 0o600 : r.integer(fields.socketMode, "http.socketMode", 0, 0o777);
+  const socketMode = fields.socketMode === undefined ? 0o600 : readSocketMode(r, fields.socketMode, mode);
   const socketGroup = fields.socketGroup === undefined ? undefined : readSocketGroup(r, fields.socketGroup);
   const host = fields.host === undefined ? undefined : r.string(fields.host, "http.host");
   const port = fields.port === undefined ? undefined : r.integer(fields.port, "http.port", 1, 65_535);
@@ -330,7 +363,7 @@ function readHttp(r: Reader, value: unknown): Config["http"] | undefined {
  * P2 options are errors; omitted bounds and types take their defaults.
  * `root` is checked as absolute here and realpath'd by `loadConfig`.
  */
-export function validateConfig(value: unknown): Config {
+export function validateConfig(value: unknown, mode: ModeSource = MODE_1_2): Config {
   const r = new Reader();
   const top = r.object(value, "", [
     "root",
@@ -361,7 +394,7 @@ export function validateConfig(value: unknown): Config {
     file: r.string(auditFields.file, "audit.file", absolute),
     keyFile: r.string(auditFields.keyFile, "audit.keyFile", absolute),
   };
-  const http = readHttp(r, top.http);
+  const http = readHttp(r, top.http, mode);
   const cfFields = r.object(top.cloudflare, "cloudflare", ["teamDomain", "audience"]);
   const cloudflare = cfFields && {
     teamDomain: r.string(cfFields.teamDomain, "cloudflare.teamDomain", httpsOrigin),
@@ -427,7 +460,7 @@ export function parseConfig(text: string): Config {
   } catch (error) {
     throw new ConfigError([`yaml: ${error instanceof Error ? error.message : "unreadable"}`]);
   }
-  return validateConfig(value);
+  return validateConfig(value, modeSource(doc));
 }
 
 /** A configuration file's text and the identity of the file it was read from. */
@@ -465,6 +498,17 @@ export async function openConfig(path: string, owned: DescriptorStat | false, fo
     }
     throw new ConfigError([`${path}: cannot open`]);
   });
+  const file = await readOpened(handle, path, owned).catch(async (error: unknown) => {
+    // A close that fails too must not replace the refusal.
+    await handle.close().catch(() => undefined);
+    throw error;
+  });
+  await handle.close();
+  return file;
+}
+
+/** `openConfig`'s checks and read on the opened handle. */
+async function readOpened(handle: FileHandle, path: string, owned: DescriptorStat | false): Promise<ConfigFile> {
   try {
     const info = await handle.stat({ bigint: true });
     if (!info.isFile() || info.size > BigInt(MAX_CONFIG_BYTES)) {
@@ -483,8 +527,6 @@ export async function openConfig(path: string, owned: DescriptorStat | false, fo
     // Only the decoder's refusal is a text problem; a failed stat or read is the file system's.
     if (errorCode(error) === "ERR_ENCODING_INVALID_ENCODED_DATA") throw new ConfigError([`${path}: not readable UTF-8`]);
     throw new ConfigError([`${path}: cannot be read (${errorCode(error) ?? "file-system error"})`]);
-  } finally {
-    await handle.close();
   }
 }
 
@@ -501,9 +543,14 @@ async function safeFolder(path: string, statOf: FolderStat): Promise<string> {
   const steps = await Promise.resolve()
     .then(() => lookupSteps(isAbsolute(path) ? dirname(path) : `${process.cwd()}/${dirname(path)}`, statOf))
     .catch((error: unknown) => {
-    if (error instanceof ConfigError) throw error;
-    throw new ConfigError([`${path}: cannot open`]);
-  });
+      // A missing name is not reported before an unsafe folder above it.
+      if (errorCode(error) === "ENOENT") {
+        ownerCheck(() => {
+          judgePassed(error, path, "the file");
+        });
+      }
+      throw new ConfigError([`${path}: cannot open`]);
+    });
   const real = ownerCheck(() => judgeSteps(steps, path, "the file"));
   return `${real === "/" ? "" : real}/${leaf}`;
 }
@@ -573,6 +620,12 @@ export async function loadConfig(
   // Parsing accepts the mode so diff and migrate-config read an older file; a start refuses it.
   if (socketModeTooOpen(config.http)) problems.push(SOCKET_MODE_TOO_OPEN);
   if (socketGroupRequired(config.http)) problems.push(SOCKET_GROUP_REQUIRED);
+  // Parsing accepts the slash, as for the mode; a start refuses it.
+  config.http.origins.forEach((origin, at) => {
+    if (origin.endsWith("/")) {
+      problems.push(`http.origins[${String(at)}]: has a trailing slash, so it never matches an Origin header; write ${origin.slice(0, -1)}`);
+    }
+  });
   const rootProblem = await rootType(root);
   if (rootProblem !== undefined) problems.push(`root: ${rootProblem}`);
   const placement = await placementProblem(root, read, identityOf);
@@ -608,13 +661,26 @@ export async function loadConfig(
       : await socketGidOf(config.http.socketGroup, socket, groupOf, socketHost, problems);
   if (problems.length > 0 || file === undefined || keyFile === undefined) throw new ConfigError(problems);
   // Each file is used where it was checked: a lexical join or a link retargeted later cannot move it into the root.
-  return {
+  const loaded: Config = {
     ...config,
     root,
     audit: { file, keyFile },
     ...(stateDir === undefined ? {} : { stateDir }),
     ...(socket === undefined ? {} : { http: { ...config.http, socket, ...(socketGid === undefined ? {} : { socketGid }) } }),
   };
+  readIdentities.set(loaded, `${String(read.dev)}:${String(read.ino)}`);
+  return loaded;
+}
+
+const readIdentities = new WeakMap<Config, string>();
+
+/**
+ * The device and inode of the file `loadConfig` read `config` from, taken from
+ * its open descriptor, so a later comparison does not look the path up again;
+ * undefined for a configuration it did not return.
+ */
+export function configFileIdentity(config: Config): string | undefined {
+  return readIdentities.get(config);
 }
 
 /**
@@ -674,14 +740,27 @@ export async function locationOf(path: string): Promise<string | undefined> {
   return exactRealpath(path).catch(() => undefined);
 }
 
-/** The device and inode of an existing file, following links, or undefined when there is none (a name not yet created is compared by location). */
+/** Marks the identity of a file that does not exist yet. */
+const UNBORN = "unborn:";
+
+/**
+ * The device and inode of an existing file, following links. For a file that
+ * does not exist yet: those of its nearest existing folder with the missing
+ * names case-folded and NFC, since a volume may treat such spellings as one
+ * name. Undefined when the file system cannot say.
+ */
 export async function fileIdentity(path: string | undefined): Promise<string | undefined> {
   if (path === undefined) return undefined;
-  try {
-    const info = await stat(path, { bigint: true });
-    return `${String(info.dev)}:${String(info.ino)}`;
-  } catch {
-    return undefined;
+  const missing: string[] = [];
+  for (let at = path; ; at = dirname(at)) {
+    try {
+      const info = await stat(at, { bigint: true });
+      const id = `${String(info.dev)}:${String(info.ino)}`;
+      return missing.length === 0 ? id : `${UNBORN}${id}/${fold(missing.join("/"))}`;
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT" || dirname(at) === at) return undefined;
+      missing.unshift(basename(at));
+    }
   }
 }
 
@@ -698,7 +777,10 @@ export function coinciding(
     const first = files
       .slice(0, at)
       .find(([, other, otherId]) => (location !== undefined && other === location) || (identity !== undefined && otherId === identity));
-    if (first !== undefined) problems.push(`${name}: must differ from ${first[0]}`);
+    if (first === undefined) return;
+    // Two spellings of a name not yet created look distinct, so the message says why they are not.
+    const spelling = identity?.startsWith(UNBORN) === true && first[1] !== location;
+    problems.push(`${name}: must differ from ${first[0]}${spelling ? " by more than letter case or Unicode form" : ""}`);
   });
   return problems;
 }
@@ -865,7 +947,10 @@ async function kernelPath(path: string, identityOf: IdentityOf): Promise<string>
       throw unresolvable(error);
     }
     const missing = parts.slice(end);
-    if (missing.some((part) => part === "" || part === "." || part === "..")) {
+    if (missing.every((part) => part !== "." && part !== "..") && missing.includes("")) {
+      throw new PlacementError("has a trailing or doubled slash after a folder that does not exist; remove it");
+    }
+    if (missing.some((part) => part === "." || part === "..")) {
       throw new PlacementError("has ., .. or an empty name after a missing folder");
     }
     // realpath also reports ENOENT for a dangling symlink; only a name that is truly absent may be missing.

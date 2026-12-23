@@ -603,8 +603,8 @@ The configuration, `--prev-config`, `audit.file`, `audit.keyFile` and the
 accepted state file under `stateDir` must be five distinct files; a start
 given two that coincide, by their real location or their device and inode (a
 hard link, another spelling on a case-insensitive volume), exits 1 naming
-both. Files that do not exist yet are compared by spelling only, so on a
-case-insensitive volume give them names that differ in more than case. The
+both. Files that do not exist yet are refused when their names differ only
+in letter case or Unicode form below the nearest existing folder. The
 check runs at start; a change between it and the open is not covered. A
 path in the configuration must be absolute, and `..` after a folder that
 does not exist is refused; the configuration's own filename on the command
@@ -656,6 +656,8 @@ documents every option. Access is set by rules
 - `http.socketMode` (default `0o600`) may give the socket's group access,
   such as `0o660` for the `cloudflared` group, but no bit for other users:
   a start refuses such a mode, and `diff` and `migrate-config` warn about it.
+  Write it with the `0o` prefix: `0660` is read as decimal and refused
+  (a document marked `%YAML 1.1` reads it as octal, and it is accepted).
   The socket is created at that mode, in the real folder of `http.socket`.
   Every folder on its path is judged as the key's (owner the server's user
   or root; not writable by group or other, except a sticky folder above the
@@ -686,6 +688,9 @@ documents every option. Access is set by rules
   `explain` and `audit` refuse alike; `diff` and `migrate-config` warn about
   a missing key. Fix a refusal by making the folder `2750 <user> <group>`,
   or by setting `socketMode: 0o600` and removing `socketGroup`.
+- A start refuses an `http.origins` entry with a trailing slash: no `Origin`
+  header has one. Removing the slash from an accepted entry counts as adding
+  an origin, so it needs `ack`.
 - `uploadTypes` narrows the types `create` may write from bytes; see
   Uploads.
 - `stateDir` (outside the root, owned and writable only by the server's

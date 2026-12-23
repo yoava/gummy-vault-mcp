@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Config } from "./contracts.js";
 import { run, WIDENED } from "./cli.js";
 import { ACCEPTED_FILE, acceptedOf } from "./config/accepted.js";
-import { DEFAULT_BOUNDS, DEFAULT_TYPES, type DescriptorStat, parseConfig } from "./config/config.js";
+import { DEFAULT_BOUNDS, DEFAULT_TYPES, type DescriptorStat, loadConfig, parseConfig } from "./config/config.js";
 import { CONVERTED_WARNING, migrateGrants } from "./config/migrate.js";
 import { normalizeRules } from "./policy/diff.js";
 import { uploadExtensions } from "./upload/types.js";
@@ -717,5 +717,53 @@ describe("TASK-016 AC-4 (PRD-001.R9, R47): --prev-config is a file of its own", 
     expect(await start({ file: hard }, () => prev)).toEqual({ code: 1, last: "serve: --prev-config: must differ from audit.file", calls: [] });
     const distinct = file("distinct.yaml", configText(narrow));
     expect((await start({}, () => distinct)).last ?? "").not.toContain("must differ");
+  });
+});
+
+describe("TASK-023 AC-3: the --prev-config baseline compares identities, not spellings", () => {
+  /** A real configuration file and the files it names. */
+  function setup() {
+    const base = realpathSync(dir);
+    mkdirSync(join(base, "vault"));
+    const text = configText(narrow)
+      .replace("root: /srv/vault", `root: ${join(base, "vault")}`)
+      .replace("/var/lib/gummy/audit.jsonl", join(base, "audit.jsonl"))
+      .replace("/etc/gummy/audit.key", join(base, "audit.key"));
+    return { base, text, config: file("config.yaml", text) };
+  }
+
+  async function last(config: string, prev: string, wiring: Wiring) {
+    const result = await capture(["serve", "--config", config, "--prev-config", prev], { wiring, untilStopped: () => Promise.resolve() });
+    return result.err.at(-1);
+  }
+
+  it("TASK-023 AC-3: a hard link of the configuration file is refused as --prev-config", async () => {
+    const { base, text, config } = setup();
+    linkSync(config, join(base, "prev.yaml"));
+    expect(await last(config, join(base, "prev.yaml"), fake(text).wiring)).toBe("serve: --prev-config: must differ from the configuration file");
+  });
+
+  it("TASK-023 AC-3: a hard link of audit.keyFile is refused as --prev-config", async () => {
+    const { base, text, config } = setup();
+    const prev = file("prev.yaml", text);
+    linkSync(prev, join(base, "audit.key"));
+    expect(await last(config, prev, fake(text).wiring)).toBe("serve: --prev-config: must differ from audit.keyFile");
+  });
+
+  it("TASK-023 AC-3: the configuration's identity is the one of the descriptor it was read from", async () => {
+    const { base, text, config } = setup();
+    const prev = join(base, "prev.yaml");
+    linkSync(config, prev);
+    const { wiring } = fake(text);
+    // The path is given another file right after the read; the file that was read is still `prev`.
+    const swapping: Wiring = {
+      ...wiring,
+      loadConfig: async (path) => {
+        const loaded = await loadConfig(path);
+        renameSync(file("next.yaml", text), path);
+        return loaded;
+      },
+    };
+    expect(await last(config, prev, swapping)).toBe("serve: --prev-config: must differ from the configuration file");
   });
 });

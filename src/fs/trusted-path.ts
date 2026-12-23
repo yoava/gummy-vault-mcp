@@ -139,6 +139,17 @@ function requireAbove(info: Stats, at: string, what: string, noun: string): void
 }
 
 /**
+ * Judges the steps a lookup passed before `error` stopped it, each as a
+ * folder above the one it did not reach, so an unsafe folder is reported
+ * before a missing name below it.
+ */
+export function judgePassed(error: unknown, what: string, noun: string): void {
+  judgeSteps(passedSteps(error), what, noun, (real, info) => {
+    requireAbove(info, real, what, noun);
+  });
+}
+
+/**
  * The outcome of `walkTrusted`: the judged real folder, or the error that
  * named a missing component. `location` is what was judged: the real
  * folder, or the judged real prefix joined with the missing names; `next`
@@ -168,9 +179,7 @@ export async function walkTrusted(
     steps = await lookupSteps(folder, statOf);
   } catch (error) {
     if (!(error instanceof Error) || (error as NodeJS.ErrnoException).code !== "ENOENT") throw fail(error);
-    judgeSteps(passedSteps(error), what, noun, (real, info) => {
-      requireAbove(info, real, what, noun);
-    });
+    judgePassed(error, what, noun);
     const at = stoppedAt(error);
     const rest = (at?.rest ?? []).filter((name) => name !== "" && name !== ".");
     // The kernel cannot resolve `..` after a folder that does not exist; folding it lexically would name another place.

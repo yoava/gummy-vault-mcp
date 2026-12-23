@@ -5,6 +5,34 @@ versions follow [SemVer](https://semver.org/). Releases 0.1.0 and 0.2.0 are
 described in their
 [GitHub releases](https://github.com/yoava/gummy-vault-mcp/releases).
 
+## Unreleased
+
+### Changed
+
+- **Breaking.** A start refuses an `http.origins` entry with a trailing
+  slash, which never matched an `Origin` header. Migration: remove the
+  slash; with `stateDir` or `--prev-config`, then set the `ack` the start
+  prints.
+- **Breaking.** `http.socketMode` written with a leading zero (such as
+  `0400`, which was read as decimal 400, mode `0o620`) is refused, also by
+  `explain`, `audit`, `diff`, `migrate-config` and in a `--prev-config` file.
+  Migration: write it as `0o660`. Under `%YAML 1.1`, octal `0660` still
+  loads.
+- **Breaking.** A start refuses `audit.file`, `audit.keyFile` and the
+  accepted state file that do not exist yet and differ only in letter case
+  or Unicode form (`straße.log` and `STRASSE.log` count as one). Migration:
+  give them different names.
+- The refusals of an out-of-range `http.socketMode` and of a missing
+  `stateDir` written with a trailing slash name the fix.
+
+### Fixed
+
+- A failed `close()` no longer replaces the refusal of a configuration file.
+- A configuration path with a missing folder reports an unsafe folder above
+  it instead of `cannot open`.
+- `--prev-config` is compared with the configuration file that was read,
+  even if its path names another file by then.
+
 ## 0.4.0
 
 General availability on Linux and on Windows through WSL 2. Breaking

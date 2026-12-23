@@ -1485,3 +1485,149 @@ describe("TASK-021 (PRD-001.R22, PRD-001.R9, W93): http.socketGroup", () => {
     expect(problemsOf(onSocket("  socketMode: 0o600\n  socketgroup: mcp\n"))).toEqual(["http.socketgroup: unknown key"]);
   });
 });
+
+describe("TASK-023 start-check messages and refusals", () => {
+  let base: string;
+  let path: string;
+  let run: string;
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), "config-t023-")));
+    await mkdir(join(base, "vault"), { mode: 0o700 });
+    run = join(base, "run");
+    await mkdir(run, { mode: 0o700 });
+    path = join(base, "config.yaml");
+  });
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  const text = (fields: { file?: string; keyFile?: string; stateDir?: string; http?: string } = {}): string =>
+    `${rulesMinimal
+      .replace("/srv/vault", join(base, "vault"))
+      .replace(/^ {2}file: .*$/mu, `  file: ${fields.file ?? join(base, "audit.jsonl")}`)
+      .replace(/^ {2}keyFile: .*$/mu, `  keyFile: ${fields.keyFile ?? join(base, "audit.key")}`)
+      .replace(`  socket: ${SOCKET}\n`, `  socket: ${join(run, "mcp.sock")}\n${fields.http ?? ""}`)}${
+      fields.stateDir === undefined ? "" : `stateDir: ${fields.stateDir}\n`
+    }`;
+
+  const problems = async (fields?: Parameters<typeof text>[0], socketHost?: SocketHost): Promise<readonly string[]> => {
+    await writePrivate(path, text(fields));
+    return loadConfig(path, undefined, undefined, undefined, undefined, undefined, socketHost).then(
+      () => [],
+      (error: unknown) => (error instanceof ConfigError ? error.problems : [String(error)]),
+    );
+  };
+
+  const parseProblems = (yaml: string): readonly string[] => {
+    try {
+      parseConfig(yaml);
+      return [];
+    } catch (error) {
+      return error instanceof ConfigError ? error.problems : [String(error)];
+    }
+  };
+
+  it("TASK-023 AC-1: under a setgid folder of another group a group socket is refused, naming that folder", async () => {
+    const host: SocketHost = {
+      lstat: async (at) => {
+        const info = await lstat(at);
+        return { gid: 100, mode: info.mode | 0o2000, isDirectory: () => info.isDirectory(), isSocket: () => info.isSocket() };
+      },
+      egid: () => 989,
+    };
+    expect(await problems({ http: "  socketMode: 0o660\n  socketGroup: 989\n" }, host)).toEqual([
+      expect.stringContaining(`the socket would get group gid 100 (the group of its setgid folder ${run})`),
+    ]);
+  });
+
+  const MODE = "http.socketMode: must be a permission mode from 0 to 0o777, written as 0o660 is: 0660 and 660 are read as decimal numbers";
+
+  it.each(["0660", "660", "0600", "0400", "0440", "00", "0400.0", "0400e0", "+0400.", "-1", "1.5", '"0660"'])("TASK-023 AC-2: socketMode %s is refused, naming the 0o form", (mode) => {
+    expect(parseProblems(text({ http: `  socketMode: ${mode}\n` }))).toEqual([MODE]);
+  });
+
+  it.each(["0o660", "0o600", "0", "384", "0x180"])("TASK-023 AC-2: socketMode %s is read as before", (mode) => {
+    expect(parseProblems(text({ http: `  socketMode: ${mode}\n` }))).toEqual([]);
+  });
+
+  const MODE_1_1 = "http.socketMode: must be a permission mode from 0 to 0o777, written as 0660 is under %YAML 1.1";
+  const yaml11 = (mode: string): string => `%YAML 1.1\n---\n${text({ http: `  socketMode: ${mode}\n` })}`;
+
+  it("TASK-023 AC-2: under %YAML 1.1 an octal 0660 loads as 0o660", () => {
+    expect(parseConfig(yaml11("0660")).http.socketMode).toBe(0o660);
+  });
+
+  it.each(["660", "0400.0", "0o660"])("TASK-023 AC-2: under %%YAML 1.1 socketMode %s is refused, naming the 0660 form", (mode) => {
+    expect(parseProblems(yaml11(mode))).toEqual([MODE_1_1]);
+  });
+
+  it("TASK-023 AC-2: a leading-zero socketMode is reported with the file's other problems", () => {
+    expect(parseProblems(`${text({ http: "  socketMode: 0400\n" })}extra: 1\n`)).toEqual(["extra: unknown key", MODE]);
+  });
+
+  it("TASK-023 AC-2: a stateDir that does not exist yet with a trailing slash is refused, naming the slash", async () => {
+    expect(await problems({ stateDir: `${join(base, "state")}/` })).toEqual([
+      "stateDir: has a trailing or doubled slash after a folder that does not exist; remove it",
+    ]);
+  });
+
+  it("TASK-023 AC-2: an origin with a trailing slash is refused at start, naming the origin to write; parsing keeps it", async () => {
+    const http = "  origins: [https://app.example.com, https://chat.example.com/]\n";
+    expect(await problems({ http })).toEqual([
+      "http.origins[1]: has a trailing slash, so it never matches an Origin header; write https://chat.example.com",
+    ]);
+    expect(parseConfig(text({ http })).http.origins).toHaveLength(2);
+    expect(await problems({ http: "  origins: [https://chat.example.com]\n" })).toEqual([]);
+  });
+
+  const BY_SPELLING = " by more than letter case or Unicode form";
+
+  it.each([
+    ["letter case", "Audit.LOG", "audit.log"],
+    ["Unicode form", "caf\u00e9.log", "cafe\u0301.log"],
+    ["a missing folder's case", "Later/a.log", "later/a.log"],
+  ])("TASK-023 AC-3: two files not yet created that differ only in %s are refused", async (_, one, other) => {
+    expect(await problems({ file: join(base, one), keyFile: join(base, other) })).toEqual([`audit.keyFile: must differ from audit.file${BY_SPELLING}`]);
+  });
+
+  it("TASK-023 AC-3: the state file not yet created is compared the same way", async () => {
+    const state = join(base, "state");
+    expect(await problems({ stateDir: state, file: join(state, "Accepted-Rules.JSON") })).toEqual([
+      `stateDir's ${ACCEPTED_FILE}: must differ from audit.file${BY_SPELLING}`,
+    ]);
+  });
+
+  it("TASK-023 AC-3: files of different names, or of one name in different folders, load", async () => {
+    await mkdir(join(base, "a"), { mode: 0o700 });
+    await mkdir(join(base, "b"), { mode: 0o700 });
+    expect(await problems({ file: join(base, "a", "x"), keyFile: join(base, "b", "X") })).toEqual([]);
+  });
+
+  /** A descriptor stat that makes the handle's close fail, after closing it, and reports `uid` as the owner. */
+  const closeFails =
+    (uid?: number): DescriptorStat =>
+    async (handle) => {
+      const info = await handle.stat();
+      const close = handle.close.bind(handle);
+      handle.close = async () => {
+        await close();
+        throw new Error("close failed");
+      };
+      return Object.assign(info, uid === undefined ? {} : { uid });
+    };
+
+  it("TASK-023 AC-4: a close() that fails does not hide the refusal, and still fails a read that passed", async () => {
+    await writePrivate(path, text());
+    await expect(openConfig(path, closeFails((process.getuid?.() ?? 0) + 1))).rejects.toThrow("is not owned by");
+    await expect(openConfig(path, closeFails())).rejects.toThrow("close failed");
+  });
+
+  it("TASK-023 AC-4: a missing folder or file under an unsafe folder reports the unsafe folder", async () => {
+    const open = join(base, "open");
+    await mkdir(open);
+    await chmod(open, 0o777);
+    await expect(openConfig(join(open, "no", "config.yaml"), descriptorStat)).rejects.toThrow(`folder ${open} on its path is writable by group or other`);
+    await expect(openConfig(join(open, "config.yaml"), descriptorStat)).rejects.toThrow(`its folder ${open} is writable by group or other`);
+    await expect(openConfig(join(run, "no", "config.yaml"), descriptorStat)).rejects.toThrow("cannot open");
+  });
+});

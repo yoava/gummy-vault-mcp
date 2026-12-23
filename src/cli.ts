@@ -6,6 +6,7 @@ import { acceptedOf, readAccepted, writeAccepted } from "./config/accepted.js";
 import {
   type DescriptorStat,
   coinciding,
+  configFileIdentity,
   fileIdentity,
   descriptorStat,
   type IdentityOf,
@@ -297,7 +298,7 @@ async function baseline(config: Config, configFile: string, prev: string | undef
     const placement = await placementProblem(config.root, read, deps.identityOf);
     if (placement !== undefined) throw new Error(`--prev-config: ${placement}`);
     const same = coinciding([
-      ["the configuration file", await locationOf(configFile), await fileIdentity(configFile)],
+      ["the configuration file", await locationOf(configFile), configFileIdentity(config) ?? (await fileIdentity(configFile))],
       ["audit.file", config.audit.file, await fileIdentity(config.audit.file)],
       ["audit.keyFile", config.audit.keyFile, await fileIdentity(config.audit.keyFile)],
       ["--prev-config", await locationOf(read.path), `${String(read.dev)}:${String(read.ino)}`],
