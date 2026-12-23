@@ -308,3 +308,8 @@ the new ack and restart.
 | 401 from the origin | `missing-assertion` | the request bypassed Access; check the tunnel hostname and policy |
 | 401 from the origin | `keys-unavailable` | the host cannot reach the team's certs URL |
 | 403 | `bad-origin` | the client sent an `Origin` header; add it to `http.origins` if trusted |
+| 404 | `unknown-path` | point the client at a path in `http.paths` |
+| 405 | `bad-method` | the server serves only POST |
+| 413 | `over-limit` | the body is over `bounds.requestBytes`; raise it or send less |
+| 400, 406, 415, a JSON-RPC error or 202 | `bad-request` | the client's message or headers are not what MCP allows; update the client |
+| tool error | `unknown-tool` | the tool does not exist, or writes are off |

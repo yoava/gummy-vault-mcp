@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { Identity, ToolName, ToolResult, Tools, WriteTools, WriteValue } from "../contracts.js";
+import { WRITE_TOOLS } from "../view/tools.js";
 import { packageVersion } from "../version.js";
 
 const READ_ONLY = {
@@ -137,6 +138,19 @@ export function createMcpServer(
 }
 
 const TOOL_NAMES: ReadonlySet<string> = new Set(["list", "search", "read", "create", "edit", "move", "delete"]);
+
+/**
+ * True for a `tools/call` message naming no tool a server with these
+ * `writes` registers: the SDK refuses it before any handler runs, so the
+ * HTTP entry audits it (R19).
+ */
+export function isUnknownToolCall(message: unknown, writes: boolean): boolean {
+  const call = message as { method?: unknown; params?: { name?: unknown } | null } | null;
+  if (call?.method !== "tools/call") return false;
+  const name = call.params?.name;
+  if (typeof name !== "string" || !TOOL_NAMES.has(name)) return true;
+  return !writes && WRITE_TOOLS.has(name as ToolName);
+}
 
 /**
  * The SDK checks arguments against each tool's schema and answers a

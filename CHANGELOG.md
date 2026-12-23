@@ -42,6 +42,20 @@ described in their
   the declaration.
 - A css file that opens with an `@charset` other than UTF-8 is refused the
   same way. Save it as UTF-8 and declare `utf-8`, or remove the `@charset`.
+- The audit log records every refusal of an authenticated request that no
+  tool handles, with the event `request` and no text the caller sent:
+  `unknown-tool` (a tool the server does not offer, including a write tool
+  with writes off), `unknown-path` (404), `bad-method` (405), `over-limit`
+  (413) and `bad-request` (a body that is not JSON, a JSON-RPC batch, a body
+  cut short, and what the MCP layer refuses: 406, 415, an invalid message,
+  invalid parameters, an unknown method or a `tools/call` sent as a
+  notification).
+- A declared `Content-Length` over `bounds.requestBytes` is refused with
+  413 before `100 Continue`.
+- A request whose client goes away before its body is complete is dropped
+  at once.
+- A request pipelined behind a refusal that closes the connection no longer
+  runs.
 
 ## 0.4.0
 

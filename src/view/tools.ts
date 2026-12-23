@@ -23,7 +23,7 @@ export const TIME_LIMIT = "time limit reached";
 export const RESPONSE_LIMIT = "response limit reached";
 export const WRITES_STOPPED = "writes are stopped: the audit log failed";
 
-const WRITE_TOOLS: ReadonlySet<ToolName> = new Set(["create", "edit", "move", "delete"]);
+export const WRITE_TOOLS: ReadonlySet<ToolName> = new Set(["create", "edit", "move", "delete"]);
 
 export interface ToolsOptions {
   readonly vault: Vault;

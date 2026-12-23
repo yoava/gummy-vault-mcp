@@ -131,7 +131,10 @@ The server has one mode, HTTP, and no optional modules.
   byte count (for a write, the bytes stored; for a create, also the media
   type), a move's target or a delete's trash path, outcome and a reason from
   a fixed list. Refused requests are
-  logged with the failed check. Never a token, raw arguments such as search
+  logged with the failed check. After sign-in the reason is `unknown-path`,
+  `bad-method`, `over-limit` (body), `unknown-tool` (a tool the server does
+  not offer; the name is not logged) or `bad-request` (anything else the
+  server or the MCP layer refuses before a tool runs). Never a token, raw arguments such as search
   text, or note content. Operational errors go to standard error without
   request content.
 - **Sends:** tool results only to the authenticated caller. Its only

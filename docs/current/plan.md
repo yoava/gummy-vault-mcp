@@ -154,8 +154,6 @@ Highest first. An item leaves in the commit that does it.
     - Low: the write check keeps git discovery cached, so a `.git` made
       at the root while a repository above is cached is seen only after
       a restart (TASK-022).
-    - Low: `100 Continue` is sent before the declared-size check
-      (`src/http/handler.ts:79-80`; predates 0.4).
     - Low: a PDF offset with a leading `+` is accepted by `parseInt`
       (`src/upload/pdf.ts:242-250`); check what PDF.js does.
     - Low: no tests for `includeIf` configuration changes or a

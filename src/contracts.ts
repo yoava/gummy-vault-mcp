@@ -110,7 +110,8 @@ export type Outcome =
 export interface AuditRecord {
   readonly time: string;
   readonly identity?: string;
-  readonly event: ToolName | "auth" | "config" | "start";
+  /** "request": refused after sign-in, before any tool ran. */
+  readonly event: ToolName | "auth" | "request" | "config" | "start";
   /** Root-relative path of a servable file. */
   readonly path?: string;
   /** HMAC of a denied path, in place of `path`. */
