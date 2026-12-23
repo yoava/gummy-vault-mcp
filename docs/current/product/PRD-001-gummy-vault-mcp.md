@@ -232,7 +232,8 @@ the gummy-vault-mcp system.
     the rule type and an HMAC of the root identity and root-relative path,
     with a key kept outside the root, in place of the path.
   - IF the server cannot append the audit record, THEN the server shall not
-    return the call's result.
+    return a read's result; a write that already committed is reported as
+    committed, with the audit failure flagged (ADR-002).
 - **PRD-001.R20** — Audit integrity. Priority: P1.
   - The server shall write no credential, no raw call arguments and no note
     content to the audit log, and offer no tool or endpoint that alters or
@@ -582,8 +583,9 @@ the gummy-vault-mcp system.
 - **Degraded issuer:** if an issuer's keys cannot be fetched, tokens that
   need them are rejected and cached keys are used only until they expire.
 - **Post-write command failure:** the write stays; the failure is audited.
-- **Audit log failure:** if the audit record cannot be written, the call is
-  refused.
+- **Audit log failure:** if the audit record cannot be written, a read is
+  refused; a committed write is reported as committed, with the audit failure
+  flagged.
 
 ## Open questions
 

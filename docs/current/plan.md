@@ -173,9 +173,6 @@ Highest first. An item leaves in the commit that does it.
       repository-local `core.excludesFile`.
     - Low: no integration test of an inline image through create, edit,
       move and an Office SVG part.
-    - Low: PRD-001.R19 and "Failure and recovery" say a call whose audit
-      record fails is refused; ADR-002 and the code report a committed
-      write with the failure flagged. Align the PRD with ADR-002.
 14. Other-family security review owed (each had a Fable review): TASK-005
     S2, TASK-007, TASK-012, TASK-014 to TASK-022. Codex reviewed the 0.4.0
     range for documentation, tests and correctness, and declined vulnerability
