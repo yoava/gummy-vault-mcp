@@ -314,9 +314,11 @@ changes are marked, each with its migration.
   loading attributes, and in css (`url()`, in `style` elements and
   attributes and in presentation attributes such as `filter` and `mask`).
   A raw `#` inside an inline svg in a data URL (`<svg fill='#fff'/>`) counts
-  as a fragment and refuses: encode it as `%23`. The fragment rule holds
-  everywhere, so an anchor to a `data:` URL with `#`, or prose such as
-  `(data: see #3)`, refuses too. A `<meta
+  as a fragment and refuses: encode it as `%23`. An inline type
+  above refuses with a `#` on an anchor too. The css check reads the whole
+  text, so any `data:` URL that starts right after a quote or `(` and holds
+  a `#` refuses wherever it stands: a quoted anchor `href`, or prose such
+  as `(data: see #3)`. A `<meta
   http-equiv>` naming anything but content-type, content-language,
   x-ua-compatible or content-security-policy is refused. The markup check
   also covers the shtml, shtm, xhtm, xsl, xslt, rss, atom, rdf, mml, mathml,
@@ -347,9 +349,10 @@ Breaking changes are marked, each with its migration.
   longer listed, read or written, on Linux too.
   Migration: rename those files and folders, or they disappear from every
   tool.
-- Platforms. macOS, native Windows, WSL 1, an unknown WSL kernel and a WSL
-  vault outside ext4, btrfs and xfs (such as `/mnt/c`) exit 1 before reading
-  any file; 0.2.0 ran them as Linux. `diff`, `migrate-config` and
+- Platforms. macOS, native Windows, WSL 1 and an unknown WSL kernel exit 1
+  before reading any file. A WSL vault outside ext4, btrfs and xfs (such as
+  `/mnt/c`) exits 1 after the configuration is read and before any note is.
+  0.2.0 ran them all as Linux. `diff`, `migrate-config` and
   `--version` run everywhere.
   Migration: run on Linux, or in WSL 2 with the vault in the distro's own
   filesystem.
