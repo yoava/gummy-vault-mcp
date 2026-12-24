@@ -294,6 +294,25 @@ describe("PRD-001.R13: list", () => {
     expect(pages).toBe(3);
   });
 
+  it("TASK-041 (PRD-001.R52): a page over responseBytes is cut to fit, and its cursor reaches every entry", async () => {
+    const names = Array.from({ length: 50 }, (_, i) => `${"n".repeat(100)}-${String(i).padStart(2, "0")}.md`);
+    const files = Object.fromEntries(names.map((name): [string, FakeFile] => [name, { text: "x" }]));
+    const { tools } = setup(files, { bounds: { responseBytes: 2000 } });
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const result = await tools.list(alice, cursor === undefined ? {} : { cursor });
+      if (!result.ok) throw new Error(result.message);
+      expect(result.bytes).toBeLessThanOrEqual(2000);
+      seen.push(...result.value.entries.map((entry) => entry.path));
+      cursor = result.value.cursor;
+    } while (cursor !== undefined);
+    expect(seen).toEqual(names);
+    // One entry alone over the bound still fails as a whole.
+    const small = setup(files, { bounds: { responseBytes: 100 } });
+    expect(await small.tools.list(alice, {})).toMatchObject({ ok: false, message: "response limit reached" });
+  });
+
   it("PRD-001.R51: a malformed cursor or one for another folder is invalid", async () => {
     const { tools } = setup(PUBLIC_FILES, { bounds: { listEntries: 1 } });
     const first = await tools.list(alice, {});

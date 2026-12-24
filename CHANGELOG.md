@@ -41,6 +41,9 @@ described in their
 - An `edit` that leaves a note holding only the word `absent` or `several`
   is written, instead of answering that the old text was not found or
   occurs more than once.
+- A `list` page larger than `bounds.responseBytes` is cut to fit and its
+  cursor gives the rest. It failed with "response limit reached", so such a
+  folder could not be listed at all.
 - `list` accepts every cursor it returned. In a folder whose path passes
   about 1,500 bytes the next page was refused as "invalid arguments".
 - A failed `close()` no longer replaces the refusal of a configuration file.

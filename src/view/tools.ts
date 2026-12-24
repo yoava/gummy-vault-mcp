@@ -12,7 +12,7 @@ import type {
 } from "../contracts.js";
 import type { Writer } from "../write/writer.js";
 import { FileAccess, type FactsSource } from "./access.js";
-import { CallerView, INVALID, type Handled, type Trail } from "./caller-view.js";
+import { CallerView, INVALID, serializedBytes, type Handled, type Trail } from "./caller-view.js";
 import { LimitError } from "./deadline.js";
 import { parseFolder } from "./path.js";
 import { WriteView, type CryptGuard } from "./write-view.js";
@@ -183,10 +183,6 @@ function failure<T>(error: unknown, args: PathArgs): Handled<T> {
       : { ok: false, outcome: "limit", message: TIME_LIMIT, trail: { ...paths, reason: "time-limit" } };
   }
   return { ok: false, outcome: "error", message: INTERNAL_ERROR, trail: { ...paths, reason: "error" } };
-}
-
-function serializedBytes(value: unknown): number {
-  return Buffer.byteLength(JSON.stringify(value), "utf8");
 }
 
 function record<T>(

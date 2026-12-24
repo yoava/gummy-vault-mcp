@@ -196,12 +196,13 @@ export class CallerView {
       return unavailable({ hidden: folder, reason: "not-found" });
     }
     const sorted = [...entries.values()].sort((a, b) => comparePaths(a.path, b.path));
-    const page = sorted.slice(0, this.#bounds.listEntries);
-    const last = page.at(-1);
-    const value: ListValue =
-      sorted.length > page.length && last !== undefined
-        ? { entries: page, cursor: encodeCursor(folder, last.path) }
-        : { entries: page };
+    // A page over the response bound is halved until it fits, so its cursor still reaches the rest.
+    let count = Math.min(sorted.length, this.#bounds.listEntries);
+    let value = pageOf(folder, sorted, count);
+    while (count > 1 && serializedBytes(value) > this.#bounds.responseBytes) {
+      count = Math.floor(count / 2);
+      value = pageOf(folder, sorted, count);
+    }
     return { ok: true, value, trail: folder === "" ? { reason: "ok" } : { path: folder, reason: "ok" } };
   }
 
@@ -380,6 +381,18 @@ export function refusedBy<T>(rel: string, decision: AccessDecision): Handled<T> 
 function folderOf(input: unknown): string | undefined {
   const folder = parseFolder(input);
   return folder === "" || (folder !== undefined && segmentsOf(folder) !== undefined) ? folder : undefined;
+}
+
+/** The first `count` of a folder's entries, with a cursor when more follow. */
+function pageOf(folder: string, sorted: readonly ListEntry[], count: number): ListValue {
+  const entries = sorted.slice(0, count);
+  const last = entries.at(-1);
+  return sorted.length > count && last !== undefined ? { entries, cursor: encodeCursor(folder, last.path) } : { entries };
+}
+
+/** The size `bounds.responseBytes` limits: a value as JSON, in UTF-8 bytes. */
+export function serializedBytes(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value), "utf8");
 }
 
 export function unavailable<T>(trail: Trail): Handled<T> {
