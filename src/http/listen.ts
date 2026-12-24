@@ -193,7 +193,7 @@ export async function listen(server: Server, target: ListenTarget, host: SocketH
 /**
  * Why the socket just bound at `path` may not serve (W93), or undefined: the
  * path must still be a socket, with the asked mode (a file system may ignore
- * the umask, TASK-033) and the group's gid.
+ * the umask, and a default ACL overrides it, TASK-033) and the group's gid.
  */
 async function boundProblem(path: string, mode: number, group: SocketGroup | undefined, host: SocketHost): Promise<string | undefined> {
   let made: GroupStat;
@@ -204,7 +204,7 @@ async function boundProblem(path: string, mode: number, group: SocketGroup | und
   }
   if (!made.isSocket()) return `http.socket: ${path} was replaced after the bind and is not a socket`;
   if ((made.mode & 0o777) !== mode) {
-    return `http.socketMode: the socket got mode ${(made.mode & 0o777).toString(8)}, not ${mode.toString(8)}; the file system holding it does not apply the requested mode, so put the socket on a local file system`;
+    return `http.socketMode: the socket got mode ${(made.mode & 0o777).toString(8)}, not ${mode.toString(8)}; a default ACL on its folder, or a file system that ignores the umask, set it; remove that default ACL or put the socket on a local file system`;
   }
   if (group === undefined || made.gid === group.gid) return undefined;
   return `http.socketGroup: the socket got group gid ${String(made.gid)}, not ${groupLabel(group)}; ${GROUP_FIX}`;

@@ -159,9 +159,10 @@ Highest first. An item leaves in the commit that does it.
       screen or ADR). On macOS, where a start is refused today, a new file
       takes its folder's group, which the pre-bind group check mispredicts.
     - Low: with write access to the socket folder (the server's own user),
-      a socket swapped in at the path passes the post-bind group check,
-      and libuv's unlink on close removes whatever the path names
-      (TASK-021); a fix needs the listening descriptor.
+      a socket swapped in at the path passes the post-bind mode and group
+      checks, and when either check refuses a start, libuv's unlink on
+      close removes whatever the path names (TASK-021); a fix needs the
+      listening descriptor.
     - Low: running as root passes the owner checks
       (`src/fs/owner.ts:14`).
     - Low: pin `ci.yml:17`; add a WSL 2 CI job; the root path is not

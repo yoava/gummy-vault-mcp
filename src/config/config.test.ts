@@ -123,6 +123,12 @@ describe("configuration", () => {
     expect(Array.from({ length: problem.length }, (_, i) => problem.charCodeAt(i)).filter((code) => code < 0x20)).toEqual([]);
   });
 
+  it("PRD-001.R22: the start check also escapes DEL, C1 controls, line separators and bidirectional controls in a refused http path", () => {
+    const problem = mcpPathsProblem(["/a\u0085b\u009b2J\u2028\u2029\u202e\u2066\u061c\u007f"]) ?? "";
+    expect(problem.split(":")[0]).toBe('"/a\\u0085b\\u009b2J\\u2028\\u2029\\u202e\\u2066\\u061c\\u007f"');
+    expect(problem).not.toMatch(/[\u007f-\u009f\u2028\u2029\p{Bidi_Control}]/u);
+  });
+
   it("PRD-001.R22: an http path of exactly 256 characters is accepted", () => {
     const path = `/${"a".repeat(255)}`;
     expect(path).toHaveLength(256);

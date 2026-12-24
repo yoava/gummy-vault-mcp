@@ -414,7 +414,7 @@ describe("TASK-021 AC-3 (PRD-001.R22, W93): the socket's group is predicted, the
       ] as const) {
         const server = createServer();
         const before = server.listenerCount("connection");
-        await expect(listen(server, target, wide(made))).rejects.toThrow(`http.socketMode: the socket got mode 666, not ${target.mode.toString(8)}`);
+        await expect(listen(server, target, wide(made))).rejects.toThrow(`http.socketMode: the socket got mode 666, not ${target.mode.toString(8)}; a default ACL on its folder`);
         expect(existsSync(path)).toBe(false);
         expect(server.listening).toBe(false);
         expect(server.listenerCount("connection")).toBe(before);

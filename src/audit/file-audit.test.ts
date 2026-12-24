@@ -183,6 +183,19 @@ describe("PRD-001.R19: audit log", () => {
     await symlink(join(dir, "key-target"), linkedKey);
     await expect(openFileAudit({ file: other, keyFile: linkedKey, root: ROOT })).rejects.toThrow(`audit key ${linkedKey} is a symbolic link; give the path of the file itself`);
   });
+
+  it("PRD-001.R19: refuses a dangling symlinked log or key and never creates its target", async () => {
+    const logTarget = join(dir, "missing-log");
+    await symlink(logTarget, file);
+    await expect(openFileAudit({ file, keyFile, root: ROOT })).rejects.toThrow(`audit log ${file} is a symbolic link; give the path of the file itself`);
+    await expect(access(logTarget)).rejects.toMatchObject({ code: "ENOENT" });
+    const other = join(dir, "other.jsonl");
+    const linkedKey = join(dir, "linked.key");
+    const keyTarget = join(dir, "missing-key");
+    await symlink(keyTarget, linkedKey);
+    await expect(openFileAudit({ file: other, keyFile: linkedKey, root: ROOT })).rejects.toThrow(`audit key ${linkedKey} is a symbolic link; give the path of the file itself`);
+    await expect(access(keyTarget)).rejects.toMatchObject({ code: "ENOENT" });
+  });
 });
 
 describe("PRD-001.R19: path hash key", () => {

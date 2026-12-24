@@ -167,6 +167,14 @@ function mcpPath(s: string): string | undefined {
     : "must be a path such as /mcp: segments of letters, digits, '.', '_', '~' or '-'";
 }
 
+/** Characters JSON leaves raw that still break or disguise a line: DEL, C1 controls, line and paragraph separators, bidirectional controls. */
+const RAW_IN_JSON = /[\u007f-\u009f\u2028\u2029\p{Bidi_Control}]/gu;
+
+/** `text` quoted for one line of operator output: no character in it can split the line, drive a terminal or reorder what is shown. */
+function quotedLine(text: string): string {
+  return JSON.stringify(text).replace(RAW_IN_JSON, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 /** What is wrong with an `http.paths` list, checked the same at config read and at start. */
 export function mcpPathsProblem(paths: readonly unknown[]): string | undefined {
   if (paths.length === 0) return "must name at least one path";
@@ -174,8 +182,7 @@ export function mcpPathsProblem(paths: readonly unknown[]): string | undefined {
     const path = paths[i];
     if (typeof path !== "string") return "must be a list of strings";
     const problem = mcpPath(path);
-    // Quoted: a control character in the path cannot split the line.
-    if (problem !== undefined) return `${JSON.stringify(path.slice(0, 40))}: ${problem}`;
+    if (problem !== undefined) return `${quotedLine(path.slice(0, 40))}: ${problem}`;
   }
   return new Set(paths).size === paths.length ? undefined : "must not repeat a path";
 }
