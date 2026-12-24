@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import type { BigIntStats, Dirent } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { type Document, isMap, isScalar, parseDocument, visit } from "yaml";
 
@@ -334,14 +334,35 @@ function ancestors(rel: string): string[] {
   return segments.slice(0, -1).map((_, i) => segments.slice(0, i + 1).join("/")).concat("");
 }
 
+/** The stat key of a `.gitattributes` too long to stat by name that its folder lists: never a real key, so never "absent". */
+const UNREADABLE = "unreadable";
+
+/**
+ * The key `gitCryptMention` records for a `.gitattributes` too long to stat
+ * by name: UNREADABLE when its folder lists it as a file, else "absent"
+ * (folder missing or itself too long). Read from the folder's listing, so a
+ * path asked for in that window costs no rediscovery.
+ */
+async function longAttributesKey(file: string): Promise<string> {
+  try {
+    const listed = await readdir(dirname(file), { withFileTypes: true });
+    return listed.some((child) => child.name === ".gitattributes" && child.isFile()) ? UNREADABLE : "absent";
+  } catch (error) {
+    const code = errorCode(error);
+    if (code === "ENOENT" || code === "ENOTDIR" || code === "ENAMETOOLONG") return "absent";
+    throw error;
+  }
+}
+
 /**
  * The first .gitattributes under `root` that mentions git-crypt, walking as
  * the resolver does: dot folders, refused names and paths `parseRel` refuses
- * skipped, symlinks never followed. A folder or `.gitattributes` whose
- * absolute path is too long to open by name (ENAMETOOLONG) is skipped: the
- * resolver serves nothing beneath it and no write reaches it (TASK-026).
- * Each file's stat key goes into `keys` before it is read, and its racy
- * state into `racy`.
+ * skipped, symlinks never followed. A folder whose absolute path is too
+ * long to open by name (ENAMETOOLONG) is skipped: the resolver serves
+ * nothing beneath it and no write reaches it (TASK-026). A `.gitattributes`
+ * listed in a folder that opens but too long to read by name is a mention,
+ * as a note beside it may still be served (TASK-031). Each file's stat key
+ * goes into `keys` before it is read, and its racy state into `racy`.
  */
 async function gitCryptMention(root: string, keys: Map<string, string>, now: bigint, racy: { value: boolean }): Promise<string | undefined> {
   const pending = [""];
@@ -364,8 +385,9 @@ async function gitCryptMention(root: string, keys: Map<string, string>, now: big
           if (key.racy) racy.value = true;
           mentions = await mentionsGitCrypt(join(root, path));
         } catch (error) {
-          if (errorCode(error) === "ENAMETOOLONG") continue;
-          throw error;
+          if (errorCode(error) !== "ENAMETOOLONG") throw error;
+          keys.set(join(root, path), UNREADABLE);
+          return path;
         }
         if (mentions) return path;
       } else if (child.isDirectory() && !isDotName(child.name) && validSegment(child.name) && parseRel(path) === path) {
@@ -774,7 +796,8 @@ export class FactStore {
   /**
    * True when "no repository" may be stale: a key was racy, `.git` or a
    * .gitattributes the walk read changed, or a .gitattributes above a
-   * probed path appeared since.
+   * probed path appeared since. A .gitattributes too long to stat by name
+   * is keyed as the walk keys it (TASK-031).
    */
   async #noRepoChanged(repo: NoRepo, rels: readonly string[]): Promise<boolean> {
     if (repo.racy) return true;
@@ -787,7 +810,10 @@ export class FactStore {
       }
     }
     for (const [file, key] of files) {
-      const seen = await statKey(file, now);
+      const seen = await statKey(file, now).catch(async (error: unknown) => {
+        if (errorCode(error) !== "ENAMETOOLONG" || basename(file) !== ".gitattributes") throw error;
+        return { key: await longAttributesKey(file), racy: false };
+      });
       if (seen.racy || seen.key !== key) return true;
     }
     return false;

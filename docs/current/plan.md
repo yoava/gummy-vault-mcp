@@ -170,11 +170,9 @@ Highest first. An item leaves in the commit that does it.
       at the root while a repository above is cached is seen only after
       a restart (TASK-022).
     - Low: a file whose absolute path exceeds 4095 bytes, made outside
-      the server, is listed but never read (the kernel path check fails),
-      and in a vault outside git a `coverage` batch holding it answers
-      unknown for every path and drops the cached repository, so the next
-      call rescans (`src/policy/facts.ts` `#noRepoChanged`); walk it as
-      special (TASK-026).
+      the server, is listed but never read (the kernel path check fails);
+      walk it as special (TASK-026). A vault inside git refuses a
+      `coverage` batch holding it (TASK-031).
     - Low (Gemini, owner decision W104): a start with neither `stateDir`
       nor `--prev-config` checks no widenings and only warns
       (`src/cli.ts:309`); refusing it would fail closed.

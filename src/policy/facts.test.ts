@@ -1144,4 +1144,68 @@ describe("TASK-026 AC-3: the git-crypt mention scan past PATH_MAX", () => {
       unchain(dir, segment);
     }
   });
+
+  /** The longest absolute path the kernel stats by name: PATH_MAX less its NUL. */
+  const LIMIT = process.platform === "linux" ? 4095 : 1023;
+  /**
+   * Makes under `dir` a folder whose absolute path is LIMIT - 10 bytes, so `a.md` in it stats by name and `.gitattributes`
+   * does not; `inner` runs in it. Returns its vault path and a cleanup that empties it by relative names.
+   */
+  const windowFolder = (dir: string, inner: string): { readonly rel: string; readonly clean: () => void } => {
+    let left = LIMIT - 10 - Buffer.byteLength(dir) - 1;
+    const segments: string[] = [];
+    // Segments of 200 bytes and a slash, then the remainder.
+    for (; left > 201; left -= 201) segments.push("d".repeat(200));
+    segments.push("d".repeat(left));
+    const rel = segments.join("/");
+    expect(Buffer.byteLength(dir) + 1 + Buffer.byteLength(rel)).toBe(LIMIT - 10);
+    execFileSync("/bin/sh", ["-c", `cd "$1" && mkdir -p "$2" && cd -P "$2" && ${inner}`, "sh", dir, rel]);
+    return { rel, clean: () => execFileSync("/bin/sh", ["-c", `cd -P "$1/$2" && rm -f .gitattributes a.md`, "sh", dir, rel]) };
+  };
+
+  it("TASK-031: a .gitattributes too long to read by name, beside a note that is not, counts as a git-crypt mention", async () => {
+    const dir = await freshDir("path-max-window");
+    const folder = windowFolder(dir, "printf '*.md filter=git-crypt\\n' > .gitattributes && printf x > a.md");
+    try {
+      const store = new FactStore({ root: dir, maxContentBytes: BOUND, git: scratch.git, now: later });
+      const { covered, probeError } = await store.coverage([`${folder.rel}/a.md`]);
+      expect(covered.get(`${folder.rel}/a.md`)).toBeUndefined();
+      expect(probeError).toMatch(/mentions git-crypt: coverage is unknown$/u);
+    } finally {
+      folder.clean();
+    }
+  });
+
+  it("TASK-031: a path asked for in that window, with no .gitattributes there, is answered without rediscovery", async () => {
+    const dir = await freshDir("path-max-window-plain");
+    const folder = windowFolder(dir, "printf x > a.md");
+    try {
+      const store = new FactStore({ root: dir, maxContentBytes: BOUND, git: scratch.git, now: later });
+      // The note, and one in a missing sibling folder of the same length.
+      const asked = [`${folder.rel}/a.md`, `${folder.rel.slice(0, -1)}e/b.md`];
+      const none = { covered: new Map(asked.map((rel) => [rel, false])), probeError: undefined };
+      expect(await store.coverage(asked)).toEqual(none);
+      // A mention above none of the asked paths shows only if the vault is walked again.
+      await mkdir(join(dir, "other"));
+      await writeFile(join(dir, "other", ".gitattributes"), "* filter=git-crypt\n");
+      expect(await store.coverage(asked)).toEqual(none);
+    } finally {
+      folder.clean();
+    }
+  });
+
+  it("TASK-031: in a vault outside git, a path whose folders are too long to open by name is answered with the rest", async () => {
+    const dir = await freshDir("past-path-max-batch");
+    const segment = "c".repeat(203);
+    const deep = `${Array.from({ length: 20 }, () => segment).join("/")}/a.md`;
+    try {
+      chain(dir, segment, 20, "true");
+      const store = new FactStore({ root: dir, maxContentBytes: BOUND, git: scratch.git, now: later });
+      expect(await store.coverage(["a.md"])).toEqual({ covered: new Map([["a.md", false]]), probeError: undefined });
+      // The scan skips a .gitattributes there, so the freshness check treats it as absent too, rather than failing the batch.
+      expect(await store.coverage(["a.md", deep])).toEqual({ covered: new Map([["a.md", false], [deep, false]]), probeError: undefined });
+    } finally {
+      unchain(dir, segment);
+    }
+  });
 });
