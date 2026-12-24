@@ -10,8 +10,8 @@ const LONG_RUN = /\p{M}(?<!\p{M}\p{M})\p{M}{127}/gu;
  * NFC, except that a run of 128 combining marks or more is composed and
  * reordered at most 128 marks at a time: NFC reorders a run in quadratic
  * time, so one 256 KiB note of marks stalled the server for over 10 s. No
- * name holds such a run (128 marks take 256 bytes), so only file text is
- * affected.
+ * name holds such a run (128 marks take 256 bytes), so only file text and a
+ * tag or property value of dozens of marks fold otherwise than NFC does.
  */
 function nfc(text: string): string {
   let out = "";

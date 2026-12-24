@@ -123,10 +123,12 @@ export class CallerView {
     type Claim = { readonly entry: ListEntry; readonly earlier: boolean; readonly state: Folder | undefined };
     const batch = new HeldBatch<Claim & { readonly file: Servable }>(async (items) => {
       const facts = await beforeDeadline(this.#access.opened(items.map(({ file }) => file)), signal);
-      items.forEach(({ entry, earlier }, i) => {
+      const pace = new Pace(signal);
+      for (const [i, { entry, earlier }] of items.entries()) {
+        if (pace.due) await pace.turn();
         const fileFacts = facts[i];
         if (fileFacts !== undefined && this.#access.decide(caller, "list", fileFacts).allowed) show(entry, earlier);
-      });
+      }
       const judged = new Set<Folder>();
       for (const { entry, state } of items) {
         if (state === undefined) continue;

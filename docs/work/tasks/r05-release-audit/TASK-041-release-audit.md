@@ -37,6 +37,12 @@ decision of their own.
 
 ## Independent review
 
-Interim (Claude, fresh context; does not replace Codex), up to 5040921: one
+Interim (Claude, fresh context; does not replace Codex), up to b46eb86: one
 Medium, a stop ran every queued write, and one Low, the README's list of
-unlogged refusals missed `CONNECT`; both fixed. The limits fixes: pending.
+unlogged refusals missed `CONNECT`; both fixed. From there to
+d093997: no Critical, High or Medium left open; one Low to Medium, `list`
+decided on up to 256 files without a pause, fixed. Accepted Lows: one line of
+8 MiB still holds the server about a second in `search`; a run of 128 or more
+combining marks folds otherwise than plain NFC, so a rule on a tag of dozens
+of marks may miss it; `search` in a slow hidden folder may answer "time limit
+reached", as `list` did. `src/upload` and the Linux-only suites not covered.

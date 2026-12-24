@@ -648,6 +648,39 @@ describe("PRD-001.R52: bounds", () => {
     expect(vault.gets).toEqual([]);
   }, 60_000);
 
+  it("TASK-041 (PRD-001.R52): the time limit stops a list while it decides on content facts", async () => {
+    const rules = rulesOf({
+      principals: { alice: { issuer: ISSUER, subject: "alice" } },
+      rules: [
+        { id: "all", files: { path: ["**"] }, allow: { alice: ["*"] } },
+        { id: "slow", files: { property: { secret: true } }, limit: {} },
+      ],
+    });
+    let slow = false;
+    const access: AccessRules = {
+      known: (caller) => rules.known(caller),
+      grantsAction: (caller, action) => rules.grantsAction(caller, action),
+      needsContent: rules.needsContent,
+      propertyKeys: rules.propertyKeys,
+      pathVeto: (caller, action, file) => rules.pathVeto(caller, action, file),
+      restrictions: (file) => rules.restrictions(file),
+      decide: (caller, action, file) => {
+        for (const start = performance.now(); slow && performance.now() - start < 5; );
+        return rules.decide(caller, action, file);
+      },
+    };
+    const files = Object.fromEntries(Array.from({ length: 200 }, (_, i): [string, FakeFile] => [`${String(i)}.md`, { text: "x" }]));
+    const { tools, facts } = setup(files, { access, bounds: { timeMs: 400 } });
+    const read = facts.facts.bind(facts);
+    // From the first facts on, only the loop that decides on them is left: 200 decisions of 5 ms.
+    facts.facts = async (...args) => {
+      const found = await read(...args);
+      slow = true;
+      return found;
+    };
+    expect(await tools.list(alice, {})).toMatchObject({ ok: false, message: "time limit reached" });
+  }, 60_000);
+
   it("TASK-041 (PRD-001.R52): the time limit stops a walk that never waits", async () => {
     const { tools, vault } = setup({}, { bounds: { timeMs: 1 } });
     let walked = 0;

@@ -35,4 +35,7 @@ it. Three `**` cost at most about 0.1 s on the worst path measured.
 
 ## Independent review
 
-Pending.
+Interim (Claude, fresh context; does not replace Codex), at d093997: sound;
+every form of `**` tried is refused as intended. The bound holds for each
+glob, not their sum: ten patterns of three `**` took 0.7 s on one made-up
+path.
