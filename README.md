@@ -34,11 +34,15 @@ node dist/cli.js dry-run --config config.yaml   # what would be served, denied c
 node dist/cli.js diff --config config.yaml      # prints the `ack:` line; set it in config.yaml, or the first serve refuses (exit 3)
 node dist/cli.js serve --config config.yaml     # MCP at /mcp on the configured socket
 node dist/cli.js explain --config config.yaml --as owner --action read --path notes/a.md   # which rules decide
+node dist/cli.js explain --config config.yaml --as owner --action move --path notes/a.md --to notes/b.md   # a move: both ends
 node dist/cli.js audit --config config.yaml --as owner --list   # what a caller can reach
 node dist/cli.js diff --config old.yaml new.yaml   # what a change widens
-node dist/cli.js migrate-config --config config.yaml   # rewrite 0.1 grants as rules
+node dist/cli.js migrate-config --config config.yaml > new.yaml   # prints 0.1 grants rewritten as rules
 node dist/cli.js --version
 ```
+
+Exit codes: 0 ok, 1 error, 2 usage error, 3 `diff` found widenings or
+`serve` refused a widening without its ack.
 
 The server has no public listener and authenticates every request with a
 Cloudflare Access assertion. Deploy it behind Cloudflare Tunnel and Access:
@@ -279,7 +283,7 @@ an agent upload into `attachments/` only.
   odp, mp3, m4a, wav, ogg, flac, mp4, mov, webm, svg, html, htm and css. A
   type is uploadable only when `types` maps it to its media type (the
   defaults cover png, jpg, jpeg, gif, webp and pdf; the uploads example
-  lists the rest) and, when set, `uploadTypes` names it.
+  lists the rest except htm) and, when set, `uploadTypes` names it.
 - Never written as a file name, from `bytes` or `content`, by edit or by
   move, whatever the configuration: js, mjs, cjs, xhtml, svgz;
   macro-enabled, add-in and legacy binary Office files (docm, xlsm, pptm,
@@ -682,7 +686,7 @@ documents every option. Access is set by rules
   a text file the caller may also `read`, and the name of any other file
   (no `read`, git-crypt ciphertext, an image or PDF).
 - A 0.1 `grants` list still loads, converted to rules with a warning; run
-  `migrate-config` to rewrite it. A pattern the rules cannot express exactly
+  `migrate-config`, which prints it rewritten (the file is not changed). A pattern the rules cannot express exactly
   refuses the start. A converted file has no upload types unless it lists
   `uploadTypes`, and a caller with `move` in two grants may now move
   between them, which the start warns about.
@@ -731,9 +735,10 @@ documents every option. Access is set by rules
 - `stateDir` (outside the root, owned and writable only by the server's
   user, every folder above it checked as the configuration's) keeps
   the last accepted configuration; `ack` accepts a change that widens
-  access, turns on writes, adds a type, makes a type uploadable, raises
-  `bounds.fileBytes` or the upload bound (`min(uploadBytes, fileBytes)`),
-  adds an `http.origins` entry, or changes the root or Cloudflare
+  access, turns on writes, adds a type, makes a type uploadable, serves
+  a type as another media type, raises `bounds.fileBytes`, the upload
+  bound (`min(uploadBytes, fileBytes)`), `bounds.responseBytes` or
+  `bounds.requestBytes`, adds an `http.origins` entry, or changes the root or Cloudflare
   settings. The first start needs the ack `diff --config <file>` prints,
   as does the first start after an upgrade from a state recorded without
   uploads, bounds or origins. With neither `stateDir` nor `--prev-config`,
