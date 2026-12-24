@@ -60,8 +60,8 @@ const RULE_KEYS = ["id", "files", ...EFFECTS];
 /**
  * Validates a rules configuration; refuses it naming every problem. With
  * `recorded`, the rules are an accepted state, compared and never enforced:
- * a "?" in a limit or deny, or many "**" in a glob, which 0.4 accepted, does
- * not refuse it.
+ * a "?" in a limit or deny, many "**" in a glob, and a glob that only its
+ * invisible characters keep valid, which 0.4 accepted, do not refuse it.
  */
 export function loadRules(input: unknown, recorded = false): RulesLoad {
   const problems: string[] = [];
@@ -72,7 +72,7 @@ export function loadRules(input: unknown, recorded = false): RulesLoad {
   }
   const principals = loadPrincipals(input.principals, problems);
   const roles = loadRoles(input.roles, principals, problems);
-  const selectors = new Selectors(input.selectors, problems);
+  const selectors = new Selectors(input.selectors, problems, recorded);
   const rules = loadRuleList(input.rules, principals, roles, selectors, problems, recorded);
   for (const rule of rules) if (rule.effect === "limit") warnOverlaps(rule, principals, warnings);
   if (problems.length > 0) return { ok: false, problems };

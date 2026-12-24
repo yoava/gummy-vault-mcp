@@ -120,9 +120,12 @@ export class Selectors {
   readonly #raw: ReadonlyMap<string, unknown>;
   readonly #compiled = new Map<string, Selector | "resolving" | "failed">();
   readonly #problems: string[];
+  readonly #recorded: boolean;
 
-  constructor(named: unknown, problems: string[]) {
+  /** `recorded`: see loadRules; a glob is then not judged in its skeleton form, which 0.4 did not know. */
+  constructor(named: unknown, problems: string[], recorded = false) {
     this.#problems = problems;
+    this.#recorded = recorded;
     const raw = new Map<string, unknown>();
     if (named !== undefined && !isRecord(named)) problems.push("selectors: must be a mapping of names to selectors");
     else if (named !== undefined) for (const [name, value] of Object.entries(named)) raw.set(name, value);
@@ -193,9 +196,9 @@ export class Selectors {
   #parseKey(key: Key, value: unknown, where: string, stack: readonly string[], level: number): Selector | undefined {
     switch (key) {
       case "path":
-        return globSelector("path", value, where, this.#problems);
+        return globSelector("path", value, where, this.#problems, this.#recorded);
       case "name":
-        return globSelector("name", value, where, this.#problems);
+        return globSelector("name", value, where, this.#problems, this.#recorded);
       case "extension":
         return extensionSelector(value, where, this.#problems);
       case "property":
@@ -340,13 +343,13 @@ export function boundedMatcher(make: () => Ignore, budget = MATCHER_BYTES): Matc
  * a path or any folder above it; `name` globs match the final segment.
  * Negation is written with `not`, so a leading "!" is refused.
  */
-function globSelector(kind: "path" | "name", value: unknown, where: string, problems: string[]): Selector | undefined {
+function globSelector(kind: "path" | "name", value: unknown, where: string, problems: string[], recorded: boolean): Selector | undefined {
   const patterns = strings(value, where, problems);
   if (patterns === undefined) return undefined;
   const before = problems.length;
   patterns.forEach((pattern, index) => {
     // Each form the matchers compile is checked, so normalizing cannot uncover a "!" the raw pattern hid.
-    const problem = [pattern, exactForm(pattern), fold(pattern), lowerForm(pattern), skeleton(pattern)]
+    const problem = [pattern, exactForm(pattern), fold(pattern), lowerForm(pattern), ...(recorded ? [] : [skeleton(pattern)])]
       .map((form) => globProblem(kind, form))
       .find((found) => found !== undefined);
     if (problem !== undefined) {

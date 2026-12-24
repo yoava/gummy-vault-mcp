@@ -73,12 +73,13 @@ describe("ADR-003 review2: the accepted state", () => {
       rules: [
         ...accepted.rules,
         { id: "drafts", files: "drafts", limit: {} },
+        ...["\u200B", "\u200B!d.md", "\u200B#d.md", "a/\u200B./b", "a/.\u200B./b"].map((glob, i) => ({ id: `invisible-${String(i)}`, files: { path: [glob] }, deny: { owner: ["read" as const] } })),
         { id: "deep", files: { path: ["**/a/**/b/**/c/**/d"] }, limit: {} },
         { id: "years", files: { not: { path: ["/20??/"] } }, deny: { owner: ["read"] } },
       ],
     };
     await writeAccepted(state, recorded);
-    expect((await readAccepted(state))?.rules).toHaveLength(4);
+    expect((await readAccepted(state))?.rules).toHaveLength(9);
     // Any other invalid rule still refuses.
     await writeAccepted(state, { ...recorded, rules: [...recorded.rules, { id: "bad", files: { path: ["!x"] }, limit: {} }] });
     await expect(readAccepted(state)).rejects.toThrow(/not a valid accepted configuration$/u);

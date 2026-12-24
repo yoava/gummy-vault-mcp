@@ -187,7 +187,8 @@ described in their
   loads.
 - A `path` or `name` glob that is empty, starts with `!` or `#`, or has a `.`
   or `..` segment once its default-ignorable characters drop refuses the
-  start. Migration: remove those characters.
+  start. Migration: remove those characters. A state 0.4
+  recorded with such a glob still loads.
 - A file or folder whose name starts with `.` once its default-ignorable
   characters are dropped (`\u200B.obsidian`), or whose name is empty, `.`,
   `..` or a refused name once they are, is no longer served on any

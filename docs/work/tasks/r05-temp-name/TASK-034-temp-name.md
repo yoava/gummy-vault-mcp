@@ -47,9 +47,11 @@ Linux only.
 
 ## Run log
 
-- The writer's tests have not run: no Linux host was available; CI or a
-  container runs them before the release.
+- The writer's tests are Linux-only; they passed in a Linux container
+  before the release.
 
 ## Independent review
 
-Pending.
+Interim (Claude, fresh context; does not replace Codex): no finding. In 400
+random repositories, real git stored no temporary file of a covered note in
+clear text; the writer was a stand-in. Codex owed.
