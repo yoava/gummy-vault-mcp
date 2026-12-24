@@ -432,17 +432,23 @@ the gummy-vault-mcp system.
     not permit, a relationship to a part its type does not fit, or a link
     outside the package, THEN the server shall refuse the create.
   - IF an Office upload carries a macro, a macro sheet, a VBA project,
-    ActiveX, an add-in, an attached template, an OLE object or altChunk,
+    ActiveX, an add-in, an attached template, a mail merge, an OLE object or altChunk,
     an embedded part that is neither an image nor an xlsx or docx passing
     this check one level deep, an external relationship other than a
     hyperlink, an external hyperlink to anything but an http, https or
     mailto URL, a PowerPoint action other than a slide jump, custom show,
     media or none, a Word field not on the safe-field list or nested in
-    any but IF, = or COMPARE, an ADDIN field payload holding a link other
-    than http or https, an external workbook link, a spreadsheet
+    any but IF, = or COMPARE (a field's code read from WordprocessingML
+    text alone, each field lying within one scope (any element not
+    WordprocessingML, a content control, a table cell) and one tracked
+    change or none), an ADDIN field payload holding a link other
+    than http or https, an external workbook link (part, relationship or
+    link element), a spreadsheet
     connection, query table or data source, a formula calling WEBSERVICE,
     RTD, CALL, REGISTER, DDE, IMAGE, HYPERLINK or INDIRECT, using DDE's
-    `|` form or naming another document (`'<url>'#`),
+    `|` form, naming another document (`'<url>'#`) or workbook, or holding
+    text beside markup (an element-only formula is checked on its joined
+    text),
     an XML part over 1,000,000 tags, or an OpenDocument event listener,
     script, macro folder, OLE object, applet, plugin or DDE link, THEN the
     server shall refuse the create.

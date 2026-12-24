@@ -468,6 +468,8 @@ with that reason, never the content.
   ActiveX controls, macro-enabled content types, Excel 4.0 macro sheets
   (folder, relationship or type), add-ins (web extension parts,
   relationships or types, add-in content types), an attached template,
+  a Word mail merge (`w:mailMerge`, whose data source sits in attribute
+  values),
   any part under `embeddings/` other than a raster image by extension and
   signature or such an xlsx or docx, an OLE object, altChunk
   (`afChunk`), control or VBA relationship wherever its part sits,
@@ -497,16 +499,39 @@ with that reason, never the content.
   and an http, https or mailto target, or an empty one with a `\l`
   bookmark. A field (complex or simple) inside another's code before its
   separator passes only in IF, `=` or COMPARE once that name is complete;
-  fields nest at most 16 deep.
+  fields nest at most 16 deep. A field's code is text alone in
+  `w:instrText` or in `w:delInstrText` (a tracked deletion), never both;
+  a field element must be a `w:` one (a document using another prefix or
+  the default namespace for WordprocessingML is refused), and `w` must
+  name one WordprocessingML namespace throughout a part. Every element
+  that is not a `w:` one (a Markup Compatibility branch, an ignorable
+  element, a drawing), every content control and every table cell is a
+  scope: a field begins and ends inside one, and no mark or code inside
+  it reaches a field open outside it. A field's marks lie in the tracked
+  changes it begins in (same kind, author and date, nested at most 16
+  deep) or in none, and its code and the mark ending its code in the
+  tracked-change element its begin lies in, so a field whose code was
+  edited with tracking on is refused until the changes are accepted.
+  Field and tracked-change elements and the attributes Word reads on them
+  must be spelled exactly (`w:instrText`, `w:fldCharType`, `w:author`),
+  and a `w:fldCharType` must be exactly `begin`, `separate` or `end`.
   Only a code of white space is an empty field; an empty first token
   refuses. Refused too: an XML part
-  over 1,000,000 tags; external
-  workbook links; spreadsheet connections and query tables (part,
+  over 1,000,000 tags, or that is not one root element whose elements
+  nest (a legacy `.vml` part is exempt and may hold no field); external
+  workbook links (part, relationship, content type, or a `ddeLink`,
+  `oleLink` or `externalBook` element in any part); spreadsheet connections and query tables (part,
   relationship or content type) and OpenDocument cell-range and database
   sources; a formula (xlsx `f`, `formula`, `formula1`, `formula2`,
   `definedName`, `calculatedColumnFormula` or `totalsRowFormula` text;
   `formula`, `condition`, `expression`, `linkedCell`, `listFillRange`,
-  `textlink`, `value`, `val` and `fmla*` attributes on any element) calling WEBSERVICE, RTD, CALL, REGISTER, REGISTER.ID, DDE,
+  `textlink`, `value`, `val` and `fmla*` attributes on any element) holding
+  both text and markup, naming another workbook (`[1]Sheet1!A1`,
+  `b.xlsx!Total`, or a quoted name before `!` holding `[`, `]`, `\`, `/`,
+  `?` or `*` or ending in a workbook or data-file extension; an
+  element-only formula element's descendant text is joined and checked,
+  and refused once the joined text of a part passes four times its length),
+  calling WEBSERVICE, RTD, CALL, REGISTER, REGISTER.ID, DDE,
   IMAGE, HYPERLINK or INDIRECT, any prefix, holding `|` (DDE's `app|topic!item`),
   or a quote followed by `#` (a reference into another document such as
   `'file:///b.ods'#$Sheet1.A1`), string literals apart (a formula holding

@@ -17,8 +17,12 @@ export interface Tag {
   readonly end: boolean;
   /** Attributes keyed by lowercased qualified name, values decoded; empty for an end tag. */
   readonly attributes: ReadonlyMap<string, string>;
+  /** Attribute names as written, in order. */
+  readonly names: readonly string[];
   /** Whether a start tag closes itself (`/>`). */
   readonly empty: boolean;
+  /** Offset of the tag's `<`. */
+  readonly start: number;
   /** Offset just past the tag's `>`. */
   readonly after: number;
 }
@@ -112,7 +116,7 @@ export function* tags(text: string): Generator<Tag | undefined, void, undefined>
       yield undefined;
       return;
     }
-    yield { name, local: localName(name).toLowerCase(), end, attributes: read.attributes, empty: read.empty, after: read.after };
+    yield { name, local: localName(name).toLowerCase(), end, attributes: read.attributes, names: read.names, empty: read.empty, start: lt, after: read.after };
     lt = text.indexOf("<", read.after);
   }
 }
@@ -133,7 +137,8 @@ export function attribute(attributes: ReadonlyMap<string, string>, local: string
   return undefined;
 }
 
-function isNamespaceDeclaration(name: string): boolean {
+/** Whether an attribute name declares a namespace (`xmlns`, `xmlns:p`). */
+export function isNamespaceDeclaration(name: string): boolean {
   return name === "xmlns" || name.startsWith("xmlns:");
 }
 
@@ -142,7 +147,7 @@ function isNamespaceDeclaration(name: string): boolean {
  * name in `locals`: `attribute` reads the first, a reader may resolve the
  * namespace and read the other.
  */
-export function repeatsLocal(attributes: ReadonlyMap<string, string>, locals: ReadonlySet<string>): boolean {
+export function repeatsLocal(attributes: ReadonlyMap<string, string>, locals: { has(local: string): boolean }): boolean {
   const seen = new Set<string>();
   for (const name of attributes.keys()) {
     if (isNamespaceDeclaration(name)) continue;
@@ -159,13 +164,14 @@ export function localName(name: string): string {
   return name.slice(name.indexOf(":") + 1);
 }
 
-function readAttributes(text: string, at: number, end: boolean): { attributes: ReadonlyMap<string, string>; empty: boolean; after: number } | undefined {
+function readAttributes(text: string, at: number, end: boolean): { attributes: ReadonlyMap<string, string>; names: readonly string[]; empty: boolean; after: number } | undefined {
   let attributes: Map<string, string> | undefined;
+  const names: string[] = [];
   let i = at;
   for (;;) {
     i = skipSpace(text, i);
-    if (text[i] === ">") return { attributes: attributes ?? NO_ATTRIBUTES, empty: false, after: i + 1 };
-    if (!end && text.startsWith("/>", i)) return { attributes: attributes ?? NO_ATTRIBUTES, empty: true, after: i + 2 };
+    if (text[i] === ">") return { attributes: attributes ?? NO_ATTRIBUTES, names, empty: false, after: i + 1 };
+    if (!end && text.startsWith("/>", i)) return { attributes: attributes ?? NO_ATTRIBUTES, names, empty: true, after: i + 2 };
     if (end) return undefined;
     const stop = nameEnd(text, i);
     if (stop === i) return undefined;
@@ -181,6 +187,7 @@ function readAttributes(text: string, at: number, end: boolean): { attributes: R
     attributes ??= new Map<string, string>();
     if (attributes.has(key)) return undefined;
     attributes.set(key, decodeXml(text.slice(i + 1, close)));
+    names.push(name);
     i = close + 1;
   }
 }

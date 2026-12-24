@@ -4,7 +4,7 @@ import { ADD_IN, EXTERNAL_DATA, isSafeLink, OBJECT_TYPES, readRelationships, res
 import { blankDoctype, hasSvgRoot, mentionsSvg } from "./svg.js";
 import type { Refusal } from "./refusal.js";
 import { UPLOAD_TYPES, type UploadType } from "./types.js";
-import { attribute, decodeXml, localName, repeatsLocal, startTags, type Tag, tags, xmlText } from "./xml.js";
+import { attribute, decodeXml, isNamespaceDeclaration, localName, repeatsLocal, startTags, type Tag, tags, xmlText } from "./xml.js";
 import { listZip, readEntry, type ZipEntry } from "./zip.js";
 
 /** Largest `[Content_Types].xml` read. */
@@ -240,9 +240,10 @@ const EXTERNAL_DOCUMENT = /'\s*#/u;
  * is tested on the second. A formula holding `[` is also tested as
  * written, literals kept: a bracketed name (an Excel column name, an
  * OpenDocument reference) may hold a `"` that starts no string, so no
- * reading that removes literals is sure to find the code.
+ * reading that removes literals is sure to find the code; `asWritten`
+ * forces that test, for text whose quote pairing a reader may not share.
  */
-function isExternalFormula(formula: string): boolean {
+function isExternalFormula(formula: string, asWritten = false): boolean {
   const parts: string[] = [];
   let copied = 0;
   let at = 0;
@@ -263,22 +264,97 @@ function isExternalFormula(formula: string): boolean {
   parts.push(formula.slice(copied));
   const code = parts.join("").toUpperCase();
   const literals = formula.replace(/"(?:[^"]|"")*"?/gu, '""').toUpperCase();
-  const written = formula.includes("[") ? [formula.toUpperCase()] : [];
-  return [code, ...written].some((form) => EXTERNAL_DOCUMENT.test(form)) || [code, literals, ...written].some((form) => form.includes("|") || EXTERNAL_FUNCTION.test(form));
+  const written = asWritten || formula.includes("[") ? [formula.toUpperCase()] : [];
+  return (
+    [code, ...written].some((form) => EXTERNAL_DOCUMENT.test(form) || namesWorkbook(form)) ||
+    [code, literals, ...written].some((form) => form.includes("|") || EXTERNAL_FUNCTION.test(form))
+  );
 }
 
-/** The refusal for a tag holding an external formula: OOXML by its text up to the next tag, OpenDocument by its formula attributes. */
-function formulaRefusal(text: string, tag: Tag): Refusal | undefined {
-  const { text: elements, attributes, prefix } = FORMULA_LOCATIONS;
-  if ((elements.has(tag.local) || tag.local.startsWith(prefix)) && !tag.empty) {
+/** How far a sheet, workbook or defined name is looked for; Excel caps them at 255 characters, sheet names at 31. */
+const MAX_NAME_SCAN = 260;
+/** File extensions of workbooks and of the text and data files Excel opens as one. */
+const WORKBOOK_EXTENSION = String.raw`\.(?:xl[a-z]{0,2}|ods|csv|txt|prn|dif|slk|dbf|xml|html?)`;
+/**
+ * A bracketed workbook, then a sheet or defined name (quoted or not, `:`
+ * allowed for a 3D range) and `!`: `[1]Sheet1!A1`, `[1]!Total`,
+ * `[b.xlsx]Sheet1:Sheet3!A1`, `[1]'My Sheet'!A1`. A structured reference
+ * is never followed by `!`. In OpenFormula (`of:`), `!` before a `[`
+ * reference is intersection, so that form is left to EXTERNAL_DOCUMENT.
+ */
+const workbookReference = (intersection: boolean): RegExp =>
+  new RegExp(String.raw`\](?:[^\s()+\-*/^&=<>,;"'[\]{}!]{0,${String(MAX_NAME_SCAN)}}|'(?:[^']|''){0,${String(MAX_NAME_SCAN)}}')\s*!${intersection ? String.raw`(?!\s*\[)` : ""}`, "u");
+const WORKBOOK_REFERENCE = workbookReference(false);
+const OPENFORMULA_WORKBOOK_REFERENCE = workbookReference(true);
+/** A workbook file named before `!` without brackets: `b.xlsx!Total`. Linear: a match starts only where a name does. */
+const WORKBOOK_FILE = new RegExp(String.raw`(?<![\p{L}\p{N}_.])[\p{L}\p{N}_.]*${WORKBOOK_EXTENSION}\s*!`, "iu");
+/** Characters a sheet name may not hold, or a workbook extension: a quoted name with one names a workbook by path, URL or file. */
+const NOT_IN_SHEET_NAME = new RegExp(String.raw`[[\]\\/?*]|${WORKBOOK_EXTENSION}$`, "iu");
+
+/**
+ * Whether a formula names another workbook: WORKBOOK_REFERENCE,
+ * WORKBOOK_FILE, or a quoted name before `!` (read back from its closing
+ * quote, `''` an escaped quote) holding NOT_IN_SHEET_NAME or longer than
+ * MAX_NAME_SCAN (`'\\host\share\[b.xlsx]Sheet1'!A1`,
+ * `'https://example.com/[b.xlsx]S'!A1`).
+ */
+function namesWorkbook(formula: string): boolean {
+  const reference = /^\s*of:/iu.test(formula) ? OPENFORMULA_WORKBOOK_REFERENCE : WORKBOOK_REFERENCE;
+  if (reference.test(formula) || WORKBOOK_FILE.test(formula)) return true;
+  for (let bang = formula.indexOf("!"); bang !== -1; bang = formula.indexOf("!", bang + 1)) {
+    let close = bang - 1;
+    while (close >= 0 && /\s/u.test(formula.charAt(close))) close -= 1;
+    if (formula.charAt(close) !== "'") continue;
+    let open = close - 1;
+    while (open >= 0 && close - open <= MAX_NAME_SCAN && (formula.charAt(open) !== "'" || formula.charAt(open - 1) === "'")) open -= formula.charAt(open) === "'" ? 2 : 1;
+    if (close - open > MAX_NAME_SCAN || NOT_IN_SHEET_NAME.test(formula.slice(open + 1, close))) return true;
+  }
+  return false;
+}
+
+/** Whether a tag is a formula-named element, whose text is a formula. */
+function isFormulaElement(tag: Tag): boolean {
+  return FORMULA_LOCATIONS.text.has(tag.local) || tag.local.startsWith(FORMULA_LOCATIONS.prefix);
+}
+
+/** A formula holding both text and markup: a reader may drop the markup and join the text around it. */
+export const FORMULA_MARKUP: Refusal = { code: EXTERNAL_FORMULA.code, message: "has a formula holding markup the check cannot read" };
+/** A formula-named element holding elements alone (an equation's `m:f`, a validation's `x14:formula1`); its children are checked by their own names. */
+const ELEMENTS: unique symbol = Symbol("elements");
+
+/**
+ * The text of a non-empty element that holds only text, decoded, or
+ * undefined when another tag comes before its own end tag: a reader may
+ * drop that tag (an `mc:Ignorable` one) and join the text around it.
+ */
+function textOnly(text: string, tag: Tag): string | undefined {
+  const next = text.indexOf("<", tag.after);
+  const close = `</${tag.name}`;
+  if (next === -1 || !text.startsWith(close, next) || !/^[\s>]/u.test(text.charAt(next + close.length))) return undefined;
+  return decodeXml(text.slice(tag.after, next));
+}
+
+/**
+ * The refusal for a tag holding an external formula, by its formula
+ * attributes and, for a formula-named element, its text, which must be
+ * all it holds; ELEMENTS when it starts with a child element instead, so
+ * the caller refuses text beside its children.
+ */
+function formulaRefusal(text: string, tag: Tag): Refusal | typeof ELEMENTS | undefined {
+  const { attributes, prefix } = FORMULA_LOCATIONS;
+  let children = false;
+  if (isFormulaElement(tag) && !tag.empty) {
+    const formula = textOnly(text, tag);
     const next = text.indexOf("<", tag.after);
-    if (isExternalFormula(decodeXml(text.slice(tag.after, next === -1 ? text.length : next)))) return EXTERNAL_FORMULA;
+    children = formula === undefined && next !== -1 && text[next + 1] !== "/" && text.slice(tag.after, next).trim() === "";
+    if (formula === undefined && !children) return FORMULA_MARKUP;
+    if (formula !== undefined && isExternalFormula(formula)) return EXTERNAL_FORMULA;
   }
   for (const [name, value] of tag.attributes) {
     const local = localName(name).toLowerCase();
     if ((attributes.has(local) || local.startsWith(prefix)) && isExternalFormula(value)) return EXTERNAL_FORMULA;
   }
-  return undefined;
+  return children ? ELEMENTS : undefined;
 }
 
 /** PowerPoint hyperlink actions that only move within the show or play its media (before any `?`). */
@@ -476,19 +552,106 @@ interface Field {
   state: "open" | "checked" | "grown";
   separated: boolean;
   name?: string;
+  /** Code with no `begin` before it: checked where its scope ends, never open across it. */
+  implicit?: boolean;
+  /** The element its code comes from, `instrtext` or `delinstrtext`; one field never mixes them. */
+  from?: string;
+  /** The tracked changes it begins in (kind, author and date of each, outermost first, interned), 0 for none; its marks all lie in them. */
+  readonly revision: number;
+  /** The tracked-change element its begin lies in, 0 for none; its code lies there too, so rejecting one element never removes part of a field's head. */
+  readonly beginIn: number;
+}
+
+/** WordprocessingML namespaces, transitional and strict: the only ones the `w` prefix may name. */
+const WORD_NAMESPACES: ReadonlySet<string> = new Set(["http://schemas.openxmlformats.org/wordprocessingml/2006/main", "http://purl.oclc.org/ooxml/wordprocessingml/main"]);
+/** Elements that make or hold a field's code. */
+const FIELD_TAGS: ReadonlyMap<string, string> = new Map([
+  ["fldchar", "w:fldChar"],
+  ["fldsimple", "w:fldSimple"],
+  ["instrtext", "w:instrText"],
+  ["delinstrtext", "w:delInstrText"],
+]);
+/** The attributes field and tracked-change elements are read by, spelled exactly; Word ignores any other spelling, so an attribute with the same local name spelled otherwise is refused. */
+const ATTRIBUTE_SPELLING: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map([
+  ["fldchar", new Map([["fldchartype", "w:fldCharType"]])],
+  ["fldsimple", new Map([["instr", "w:instr"]])],
+  ...["ins", "del", "movefrom", "moveto"].map((local): [string, ReadonlyMap<string, string>] => [local, new Map([["author", "w:author"], ["date", "w:date"]])]),
+]);
+/** Elements holding a field's code as text; a tracked deletion's code becomes live when the deletion is rejected. */
+const CODE_TAGS: ReadonlySet<string> = new Set(["instrtext", "delinstrtext"]);
+/** Tracked changes: accepting or rejecting one drops or keeps all it holds. */
+const REVISION_TAGS: ReadonlyMap<string, string> = new Map([
+  ["ins", "w:ins"],
+  ["del", "w:del"],
+  ["movefrom", "w:moveFrom"],
+  ["moveto", "w:moveTo"],
+]);
+/** Formula-named elements holding elements alone may nest this deep (an equation's fractions); deeper costs more than linear work to check. */
+const MAX_ELEMENTS_ONLY_DEPTH = 64;
+/** Formula text joined into enclosing formulas is read again at most this many times the part's length, plus JOIN_SLACK, so nesting costs linear work. */
+const MAX_JOIN_FACTOR = 4;
+const JOIN_SLACK = 65_536;
+/** Tracked changes may nest this deep (a move holding a deletion); deeper is refused. */
+const MAX_REVISION_DEPTH = 16;
+/** `w:fldCharType` values, compared exactly: a reader may skip any other spelling, so treating it as a mark would misplace the field. */
+const FIELD_CHAR_TYPES: ReadonlySet<string> = new Set(["begin", "separate", "end"]);
+/** WordprocessingML elements whose content Word may replace or drop whole: a content control (bound ones are refilled on open) and a table cell (its row may be a tracked deletion). */
+const SCOPE_TAGS: ReadonlySet<string> = new Set(["sdt", "tc"]);
+/** A formula-named element holding elements alone: its depth (open element count) and the text of its descendants outside other formula elements. */
+interface ElementsOnly {
+  readonly depth: number;
+  text: string;
+}
+/** Spreadsheet elements that link another workbook or a DDE or OLE source, in any part. */
+const LINK_ELEMENTS: ReadonlySet<string> = new Set(["ddelink", "olelink", "externalbook"]);
+const FIELD_MARKUP: Refusal = { code: "field", message: "contains a field in markup the check cannot read" };
+
+/** A field scope: the fields open outside it, the innermost of them (from any enclosing scope), their count, and the element depth at which it ends. */
+interface Scope {
+  readonly outer: Field[];
+  readonly enclosing: Field | undefined;
+  readonly outside: number;
+  readonly depth: number;
 }
 
 /**
  * A refused field (a simple field's `instr`, or a complex field's
- * `instrText` runs joined from its `begin`, nested fields apart, checked
- * at its first `separate` and again at its `end` if it grew; see
- * `fieldRefusal`), an attached template, or an external hyperlink
- * relationship in `hyperlinks` named by anything but a hyperlink
- * element's `id`. Linear: each field is checked at most twice.
+ * `instrText` or `delInstrText` runs joined from its `begin`, nested
+ * fields apart, checked at its first `separate` and again at its `end` if
+ * it grew; see `fieldRefusal`), an attached template, a workbook or DDE
+ * link element, or an external hyperlink relationship in `hyperlinks`
+ * named by anything but a hyperlink element's `id`. Word reads fields
+ * from WordprocessingML alone and may drop or keep whole any other
+ * element (a Markup Compatibility branch, an ignorable element, a
+ * drawing), a content control and a table cell, so each is a scope: a
+ * field begins and ends inside one, and no mark or code inside it
+ * reaches a field open outside it. A field's marks and code all lie in
+ * the tracked change it begins in (by kind, author and date), or in none,
+ * and its code and the mark ending it in the begin's own element.
+ * A field element must be a `w:` one, `w` must name one WordprocessingML
+ * namespace throughout, code must be text alone, a formula-named element
+ * holds text or elements but not both (their text joined is checked), and the
+ * part is one root element whose elements nest (legacy `.vml` parts,
+ * which Office writes loosely, are exempt and may hold no field).
+ * Linear: each field is checked at most twice.
  */
 function ooxmlPart(text: string, name: string, mode: LinkMode, hyperlinks: ReadonlySet<string> | undefined): Refusal | undefined {
   const base = name.slice(0, name.lastIndexOf("/") + 1);
-  const fields: Field[] = [];
+  const loose = name.toLowerCase().endsWith(".vml");
+  let fields: Field[] = [];
+  const open: string[] = [];
+  const scopes: Scope[] = [];
+  const elementsOnly: ElementsOnly[] = [];
+  /** Open tracked changes: depth and key, innermost last. */
+  const revisions: { readonly depth: number; readonly key: number; readonly id: number }[] = [];
+  /** Revision keys interned: (enclosing key, kind, author, date) to a small number, so a mark compares numbers whatever the attributes' length. */
+  const revisionKeys = new Map<string, number>();
+  let wordNamespace: string | undefined;
+  let nextRevision = 0;
+  let joined = 0;
+  const joinBudget = MAX_JOIN_FACTOR * text.length + JOIN_SLACK;
+  let previous = 0;
+  let rootClosed = false;
   const check = (field: Field): Refusal | undefined => {
     if (field.state === "checked") return undefined;
     field.state = "checked";
@@ -496,7 +659,71 @@ function ooxmlPart(text: string, name: string, mode: LinkMode, hyperlinks: Reado
   };
   for (const tag of tags(text)) {
     if (tag === undefined) return UNREADABLE;
-    if (tag.end) continue;
+    const holder = elementsOnly.at(-1);
+    if (holder !== undefined) {
+      // A formula child's text, checked on its own, joins its parent's too: a reader may unwrap the child.
+      const gap = text.slice(previous, tag.start);
+      if (holder.depth === open.length && gap.trim() !== "") return FORMULA_MARKUP;
+      holder.text += decodeXml(gap);
+    }
+    previous = tag.after;
+    if (tag.end) {
+      if (loose) continue;
+      if (open.pop() !== tag.name) return UNREADABLE;
+      if (holder?.depth === open.length + 1) {
+        elementsOnly.pop();
+        joined += holder.text.length;
+        if (joined > joinBudget) return FORMULA_MARKUP;
+        // Tested as written too: how a reader pairs quotes across pieces is unknown.
+        if (isExternalFormula(holder.text, true)) return EXTERNAL_FORMULA;
+        const parent = elementsOnly.at(-1);
+        if (parent !== undefined) parent.text += holder.text;
+      }
+      if (revisions.at(-1)?.depth === open.length) revisions.pop();
+      if (open.length === 0) rootClosed = true;
+      const scope = scopes.at(-1);
+      if (scope !== undefined && scope.depth === open.length) {
+        for (const field of fields) {
+          if (field.implicit !== true) return FIELD_MARKUP;
+          const found = check(field);
+          if (found !== undefined) return found;
+        }
+        fields = scope.outer;
+        scopes.pop();
+      }
+      continue;
+    }
+    if (!loose && rootClosed) return UNREADABLE;
+    for (const [attributeName, value] of tag.attributes) {
+      if (attributeName === "xmlns:w" && (!WORD_NAMESPACES.has(value) || (wordNamespace ??= value) !== value)) return FIELD_MARKUP;
+    }
+    const prefix = tag.name.includes(":") ? tag.name.slice(0, tag.name.indexOf(":")) : "";
+    const exact = FIELD_TAGS.get(tag.local);
+    if (exact !== undefined && (tag.name !== exact || loose)) return FIELD_MARKUP;
+    const revisionName = prefix.toLowerCase() === "w" ? REVISION_TAGS.get(tag.local) : undefined;
+    const spelling = exact !== undefined || revisionName !== undefined ? ATTRIBUTE_SPELLING.get(tag.local) : undefined;
+    if (spelling !== undefined) {
+      if (repeatsLocal(tag.attributes, spelling)) return TWO_NAMES;
+      if (tag.names.some((name) => !isNamespaceDeclaration(name) && (spelling.get(localName(name).toLowerCase()) ?? name) !== name)) return FIELD_MARKUP;
+    }
+    if (revisionName !== undefined && tag.name !== revisionName) return FIELD_MARKUP;
+    if (LINK_ELEMENTS.has(tag.local)) return EXTERNAL_WORKBOOK;
+    if (!tag.empty && !loose) {
+      if (revisionName !== undefined) {
+        if (revisions.length >= MAX_REVISION_DEPTH) return FIELD_MARKUP;
+        const tuple = [String(revisions.at(-1)?.key ?? 0), tag.local, attribute(tag.attributes, "author"), attribute(tag.attributes, "date")].join("\u0000");
+        const key = revisionKeys.get(tuple) ?? revisionKeys.size + 1;
+        revisionKeys.set(tuple, key);
+        revisions.push({ depth: open.length, key, id: (nextRevision += 1) });
+      }
+      if (prefix !== "w" || SCOPE_TAGS.has(tag.local)) {
+        const scope = scopes.at(-1);
+        scopes.push({ outer: fields, enclosing: fields.at(-1) ?? scope?.enclosing, outside: fields.length + (scope?.outside ?? 0), depth: open.length });
+        fields = [];
+      }
+      open.push(tag.name);
+    }
+    if (open.length === 0) rootClosed = true;
     const refusal = mode === "data" ? undefined : linkRefusal(tag, base, mode);
     if (refusal !== undefined) return refusal;
     if (hyperlinks !== undefined) {
@@ -505,23 +732,42 @@ function ooxmlPart(text: string, name: string, mode: LinkMode, hyperlinks: Reado
       }
     }
     if (tag.local === "attachedtemplate") return EXTERNAL_LINK;
+    // Mail merge names its data source in attribute values (an OLE DB connection string, a query), not only by relationship.
+    if (tag.local === "mailmerge") return EXTERNAL_DATA;
     const action = actionRefusal(tag);
     if (action !== undefined) return action;
     const formula = mode === "data" ? undefined : formulaRefusal(text, tag);
-    if (formula !== undefined) return formula;
+    if (formula === ELEMENTS) {
+      if (loose) return FORMULA_MARKUP;
+      if (elementsOnly.length >= MAX_ELEMENTS_ONLY_DEPTH) return FORMULA_MARKUP;
+      elementsOnly.push({ depth: open.length, text: "" });
+    } else if (formula !== undefined) {
+      return formula;
+    }
     if ((tag.local === "fldchar" || tag.local === "fldsimple") && repeatsLocal(tag.attributes, FIELD_ATTRIBUTES)) return TWO_NAMES;
-    const kind = tag.local === "fldchar" ? (attribute(tag.attributes, "fldchartype") ?? "").trim().toLowerCase() : undefined;
+    const kind = tag.local === "fldchar" ? (attribute(tag.attributes, "fldchartype") ?? "") : undefined;
+    if (kind !== undefined && !FIELD_CHAR_TYPES.has(kind)) return FIELD_MARKUP;
+    const scope = scopes.at(-1);
+    /** The field open in an enclosing scope that a mark or code here would reach, when this scope has none open. */
+    const across = fields.length === 0 ? scope?.enclosing : undefined;
+    const revision = revisions.at(-1)?.key ?? 0;
+    const element = revisions.at(-1)?.id ?? 0;
+    const marksTop = CODE_TAGS.has(tag.local) || (kind !== undefined && kind !== "begin");
+    if (across !== undefined && marksTop) return FIELD_MARKUP;
+    if (marksTop && fields.length > 0 && fields.at(-1)?.revision !== revision) return FIELD_MARKUP;
     if (tag.local === "fldsimple" || kind === "begin") {
-      const outer = fields.at(-1);
+      const outer = fields.at(-1) ?? across;
       // A field inside another's code could supply its name or arguments; only comparing and computing fields may hold one.
       if (outer !== undefined && !outer.separated && !NESTING_FIELDS.has(outer.name ?? "")) return NESTED_FIELD;
     }
     const simple = tag.local === "fldsimple" ? fieldRefusal(attribute(tag.attributes, "instr") ?? "") : undefined;
     if (simple !== undefined) return simple;
     if (kind !== undefined) {
-      if (kind === "begin" && fields.length >= MAX_FIELD_DEPTH) return DEEP_FIELD;
-      if (kind === "begin") fields.push({ code: "", state: "open", separated: false });
+      if (kind === "begin" && fields.length + (scope?.outside ?? 0) >= MAX_FIELD_DEPTH) return DEEP_FIELD;
+      if (kind === "begin") fields.push({ code: "", state: "open", separated: false, revision, beginIn: element });
       const top = fields.at(-1);
+      // The mark ending a field's code lies in the begin's tracked-change element too: rejecting another element must not join the code to what follows.
+      if (top !== undefined && (kind === "separate" || (kind === "end" && !top.separated)) && top.beginIn !== element) return FIELD_MARKUP;
       if (top !== undefined && (kind === "end" || (kind === "separate" && top.state === "open"))) {
         const found = check(top);
         if (found !== undefined) return found;
@@ -529,11 +775,13 @@ function ooxmlPart(text: string, name: string, mode: LinkMode, hyperlinks: Reado
       if (kind === "separate" && top !== undefined) top.separated = true;
       if (kind === "end") fields.pop();
     }
-    if (tag.local === "instrtext" && !tag.empty) {
-      const next = text.indexOf("<", tag.after);
-      const run = decodeXml(text.slice(tag.after, next === -1 ? text.length : next));
-      const top: Field = fields.at(-1) ?? { code: "", state: "open", separated: false };
+    if (CODE_TAGS.has(tag.local) && !tag.empty) {
+      const run = textOnly(text, tag);
+      if (run === undefined) return FIELD_MARKUP;
+      const top: Field = fields.at(-1) ?? { code: "", state: "open", separated: false, implicit: true, revision, beginIn: element };
       if (fields.length === 0) fields.push(top);
+      if ((top.from ??= tag.local) !== tag.local) return FIELD_MARKUP;
+      if (top.beginIn !== element) return FIELD_MARKUP;
       if (top.code.length <= MAX_FIELD_CODE) {
         // Leading white space is dropped as it comes, so a field of spaces costs nothing to check.
         const added = top.code === "" ? run.trimStart() : run;
@@ -544,6 +792,7 @@ function ooxmlPart(text: string, name: string, mode: LinkMode, hyperlinks: Reado
       }
     }
   }
+  if (open.length > 0) return UNREADABLE;
   for (const field of fields) {
     const found = check(field);
     if (found !== undefined) return found;
@@ -812,7 +1061,7 @@ function odfPart(text: string, name: string, budget: { remaining: number }): Ref
     const refusal = ODF_ELEMENTS.get(tag.local);
     if (refusal !== undefined) return refusal;
     const formula = formulaRefusal(text, tag);
-    if (formula !== undefined) return formula;
+    if (formula !== undefined) return formula === ELEMENTS ? FORMULA_MARKUP : formula;
     if (tag.local === "binary-data" && !tag.empty) inline = tag.after;
     if (repeatsLocal(tag.attributes, ODF_ATTRIBUTES)) return TWO_NAMES;
     const href = attribute(tag.attributes, "href");

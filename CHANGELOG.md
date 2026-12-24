@@ -35,6 +35,16 @@ described in their
 
 ### Security
 
+- Office uploads are checked as Office reads them. A Word field must lie
+  within one scope (any element Word may drop, keep whole or refill)
+  and one tracked change or none, its code text alone in
+  WordprocessingML; a formula holds text or elements, not both; a formula naming another workbook
+  and a workbook, DDE or OLE link in any part refuse; a Word mail merge
+  refuses; and an XML part
+  must be one root element whose elements nest. A file that passed an
+  earlier release could load content from outside it when opened in
+  Office. A field whose code was edited with tracking on is now refused
+  until the changes are accepted.
 - svg, html and other markup that declares an encoding other than UTF-8
   (a `<meta>` or `<link>` charset, or an XML declaration's `encoding`) is
   refused as active content: a browser would read other text than the
