@@ -175,9 +175,9 @@ Refused at request time, with no start error:
 4. A `limit` or `deny` now matches more spellings of a name (`ẞ` and `ss`,
    invisible characters): rename the file, or change the rule.
 5. A `limit` keeps actions only for a caller it names by `subject` or by the
-   exact email in the token: write the principal's `email` as the audit log
-   shows it, or name the `subject`. `audit --as <principal>` does not show
-   this.
+   exact email in the token: write the principal's `email` exactly as Access
+   sends it, or name the `subject` (the audit log records it after `#`).
+   `audit --as <principal>` does not show this.
 6. Frontmatter over 8 KiB is unknown, so every limit or deny over properties
    or tags matches the note: shorten it.
 7. `create`, `edit` and a `move` to another extension refuse svg, html and
