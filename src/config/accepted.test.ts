@@ -65,6 +65,24 @@ describe("ADR-003 review2: the accepted state", () => {
     expect(await readAccepted(state)).toBeDefined();
   });
 
+  it("TASK-042 AC-1: reads a state 0.4 recorded with a \"?\" in a limit or deny, which a configuration may no longer use", async () => {
+    const state = join(dir, "state");
+    const recorded: AcceptedConfig = {
+      ...accepted,
+      selectors: { drafts: { name: ["draft-?.md"] } },
+      rules: [
+        ...accepted.rules,
+        { id: "drafts", files: "drafts", limit: {} },
+        { id: "years", files: { not: { path: ["/20??/"] } }, deny: { owner: ["read"] } },
+      ],
+    };
+    await writeAccepted(state, recorded);
+    expect((await readAccepted(state))?.rules).toHaveLength(3);
+    // Any other invalid rule still refuses.
+    await writeAccepted(state, { ...recorded, rules: [...recorded.rules, { id: "bad", files: { path: ["!x"] }, limit: {} }] });
+    await expect(readAccepted(state)).rejects.toThrow(/not a valid accepted configuration$/u);
+  });
+
   it("ADR-003 review2 F5 (PRD-001.R64): refuses an accepted file group or other can write", async () => {
     const state = join(dir, "state");
     await writeAccepted(state, accepted);

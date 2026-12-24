@@ -324,6 +324,20 @@ describe("PRD-001.R64: start warnings and ack (AC-11, AC-15, AC-20)", () => {
     expect((await serve(configText(narrow, `stateDir: ${state}\n`))).code).toBe(0);
   });
 
+  it("TASK-042 AC-2: a \"?\" 0.4 recorded in a limit is replaced under an ack, without resetting the state", async () => {
+    const state = join(dir, "state");
+    const extra = `stateDir: ${state}\n`;
+    const limited = (glob: string): string => `${narrow}  - id: drafts\n    files: { name: ["${glob}"] }\n    limit: {}\n`;
+    await accept(limited("draft-*.md"), extra);
+    const path = join(state, ACCEPTED_FILE);
+    writeFileSync(path, readFileSync(path, "utf8").replace("draft-*.md", "draft-?.md"));
+    const changed = await serve(configText(limited("draft-*.md"), extra));
+    expect(changed.code).toBe(WIDENED);
+    expect(changed.err.filter((line) => line.startsWith("widening "))).toEqual([expect.stringContaining("limit-selector-changed")]);
+    expect((await serve(configText(limited("draft-*.md"), `${extra}ack: "${hashOf(changed.err)}"\n`))).code).toBe(0);
+    expect(readFileSync(path, "utf8")).not.toContain("?");
+  });
+
   it("ADR-003 AC-20: without stateDir, --prev-config compares with that file and records nothing", async () => {
     // The placement check stats the root, so it must exist, as it does after loadConfig.
     const vault = join(realpathSync(dir), "vault");

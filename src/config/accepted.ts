@@ -177,7 +177,7 @@ function parseAccepted(value: unknown): AcceptedConfig | undefined {
   if (!isRecord(cloudflare) || Object.keys(cloudflare).length !== 2) return undefined;
   const { teamDomain, audience } = cloudflare;
   if (typeof teamDomain !== "string" || typeof audience !== "string") return undefined;
-  if (!loadRules(rules).ok) return undefined;
+  if (!loadRules(rules, true).ok) return undefined;
   const doc = rules as unknown as Omit<
     AcceptedConfig,
     | "writes"

@@ -155,10 +155,10 @@ described in their
 - `?` in restrictions. A limit or deny using `?` in a `path` or `name` glob,
   directly or through a named selector, refuses the start: `?` matched one
   UTF-16 code unit, so `draft-?.md` missed `draft-😀.md`. A 0.1 `!` exclusion
-  using `?` no longer converts. A state 0.4 recorded with such a `?` is
-  refused as not valid. Migration, before upgrading: write `*` (under `not`
-  it restricts less) or `\?` for a literal one, and restart 0.4 with its
-  `ack`; after upgrading, also move `accepted-rules.json` out of `stateDir`.
+  using `?` no longer converts. Migration: write `*` instead (under `not`
+  it restricts less, so check those rules), or `\?` for a literal question
+  mark, then set the `ack` the start prints. A state 0.4 recorded with such
+  a `?` still loads.
 - A `path` or `name` glob that is empty, starts with `!` or `#`, or has a `.`
   or `..` segment once its default-ignorable characters drop refuses the
   start. Migration: remove those characters.

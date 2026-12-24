@@ -115,11 +115,14 @@ First, while 0.4 still runs: in every `limit` and `deny`, named selectors
 included, replace `?` in `path` and `name` globs with `*`, or `\?` for a
 literal question mark. Under `not`, `*` restricts less, so check those
 rules. A 0.1 `!` exclusion using `?` counts too. Then set the `ack` that 0.4
-`dry-run` prints and restart 0.4. 0.5 cannot read a recorded state that
-holds such a `?`: every start fails with `accepted-rules.json: not a valid
-accepted configuration`, whatever the configuration says. If that happens,
-fix the globs, move `<stateDir>/accepted-rules.json` aside, then review and
-ack as for a first start.
+`dry-run` prints and restart 0.4. After the upgrade 0.5 refuses such a `?`
+in the configuration; fixing it then needs the `ack` 0.5 prints.
+
+With git-crypt, a `create` or `edit` of a covered note is refused unless the
+hidden temporary file `.gvm-<random>` beside it is covered by the same
+filter or ignored. When a pattern goes by name (`*private*`, one file), add
+`.gvm-*` to the vault's `.gitignore`. Delete any `.gvm-*` file an earlier
+version left in the vault: `find <vault> -name '.gvm-*'`.
 
 Check before restarting: build 0.5 beside the running 0.4 and run its
 `dry-run`, which writes nothing and does not bind the socket:
@@ -189,8 +192,10 @@ Refused at request time, with no start error:
 9. A request pipelined behind a refusal that closes the connection does not
    run: send it again.
 
-Downgrading to 0.4: no change is needed; 0.4 reads the configuration and the
-recorded state.
+Before the upgrade, copy the configuration and
+`<stateDir>/accepted-rules.json`. To go back to 0.4, stop the server and
+restore both: an old configuration alone needs an `ack` wherever it is wider
+than what 0.5 recorded.
 
 ### Upgrade from 0.3
 

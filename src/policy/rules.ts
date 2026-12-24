@@ -57,8 +57,12 @@ const TOP_KEYS = ["principals", "roles", "selectors", "rules"];
 const PRINCIPAL_KEYS = ["issuer", "email", "subject"];
 const RULE_KEYS = ["id", "files", ...EFFECTS];
 
-/** Validates a rules configuration; refuses it naming every problem. */
-export function loadRules(input: unknown): RulesLoad {
+/**
+ * Validates a rules configuration; refuses it naming every problem. With
+ * `recorded`, the rules are an accepted state, compared and never enforced:
+ * a "?" in a limit or deny, which 0.4 accepted, does not refuse it.
+ */
+export function loadRules(input: unknown, recorded = false): RulesLoad {
   const problems: string[] = [];
   const warnings: string[] = [];
   if (!isRecord(input)) return { ok: false, problems: ["rules configuration: must be a mapping"] };
@@ -68,7 +72,7 @@ export function loadRules(input: unknown): RulesLoad {
   const principals = loadPrincipals(input.principals, problems);
   const roles = loadRoles(input.roles, principals, problems);
   const selectors = new Selectors(input.selectors, problems);
-  const rules = loadRuleList(input.rules, principals, roles, selectors, problems);
+  const rules = loadRuleList(input.rules, principals, roles, selectors, problems, recorded ? [] : RESTRICTION_FORBIDDEN);
   for (const rule of rules) if (rule.effect === "limit") warnOverlaps(rule, principals, warnings);
   if (problems.length > 0) return { ok: false, problems };
   return {
@@ -157,6 +161,7 @@ function loadRuleList(
   roles: ReadonlyMap<string, ReadonlySet<string>>,
   selectors: Selectors,
   problems: string[],
+  restrictionForbidden: readonly SelectorKind[],
 ): readonly Rule[] {
   if (!Array.isArray(value)) {
     problems.push("rules: must be a list of rules");
@@ -205,9 +210,9 @@ function loadRuleList(
         ok = false;
       }
     }
-    if (effect !== undefined && effect !== "allow" && selector !== undefined && RESTRICTION_FORBIDDEN.some((kind) => selector.uses.has(kind))) {
+    if (effect !== undefined && effect !== "allow" && selector !== undefined && restrictionForbidden.some((kind) => selector.uses.has(kind))) {
       problems.push(
-        `${at(where, "files")}: a ${effect} must not use "?" in a path or name glob, through named selectors too: it matches one UTF-16 code unit, so it misses an emoji; use "*", which matches more and so restricts more`,
+        `${at(where, "files")}: a ${effect} must not use "?" in a path or name glob, through named selectors too: it matches one UTF-16 code unit, so it misses an emoji; use "*", which matches more and so restricts more, or less under "not"`,
       );
       ok = false;
     }
