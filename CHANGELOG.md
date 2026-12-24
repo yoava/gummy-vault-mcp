@@ -164,6 +164,10 @@ described in their
 - A note near 8 MiB that is one unbroken `#tag` has unknown tags, so every
   limit or deny over tags matches it; before, every `list` and `search`
   that needed its tags failed with "internal error".
+- `bounds.timeMs` also stops a `list` or `search` busy with a batch of
+  notes, and other requests run meanwhile. Before, the time was checked
+  only between batches: with a 1 s limit, notes with crafted frontmatter
+  held every request for up to 8 s.
 
 ### Changed (breaking)
 

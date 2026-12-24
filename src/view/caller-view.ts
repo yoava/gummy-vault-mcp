@@ -14,7 +14,7 @@ import type {
 } from "../contracts.js";
 import { isCiphertext, type FileAccess, type Judged } from "./access.js";
 import { decodeCursor, encodeCursor } from "./cursor.js";
-import { beforeDeadline, LimitError, untilDeadline } from "./deadline.js";
+import { beforeDeadline, LimitError, Pace, untilDeadline } from "./deadline.js";
 import { fold } from "./fold.js";
 import { collectHits, nameMatcher } from "./match.js";
 import { InOrder } from "./ahead.js";
@@ -238,6 +238,7 @@ export class CallerView {
     rels.sort(comparePaths);
 
     const hits: SearchHit[] = [];
+    const pace = new Pace(signal);
     // Updated by the batch's callback, which TypeScript does not follow.
     const seen = { visible: false, files: 0, bytes: 0 };
     // Coverage of every file whose decision may need content facts, probed
@@ -252,6 +253,7 @@ export class CallerView {
         const factsOf = new Map(open.map((item, i) => [item, facts[i]]));
         for (const item of items) {
           if (hits.length >= limit) return;
+          if (pace.due) await pace.turn();
           const { rel, file } = item;
           const allowed = this.#decideAll(caller, item.judged, factsOf.get(item));
           if (!allowed.search || !allowed.list) continue;
@@ -276,6 +278,7 @@ export class CallerView {
     for (let start = 0, size = FACTS_BATCH; start < rels.length && hits.length < limit; start += size, size *= 2) {
       const chunk: { readonly rel: string; readonly judged: Judgments }[] = [];
       for (const rel of rels.slice(start, start + size)) {
+        if (pace.due) await pace.turn();
         const judged = {
           search: this.#access.byPath(caller, "search", rel),
           list: this.#access.byPath(caller, "list", rel),

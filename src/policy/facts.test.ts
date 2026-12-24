@@ -250,6 +250,32 @@ describe("ADR-003 AC-19: fact cache", () => {
     },
   );
 
+  it("TASK-041 (PRD-001.R52): one call over many notes lets other requests run between them", async () => {
+    const store = new FactStore({ root: await freshDir("paced"), maxContentBytes: 64 * 1024, git: scratch.git });
+    // Frontmatter near its bound, one of the slowest shapes to parse: seconds for the whole call.
+    const keys = Array.from({ length: 1000 }, (_, i) => `? k${i.toString(36)}`).join("\n");
+    const text = `---\n${keys}\n---\n`;
+    const entries = Array.from({ length: 100 }, (_, i): FactsEntry => ({
+      kind: "file",
+      rel: `${String(i)}.md`,
+      stat: stat({ size: BigInt(text.length) }),
+      markdown: true,
+      read: () => Promise.resolve(utf8(text)),
+    }));
+    // Coverage is known, so the call has nothing to wait for.
+    const known = new Map(entries.map(({ rel }): [string, false] => [rel, false]));
+    let turns = 0;
+    let running = true;
+    const count = (): void => {
+      turns += 1;
+      if (running) setImmediate(count);
+    };
+    setImmediate(count);
+    await store.facts(entries, known);
+    running = false;
+    expect(turns).toBeGreaterThan(2);
+  }, 60_000);
+
   it("ADR-003 AC-19: the cache is bounded, evicting the least recently used path", async () => {
     const store = new FactStore({ root: await freshDir("lru"), maxContentBytes: BOUND, maxEntries: 2, git: scratch.git });
     const readers = ["a", "b", "c"].map(() => counted("x"));

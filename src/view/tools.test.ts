@@ -602,6 +602,44 @@ describe("PRD-001.R52: bounds", () => {
     expect(await tools.list(alice, {})).toEqual(timeLimit);
     expect(audit.records.map((r) => r.reason)).toEqual(["time-limit", "time-limit", "time-limit"]);
   });
+
+  // Each vault answers without waiting, so only the loop named can let the deadline's timer run; each loop needs seconds of work.
+  it("TASK-041 (PRD-001.R52): the time limit stops a search while it matches content", async () => {
+    // The worst query shape for a text of one letter: a mismatch in the middle at every position.
+    const query = `${"a".repeat(500)}b${"a".repeat(499)}`;
+    const text = "a".repeat(400_000);
+    const files = Object.fromEntries(Array.from({ length: 60 }, (_, i): [string, FakeFile] => [`n${String(i)}.md`, { text }]));
+    const { tools } = setup(files, { bounds: { timeMs: 1 } });
+    expect(await tools.search(alice, { query })).toMatchObject({ ok: false, message: "time limit reached" });
+  }, 60_000);
+
+  it("TASK-041 (PRD-001.R52): the time limit stops a search while it judges paths", async () => {
+    const access = rulesOf({
+      principals: { alice: { issuer: ISSUER, subject: "alice" } },
+      rules: [
+        { id: "all", files: { path: ["**"] }, allow: { alice: ["*"] } },
+        { id: "slow", files: { path: Array.from({ length: 20 }, (_, i) => `**/n*/**/n*/**/x${String(i)}`) }, limit: {} },
+      ],
+    });
+    const folder = Array.from({ length: 20 }, () => "n".repeat(20)).join("/");
+    // The first chunk alone, and none servable, so nothing else takes time.
+    const files = Object.fromEntries(Array.from({ length: 256 }, (_, i): [string, FakeFile] => [`${folder}/${String(i)}.md`, { denied: "too-large" }]));
+    const { tools, vault } = setup(files, { access, bounds: { timeMs: 1 } });
+    expect(await tools.search(alice, { query: "x" })).toMatchObject({ ok: false, message: "time limit reached" });
+    expect(vault.gets).toEqual([]);
+  }, 60_000);
+
+  it("TASK-041 (PRD-001.R52): the time limit stops a walk that never waits", async () => {
+    const { tools, vault } = setup({}, { bounds: { timeMs: 1 } });
+    let walked = 0;
+    vault.candidates = async function* (): AsyncIterable<string> {
+      await Promise.resolve();
+      // Bounded, so a walk the limit misses ends.
+      for (; walked < 3_000_000; walked++) yield "skipped.png";
+    };
+    expect(await tools.list(alice, { path: "elsewhere" })).toMatchObject({ ok: false, message: "time limit reached" });
+    expect(walked).toBeLessThan(3_000_000);
+  }, 60_000);
 });
 
 const GIT_CRYPT_HEADER = new Uint8Array([0, 0x47, 0x49, 0x54, 0x43, 0x52, 0x59, 0x50, 0x54, 0]);

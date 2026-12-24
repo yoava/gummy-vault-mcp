@@ -8,6 +8,7 @@ import { type Document, isMap, isScalar, parseDocument, visit } from "yaml";
 import type { FileFacts, Tri } from "../contracts.js";
 import { closeQuietly, errorCode, segmentsOf, validSegment } from "../resolver/fd.js";
 import { fileFlags } from "../fs/flags.js";
+import { Pace } from "../view/deadline.js";
 import { fold } from "../view/fold.js";
 import { isDotName, parsePath, parseRel } from "../view/path.js";
 import { INLINE_TAG, normalizeTag } from "./tags.js";
@@ -508,7 +509,9 @@ export class FactStore {
   async facts(entries: readonly FactsEntry[], known?: ReadonlyMap<string, Tri>): Promise<FactsResult> {
     const paths = entries.map((entry) => pathFacts(entry.rel, entry.kind));
     const contents: ContentFacts[] = [];
+    const pace = new Pace();
     for (const [i, entry] of entries.entries()) {
+      if (pace.due) await pace.turn();
       const path = paths[i]?.path ?? "";
       contents.push(
         entry.kind === "folder"
