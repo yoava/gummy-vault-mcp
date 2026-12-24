@@ -6,6 +6,7 @@ import type { Audit, AuditRecord, Identity, Tools } from "../contracts.js";
 import type { Authenticate } from "../auth/access.js";
 import { createMcpServer, isUnknownToolCall } from "../mcp/tools.js";
 import { identityLabel } from "../view/tools.js";
+import { type InFlight, trackTools } from "./in-flight.js";
 
 export interface HandlerOptions {
   readonly origins: readonly string[];
@@ -17,6 +18,8 @@ export interface HandlerOptions {
   readonly granted: (caller: Identity) => boolean;
   readonly audit: Audit;
   readonly tools: Tools;
+  /** Holds every request's admission, tool call and refusal record, so a stop can wait for them. */
+  readonly inFlight: InFlight;
   /** Operational errors only; never request content or credentials. */
   readonly log: (line: string) => void;
 }
@@ -60,23 +63,40 @@ async function handle(
   if (res.socket === null) await once(res, "socket");
   if (req.socket.writableEnded) return;
 
+  const admitted = await options.inFlight.run(() => admit(options, req, res));
+  if (admitted === undefined) return;
+  const sdkRefused = await serveMcp(options, admitted.caller, req, res, admitted.message);
+  if (sdkRefused && !admitted.recorded) await admitted.refused("bad-request");
+}
+
+/** A request past every check before the MCP layer. */
+interface Admitted {
+  readonly caller: Identity;
+  readonly message: unknown;
+  /** True when the refusal the MCP layer will send is already recorded. */
+  readonly recorded: boolean;
+  readonly refused: (reason: RefusalReason) => Promise<void>;
+}
+
+/** Runs the checks in order; undefined once a refusal is recorded and answered. */
+async function admit(options: HandlerOptions, req: IncomingMessage, res: ServerResponse): Promise<Admitted | undefined> {
   const origin = req.headersDistinct.origin;
   if (origin !== undefined && (origin.length !== 1 || !options.origins.includes(origin[0] ?? ""))) {
     await auditRefusal(options, { event: "auth", outcome: "forbidden", reason: "bad-origin" });
     sendJson(res, 403, { error: "forbidden" }, true);
-    return;
+    return undefined;
   }
 
   const auth = await options.authenticate(req.headersDistinct);
   if (!auth.ok) {
     await auditRefusal(options, { event: "auth", outcome: "unauthenticated", reason: auth.reason });
     sendJson(res, 401, { error: "unauthorized" }, true);
-    return;
+    return undefined;
   }
   if (!options.granted(auth.identity)) {
     await auditRefusal(options, { event: "auth", identity: identityLabel(auth.identity), outcome: "forbidden", reason: "no-grant" });
     sendJson(res, 403, { error: "forbidden" }, true);
-    return;
+    return undefined;
   }
 
   const refused = (reason: RefusalReason): Promise<void> =>
@@ -95,20 +115,20 @@ async function handle(
   if (target.includes("#") || !options.paths.includes(path)) {
     await refused("unknown-path");
     sendJson(res, 404, { error: "not found" }, true);
-    return;
+    return undefined;
   }
   if (req.method !== "POST") {
     await refused("bad-method");
     res.setHeader("Allow", "POST");
     sendJson(res, 405, { error: "method not allowed" }, true);
-    return;
+    return undefined;
   }
 
   // A declared length over the limit is refused before the client is asked to send the body (R52).
   if (Number(req.headers["content-length"]) > options.requestBytes) {
     await refused("over-limit");
     sendJson(res, 413, { error: "request too large" }, true);
-    return;
+    return undefined;
   }
   if (req.headers.expect?.toLowerCase() === "100-continue") res.writeContinue();
   const body = await readBody(req, options.requestBytes);
@@ -116,12 +136,12 @@ async function handle(
     await refused("over-limit");
     // `Connection: close` makes Node destroy the socket once this is flushed.
     sendJson(res, 413, { error: "request too large" }, true);
-    return;
+    return undefined;
   }
   if (body === "aborted") {
     await refused("bad-request");
     res.destroy();
-    return;
+    return undefined;
   }
   let parsed: unknown;
   try {
@@ -133,7 +153,7 @@ async function handle(
       error: { code: -32700, message: "Parse error" },
       id: null,
     });
-    return;
+    return undefined;
   }
   if (Array.isArray(parsed)) {
     await refused("bad-request");
@@ -143,7 +163,7 @@ async function handle(
       error: { code: -32600, message: "Invalid Request" },
       id: null,
     });
-    return;
+    return undefined;
   }
   // The name sent is never recorded: it is the caller's text, of any size.
   // A `tools/call` without an id is a notification: the SDK drops it unanswered.
@@ -154,8 +174,7 @@ async function handle(
       ? "bad-request"
       : undefined;
   if (reason !== undefined) await refused(reason);
-  const sdkRefused = await serveMcp(options, auth.identity, req, res, parsed);
-  if (sdkRefused && reason === undefined) await refused("bad-request");
+  return { caller: auth.identity, message: parsed, recorded: reason !== undefined, refused };
 }
 
 async function serveMcp(
@@ -165,7 +184,7 @@ async function serveMcp(
   res: ServerResponse,
   body: unknown,
 ): Promise<boolean> {
-  const server = createMcpServer(options.tools, caller, options.log);
+  const server = createMcpServer(trackTools(options.tools, options.inFlight), caller, options.log);
   // No sessionIdGenerator: stateless, no session ids issued or accepted.
   const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
   res.setHeader("Cache-Control", "no-store");
@@ -191,7 +210,7 @@ async function auditRefusal(
   refusal: Pick<AuditRecord, "event" | "identity" | "outcome" | "reason">,
 ): Promise<void> {
   try {
-    await options.audit.append({ time: new Date().toISOString(), bytes: 0, ...refusal });
+    await options.inFlight.run(() => options.audit.append({ time: new Date().toISOString(), bytes: 0, ...refusal }));
   } catch {
     // The refusal carries no result, so it is still sent (R19); the failure is surfaced to the operator.
     options.log("audit append failed for a refused request");

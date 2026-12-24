@@ -2,11 +2,13 @@ import { createServer } from "node:http";
 import type { Audit, Config, Tools } from "./contracts.js";
 import type { Authenticate } from "./auth/access.js";
 import { createHandler } from "./http/handler.js";
+import { InFlight } from "./http/in-flight.js";
 import { mcpPathsProblem } from "./config/config.js";
 import { listen, listenTarget, SOCKET_GROUP_REQUIRED, SOCKET_MODE_TOO_OPEN, socketGroupRequired, socketModeTooOpen } from "./http/listen.js";
 
 export interface RunningServer {
   readonly address: string;
+  /** Drops every connection, then resolves once the calls still running have finished and are recorded. */
   close(): Promise<void>;
 }
 
@@ -36,6 +38,7 @@ export async function startServer(config: Config, options: ServeOptions): Promis
   const { paths } = config.http;
   const pathsProblem = Array.isArray(paths) ? mcpPathsProblem(Array.from(paths)) : "must be a list of strings";
   if (pathsProblem !== undefined) throw new Error(`http.paths ${pathsProblem}`);
+  const inFlight = new InFlight();
   const handler = createHandler({
     origins,
     paths,
@@ -44,6 +47,7 @@ export async function startServer(config: Config, options: ServeOptions): Promis
     granted: (caller) => config.access.known(caller),
     audit: options.audit,
     tools: options.tools,
+    inFlight,
     log: options.log,
   });
   // Node truncates the header list past maxHeadersCount, which could hide a second
@@ -58,13 +62,15 @@ export async function startServer(config: Config, options: ServeOptions): Promis
   const address = target.kind === "socket" ? target.path : `${target.host}:${String(target.port)}`;
   return {
     address,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
+    close: async () => {
+      await new Promise<void>((resolve, reject) => {
         server.close((error) => {
           if (error) reject(error);
           else resolve();
         });
         server.closeAllConnections();
-      }),
+      });
+      await inFlight.stop();
+    },
   };
 }

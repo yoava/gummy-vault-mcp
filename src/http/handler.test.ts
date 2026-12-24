@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FakeAudit } from "../audit/testing.js";
 import type { Tools, WriteTools } from "../contracts.js";
 import { createHandler } from "./handler.js";
+import { InFlight } from "./in-flight.js";
 
 const LIMIT = 4096;
 const WRITE_NAMES = ["create", "edit", "move", "delete"];
@@ -45,6 +46,7 @@ beforeEach(async () => {
     get tools() {
       return tools;
     },
+    inFlight: new InFlight(),
     log: (line) => log.push(line),
   });
   server = createServer(handler);

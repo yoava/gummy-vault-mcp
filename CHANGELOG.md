@@ -43,6 +43,9 @@ described in their
   it instead of `cannot open`.
 - `--prev-config` is compared with the configuration file that was read,
   even if its path names another file by then.
+- A stop (`SIGTERM`, `SIGINT`) waits for the calls still running, so a write
+  that commits meanwhile is in the audit log; it was missing before. A
+  second signal of the same kind still ends the process at once.
 
 ### Security
 

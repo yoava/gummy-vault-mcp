@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { AuditRecord, Config, Tools } from "./contracts.js";
 import { createAccessAuthenticator } from "./auth/access.js";
 import { AUD, mint, TEAM, teamKeys, type Signer } from "./auth/testing.js";
@@ -486,5 +486,76 @@ describe("TASK-006 AC-5 (PRD-001.R9, W31): startServer judges the socket mode of
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("TASK-041 (PRD-001.R19): a stop waits for the calls it accepted", () => {
+  const identity = { issuer: TEAM, subject: "user-1" };
+  const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read", arguments: { path: "a.md" } } });
+  let dir: string;
+  let records: string[];
+  /** Set once the caller's store is closed, as `serve` closes the audit log after the server. */
+  let closed: boolean;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "gvm-stop-"));
+    records = [];
+    closed = false;
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** Starts a server, posts one call, stops the server once `reached` resolves, then closes the store. */
+  async function stopDuring(reached: Promise<void>, read: Tools["read"], authenticate: () => Promise<void>): Promise<void> {
+    const cfg = config(dir);
+    const server = await startServer(cfg, {
+      tools: { ...tools, read },
+      audit: { append: (r) => (records.push(`${r.event} ${closed ? "lost" : "kept"}`), Promise.resolve()), hashPath: () => "h", failed: false },
+      authenticate: async () => {
+        await authenticate();
+        return { ok: true, identity };
+      },
+      log: () => undefined,
+    });
+    const reply = send(cfg.http.socket ?? "", { headers: MCP_HEADERS, body }).then(
+      () => "answered",
+      () => "dropped",
+    );
+    await reached;
+    await server.close();
+    closed = true;
+    expect(await reply).toBe("dropped");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+
+  it("TASK-041: a running tool finishes, its record included, before close resolves", async () => {
+    let started = (): void => undefined;
+    const running = new Promise<void>((resolve) => (started = resolve));
+    await stopDuring(
+      running,
+      async () => {
+        started();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        records.push(`read ${closed ? "lost" : "kept"}`);
+        return { ok: false, outcome: "unavailable", message: "not found" };
+      },
+      () => Promise.resolve(),
+    );
+    expect(records).toEqual(["read kept"]);
+  });
+
+  it("TASK-041: a request still signing in is recorded before close resolves, and no tool runs", async () => {
+    let started = (): void => undefined;
+    const signingIn = new Promise<void>((resolve) => (started = resolve));
+    await stopDuring(
+      signingIn,
+      () => (records.push("ran"), Promise.reject(new Error("unused"))),
+      async () => {
+        started();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      },
+    );
+    expect(records).toEqual(["request kept"]);
   });
 });
