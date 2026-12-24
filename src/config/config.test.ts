@@ -805,6 +805,20 @@ describe("TASK-006 AC-4 (PRD-001.R9, R47): the configuration file's owner and mo
     expect(await problemsOfLoad(loadConfig(file))).toEqual([`${file}: folder ${open} on its path ${ANCESTOR_EXPOSED}`]);
   });
 
+  it("TASK-032: a configuration path through a file or a link loop under a folder others may write names that folder", async () => {
+    const open = await folder(base, "open", 0o777);
+    await writeFile(join(open, "plain"), "");
+    await symlink(join(open, "loop"), join(open, "loop"));
+    for (const file of [join(open, "plain", "config.yaml"), join(open, "loop", "config.yaml")]) {
+      expect(await problemsOfLoad(loadConfig(file)), file).toEqual([`${file}: folder ${open} on its path ${ANCESTOR_EXPOSED}`]);
+    }
+    // Without the exposed folder the same paths still cannot be opened.
+    await chmod(open, 0o755);
+    for (const file of [join(open, "plain", "config.yaml"), join(open, "loop", "config.yaml")]) {
+      expect(await problemsOfLoad(loadConfig(file)), file).toEqual([`${file}: cannot open`]);
+    }
+  });
+
   it("TASK-006 AC-4 (adversary-2 G1): a configuration folder renamed away and replaced by a symlink to a vault folder, under a folder others may write, is refused", async () => {
     const shared = await folder(base, "shared", 0o777);
     const cfg = join(shared, "cfg");

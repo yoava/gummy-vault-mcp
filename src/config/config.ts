@@ -530,6 +530,9 @@ async function readOpened(handle: FileHandle, path: string, owned: DescriptorSta
   }
 }
 
+/** Lookup errors that carry the folders passed before them (`lookupSteps`). */
+const STOPPED: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR", "ELOOP"]);
+
 /**
  * The path to open for a checked configuration read: its real folder joined
  * with its last component, every folder and symbolic link a lookup of the
@@ -543,8 +546,8 @@ async function safeFolder(path: string, statOf: FolderStat): Promise<string> {
   const steps = await Promise.resolve()
     .then(() => lookupSteps(isAbsolute(path) ? dirname(path) : `${process.cwd()}/${dirname(path)}`, statOf))
     .catch((error: unknown) => {
-      // A missing name is not reported before an unsafe folder above it.
-      if (errorCode(error) === "ENOENT") {
+      // A missing name, a file or a link loop is not reported before an unsafe folder above it (TASK-032).
+      if (STOPPED.has(errorCode(error) ?? "")) {
         ownerCheck(() => {
           judgePassed(error, path, "the file");
         });

@@ -269,6 +269,17 @@ describe("TASK-015 (PRD-001.R9, R47): every folder above stateDir is judged", ()
     expect(await readAccepted(dangling)).toBeUndefined();
   });
 
+  it("TASK-032: a stateDir through a file or a link loop under a folder others may write names that folder", async () => {
+    const base = realpathSync(dir);
+    const exposed = folder(base, "exposed", 0o777);
+    writeFileSync(join(exposed, "plain"), "");
+    symlinkSync(join(exposed, "loop"), join(exposed, "loop"));
+    for (const state of [join(exposed, "plain", "state"), join(exposed, "loop", "state")]) {
+      await expect(readAccepted(state), state).rejects.toThrow(`${state}: folder ${exposed} on its path ${ABOVE_EXPOSED}`);
+      await expect(writeAccepted(state, accepted), state).rejects.toThrow(`${state}: folder ${exposed} on its path ${ABOVE_EXPOSED}`);
+    }
+  });
+
   it("TASK-015 AC-1: a missing stateDir under a sticky folder such as /tmp reads as nothing accepted yet", async () => {
     const tmp = mkdtempSync("/tmp/accepted-sticky-");
     try {

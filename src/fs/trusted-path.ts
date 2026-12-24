@@ -178,7 +178,10 @@ export async function walkTrusted(
   try {
     steps = await lookupSteps(folder, statOf);
   } catch (error) {
-    if (!(error instanceof Error) || (error as NodeJS.ErrnoException).code !== "ENOENT") throw fail(error);
+    const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
+    // A file or a link loop is not reported before an unsafe folder above it (TASK-032).
+    if (code === "ENOTDIR" || code === "ELOOP") judgePassed(error, what, noun);
+    if (!(error instanceof Error) || code !== "ENOENT") throw fail(error);
     judgePassed(error, what, noun);
     const at = stoppedAt(error);
     const rest = (at?.rest ?? []).filter((name) => name !== "" && name !== ".");

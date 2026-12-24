@@ -153,9 +153,6 @@ Highest first. An item leaves in the commit that does it.
       a socket swapped in at the path passes the post-bind group check,
       and libuv's unlink on close removes whatever the path names
       (TASK-021); a fix needs the listening descriptor.
-    - Low: a configuration path through a file or a link loop under an
-      unsafe folder reports `cannot open`, not the folder
-      (`safeFolder`, `walkTrusted`).
     - Low: running as root passes the owner checks
       (`src/fs/owner.ts:14`).
     - Low: pin `ci.yml:17`; add a WSL 2 CI job; the root path is not
