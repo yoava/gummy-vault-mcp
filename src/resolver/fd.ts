@@ -106,22 +106,26 @@ export async function openFolder(parent: FileHandle, name: string): Promise<File
   }
 }
 
-/** Reads at most `maxBytes` from the fd; undefined when the file holds more (it grew after fstat). */
+/**
+ * Reads the first `size` bytes of the fd, fewer when it ends sooner, and
+ * whether a byte follows them: a file system may keep reporting a size
+ * below what it reads (a stale attribute cache, FUSE), which no stat
+ * comparison shows. Undefined when `size` exceeds `maxBytes`.
+ */
 export async function readBounded(
   handle: FileHandle,
   size: number,
   maxBytes: number,
-): Promise<Uint8Array | undefined> {
-  const buffer = new Uint8Array(Math.min(size, maxBytes) + 1);
+): Promise<{ readonly bytes: Uint8Array; readonly more: boolean } | undefined> {
+  if (size > maxBytes) return undefined;
+  const buffer = new Uint8Array(size + 1);
   let length = 0;
-  for (;;) {
+  while (length < buffer.length) {
     const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
     if (bytesRead === 0) break;
     length += bytesRead;
-    if (length > maxBytes) return undefined;
-    if (length === buffer.length) return undefined;
   }
-  return buffer.subarray(0, length);
+  return { bytes: buffer.subarray(0, Math.min(length, size)), more: length > size };
 }
 
 /** The mount id of an open fd, from /proc/self/fdinfo; throws when the kernel does not report one. */

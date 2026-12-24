@@ -135,8 +135,9 @@ const READ_ATTEMPTS = 2;
  * `maxBytes`, whose kernel path is `path`; otherwise the denial reason. The
  * stat comes from the same descriptor the bytes are read through, taken
  * before and after the read: a file whose device, inode, size, mtime or
- * ctime changed meanwhile is read once more, then refused as "unparseable",
- * so the bytes returned are the bytes the stat describes.
+ * ctime changed meanwhile, or that reads past its stat's size, is read once
+ * more, then refused as "unparseable", so the bytes returned are the bytes
+ * the stat describes.
  */
 export async function readChecked(
   handle: FileHandle,
@@ -150,8 +151,11 @@ export async function readChecked(
     if (!stat.isFile() || stat.nlink !== 1n) return { ok: false, reason: "special" };
     if (stat.size > BigInt(maxBytes)) return { ok: false, reason: "too-large" };
     if ((await readlink(procPath(handle))) !== path) return { ok: false, reason: "outside-root" };
-    const bytes = await readBounded(handle, Number(stat.size), maxBytes);
-    if (bytes === undefined) return { ok: false, reason: "too-large" };
+    const read = await readBounded(handle, Number(stat.size), maxBytes);
+    if (read === undefined) return { ok: false, reason: "too-large" };
+    // Bytes past the stat's size: the file grew, or its size is not what it reads.
+    if (read.more) continue;
+    const { bytes } = read;
     const { dev, ino, size, mtimeNs, ctimeNs } = stat;
     const after = await handle.stat({ bigint: true });
     if (after.dev === dev && after.ino === ino && after.size === size && after.mtimeNs === mtimeNs && after.ctimeNs === ctimeNs) {

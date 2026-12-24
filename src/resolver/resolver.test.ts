@@ -273,7 +273,7 @@ describe.skipIf(!linux)("resolver on Linux", () => {
     expect(walked).toEqual(["a/b/deep.md", "note.md"]);
   });
 
-  /** A handle on `rel` whose first `times` reads (a read of the whole file takes two) first rewrite it in place: same size, a new mtime. */
+  /** A handle on `rel` whose first `times` reads (a whole-file read takes two) first rewrite it in place: `text`, then a new mtime. */
   async function rewrittenOnRead(rel: string, text: string, times: number): Promise<FileHandle> {
     const handle = await open(join(root, rel), "r");
     let rewrites = 0;
@@ -314,6 +314,44 @@ describe.skipIf(!linux)("resolver on Linux", () => {
     const handle = await rewrittenOnRead("note.md", "HELLO", Infinity);
     try {
       expect(await readChecked(handle, join(root, "note.md"), "note.md", 100)).toEqual({ ok: false, reason: "unparseable" });
+    } finally {
+      await handle.close();
+    }
+  });
+
+  it("TASK-040 AC-2 (PRD-001.R4): a file that grows during the read is read again at its new size, not refused as too large", async () => {
+    const handle = await rewrittenOnRead("note.md", "HELLO, WORLD", 1);
+    try {
+      const status = await readChecked(handle, join(root, "note.md"), "note.md", 100);
+      if (!status.ok) throw new Error(`expected a read, got ${status.reason}`);
+      expect(new TextDecoder().decode(status.file.bytes)).toBe("HELLO, WORLD");
+      expect(status.file.stat.size).toBe(12n);
+    } finally {
+      await handle.close();
+    }
+  });
+
+  it("TASK-040 AC-2 (PRD-001.R4): a file that grows past the bound during the read is refused as too large", async () => {
+    const handle = await rewrittenOnRead("note.md", "HELLO, WORLD", 1);
+    try {
+      expect(await readChecked(handle, join(root, "note.md"), "note.md", 8)).toEqual({ ok: false, reason: "too-large" });
+    } finally {
+      await handle.close();
+    }
+  });
+
+  it("TASK-040 AC-3 (PRD-001.R4): a file that reads past a size its stat keeps reporting is refused, never cut to that size", async () => {
+    await writeFile(join(root, "note.md"), "private: true\nhello");
+    const handle = await open(join(root, "note.md"), "r");
+    const stat = handle.stat.bind(handle);
+    const stale = {
+      fd: handle.fd,
+      close: handle.close.bind(handle),
+      read: handle.read.bind(handle),
+      stat: async () => Object.assign(await stat({ bigint: true }), { size: 5n }),
+    } as unknown as FileHandle;
+    try {
+      expect(await readChecked(stale, join(root, "note.md"), "note.md", 100)).toEqual({ ok: false, reason: "unparseable" });
     } finally {
       await handle.close();
     }
