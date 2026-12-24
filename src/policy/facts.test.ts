@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { Tri } from "../contracts.js";
@@ -946,6 +946,26 @@ describe("TASK-020: the risk of writing at a git-crypt path", () => {
     });
   });
 
+  it("TASK-030 AC-2: a conditional include is read as git reads it, and a change in its file is seen on the next call", async () => {
+    const top = await repo("risk-includeif");
+    git(top, "config", "filter.git-crypt.required", "true");
+    const matching = join(top, ".git", "cond.config");
+    const other = join(top, ".git", "other.config");
+    await writeFile(matching, "");
+    await writeFile(other, "[filter \"git-crypt\"]\n\trequired = false\n");
+    git(top, "config", `includeIf.gitdir:**/${basename(top)}/.path`, "cond.config");
+    git(top, "config", "includeIf.gitdir:**/no-such-repository/.path", "other.config");
+    const facts = store(top);
+    // The include whose condition fails is not read.
+    expect(Object.fromEntries(await facts.writeRisk([SECRET, PLAIN]))).toEqual({ [SECRET]: "required", [PLAIN]: "none" });
+    await writeFile(matching, "[filter \"git-crypt\"]\n\trequired = false\n");
+    expect((await facts.writeRisk([SECRET])).get(SECRET)).toBe("unrequired");
+    await writeFile(join(top, ".git", "extra-attributes"), "*.md filter=git-crypt\n");
+    await writeFile(matching, `[core]\n\tattributesFile = ${join(top, ".git", "extra-attributes")}\n`);
+    // The main config never changed, so only a fresh probe sees the attributes file.
+    expect(Object.fromEntries(await facts.writeRisk([SECRET, PLAIN]))).toEqual({ [SECRET]: "required", [PLAIN]: "required" });
+  });
+
   it("TASK-020 AC-4: coverage is probed on every call, so core.attributesFile set through an included config is seen", async () => {
     // Review P4: the coverage cache is keyed on the main config, which this change leaves alone.
     const top = await repo("risk-fresh-coverage");
@@ -1029,6 +1049,23 @@ describe("TASK-022: both ends of a move or delete, as git sees them", () => {
     await writeFile(join(top, ".git", "info", "exclude"), ".trash/\n");
     expect(await facts.ignored([TRASHED])).toEqual(new Set([TRASHED]));
     expect(await facts.ignored([])).toEqual(new Set());
+  });
+
+  it("TASK-030 AC-3: a repository-local core.excludesFile, set directly or by a conditional include, ignores paths, asked on every call", async () => {
+    const top = await repo("ends-excludes-file");
+    const facts = store(top);
+    const excludes = join(top, ".git", "local-excludes");
+    await writeFile(excludes, ".trash/\n");
+    expect(await facts.ignored([TRASHED])).toEqual(new Set());
+    git(top, "config", "core.excludesFile", excludes);
+    expect(await facts.ignored([TRASHED, "notes/b.md"])).toEqual(new Set([TRASHED]));
+    await writeFile(excludes, "");
+    expect(await facts.ignored([TRASHED])).toEqual(new Set());
+    git(top, "config", "--unset", "core.excludesFile");
+    await writeFile(excludes, ".trash/\n");
+    await writeFile(join(top, ".git", "cond.config"), `[core]\n\texcludesFile = ${excludes}\n`);
+    git(top, "config", `includeIf.gitdir:**/${basename(top)}/.path`, "cond.config");
+    expect(await facts.ignored([TRASHED])).toEqual(new Set([TRASHED]));
   });
 
   it("TASK-022 AC-2: a negated pattern, or a tracked file, is not ignored", async () => {

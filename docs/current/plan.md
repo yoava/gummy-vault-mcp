@@ -175,12 +175,6 @@ Highest first. An item leaves in the commit that does it.
       unknown for every path and drops the cached repository, so the next
       call rescans (`src/policy/facts.ts` `#noRepoChanged`); walk it as
       special (TASK-026).
-    - Low: a PDF offset with a leading `+` is accepted by `parseInt`
-      (`src/upload/pdf.ts:242-250`); check what PDF.js does.
-    - Low: no tests for `includeIf` configuration changes or a
-      repository-local `core.excludesFile`.
-    - Low: no integration test of an inline image through create, edit,
-      move and an Office SVG part.
     - Low (Gemini, owner decision W104): a start with neither `stateDir`
       nor `--prev-config` checks no widenings and only warns
       (`src/cli.ts:309`); refusing it would fail closed.

@@ -679,6 +679,16 @@ describe("PRD-001.R65 codex: reader-shaped PDFs pass and each cross-reference de
     expect(check(classic().writer.bytes())).toBeUndefined();
   });
 
+  it("PRD-001.R65 review: a signed startxref offset reads as PDF.js's parseInt reads it (TASK-030 AC-1)", () => {
+    // PDF.js collects bytes 0x20 to 0x39 after startxref, '+' and '-' among them, and parseInt reads "+N" as N (src/core/document.js, startXRef).
+    const signed = (sign: string, delta = 0): Buffer =>
+      Buffer.from(updated("(https://example.com/new)").toString("latin1").replace(/(startxref\n)(\d+)(\n%%EOF\n)$/u, (_, head: string, at: string, end: string) => `${head}${sign}${String(Number(at) + delta)}${end}`), "latin1");
+    expect(check(signed("+"))).toBeUndefined();
+    // The signed offset is the one judged: off by one, or negative, it leads to no table, and this body is not rebuildable.
+    expect(check(signed("+", 1))).toBe(NO_XREF);
+    expect(check(signed("-"))).toBe(NO_XREF);
+  });
+
   it("PRD-001.R65 codex: the space forms PDF.js reads past startxref still pass, and the offset it parses is the one judged (TASK-018 AC-3)", () => {
     for (const gap of ["\r\n", " ", "\t\n ", "\n\n\n", "   \r"]) {
       expect(check(gapped(updated("(https://example.com/new)"), gap))).toBeUndefined();

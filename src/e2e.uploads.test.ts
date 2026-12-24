@@ -8,8 +8,8 @@ import { createAccessAuthenticator } from "./auth/access.js";
 import { AUD, mint, TEAM, teamKeys, type Signer } from "./auth/testing.js";
 import { postMcp } from "./http/testing.js";
 import { startServer, type RunningServer } from "./server.js";
-import { cleanPdf, docx, odf, pdf, SAMPLES } from "./upload/testing.js";
-import { BAD_BASE64 } from "./view/write-view.js";
+import { cleanPdf, docx, odf, packageRels, pdf, SAMPLES, zip } from "./upload/testing.js";
+import { BAD_BASE64, MOVED_CONTENT } from "./view/write-view.js";
 import { wiring, type Closable } from "./wiring.js";
 
 const UPLOAD_BYTES = 65_536;
@@ -19,6 +19,18 @@ const NOT_FOUND = { isError: true, content: [{ type: "text", text: "not found" }
 const SVG = Buffer.from('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"><circle r="1"/></svg>');
 const HTML = Buffer.from("<!doctype html><title>page</title><p>text</p>");
 const ODT = "application/vnd.oasis.opendocument.text";
+const DOCX_MAIN = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
+/** A docx holding `svg` as an image part, declared image/svg+xml. */
+const svgDocx = (svg: string): Buffer =>
+  zip([
+    {
+      name: "[Content_Types].xml",
+      data: `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="svg" ContentType="image/svg+xml"/><Override PartName="/word/document.xml" ContentType="${DOCX_MAIN}"/></Types>`,
+    },
+    packageRels("word/document.xml"),
+    { name: "word/document.xml", data: "<w:document/>" },
+    { name: "word/media/image1.svg", data: svg },
+  ]);
 
 interface Reply {
   readonly result: { isError?: boolean; content: { type: string; text?: string; data?: string; resource?: { blob?: string } }[] };
@@ -67,6 +79,7 @@ describe.skipIf(process.platform !== "linux")("PRD-001.R65 uploads end to end ov
         "  mp4: video/mp4",
         "  svg: image/svg+xml",
         "  html: text/html",
+        "  htm: text/html",
         "  css: text/css",
         "uploadTypes: [png, jpg, gif, webp, pdf, docx, odt, svg, html]",
         "bounds:",
@@ -245,5 +258,49 @@ describe.skipIf(process.platform !== "linux")("PRD-001.R65 uploads end to end ov
     expect(readFileSync(join(root, ".obsidian", "app.json"), "utf8")).toBe(before);
     expect(readFileSync(join(root, "notes", "a.md"), "utf8")).toBe("alpha\n");
     expect(() => readFileSync(join(root, ".obsidian", "icon.png"))).toThrow();
+  });
+
+  it("TASK-030 AC-4: an allowed inline image passes create, edit, move and an Office svg part, and a disallowed one refuses at each", async () => {
+    const png = `data:image/png;base64,${b64(SAMPLES.png ?? Buffer.alloc(0))}`;
+    const svg = "data:image/svg+xml;base64,PHN2Zy8+";
+    const bad = "data:text/html;base64,PHA+eDwvcD4=";
+    const page = (src: string): string => `<!doctype html><p><img src="${src}" alt=""></p>`;
+    const inline = refusal("html contains an inline data URL that is not allowed here (src)");
+    // create: an html upload.
+    const good = page(png);
+    const created = await call("create", { path: "attachments/inline.html", bytes: b64(Buffer.from(good)) });
+    expect(created.result.isError).toBeUndefined();
+    expect(readFileSync(join(root, "attachments", "inline.html"), "utf8")).toBe(good);
+    const refusedCreate = await call("create", { path: "attachments/inline-bad.html", bytes: b64(Buffer.from(page(bad))) });
+    expect(refusedCreate.result).toEqual(inline);
+    expect(refusedCreate.record).toMatchObject({ event: "create", outcome: "invalid", reason: "upload-active-content" });
+    // edit: the html file, now holding a png, gains an svg image; a disallowed one leaves it as it was.
+    const appended = `${good}<img src="${svg}">`;
+    expect((await call("edit", { path: "attachments/inline.html", revision: sha(Buffer.from(good)), append: `<img src="${svg}">` })).result.isError).toBeUndefined();
+    const refusedEdit = await call("edit", { path: "attachments/inline.html", revision: sha(Buffer.from(appended)), append: `<img src="${bad}">` });
+    expect(refusedEdit.result).toEqual(inline);
+    expect(refusedEdit.record).toMatchObject({ event: "edit", outcome: "invalid", reason: "active-content" });
+    expect(readFileSync(join(root, "attachments", "inline.html"), "utf8")).toBe(appended);
+    // move: htm and html share a media type, so only the content check stands between them.
+    writeFileSync(join(root, "attachments", "in.htm"), page(svg));
+    writeFileSync(join(root, "attachments", "out.htm"), page(bad));
+    expect((await call("move", { path: "attachments/in.htm", to: "attachments/in.html" })).result.isError).toBeUndefined();
+    expect(readFileSync(join(root, "attachments", "in.html"), "utf8")).toBe(page(svg));
+    const refusedMove = await call("move", { path: "attachments/out.htm", to: "attachments/out.html" });
+    expect(refusedMove.result).toEqual(refusal(MOVED_CONTENT));
+    expect(refusedMove.record).toMatchObject({ event: "move", outcome: "invalid", reason: "moved-content" });
+    expect(readFileSync(join(root, "attachments", "out.htm"), "utf8")).toBe(page(bad));
+    // An Office svg part: a docx upload whose svg image holds inline image data.
+    const part = (href: string): Buffer =>
+      svgDocx(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image width="1" height="1" xlink:href="${href}"/></svg>`);
+    for (const [path, href] of [["attachments/png.docx", png], ["attachments/svg.docx", svg]] as const) {
+      const bytes = part(href);
+      expect((await call("create", { path, bytes: b64(bytes) })).result.isError, path).toBeUndefined();
+      expect(readFileSync(join(root, path))).toEqual(bytes);
+    }
+    const refusedPart = await call("create", { path: "attachments/bad.docx", bytes: b64(part(bad)) });
+    expect(refusedPart.result).toEqual(refusal("docx has an svg part that contains a data: URL"));
+    expect(refusedPart.record).toMatchObject({ event: "create", outcome: "invalid", reason: "upload-active-content" });
+    for (const path of ["inline-bad.html", "out.html", "bad.docx"]) expect(() => readFileSync(join(root, "attachments", path))).toThrow();
   });
 });
