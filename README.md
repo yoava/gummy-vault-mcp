@@ -37,7 +37,7 @@ node dist/cli.js explain --config config.yaml --as owner --action read --path no
 node dist/cli.js explain --config config.yaml --as owner --action move --path notes/a.md --to notes/b.md   # a move: both ends
 node dist/cli.js audit --config config.yaml --as owner --list   # what a caller can reach
 node dist/cli.js diff --config old.yaml new.yaml   # what a change widens
-node dist/cli.js migrate-config --config config.yaml > new.yaml   # prints 0.1 grants rewritten as rules
+node dist/cli.js migrate-config --config legacy.yaml > rules.yaml   # prints a 0.1 file's grants rewritten as rules; legacy.yaml is not changed
 node dist/cli.js --version
 ```
 
@@ -282,8 +282,9 @@ an agent upload into `attachments/` only.
   jpeg, gif, webp, avif, heic, bmp, tiff, pdf, docx, xlsx, pptx, odt, ods,
   odp, mp3, m4a, wav, ogg, flac, mp4, mov, webm, svg, html, htm and css. A
   type is uploadable only when `types` maps it to its media type (the
-  defaults cover png, jpg, jpeg, gif, webp and pdf; the uploads example
-  lists the rest except htm) and, when set, `uploadTypes` names it.
+  defaults cover png, jpg, jpeg, gif, webp and pdf; the uploads
+  example's `types` maps the rest except htm, and its `uploadTypes`
+  allows a subset) and, when set, `uploadTypes` names it.
 - Never written as a file name, from `bytes` or `content`, by edit or by
   move, whatever the configuration: js, mjs, cjs, xhtml, svgz;
   macro-enabled, add-in and legacy binary Office files (docm, xlsm, pptm,
@@ -739,9 +740,10 @@ documents every option. Access is set by rules
   a type as another media type, raises `bounds.fileBytes`, the upload
   bound (`min(uploadBytes, fileBytes)`), `bounds.responseBytes` or
   `bounds.requestBytes`, adds an `http.origins` entry, or changes the root or Cloudflare
-  settings. The first start needs the ack `diff --config <file>` prints,
-  as does the first start after an upgrade from a state recorded without
-  uploads, bounds or origins. With neither `stateDir` nor `--prev-config`,
+  settings. The first start needs the ack `diff --config <file>` prints.
+  After an upgrade from a state recorded without uploads, bounds or
+  origins, a start may find widenings against that state; `dry-run`
+  prints the ack it needs, and so does the refused start. With neither `stateDir` nor `--prev-config`,
   a start checks no widenings and prints a warning.
 
 ## Security
