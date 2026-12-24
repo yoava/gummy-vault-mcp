@@ -65,7 +65,7 @@ describe("ADR-003 review2: the accepted state", () => {
     expect(await readAccepted(state)).toBeDefined();
   });
 
-  it("TASK-042 AC-1: reads a state 0.4 recorded with a \"?\" in a limit or deny, which a configuration may no longer use", async () => {
+  it("TASK-042 AC-1, TASK-044 AC-2: reads a state 0.4 recorded with a \"?\" in a limit or deny or many \"**\", which a configuration may no longer use", async () => {
     const state = join(dir, "state");
     const recorded: AcceptedConfig = {
       ...accepted,
@@ -73,11 +73,12 @@ describe("ADR-003 review2: the accepted state", () => {
       rules: [
         ...accepted.rules,
         { id: "drafts", files: "drafts", limit: {} },
+        { id: "deep", files: { path: ["**/a/**/b/**/c/**/d"] }, limit: {} },
         { id: "years", files: { not: { path: ["/20??/"] } }, deny: { owner: ["read"] } },
       ],
     };
     await writeAccepted(state, recorded);
-    expect((await readAccepted(state))?.rules).toHaveLength(3);
+    expect((await readAccepted(state))?.rules).toHaveLength(4);
     // Any other invalid rule still refuses.
     await writeAccepted(state, { ...recorded, rules: [...recorded.rules, { id: "bad", files: { path: ["!x"] }, limit: {} }] });
     await expect(readAccepted(state)).rejects.toThrow(/not a valid accepted configuration$/u);

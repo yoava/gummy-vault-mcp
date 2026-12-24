@@ -211,6 +211,9 @@ rules:
   unit, so it would miss an emoji, and folding or dropping ignorables
   changes a name's length. `*` matches more and so restricts more. An
   allow may use `?`, where missing a name only grants less.
+  A path glob may hold at most three `**` segments: the matcher
+  backtracks over each, on a path the caller chose and with no time limit
+  able to interrupt it.
 - Facts are three-valued. Unparseable frontmatter, duplicate keys, a
   YAML merge key (`<<`), an alias or non-scalar mapping key at any depth,
   frontmatter over 8 KiB of UTF-8 or a note over

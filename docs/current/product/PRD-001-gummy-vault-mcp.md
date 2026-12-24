@@ -171,6 +171,8 @@ the gummy-vault-mcp system.
     whose exact and case-folded forms both match.
   - IF a limit or deny uses `?` in a path or name glob, directly or
     through a named selector, THEN the server shall refuse to start.
+  - IF a rule's path glob holds more than three `**` segments, directly or
+    through a named selector, THEN the server shall refuse to start.
   - WHEN a selector contains an emoji, the server shall match that emoji
     with or without a following variation selector.
   - IF a selector's fact cannot be evaluated for a file, THEN the server

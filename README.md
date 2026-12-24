@@ -716,7 +716,7 @@ documents every option. Access is set by rules
   selector is decided on the spelling asked. Dot folders are judged the
   same way. A limit or deny may not
   use `?` in a glob, since it matches one UTF-16 code unit, half of an
-  emoji; write `*`.
+  emoji; write `*`. A `path` glob may hold at most three `**` segments.
 - A note whose frontmatter exceeds 8 KiB has unknown properties and tags:
   every limit or deny over them matches it.
 - `search` needs `search` and `list` on a file; it matches the content of

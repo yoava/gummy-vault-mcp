@@ -8,9 +8,9 @@ import { spelledExtension } from "./vault.js";
 
 /**
  * What a selector may test (ADR-003); "not" marks a negation anywhere below,
- * "?" a path or name glob using "?".
+ * "?" a path or name glob using "?", "**" one with more than FOLDER_WILDCARDS.
  */
-export type SelectorKind = "path" | "name" | "extension" | "property" | "tag" | "gitCrypt" | "not" | "?";
+export type SelectorKind = "path" | "name" | "extension" | "property" | "tag" | "gitCrypt" | "not" | "?" | "**";
 
 /** Selector kinds an allow may not use: content facts and negation (ADR-003). */
 export const ALLOW_FORBIDDEN: readonly SelectorKind[] = ["property", "tag", "gitCrypt", "not"];
@@ -21,6 +21,20 @@ export const ALLOW_FORBIDDEN: readonly SelectorKind[] = ["property", "tag", "git
  * after folding or removing ignorables a name's length changes.
  */
 export const RESTRICTION_FORBIDDEN: readonly SelectorKind[] = ["?"];
+
+/**
+ * Most "**" segments in one path glob. The matcher backtracks over each, so
+ * one decision on a path a caller made up grows about sixfold per "**": three
+ * take under 0.1 s, five several seconds, and no time limit can interrupt it.
+ */
+export const FOLDER_WILDCARDS = 3;
+
+/** True when any form the matchers compile has more than FOLDER_WILDCARDS "**" segments; "***" compiles alike. */
+function hasManyFolderWildcards(pattern: string): boolean {
+  return [exactForm(pattern), fold(pattern), lowerForm(pattern), skeleton(pattern)].some(
+    (form) => form.split("/").filter((segment) => /^\*{2,}$/u.test(segment.trim())).length > FOLDER_WILDCARDS,
+  );
+}
 
 /** True when a glob holds an unescaped "?". */
 export function hasSingleWildcard(pattern: string): boolean {
@@ -366,7 +380,11 @@ function globSelector(kind: "path" | "name", value: unknown, where: string, prob
     },
     depth: 1,
     size: 1,
-    uses: new Set<SelectorKind>(patterns.some(hasSingleWildcard) ? [kind, "?"] : [kind]),
+    uses: new Set<SelectorKind>([
+      kind,
+      ...(patterns.some(hasSingleWildcard) ? ["?" as const] : []),
+      ...(patterns.some(hasManyFolderWildcards) ? ["**" as const] : []),
+    ]),
   };
 }
 

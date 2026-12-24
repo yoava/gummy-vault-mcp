@@ -308,6 +308,26 @@ describe("TASK-027: restrictions as the kernel and the rule text read them", () 
     expect(denied.rules.decide(alice, "read", facts("x.md"))).toEqual({ allowed: false, rules: ["d"], reason: "deny" });
   });
 
+  it('TASK-044 AC-1 (PRD-001.R62): a path glob with more than three "**" is refused in every rule, through names and invisible characters too', () => {
+    const four = "**/a*/**/b*/**/c*/**";
+    const refused = (files: unknown, effect: "limit" | "deny"): readonly string[] => {
+      const loaded = loadRules({ principals: { a: { issuer: "https://example.com", subject: "a" } }, rules: [{ id: "r", files, [effect]: { a: ["read"] } }] });
+      return loaded.ok ? [] : loaded.problems;
+    };
+    for (const files of [{ path: [four] }, { not: { path: [four] } }, { path: ["ok/", "**/a/**/b/**/c/*\u200B*/d"] }, { path: ["***/a/***/b/***/c/***/d"] }]) {
+      for (const effect of ["limit", "deny"] as const) {
+        expect(refused(files, effect).join("\n")).toContain('must not have more than 3 "**"');
+      }
+    }
+    const allow = (files: unknown, selectors: unknown = {}) =>
+      loadRules({ principals: { a: { issuer: "https://example.com", subject: "a" } }, selectors, rules: [{ id: "r", files, allow: { a: ["list"] } }] });
+    const problem = { ok: false, problems: [expect.stringContaining('must not have more than 3 "**"')] };
+    expect(allow({ path: [four] })).toEqual(problem);
+    expect(allow("deep", { deep: { path: [four] } })).toEqual(problem);
+    // Three load, and a "**" beside other characters stays inside one segment.
+    expect(allow({ path: ["**/a*/**/b*/**", "x**y**z**w**v"] }).ok).toBe(true);
+  });
+
   it('TASK-027 AC-3 (PRD-001.R62): a limit or deny using "?" in a path or name glob is refused, through names and not too', () => {
     const refused = (files: unknown, effect: "limit" | "deny", selectors: Record<string, unknown> = {}) =>
       problems({ ...base, selectors, rules: [{ id: "r", files, [effect]: { alice: ["list"] } }] });

@@ -10,7 +10,7 @@
  */
 import type { AccessDecision, AccessRules, FileFacts, Identity, ToolName } from "../contracts.js";
 import { fold } from "../view/fold.js";
-import { ALLOW_FORBIDDEN, at, isRecord, RESTRICTION_FORBIDDEN, type Selector, type SelectorKind, Selectors } from "./selectors.js";
+import { ALLOW_FORBIDDEN, at, FOLDER_WILDCARDS, isRecord, RESTRICTION_FORBIDDEN, type Selector, type SelectorKind, Selectors } from "./selectors.js";
 
 /** Every action, in the order "*" expands to (G10). */
 export const ACTIONS: readonly ToolName[] = ["list", "search", "read", "create", "edit", "move", "delete"];
@@ -60,7 +60,8 @@ const RULE_KEYS = ["id", "files", ...EFFECTS];
 /**
  * Validates a rules configuration; refuses it naming every problem. With
  * `recorded`, the rules are an accepted state, compared and never enforced:
- * a "?" in a limit or deny, which 0.4 accepted, does not refuse it.
+ * a "?" in a limit or deny, or many "**" in a glob, which 0.4 accepted, does
+ * not refuse it.
  */
 export function loadRules(input: unknown, recorded = false): RulesLoad {
   const problems: string[] = [];
@@ -72,7 +73,7 @@ export function loadRules(input: unknown, recorded = false): RulesLoad {
   const principals = loadPrincipals(input.principals, problems);
   const roles = loadRoles(input.roles, principals, problems);
   const selectors = new Selectors(input.selectors, problems);
-  const rules = loadRuleList(input.rules, principals, roles, selectors, problems, recorded ? [] : RESTRICTION_FORBIDDEN);
+  const rules = loadRuleList(input.rules, principals, roles, selectors, problems, recorded);
   for (const rule of rules) if (rule.effect === "limit") warnOverlaps(rule, principals, warnings);
   if (problems.length > 0) return { ok: false, problems };
   return {
@@ -161,7 +162,7 @@ function loadRuleList(
   roles: ReadonlyMap<string, ReadonlySet<string>>,
   selectors: Selectors,
   problems: string[],
-  restrictionForbidden: readonly SelectorKind[],
+  recorded: boolean,
 ): readonly Rule[] {
   if (!Array.isArray(value)) {
     problems.push("rules: must be a list of rules");
@@ -210,7 +211,13 @@ function loadRuleList(
         ok = false;
       }
     }
-    if (effect !== undefined && effect !== "allow" && selector !== undefined && restrictionForbidden.some((kind) => selector.uses.has(kind))) {
+    if (!recorded && selector?.uses.has("**") === true) {
+      problems.push(
+        `${at(where, "files")}: a path glob must not have more than ${String(FOLDER_WILDCARDS)} "**", through named selectors too: each makes a decision several times slower; write fewer, or name the folders`,
+      );
+      ok = false;
+    }
+    if (!recorded && effect !== undefined && effect !== "allow" && selector !== undefined && RESTRICTION_FORBIDDEN.some((kind) => selector.uses.has(kind))) {
       problems.push(
         `${at(where, "files")}: a ${effect} must not use "?" in a path or name glob, through named selectors too: it matches one UTF-16 code unit, so it misses an emoji; use "*", which matches more and so restricts more, or less under "not"`,
       );

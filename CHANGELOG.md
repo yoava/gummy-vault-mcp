@@ -157,16 +157,6 @@ described in their
   properties and tags are unknown, so every limit or deny over them matches
   the note. Parsing 64 KiB of crafted YAML blocked every request for up to a
   second. Migration: shorten the frontmatter.
-  both.
-- Limits name callers exactly. A limit keeps actions only for a caller an
-  entry names by subject or exact email; an entry naming another
-  principal whose email only folds to the caller's (`straße` and
-  `strasse`) no longer keeps that principal's actions for the caller.
-  Denies still match the folded email.
-- Frontmatter bound. Frontmatter over 8 KiB (was 64 KiB) is not parsed;
-  its properties and tags are unknown, so every limit or deny over them
-  matches the note. Parsing 64 KiB of crafted YAML blocked every request
-  for up to a second.
 - A note holding a long run of combining marks no longer stalls the
   server: searching a 256 KiB one blocked every request for over 10 s.
 - A note near 8 MiB that is one unbroken `#tag` has unknown tags, so every
@@ -189,6 +179,11 @@ described in their
   it restricts less, so check those rules), or `\?` for a literal question
   mark, then set the `ack` the start prints. A state 0.4 recorded with such
   a `?` still loads.
+- A rule whose `path` glob holds more than three `**` segments refuses the
+  start: a caller could name a made-up path that took five of them several
+  seconds to judge, while every other request waited. Migration: write fewer
+  `**`, or name the folders. A state 0.4 recorded with such a glob still
+  loads.
 - A `path` or `name` glob that is empty, starts with `!` or `#`, or has a `.`
   or `..` segment once its default-ignorable characters drop refuses the
   start. Migration: remove those characters.
