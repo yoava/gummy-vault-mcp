@@ -161,6 +161,9 @@ described in their
   for up to a second.
 - A note holding a long run of combining marks no longer stalls the
   server: searching a 256 KiB one blocked every request for over 10 s.
+- A note near 8 MiB that is one unbroken `#tag` has unknown tags, so every
+  limit or deny over tags matches it; before, every `list` and `search`
+  that needed its tags failed with "internal error".
 
 ### Changed (breaking)
 

@@ -83,6 +83,13 @@ describe("ADR-003 AC-16: content facts", () => {
     expect(facts.encrypted).toBe(false);
   });
 
+  it("TASK-041 (PRD-001.R52): an inline tag too long to match makes the tags unknown instead of throwing", () => {
+    // 8 MiB less one byte: a file the default fileBytes admits.
+    const facts = contentFacts(utf8(`#${"\u0436".repeat(4 * 1024 * 1024 - 1)}`), true, 8 * 1024 * 1024);
+    expect(facts.tags).toBe("unknown");
+    expect(facts.properties).toEqual(new Map());
+  });
+
   it("ADR-003 AC-5: invalid UTF-8 or unread bytes give unknown", () => {
     expect(contentFacts(new Uint8Array([0x2d, 0xff, 0xfe]), true, BOUND).properties).toBe("unknown");
     expect(contentFacts(undefined, true, BOUND)).toEqual({ properties: "unknown", tags: "unknown", encrypted: undefined });

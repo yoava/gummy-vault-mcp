@@ -112,7 +112,8 @@ export function pathFacts(rel: string, kind: "file" | "folder"): Pick<FileFacts,
  * ciphertext, invalid UTF-8, unparseable frontmatter, a duplicate or
  * non-string top-level key, a YAML merge key (`<<`) anywhere, frontmatter
  * over MAX_FRONTMATTER_BYTES, and notes over `maxBytes` make properties and
- * tags unknown (ADR-003).
+ * tags unknown (ADR-003); an inline tag of millions of characters makes
+ * the tags unknown.
  */
 export function contentFacts(bytes: Uint8Array | undefined, markdown: boolean, maxBytes: number): ContentFacts {
   const encrypted = bytes === undefined ? undefined : startsWith(bytes, GITCRYPT_HEADER);
@@ -131,8 +132,9 @@ export function contentFacts(bytes: Uint8Array | undefined, markdown: boolean, m
   const properties = yaml === undefined ? EMPTY_PROPERTIES : parseProperties(yaml);
   if (properties === undefined) return { ...UNKNOWN, encrypted };
   const declared = declaredTags(properties);
-  if (declared === undefined) return { properties, tags: "unknown", encrypted };
-  return { properties, tags: new Set([...declared, ...inlineTags(body)]), encrypted };
+  const inline = inlineTags(body);
+  if (declared === undefined || inline === undefined) return { properties, tags: "unknown", encrypted };
+  return { properties, tags: new Set([...declared, ...inline]), encrypted };
 }
 
 /** True when the bytes start with the git-crypt header: ciphertext on disk. */
@@ -213,12 +215,22 @@ function frontmatterTags(value: unknown): string[] | undefined {
   return items.flatMap((item) => item.split(/[\s,]+/u)).flatMap(normalizeTag);
 }
 
-/** Inline #tags anywhere in the body, code included, so no rendering choice hides one; all-digit tags are not tags. */
-function inlineTags(body: string): string[] {
+/**
+ * Inline #tags anywhere in the body, code included, so no rendering choice
+ * hides one; all-digit tags are not tags. Undefined when one tag is too long
+ * to match: the engine throws a RangeError after about four million
+ * characters, which would fail every request that reads the note.
+ */
+function inlineTags(body: string): string[] | undefined {
   const tags: string[] = [];
-  for (const match of body.matchAll(INLINE_TAG)) {
-    const tag = match[1] ?? "";
-    if (!/^\p{N}+$/u.test(tag)) tags.push(...normalizeTag(tag));
+  try {
+    for (const match of body.matchAll(INLINE_TAG)) {
+      const tag = match[1] ?? "";
+      if (!/^\p{N}+$/u.test(tag)) tags.push(...normalizeTag(tag));
+    }
+  } catch (error) {
+    if (error instanceof RangeError) return undefined;
+    throw error;
   }
   return tags;
 }
