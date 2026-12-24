@@ -34,9 +34,9 @@ export async function openFileAudit(options: FileAuditOptions): Promise<FileAudi
   // Both folders are judged before either file is created.
   const keyAt = await trustedFile(options.keyFile, `audit key ${options.keyFile}`, "the key", statOf);
   const logAt = await trustedFile(options.file, `audit log ${options.file}`, "the log", statOf);
-  const { key, stat: keyStat } = await loadOrCreateKey(keyAt);
+  const { key, stat: keyStat } = await loadOrCreateKey(keyAt).catch(linkRefusal(`audit key ${options.keyFile}`));
   const rootId = createHash("sha256").update(options.root).digest("hex");
-  const log = await open(logAt, appendFlags(), FILE_MODE);
+  const log = await open(logAt, appendFlags(), FILE_MODE).catch(linkRefusal(`audit log ${options.file}`));
   try {
     const logStat = await log.stat();
     requirePrivateFile(logStat, "audit log");
@@ -129,6 +129,14 @@ async function trustedFile(file: string, what: string, noun: string, statOf: Fol
   const walk = await walkTrusted(dirname(file), what, noun, statOf, (cause) => new Error(`${what}: cannot look up its folder`, { cause }));
   if ("missing" in walk) throw new Error(`${what}: folder ${walk.next} does not exist; create it`, { cause: walk.missing });
   return join(walk.real, basename(file));
+}
+
+/** Turns the no-follow open's refusal of a symbolic link last component into one line naming the fix; other errors pass. */
+function linkRefusal(what: string): (error: unknown) => never {
+  return (error) => {
+    if (isCode(error, "ELOOP") || isCode(error, "EMLINK")) throw new Error(`${what} is a symbolic link; give the path of the file itself`, { cause: error });
+    throw error;
+  };
 }
 
 async function loadOrCreateKey(keyFile: string): Promise<Key> {

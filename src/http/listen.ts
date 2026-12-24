@@ -162,7 +162,8 @@ export async function listen(server: Server, target: ListenTarget, host: SocketH
   const drop = (connection: { destroy(): void }): void => {
     connection.destroy();
   };
-  if (group !== undefined) server.on("connection", drop);
+  // Until the bound socket's mode and group are verified, a connection is dropped.
+  server.on("connection", drop);
   const previous = process.umask(0o777 & ~target.mode);
   try {
     await listenOn(server, () => server.listen(target.path));
@@ -173,8 +174,7 @@ export async function listen(server: Server, target: ListenTarget, host: SocketH
   } finally {
     process.umask(previous);
   }
-  if (group === undefined) return;
-  const problem = await boundProblem(target.path, group, host);
+  const problem = await boundProblem(target.path, target.mode, group, host);
   if (problem === undefined) {
     server.off("connection", drop);
     return;
@@ -190,16 +190,23 @@ export async function listen(server: Server, target: ListenTarget, host: SocketH
   throw new Error(`${problem}; ${await leftover(target.path, failure)}`);
 }
 
-/** Why the socket just bound at `path` may not serve (W93), or undefined: the path must still be a socket, with the group's gid. */
-async function boundProblem(path: string, group: SocketGroup, host: SocketHost): Promise<string | undefined> {
+/**
+ * Why the socket just bound at `path` may not serve (W93), or undefined: the
+ * path must still be a socket, with the asked mode (a file system may ignore
+ * the umask, TASK-033) and the group's gid.
+ */
+async function boundProblem(path: string, mode: number, group: SocketGroup | undefined, host: SocketHost): Promise<string | undefined> {
   let made: GroupStat;
   try {
     made = await host.lstat(path);
   } catch (error) {
-    return `http.socketGroup: cannot read the socket's group after the bind (${error instanceof Error ? error.message : "lstat failed"})`;
+    return `http.socket: cannot read the socket's mode and group after the bind (${error instanceof Error ? error.message : "lstat failed"})`;
   }
   if (!made.isSocket()) return `http.socket: ${path} was replaced after the bind and is not a socket`;
-  if (made.gid === group.gid) return undefined;
+  if ((made.mode & 0o777) !== mode) {
+    return `http.socketMode: the socket got mode ${(made.mode & 0o777).toString(8)}, not ${mode.toString(8)}; the file system holding it does not apply the requested mode, so put the socket on a local file system`;
+  }
+  if (group === undefined || made.gid === group.gid) return undefined;
   return `http.socketGroup: the socket got group gid ${String(made.gid)}, not ${groupLabel(group)}; ${GROUP_FIX}`;
 }
 

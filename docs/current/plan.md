@@ -34,7 +34,10 @@ Highest first. An item leaves in the commit that does it.
    stateDir or key path spelled in another case or Unicode form than on
    disk is refused, where it could compare by file identity; Windows
    parity of a leading space before a device name (` NUL.md`, which
-   Windows strips). Development on macOS also fails `make verify` in the
+   Windows strips). WSL 2 detection reads the kernel release suffix, which a
+   rebuilt kernel (`CONFIG_LOCALVERSION`) carries too, so a rebuild with a
+   case-folding option passes as the stock kernel; the root allowlist
+   still applies (interim review of TASK-005 S2). Development on macOS also fails `make verify` in the
    scaffold's gate scripts (upstream). On a Linux casefold folder
    (`chattr +F`), git-crypt attribute coverage is asked of the caller's
    spelling, so a variant of a covered path (default-ignorable
@@ -149,6 +152,13 @@ Highest first. An item leaves in the commit that does it.
     - Low: a write into a nested repository or submodule is refused even
       without git-crypt; judge it with its own git instead (TASK-020). The
       refusal also tells an allowed writer a hidden `.git` is above the path.
+    - Low (interim review of TASK-017, TASK-021): the socket and folder
+      checks read owner, group and mode bits only, so an ACL is unseen: on
+      Linux a default ACL on the socket folder naming another user, with
+      `socketMode` 0o660, lets that user connect (set only by the owner or
+      root). Reading ACLs needs xattr access Node lacks (dependency
+      screen or ADR). On macOS, where a start is refused today, a new file
+      takes its folder's group, which the pre-bind group check mispredicts.
     - Low: with write access to the socket folder (the server's own user),
       a socket swapped in at the path passes the post-bind group check,
       and libuv's unlink on close removes whatever the path names

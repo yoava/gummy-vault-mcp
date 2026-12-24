@@ -691,7 +691,9 @@ documents every option. Access is set by rules
   a start refuses such a mode, and `diff` and `migrate-config` warn about it.
   Write it with the `0o` prefix: `0660` is read as decimal and refused
   (a document marked `%YAML 1.1` reads it as octal, and it is accepted).
-  The socket is created at that mode, in the real folder of `http.socket`.
+  The socket is created at that mode, in the real folder of `http.socket`,
+  and its mode is read back after the bind: a file system that does not
+  apply it (some network or FUSE mounts) refuses the start.
   Every folder on its path is judged as the key's (owner the server's user
   or root; not writable by group or other, except a sticky folder above the
   socket's own), so a start refuses a socket folder others may write, such

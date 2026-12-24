@@ -176,12 +176,12 @@ describe("PRD-001.R19: audit log", () => {
   it("PRD-001.R19: refuses a symlinked log or key", async () => {
     await writeFile(join(dir, "target"), "");
     await symlink(join(dir, "target"), file);
-    await expect(openFileAudit({ file, keyFile, root: ROOT })).rejects.toThrow();
+    await expect(openFileAudit({ file, keyFile, root: ROOT })).rejects.toThrow(`audit log ${file} is a symbolic link; give the path of the file itself`);
     const other = join(dir, "other.jsonl");
     const linkedKey = join(dir, "linked.key");
     await writeFile(join(dir, "key-target"), Buffer.alloc(32, 1), { mode: 0o600 });
     await symlink(join(dir, "key-target"), linkedKey);
-    await expect(openFileAudit({ file: other, keyFile: linkedKey, root: ROOT })).rejects.toThrow();
+    await expect(openFileAudit({ file: other, keyFile: linkedKey, root: ROOT })).rejects.toThrow(`audit key ${linkedKey} is a symbolic link; give the path of the file itself`);
   });
 });
 

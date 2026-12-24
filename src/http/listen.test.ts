@@ -401,6 +401,26 @@ describe("TASK-021 AC-3 (PRD-001.R22, W93): the socket's group is predicted, the
       expect(server.listening).toBe(false);
     });
 
+    it("TASK-033: a socket that got a wider mode than asked, with or without a group, is closed and removed", async () => {
+      const path = join(dir, "a.sock");
+      // A file system that ignores the umask (9p, CIFS, some FUSE) creates the socket readable and writable by all.
+      const wide = (gid: number): SocketHost => ({
+        lstat: async (at): Promise<GroupStat> => (at === path ? { gid, mode: 0o140666, isDirectory: () => false, isSocket: () => true } : await real(made).lstat(at)),
+        egid: () => made,
+      });
+      for (const target of [
+        { kind: "socket", path, mode: 0o600 },
+        { kind: "socket", path, mode: 0o660, group: { configured: made, gid: made } },
+      ] as const) {
+        const server = createServer();
+        const before = server.listenerCount("connection");
+        await expect(listen(server, target, wide(made))).rejects.toThrow(`http.socketMode: the socket got mode 666, not ${target.mode.toString(8)}`);
+        expect(existsSync(path)).toBe(false);
+        expect(server.listening).toBe(false);
+        expect(server.listenerCount("connection")).toBe(before);
+      }
+    });
+
     /** Answers the first lstat of `path` with `act`'s result, after `act` changed the folder as a process of the server's own user could. */
     const once = (path: string, act: () => GroupStat | Promise<GroupStat>): SocketHost => {
       let acted = false;
@@ -484,9 +504,9 @@ describe("TASK-021 AC-3 (PRD-001.R22, W93): the socket's group is predicted, the
       }
     });
 
-    it("TASK-021 AC-5: without a group nothing is asked of the host, for a 0o600 socket and for TCP", async () => {
+    it("TASK-021 AC-5: without a group no group is looked up, for a 0o600 socket and for TCP; the bound socket's mode is still read (TASK-033)", async () => {
       const never: SocketHost = {
-        lstat: () => Promise.reject(new Error("the group checks ran")),
+        lstat: (at) => (at === join(dir, "a.sock") ? lstat(at) : Promise.reject(new Error("the group checks ran"))),
         egid: () => {
           throw new Error("the group checks ran");
         },

@@ -174,7 +174,8 @@ export function mcpPathsProblem(paths: readonly unknown[]): string | undefined {
     const path = paths[i];
     if (typeof path !== "string") return "must be a list of strings";
     const problem = mcpPath(path);
-    if (problem !== undefined) return `${path.slice(0, 40)}: ${problem}`;
+    // Quoted: a control character in the path cannot split the line.
+    if (problem !== undefined) return `${JSON.stringify(path.slice(0, 40))}: ${problem}`;
   }
   return new Set(paths).size === paths.length ? undefined : "must not repeat a path";
 }

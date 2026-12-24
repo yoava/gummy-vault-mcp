@@ -13,6 +13,7 @@ import {
   descriptorStat,
   type FolderStat,
   loadConfig,
+  mcpPathsProblem,
   openConfig,
   parseConfig,
   placementProblem,
@@ -114,6 +115,12 @@ describe("configuration", () => {
   ])("PRD-001.R22: refuses an http path with %s", (_name, paths) => {
     const problems = problemsOf(minimal.replace(`  socket: ${SOCKET}\n`, `  socket: ${SOCKET}\n  paths: ${paths}\n`));
     expect(problems.join("\n")).toMatch(/http\.paths/u);
+  });
+
+  it("PRD-001.R22: the start check quotes a refused http path, so a control character in it cannot split the line", () => {
+    const problem = mcpPathsProblem(["/mcp\n/x\u001b[2J"]) ?? "";
+    expect(problem).toBe('"/mcp\\n/x\\u001b[2J": must be a path such as /mcp: segments of letters, digits, \'.\', \'_\', \'~\' or \'-\'');
+    expect(Array.from({ length: problem.length }, (_, i) => problem.charCodeAt(i)).filter((code) => code < 0x20)).toEqual([]);
   });
 
   it("PRD-001.R22: an http path of exactly 256 characters is accepted", () => {
