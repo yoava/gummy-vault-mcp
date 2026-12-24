@@ -60,6 +60,9 @@ export const DEFAULT_TYPES: Readonly<Record<string, string>> = {
   pdf: "application/pdf",
 };
 
+/** Longest delay a Node timer takes; a longer one fires after 1 ms, or throws past 32 bits. */
+const MAX_TIME_MS = 2 ** 31 - 1;
+
 const MAX_CONFIG_BYTES = MiB;
 const PERMISSIONS: readonly Permission[] = ["list", "search", "read", "create", "edit", "move", "delete", "*"];
 
@@ -205,7 +208,7 @@ function readBounds(r: Reader, value: unknown): Bounds | undefined {
   const out: Record<string, number | undefined> = {};
   for (const [key, fallback] of Object.entries(DEFAULT_BOUNDS) as [keyof Bounds, number][]) {
     const given: unknown = fields[key];
-    out[key] = given === undefined ? fallback : r.integer(given, `bounds.${key}`, 1, Number.MAX_SAFE_INTEGER);
+    out[key] = given === undefined ? fallback : r.integer(given, `bounds.${key}`, 1, key === "timeMs" ? MAX_TIME_MS : Number.MAX_SAFE_INTEGER);
   }
   return Object.values(out).every((v) => v !== undefined) ? (out as unknown as Bounds) : undefined;
 }

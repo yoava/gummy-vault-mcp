@@ -139,6 +139,7 @@ describe("configuration", () => {
   it("PRD-001.R52: every bound is configurable", () => {
     const config = parseConfig(`${minimal}bounds:\n  fileBytes: 10\n  timeMs: 5\n`);
     expect(config.bounds).toEqual({ ...DEFAULT_BOUNDS, fileBytes: 10, timeMs: 5 });
+    expect(parseConfig(`${minimal}bounds:\n  timeMs: 2147483647\n`).bounds.timeMs).toBe(2147483647);
   });
 
   it("PRD-001.R3: types replace the default allowlist", () => {
@@ -149,6 +150,7 @@ describe("configuration", () => {
     ["an unknown top-level key", `${minimal}extra: 1\n`, "extra: unknown key"],
     ["an unknown nested key", `${minimal}bounds:\n  fileByte: 1\n`, "bounds.fileByte: unknown key"],
     ["a zero bound", `${minimal}bounds:\n  fileBytes: 0\n`, "bounds.fileBytes"],
+    ["TASK-041 (PRD-001.R52): a time limit past the longest timer", `${minimal}bounds:\n  timeMs: 2147483648\n`, "bounds.timeMs: must be an integer from 1 to 2147483647"],
     ["a string bound", `${minimal}bounds:\n  fileBytes: "1"\n`, "bounds.fileBytes"],
     ["a relative root", minimal.replace("/srv/vault", "vault"), "root: must be an absolute path"],
     ["a dotted extension", `${minimal}types:\n  .md: text/markdown\n`, "types..md"],
