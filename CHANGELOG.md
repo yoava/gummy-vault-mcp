@@ -5,7 +5,11 @@ versions follow [SemVer](https://semver.org/). Releases 0.1.0 and 0.2.0 are
 described in their
 [GitHub releases](https://github.com/yoava/gummy-vault-mcp/releases).
 
-## Unreleased
+## 0.5.0
+
+A security release: read the Security section and upgrade. Breaking changes
+are marked, each with its migration; the
+[upgrade steps](https://github.com/yoava/gummy-vault-mcp/blob/v0.5.0/docs/current/runbooks/deploy-cloudflare.md) give the order.
 
 ### Changed
 

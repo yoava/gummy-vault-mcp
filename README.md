@@ -10,7 +10,7 @@ A secure MCP server that lets AI agents read and use a folder of Markdown
 notes. Works with Obsidian vaults (unofficial; not affiliated with or endorsed
 by Obsidian).
 
-**Status:** 0.4.0, general availability: list, search, read, create,
+**Status:** 0.5.0, general availability: list, search, read, create,
 edit, move and delete (to a trash folder) over HTTP behind Cloudflare Access, per-action access rules by
 path, name, type, frontmatter property and tag, and uploads of images,
 audio, video, PDF and Office files; writes are off by default. Runs on

@@ -14,13 +14,13 @@ A secure MCP server that lets AI agents read and use a folder of Markdown notes.
 Linux and WSL 2 (owner W92 B), installed from the GitHub release source;
 1.0.0 follows packaging and the other platforms (backlog items 1 and 10).
 
-| Phase | 0.4.0 scope | Gate | Status |
+| Phase | 0.5.0 scope | Gate | Status |
 | --- | --- | --- | --- |
-| 1 Requirements | GA on Linux and WSL 2, no new feature (owner W92 B) | owner priority | done |
-| 2 Design | no new ADR; owner W40 A, W93 A, W94 A rewrote ADR-003 and ADR-004 in place | owner decision | done |
-| 3 Plan | TASK-014, TASK-016 to TASK-022 | review | done |
-| 4 Build | TASK-014, TASK-016 to TASK-022, each with an independent review | per-slice acceptance | done |
-| 5 Ship | split release pass, README and CHANGELOG for GA, tag `v0.4.0` | release pass clean; CI on Ubuntu, `macos-26`, `windows-2025`; owner yes | done (owner W95 A) |
+| 1 Requirements | security and correctness fixes, no new feature | owner priority | done |
+| 2 Design | ADR-005 for npm package contents; other ADRs rewritten in place | owner decision | in progress |
+| 3 Plan | TASK-023 to TASK-042, TASK-044 | review | done |
+| 4 Build | the same tasks, each with an interim review; other-family reviews owed | per-slice acceptance | in progress |
+| 5 Ship | README and CHANGELOG, tag `v0.5.0`, security advisory | release pass clean; CI on Ubuntu, `macos-26`, `windows-2025`; owner yes | in progress |
 | 6 Learn | review ADR-003's prediction | 2027-03-01 | planned |
 
 ## Backlog
