@@ -14,7 +14,7 @@ import {
 } from "../http/listen.js";
 import { type GroupLookup, groupNameProblem, lookupGroup, MAX_GID } from "../http/socket-group.js";
 import { loadRules } from "../policy/rules.js";
-import { GROUP_OTHER_WRITE, requireOwner } from "../fs/owner.js";
+import { GROUP_OTHER_WRITE, oneLinkProblem, requireOwner } from "../fs/owner.js";
 import { hostRootType, type RootType } from "../fs/root-type.js";
 import { uploadProblem } from "../upload/types.js";
 import { errorCode } from "../resolver/fd.js";
@@ -523,8 +523,8 @@ async function readOpened(handle: FileHandle, path: string, owned: DescriptorSta
       throw new ConfigError([`${path}: must be a regular file of at most ${String(MAX_CONFIG_BYTES)} bytes`]);
     }
     if (owned !== false) {
-      // Another hard link is another name for the file, which the placement check (outside the root) never saw.
-      if (info.nlink > 1n) throw new ConfigError([`${path} has more than one link; remove the other names for the file`]);
+      // A program writing in the vault outside the server could change the file through such a name.
+      if (info.nlink > 1n) throw new ConfigError([oneLinkProblem(path)]);
       const owner = await owned(handle);
       ownerCheck(() => {
         requireOwner(owner, path, GROUP_OTHER_WRITE, "writable by group or other; set mode 0600");

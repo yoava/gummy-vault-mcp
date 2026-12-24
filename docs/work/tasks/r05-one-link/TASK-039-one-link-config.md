@@ -34,8 +34,13 @@ inside the root, or a change after start (still the boundary).
 
 - The link count comes from the stat of the opened descriptor, the same
   one the owner check reads. More than one link refuses; zero (the file
-  renamed over while open) is left to the placement check's "changed
-  while it was read" (TASK-006 AC-4's descriptor tests).
+  renamed over while open) has no other name, so it passes this check
+  (the configuration's placement check then sees the change, TASK-006
+  AC-4's descriptor tests).
+- Threat: the server's own reads and writes already refuse a second
+  link, so the alias serves only a program writing in the vault outside
+  the server (a sync tool, an editor). Cost: a hard-link dedup or
+  `cp -al` copy of the configuration now blocks a start, hence `!`.
 - Tests that used a hard link as a second name of one file now expect the
   one-link refusal; the TASK-023 identity tests use a linked-folder
   spelling instead, so the identity check is still reached.
@@ -43,7 +48,13 @@ inside the root, or a change after start (still the boundary).
 
 ## Independent review
 
-Owed (Codex at its spend cap; other-family review).
+Interim fresh-context Claude review (does not replace Codex): no
+must-fix. Applied: identity checks covered through a linked-folder
+spelling in `config.test.ts` too, the threat stated as above, a shared
+message naming `find -samefile`, the README boundary for file systems
+that report one link. Kept: one problem listed for a file both linked
+and wrongly owned (it is refused either way); the audit files' `!== 1`.
+Other-family review owed (Codex at its spend cap).
 
 ## Outcome
 

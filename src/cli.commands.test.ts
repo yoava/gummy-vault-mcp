@@ -714,7 +714,7 @@ describe("TASK-016 AC-4 (PRD-001.R9, R47): --prev-config is a file of its own", 
     // The same file under another name: a hard link is refused too, by the one-link check on the read (TASK-039).
     const hard = join(realpathSync(dir), "hard.yaml");
     linkSync(prev, hard);
-    expect(await start({ file: hard }, () => prev)).toEqual({ code: 1, last: `serve: invalid configuration:\n${prev} has more than one link; remove the other names for the file`, calls: [] });
+    expect(await start({ file: hard }, () => prev)).toEqual({ code: 1, last: `serve: invalid configuration:\n${prev} has more than one link; remove the other names for the file (find -xdev -samefile on its file system lists them)`, calls: [] });
     const distinct = file("distinct.yaml", configText(narrow));
     expect((await start({}, () => distinct)).last ?? "").not.toContain("must differ");
   });
@@ -756,7 +756,7 @@ describe("TASK-023 AC-3: the --prev-config baseline compares identities, not spe
   it("TASK-039: a hard link of the configuration file is refused as --prev-config by its link count", async () => {
     const { base, text, config } = setup();
     linkSync(config, join(base, "prev.yaml"));
-    expect(await last(config, join(base, "prev.yaml"), fake(text).wiring)).toMatch(/has more than one link; remove the other names for the file$/u);
+    expect(await last(config, join(base, "prev.yaml"), fake(text).wiring)).toMatch(/has more than one link; remove the other names for the file \(find -xdev -samefile on its file system lists them\)$/u);
   });
 
   it("TASK-023 AC-3: the configuration's identity is the one of the descriptor it was read from", async () => {

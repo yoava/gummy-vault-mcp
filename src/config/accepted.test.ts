@@ -60,7 +60,7 @@ describe("ADR-003 review2: the accepted state", () => {
     const state = join(dir, "state");
     await writeAccepted(state, accepted);
     linkSync(join(state, ACCEPTED_FILE), join(dir, "other-name.json"));
-    await expect(readAccepted(state)).rejects.toThrow(/accepted-rules\.json has more than one link; remove the other names for the file$/u);
+    await expect(readAccepted(state)).rejects.toThrow(/accepted-rules\.json has more than one link; remove the other names for the file \(find -xdev -samefile on its file system lists them\)$/u);
     rmSync(join(dir, "other-name.json"));
     expect(await readAccepted(state)).toBeDefined();
   });

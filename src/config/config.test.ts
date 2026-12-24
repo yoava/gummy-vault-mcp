@@ -487,7 +487,7 @@ describe("ADR-003 codex F2: the configuration file lies outside the vault", () =
     const path = join(base, "config.yaml");
     await writePrivate(path, text);
     await link(path, join(vault, "copy.yaml"));
-    await expect(loadConfig(path)).rejects.toThrow(`${path} has more than one link; remove the other names for the file`);
+    await expect(loadConfig(path)).rejects.toThrow(`${path} has more than one link; remove the other names for the file (find -xdev -samefile on its file system lists them)`);
     await unlink(join(vault, "copy.yaml"));
     expect((await loadConfig(path)).root).toBe(vault);
   });
@@ -1191,7 +1191,7 @@ describe("TASK-016 AC-4 (PRD-001.R9, R47): the configuration, audit log, key and
     await write({});
     await link(path, join(base, "linked.log"));
     // The configuration now has two links, so its read refuses before the audit paths are compared.
-    const twoLinks = [`${path} has more than one link; remove the other names for the file`];
+    const twoLinks = [`${path} has more than one link; remove the other names for the file (find -xdev -samefile on its file system lists them)`];
     await write({ file: join(base, "linked.log") });
     expect(await problems()).toEqual(twoLinks);
     await write({ keyFile: join(base, "linked.log") });
@@ -1203,7 +1203,20 @@ describe("TASK-016 AC-4 (PRD-001.R9, R47): the configuration, audit log, key and
     const state = join(base, "state");
     await write({ stateDir: state });
     await link(path, join(state, "accepted-rules.json"));
-    expect(await problems()).toEqual([`${path} has more than one link; remove the other names for the file`]);
+    expect(await problems()).toEqual([`${path} has more than one link; remove the other names for the file (find -xdev -samefile on its file system lists them)`]);
+  });
+
+  it("TASK-016 AC-4, TASK-039: the configuration through another spelling as audit.file, audit.keyFile or the accepted state file keeps its refusal", async () => {
+    await write({});
+    await symlink(join(base, "etc"), join(base, "alias"));
+    await write({ file: join(base, "alias", "config.yaml") });
+    expect(await problems()).toEqual(["audit.file: must differ from the configuration file"]);
+    await write({ keyFile: join(base, "alias", "config.yaml") });
+    expect(await problems()).toEqual(["audit.keyFile: must differ from the configuration file"]);
+    await mkdir(join(base, "aliased-state"));
+    await symlink(path, join(base, "aliased-state", "accepted-rules.json"));
+    await write({ stateDir: join(base, "aliased-state") });
+    expect(await problems()).toEqual(["stateDir's accepted-rules.json: must differ from the configuration file"]);
   });
 
   it("TASK-016 AC-4: audit.keyFile hard-linked to audit.file is refused", async () => {

@@ -654,7 +654,8 @@ log and key are never followed through a symlink at their last name.
 They, the configuration, `--prev-config` and the accepted state file
 refuse a file with more than one link. This check runs once at start: it
 misses a folder or file inside the root reached through an outside bind
-mount, and a change after the start. [examples/config.example.yaml](examples/config.example.yaml)
+mount, a change after the start, and a second link on a file system that
+reports one link for every file (some network and FUSE file systems). [examples/config.example.yaml](examples/config.example.yaml)
 documents every option. Access is set by rules
 ([ADR-003](docs/current/adr/ADR-003-access-rules.md)):
 

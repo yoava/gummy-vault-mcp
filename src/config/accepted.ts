@@ -12,7 +12,7 @@ import { join } from "node:path";
 
 import type { Config } from "../contracts.js";
 import { createFlags, privateReadFlags } from "../fs/flags.js";
-import { GROUP_OTHER_WRITE, requireOwner } from "../fs/owner.js";
+import { GROUP_OTHER_WRITE, oneLinkProblem, requireOwner } from "../fs/owner.js";
 import { type FolderStat, folderStat, type TrustedWalk, walkTrusted } from "../fs/trusted-path.js";
 import { type AcceptedConfig, canonicalJson, normalizeConfig } from "../policy/diff.js";
 import { loadRules } from "../policy/rules.js";
@@ -61,8 +61,8 @@ export async function readAccepted(stateDir: string, statOf: FolderStat = folder
   try {
     const info = await handle.stat();
     if (!info.isFile()) throw new Error(`${path} is not a regular file`);
-    // Another hard link, inside the vault say, would be another name to change the accepted state through.
-    if (info.nlink > 1) throw new Error(`${path} has more than one link; remove the other names for the file`);
+    // A program writing in the vault outside the server could change the state through such a name.
+    if (info.nlink > 1) throw new Error(oneLinkProblem(path));
     requireOwner(info, path, GROUP_OTHER_WRITE, "writable by group or other; set mode 0600");
     text = await handle.readFile("utf8");
   } finally {
