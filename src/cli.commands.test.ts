@@ -12,7 +12,7 @@ import { normalizeRules } from "./policy/diff.js";
 import { uploadExtensions } from "./upload/types.js";
 import type { Wiring } from "./wiring.js";
 
-const OFF_WARNING = "warning: no stateDir, so widening checks are off; set stateDir or pass --prev-config";
+const NO_BASELINE = "no stateDir, so a widening could not be checked; set stateDir, or pass --prev-config with the last accepted configuration";
 
 const head = `root: /srv/vault
 audit:
@@ -225,17 +225,30 @@ describe("PRD-001.R30: migrate-config command (AC-12)", () => {
 
 describe("PRD-001.R64: start warnings and ack (AC-11, AC-15, AC-20)", () => {
   it("ADR-003 AC-15: prints every load warning to stderr", async () => {
-    const result = await serve(configText(grants));
-    expect(result.code).toBe(0);
-    expect(result.err).toContain(`warning: ${CONVERTED_WARNING}`);
-    expect(result.err).toContain(OFF_WARNING);
+    const result = await serve(configText(grants, `stateDir: ${join(dir, "state")}\n`));
+    expect(result.code).toBe(WIDENED);
+    expect(result.err[0]).toBe(`warning: ${CONVERTED_WARNING}`);
+  });
+
+  it("TASK-043 AC-1: every example configuration sets stateDir, so it can start", () => {
+    const examples = new URL("../examples/", import.meta.url);
+    const names = readdirSync(examples).filter((name) => name.endsWith(".yaml"));
+    expect(names).toContain("uploads.example.yaml");
+    for (const name of names) expect(parseConfig(readFileSync(new URL(name, examples), "utf8")).stateDir, name).toBeDefined();
+  });
+
+  it("TASK-043 AC-1: with neither stateDir nor --prev-config, serve refuses before the audit log and dry-run refuses alike", async () => {
+    const result = await serve(configText(narrow));
+    expect([result.code, result.err, result.calls]).toEqual([1, [`serve: ${NO_BASELINE}`], []]);
+    const { wiring } = fake(configText(narrow));
+    const dry = await capture(["dry-run", "--config", "c.yaml"], { wiring, untilStopped: () => Promise.resolve() });
+    expect([dry.code, dry.out, dry.err]).toEqual([1, [], [`dry-run: ${NO_BASELINE}`]]);
   });
 
   it("PRD-001.R64: an acked first start records the normalized configuration, folder 0700 and file 0600", async () => {
     const state = join(dir, "state");
     const result = await serve(configText(narrow, `stateDir: ${state}\n`));
     expect(result.code).toBe(WIDENED);
-    expect(result.err).not.toContain(OFF_WARNING);
     expect(existsSync(state)).toBe(false);
     expect((await serve(configText(narrow, `stateDir: ${state}\nack: "${hashOf(result.err)}"\n`))).code).toBe(0);
     const path = join(state, ACCEPTED_FILE);
@@ -346,7 +359,6 @@ describe("PRD-001.R64: start warnings and ack (AC-11, AC-15, AC-20)", () => {
     const prev = file("prev.yaml", own(configText(narrow)));
     const refused = await serve(own(configText(wide)), ["--prev-config", prev]);
     expect(refused.code).toBe(WIDENED);
-    expect(refused.err).not.toContain(OFF_WARNING);
     const acked = await serve(own(configText(wide, `ack: "${hashOf(refused.err)}"\n`)), ["--prev-config", prev]);
     expect(acked.code).toBe(0);
     expect((await serve(own(configText(narrower)), ["--prev-config", prev])).code).toBe(0);
@@ -432,9 +444,9 @@ describe("PRD-001.R64: dry-run reports warnings and the ack verdict", () => {
     expect((await dryRun(configText(narrower, extra))).out.at(-1)).toBe("start would accept the access rules");
   });
 
-  it("ADR-003 AC-15: prints load warnings, and that checks are off without stateDir", async () => {
-    const result = await dryRun(configText(grants));
-    expect(result.err).toEqual([`warning: ${CONVERTED_WARNING}`, OFF_WARNING]);
+  it("ADR-003 AC-15: prints load warnings", async () => {
+    const result = await dryRun(configText(grants, `stateDir: ${join(dir, "state")}\n`));
+    expect(result.err).toEqual([`warning: ${CONVERTED_WARNING}`]);
   });
 });
 
@@ -696,12 +708,15 @@ describe("TASK-006 AC-4 (PRD-001.R9, R47): --prev-config's owner and mode", () =
 
 describe("TASK-016 AC-3 (PRD-001.R9): the mv check comes before any audit file", () => {
   it("TASK-016 AC-3: serve and dry-run refuse with the same line, and serve opens no audit log or tools", async () => {
-    const text = configText(narrow, "writes: true\n");
-    const started = await serve(text, [], { mvFails: true });
+    const vault = join(realpathSync(dir), "vault");
+    mkdirSync(vault);
+    const text = configText(narrow, "writes: true\n").replace("root: /srv/vault", `root: ${vault}`);
+    const prev = ["--prev-config", file("prev.yaml", text)];
+    const started = await serve(text, prev, { mvFails: true });
     expect([started.code, started.err.at(-1), started.calls]).toEqual([1, `serve: ${MV_REFUSAL}`, []]);
     const { wiring } = fake(text, { mvFails: true });
-    const dry = await capture(["dry-run", "--config", "c.yaml"], { wiring, untilStopped: () => Promise.resolve() });
-    expect([dry.code, dry.out, dry.err.at(-1)]).toEqual([1, ["a.md"], `dry-run: ${MV_REFUSAL}`]);
+    const dry = await capture(["dry-run", "--config", "c.yaml", ...prev], { wiring, untilStopped: () => Promise.resolve() });
+    expect([dry.code, dry.out, dry.err.at(-1)]).toEqual([1, ["a.md", "start would accept the access rules"], `dry-run: ${MV_REFUSAL}`]);
   });
 });
 

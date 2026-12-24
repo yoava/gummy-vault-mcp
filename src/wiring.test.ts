@@ -176,7 +176,9 @@ describe("TASK-016 AC-3 (PRD-001.R9): the mv check through the real wiring", () 
     await writeFile(file, validYaml(join(base, "vault"), base, writes), { mode: 0o600 });
     const err: string[] = [];
     const out: string[] = [];
-    const code = await run([command, "--config", file], { out: (l) => out.push(l), err: (l) => err.push(l) }, {
+    const prev = join(base, "prev.yaml");
+    await writeFile(prev, validYaml(join(base, "vault"), base, writes), { mode: 0o600 });
+    const code = await run([command, "--config", file, "--prev-config", prev], { out: (l) => out.push(l), err: (l) => err.push(l) }, {
       wiring: wiringWith(() => Promise.resolve(undefined), [join(base, "no-such-mv")]),
       untilStopped: () => Promise.resolve(),
       host: { platform: "linux", wsl: "none" },

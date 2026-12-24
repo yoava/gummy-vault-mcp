@@ -137,7 +137,7 @@ To see which files stop being served, `diff` (the shell command) the output
 of `dry-run`, and of `audit --config <file> --as <principal> --list` for each
 principal, between the two builds.
 
-The configuration 0.4 accepted needs no new `ack`: `dry-run` prints `start
+A configuration 0.4 accepted with `stateDir` set needs no new `ack`: `dry-run` prints `start
 would accept the access rules`. An edit that widens access needs the `ack`
 it prints, such as removing an origin's slash (step 2). To see what an edit
 widens, `gummy-vault-mcp diff --config <old> <new>`; take the `ack` from
@@ -154,18 +154,20 @@ file too:
    `<stateDir>/accepted-rules.json`: `find <file> -links +1` prints a file
    that has one. `find <mount point> -xdev -samefile <file>` lists its
    names; remove the others.
-4. `audit.file`, `audit.keyFile` and the accepted state file, not created
+4. No `stateDir` and no `--prev-config`: set `stateDir`, then the `ack`
+   `dry-run` prints.
+5. `audit.file`, `audit.keyFile` and the accepted state file, not created
    yet, with names that differ only in letter case or Unicode form: rename
    one.
-5. A `path` or `name` glob that, without its invisible characters (such as
+6. A `path` or `name` glob that, without its invisible characters (such as
    U+200B), is empty, starts with `!` or `#`, or has a `.` or `..` segment:
    remove those characters.
-6. A socket that does not get `http.socketMode` (only `serve` checks this):
+7. A socket that does not get `http.socketMode` (only `serve` checks this):
    remove the default ACL on the socket folder (`setfacl -k <folder>`), or
    put the socket on a local file system.
-7. A rule's `path` glob with more than three `**` segments: write fewer, or
+8. A rule's `path` glob with more than three `**` segments: write fewer, or
    name the folders, then set the `ack` `dry-run` prints.
-8. `bounds.timeMs` over 2147483647: write a smaller value.
+9. `bounds.timeMs` over 2147483647: write a smaller value.
 
 Refused at request time, with no start error:
 

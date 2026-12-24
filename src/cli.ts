@@ -278,16 +278,16 @@ async function inspect(command: InspectCommand, io: Output, deps: CliDeps): Prom
 
 /**
  * What a start compares with: the accepted state (recorded on accept), an
- * empty configuration when stateDir holds none yet, `--prev-config`, or nothing.
+ * empty configuration when stateDir holds none yet, or `--prev-config`.
  */
 interface Baseline {
-  readonly previous?: AcceptedConfig;
+  readonly previous: AcceptedConfig;
   readonly record: boolean;
   /** stateDir holds no accepted configuration: the first start, or a lost or repointed state. */
   readonly first?: boolean;
 }
 
-async function baseline(config: Config, configFile: string, prev: string | undefined, io: Output, deps: CliDeps): Promise<Baseline> {
+async function baseline(config: Config, configFile: string, prev: string | undefined, deps: CliDeps): Promise<Baseline> {
   if (config.stateDir !== undefined) {
     if (prev !== undefined) throw new Error("--prev-config: not used when the configuration sets stateDir");
     const previous = await readAccepted(config.stateDir);
@@ -306,13 +306,11 @@ async function baseline(config: Config, configFile: string, prev: string | undef
     if (same !== undefined) throw new Error(same);
     return { previous: acceptedOf(await withResolvedRoot(parseConfig(read.text))), record: false };
   }
-  io.err("warning: no stateDir, so widening checks are off; set stateDir or pass --prev-config");
-  return { record: false };
+  throw new Error("no stateDir, so a widening could not be checked; set stateDir, or pass --prev-config with the last accepted configuration");
 }
 
 /** The widenings a start would need acknowledged, or undefined when it needs none (R64). */
 function unacknowledged(config: Config, base: Baseline): RulesDiff | undefined {
-  if (base.previous === undefined) return undefined;
   const change = diffConfigs(base.previous, acceptedOf(config));
   return change.widenings.length > 0 && config.ack !== change.hash ? change : undefined;
 }
@@ -320,7 +318,7 @@ function unacknowledged(config: Config, base: Baseline): RulesDiff | undefined {
 async function start(command: StartCommand, io: Output, deps: CliDeps): Promise<number> {
   const config = await deps.wiring.loadConfig(command.config);
   for (const warning of config.warnings) io.err(`warning: ${warning}`);
-  const base = await baseline(config, command.config, command.prev, io, deps);
+  const base = await baseline(config, command.config, command.prev, deps);
   const pending = unacknowledged(config, base);
   if (command.name === "dry-run") {
     const report = await deps.wiring.dryRun(config);
@@ -331,7 +329,7 @@ async function start(command: StartCommand, io: Output, deps: CliDeps): Promise<
     if (pending !== undefined) {
       for (const widening of pending.widenings) io.out(`widening ${widening.text}`);
       io.out(`start would refuse: set ack: "${pending.hash}"`);
-    } else if (base.previous !== undefined) {
+    } else {
       io.out("start would accept the access rules");
     }
     // After the report, as serve checks it after the widenings: the refusal exits 1 but hides nothing.

@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openFileAudit } from "./audit/file-audit.js";
 import { run } from "./cli.js";
-import { DEFAULT_BOUNDS, DEFAULT_TYPES } from "./config/config.js";
+import { acceptedOf, writeAccepted } from "./config/accepted.js";
+import { DEFAULT_BOUNDS, DEFAULT_TYPES, parseConfig } from "./config/config.js";
 import type { Audit, AuditRecord, Config, Identity, Tools } from "./contracts.js";
 import { fakeCrypt, rulesFromGrants } from "./policy/testing.js";
 import { isTextPath, mediaTypeOf, TypeVault } from "./policy/vault.js";
@@ -49,12 +50,16 @@ describe("PRD-001.R19, ADR-002: a stop while a write runs", () => {
   it("PRD-001.R19: the write finishes and is recorded before the view and the audit log close", async () => {
     const socket = join(dir, "mcp.sock");
     const file = join(dir, "audit.jsonl");
-    const config = {
-      bounds: DEFAULT_BOUNDS,
-      http: { socket, socketMode: 0o600, allowNonLoopback: false, origins: [], paths: ["/mcp"] },
-      access,
-      warnings: [],
-    } as unknown as Config;
+    const parsed = parseConfig(`root: /srv/example-vault
+audit: { file: /var/lib/gummy/audit.jsonl, keyFile: /etc/gummy/audit.key }
+http: { socket: ${socket} }
+cloudflare: { teamDomain: "https://example.cloudflareaccess.com", audience: example-audience }
+principals: { owner: { issuer: "https://example.cloudflareaccess.com", email: owner@example.com } }
+rules: [{ id: all, files: { path: ["**"] }, allow: { owner: ["*"] } }]
+stateDir: ${join(dir, "state")}
+`);
+    await writeAccepted(join(dir, "state"), acceptedOf(parsed));
+    const config: Config = { ...parsed, access };
     const order: string[] = [];
     let stop = (): void => undefined;
     const stopped = new Promise<void>((resolve) => {

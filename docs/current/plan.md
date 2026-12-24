@@ -18,7 +18,7 @@ Linux and WSL 2 (owner W92 B), installed from the GitHub release source;
 | --- | --- | --- | --- |
 | 1 Requirements | security and correctness fixes, no new feature | owner priority | done |
 | 2 Design | ADR-005 for npm package contents; other ADRs rewritten in place | owner decision | in progress |
-| 3 Plan | TASK-023 to TASK-042, TASK-044 | review | done |
+| 3 Plan | TASK-023 to TASK-044 | review | done |
 | 4 Build | the same tasks, each with an interim review; other-family reviews owed | per-slice acceptance | in progress |
 | 5 Ship | README and CHANGELOG, tag `v0.5.0`, security advisory | release pass clean; CI on Ubuntu, `macos-26`, `windows-2025`; owner yes | in progress |
 | 6 Learn | review ADR-003's prediction | 2027-03-01 | planned |
@@ -186,9 +186,6 @@ Highest first. An item leaves in the commit that does it.
       the server, is listed but never read (the kernel path check fails);
       walk it as special (TASK-026). A vault inside git refuses a
       `coverage` batch holding it (TASK-031).
-    - Low (Gemini, owner decision W104): a start with neither `stateDir`
-      nor `--prev-config` checks no widenings and only warns
-      (`src/cli.ts:309`); refusing it would fail closed.
 14. Other-family security review owed (each had a Fable review): TASK-005
     S2, TASK-007, TASK-012, TASK-015 to TASK-019, TASK-021 (its group
     lookup; the socket checks had Gemini's entry review), TASK-023 to

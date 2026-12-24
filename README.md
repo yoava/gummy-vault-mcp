@@ -781,7 +781,7 @@ documents every option. Access is set by rules
   After an upgrade from a state recorded without uploads, bounds or
   origins, a start may find widenings against that state; `dry-run`
   prints the ack it needs, and so does the refused start. With neither `stateDir` nor `--prev-config`,
-  a start checks no widenings and prints a warning.
+  a start and `dry-run` are refused.
 
 ## Security
 

@@ -3,8 +3,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Config } from "./contracts.js";
 import { run, USAGE } from "./cli.js";
+import { acceptedOf, writeAccepted } from "./config/accepted.js";
+import { parseConfig } from "./config/config.js";
 import type { Host } from "./fs/host.js";
 import type { Wiring } from "./wiring.js";
 
@@ -22,7 +23,6 @@ vi.mock("node:fs", async (importOriginal) => {
 
 vi.mock("node:fs/promises", async (actual) => (await import("./resolver/testing.js")).recordingFsPromises(await actual()));
 
-const OFF_WARNING = "warning: no stateDir, so widening checks are off; set stateDir or pass --prev-config";
 
 const manifest = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -63,17 +63,19 @@ describe("cli", () => {
   });
 
   it("closes the listener, the view and the audit when the start record fails", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "gvm-cli-"));
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "gvm-cli-")));
     const socket = join(dir, "mcp.sock");
     const closed: string[] = [];
-    const config = {
-      bounds: { requestBytes: 1024, timeMs: 1000 },
-      http: { socket, socketMode: 0o600, allowNonLoopback: false, origins: [], paths: ["/mcp"] },
-      cloudflare: { teamDomain: "https://example.cloudflareaccess.com", audience: "aud" },
-      grants: [],
-      warnings: [],
-    } as unknown as Config;
-    const wiring: Wiring = {
+    const config = parseConfig(`root: /srv/example-vault
+audit: { file: /var/lib/gummy/audit.jsonl, keyFile: /etc/gummy/audit.key }
+http: { socket: ${socket} }
+cloudflare: { teamDomain: "https://example.cloudflareaccess.com", audience: example-audience }
+principals: { owner: { issuer: "https://example.cloudflareaccess.com", email: owner@example.com } }
+rules: [{ id: all, files: { path: ["**"] }, allow: { owner: ["*"] } }]
+stateDir: ${join(dir, "state")}
+`);
+    await writeAccepted(join(dir, "state"), acceptedOf(config));
+        const wiring: Wiring = {
       loadConfig: () => Promise.resolve(config),
       audit: () =>
         Promise.resolve({
@@ -111,7 +113,7 @@ describe("cli", () => {
         host: { platform: "linux", wsl: "none" },
       });
       expect(code).toBe(1);
-      expect(err).toEqual([OFF_WARNING, "serve: disk full"]);
+      expect(err).toEqual(["serve: disk full"]);
       expect(closed).toEqual(["view", "audit"]);
       expect(existsSync(socket)).toBe(false);
     } finally {

@@ -177,6 +177,9 @@ are marked, each with its migration; the
 
 ### Changed (breaking)
 
+- **Breaking.** A start, and `dry-run`, with neither `stateDir` nor `--prev-config` is
+  refused; before, it only warned that no widening was checked. Migration:
+  set `stateDir`, then the `ack` `dry-run` prints.
 - `?` in restrictions. A limit or deny using `?` in a `path` or `name` glob,
   directly or through a named selector, refuses the start: `?` matched one
   UTF-16 code unit, so `draft-?.md` missed `draft-😀.md`. A 0.1 `!` exclusion

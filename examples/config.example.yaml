@@ -128,7 +128,7 @@ rules:
 # accepted configuration, so a change that widens access (including a type
 # newly uploadable) can be detected.
 # The first start needs the ack "gummy-vault-mcp diff --config <file>"
-# prints. Optional.
+# prints. A start without it needs --prev-config.
 stateDir: /var/lib/gummy-vault-mcp
 
 # The hash "gummy-vault-mcp diff" prints for a widening change; set it to
