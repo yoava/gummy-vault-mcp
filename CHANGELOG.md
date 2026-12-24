@@ -56,6 +56,7 @@ described in their
   even if its path names another file by then.
 - A stop (`SIGTERM`, `SIGINT`) waits for the calls still running, so a write
   that commits meanwhile is in the audit log; it was missing before. A
+  write still queued is refused and recorded with the reason `stopping`. A
   second signal of the same kind still ends the process at once.
 
 ### Security

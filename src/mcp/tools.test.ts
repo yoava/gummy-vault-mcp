@@ -159,6 +159,7 @@ function recordingWrites() {
       base.calls.push(["delete", who, args]);
       return Promise.resolve({ ok: true, value: { path: args.path, trash: `.trash/t/${args.path}` }, bytes: 1 });
     },
+    stop: () => undefined,
   };
   return { calls: base.calls, tools: { ...base.tools, writes } };
 }

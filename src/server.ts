@@ -65,6 +65,7 @@ export async function startServer(config: Config, options: ServeOptions): Promis
   return {
     address,
     close: async () => {
+      options.tools.writes?.stop();
       await new Promise<void>((resolve, reject) => {
         server.close((error) => {
           if (error) reject(error);

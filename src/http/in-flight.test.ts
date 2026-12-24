@@ -43,7 +43,7 @@ describe("TASK-041 (PRD-001.R19): a stop waits for the work in flight", () => {
       await opened;
       return { ok: false, outcome: "unavailable", message: "not found" } as const;
     };
-    const writes: WriteTools = { create: slow, edit: slow, move: slow, delete: slow };
+    const writes: WriteTools = { create: slow, edit: slow, move: slow, delete: slow, stop: () => undefined };
     const tools: Tools = { list: slow, search: slow, read: slow, invalid: () => opened, writes };
     const calls: ((held: Tools) => Promise<unknown> | undefined)[] = [
       (held) => held.list(caller, {}),

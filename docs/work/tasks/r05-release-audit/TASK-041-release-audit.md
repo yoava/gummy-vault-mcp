@@ -14,7 +14,7 @@ Audit the write paths, sign-in and sessions, the network listener and the
 resource limits, and fix what a failing test or a reproduction proves.
 
 - AC-1: every fix has a test that fails without it.
-- AC-2: a stop loses no audit record of a call that ran.
+- AC-2: a stop loses no audit record of a call that ran, and begins no write.
 - AC-3: one ordinary note or request cannot hold every caller past
   `bounds.timeMs` or exhaust the heap.
 - AC-4: the operator documents state each behavior the audit found
@@ -37,4 +37,6 @@ decision of their own.
 
 ## Independent review
 
-Pending.
+Interim (Claude, fresh context; does not replace Codex), up to 5040921: one
+Medium, a stop ran every queued write, and one Low, the README's list of
+unlogged refusals missed `CONNECT`; both fixed. The limits fixes: pending.

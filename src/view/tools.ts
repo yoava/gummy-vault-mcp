@@ -23,6 +23,7 @@ export const SEARCH_LIMIT = "search limit reached; narrow the path";
 export const TIME_LIMIT = "time limit reached";
 export const RESPONSE_LIMIT = "response limit reached";
 export const WRITES_STOPPED = "writes are stopped: the audit log failed";
+export const SERVER_STOPPING = "writes are stopped: the server is stopping";
 
 export const WRITE_TOOLS: ReadonlySet<ToolName> = new Set(["create", "edit", "move", "delete"]);
 
@@ -76,6 +77,7 @@ export function createTools(options: ToolsOptions): Tools {
   });
   const now = options.now ?? (() => new Date());
   const { audit, bounds } = options;
+  let stopping = false;
 
   async function run<T>(
     caller: Identity,
@@ -83,11 +85,13 @@ export function createTools(options: ToolsOptions): Tools {
     args: PathArgs,
     handle: (signal: AbortSignal) => Promise<Handled<T>>,
   ): Promise<ToolResult<T>> {
-    // No change is made once its record could not be kept (ADR-002).
-    const stopped = WRITE_TOOLS.has(tool) && audit.failed;
+    // No change is made once its record could not be kept (ADR-002): the log failed, or closes with the server.
+    const stopped = WRITE_TOOLS.has(tool) && (audit.failed || stopping);
     let handled: Handled<T>;
     if (stopped) {
-      handled = { ok: false, outcome: "error", message: WRITES_STOPPED, trail: { reason: "audit-failed" } };
+      handled = audit.failed
+        ? { ok: false, outcome: "error", message: WRITES_STOPPED, trail: { reason: "audit-failed" } }
+        : { ok: false, outcome: "error", message: SERVER_STOPPING, trail: { reason: "stopping" } };
     } else if (!options.access.known(caller)) {
       handled = forbidden("no-grant");
     } else if (!options.access.grantsAction(caller, tool)) {
@@ -140,6 +144,9 @@ export function createTools(options: ToolsOptions): Tools {
       edit: (caller, args) => serial(() => run(caller, "edit", args, () => writeView.edit(caller, args))),
       move: (caller, args) => serial(() => run(caller, "move", args, (signal) => writeView.move(caller, args, signal))),
       delete: (caller, args) => serial(() => run(caller, "delete", args, (signal) => writeView.delete(caller, args, signal))),
+      stop: () => {
+        stopping = true;
+      },
     };
   }
 

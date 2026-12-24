@@ -309,6 +309,8 @@ export interface WriteTools {
   edit(caller: Identity, args: EditArgs): Promise<ToolResult<WriteValue>>;
   move(caller: Identity, args: { readonly path: string; readonly to: string }): Promise<ToolResult<WriteValue>>;
   delete(caller: Identity, args: { readonly path: string }): Promise<ToolResult<WriteValue>>;
+  /** Refuses and records every write not yet begun, so a stop waits for one write, not a queue. */
+  stop(): void;
 }
 
 /** A fact about one file (ADR-003): true, false, or undefined when it cannot be evaluated. */

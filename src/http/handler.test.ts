@@ -14,7 +14,7 @@ const WRITE_NAMES = ["create", "edit", "move", "delete"];
 
 const done = () => Promise.resolve({ ok: false, outcome: "unavailable", message: "not found" } as const);
 const readTools: Tools = { list: done, search: done, read: done, invalid: () => Promise.resolve() };
-const writeTools: WriteTools = { create: done, edit: done, move: done, delete: done };
+const writeTools: WriteTools = { create: done, edit: done, move: done, delete: done, stop: () => undefined };
 
 let dir: string;
 let socketPath: string;

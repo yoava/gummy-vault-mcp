@@ -45,6 +45,9 @@ export function trackTools(tools: Tools, inFlight: InFlight): Tools {
             edit: (caller, args) => inFlight.run(() => writes.edit(caller, args)),
             move: (caller, args) => inFlight.run(() => writes.move(caller, args)),
             delete: (caller, args) => inFlight.run(() => writes.delete(caller, args)),
+            stop: () => {
+              writes.stop();
+            },
           },
         }),
   };

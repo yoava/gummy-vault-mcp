@@ -10,7 +10,7 @@ import type { Audit, AuditRecord, Config, Identity, Tools } from "./contracts.js
 import { fakeCrypt, rulesFromGrants } from "./policy/testing.js";
 import { isTextPath, mediaTypeOf, TypeVault } from "./policy/vault.js";
 import type { StatusResolver } from "./resolver/resolver.js";
-import { createTools } from "./view/tools.js";
+import { createTools, SERVER_STOPPING } from "./view/tools.js";
 import type { Wiring } from "./wiring.js";
 import type { Writer } from "./write/writer.js";
 
@@ -92,11 +92,19 @@ describe("PRD-001.R19, ADR-002: a stop while a write runs", () => {
           close: closing("audit", () => audit.close()),
         };
       },
-      tools: (_config, audit) =>
-        Promise.resolve({
-          tools: toolsOver(create, audit),
+      tools: (_config, audit) => {
+        const tools = toolsOver(create, audit);
+        const { writes } = tools;
+        if (writes === undefined) throw new Error("no writes");
+        const stopWrites = (): void => {
+          order.push("writes refused");
+          writes.stop();
+        };
+        return Promise.resolve({
+          tools: { ...tools, writes: { ...writes, stop: stopWrites } },
           close: closing("view", () => Promise.resolve()),
-        }),
+        });
+      },
       authenticate: () => () => Promise.resolve({ ok: true, identity: alice }),
       dryRun: unused,
       inspect: unused,
@@ -125,6 +133,36 @@ describe("PRD-001.R19, ADR-002: a stop while a write runs", () => {
       ["start", "ok", undefined],
       ["create", "ok", "notes/n.md"],
     ]);
-    expect(order).toEqual(["committed", "view closed", "audit closed"]);
+    expect(order).toEqual(["writes refused", "committed", "view closed", "audit closed"]);
+  });
+
+  it("PRD-001.R19: a write still queued at the stop is refused and recorded, never begun", async () => {
+    const records: AuditRecord[] = [];
+    const audit: Audit = {
+      append: (record) => {
+        records.push(record);
+        return Promise.resolve();
+      },
+      hashPath: () => "h",
+      failed: false,
+    };
+    let release = (): void => undefined;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const begun: string[] = [];
+    const { writes } = toolsOver(async (rel) => {
+      begun.push(rel);
+      await released;
+      return { ok: true, revision: "0".repeat(64) };
+    }, audit);
+    if (writes === undefined) throw new Error("no writes");
+    const calls = ["a.md", "b.md", "c.md"].map((path) => writes.create(alice, { path, content: "x" }));
+    await expect.poll(() => begun).toEqual(["a.md"]);
+    writes.stop();
+    release();
+    expect((await Promise.all(calls)).map((result) => result.ok || result.message)).toEqual([true, SERVER_STOPPING, SERVER_STOPPING]);
+    expect(begun).toEqual(["a.md"]);
+    expect(records.map(({ outcome, reason }) => [outcome, reason])).toEqual([["ok", "ok"], ["error", "stopping"], ["error", "stopping"]]);
   });
 });
