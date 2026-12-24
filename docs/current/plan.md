@@ -64,8 +64,10 @@ Highest first. An item leaves in the commit that does it.
    anchors (ADR-001, ADR-002 residual risks); `fsync` of new folders'
    ancestors (TASK-002 W5). Also from the 0.2.0 Codex review: a
    folder move or delete racing a concurrent sync (A1, ADR-002
-   limitation); bind mounts on the read side (A5); the `.gitattributes`
-   fallback read, by absolute path, following a folder swapped for a
+   limitation; with git-crypt, a covered file another program creates in
+   the folder while its files are judged moves to an uncovered place,
+   Grok review of TASK-022); bind mounts on the read side (A5); the
+   `.gitattributes` fallback read, by absolute path, following a folder swapped for a
    symlink (A8). Codex final recheck: `--prev-config` is placed by a
    realpath and stat after it is opened, so a path swapped between them
    can pass; kept, as only the local operator starting the server can
@@ -160,6 +162,12 @@ Highest first. An item leaves in the commit that does it.
       checks, and when either check refuses a start, libuv's unlink on
       close removes whatever the path names (TASK-021); a fix needs the
       listening descriptor.
+    - Low (Grok review of TASK-020): the git-crypt write guard trusts
+      the repository's `filter.<name>.required`, so a clean filter that
+      does not encrypt (`clean = cat`) passes, and it reads no global
+      attributes (`~/.config/git/attributes`, a global
+      `core.attributesFile`), so coverage set only there is judged none.
+      Callers cannot write `.git`; both are the operator's setup.
     - Low: running as root passes the owner checks
       (`src/fs/owner.ts:14`).
     - Low: pin `ci.yml:17`; add a WSL 2 CI job; the root path is not
@@ -181,7 +189,10 @@ Highest first. An item leaves in the commit that does it.
       nor `--prev-config` checks no widenings and only warns
       (`src/cli.ts:309`); refusing it would fail closed.
 14. Other-family security review owed (each had a Fable review): TASK-005
-    S2, TASK-007, TASK-012, TASK-014 to TASK-027. Codex reviewed the 0.4.0
-    range for documentation, tests and correctness, and declined vulnerability
-    discovery; Gemini reviewed the HTTP entry of 0.4.0 (its two Lows fixed
-    in TASK-025) and owes the path, policy and upload components.
+    S2, TASK-007, TASK-012, TASK-015 to TASK-019, TASK-021 (its group
+    lookup; the socket checks had Gemini's entry review), TASK-023 to
+    TASK-027. Codex reviewed the 0.4.0 range for documentation, tests and
+    correctness, and declined vulnerability discovery; Gemini reviewed the
+    HTTP entry of 0.4.0 (its two Lows fixed in TASK-025) and owes the path,
+    policy and upload components; Grok reviewed TASK-020 and TASK-022 (no
+    new must-fix; findings in items 5 and 13).
