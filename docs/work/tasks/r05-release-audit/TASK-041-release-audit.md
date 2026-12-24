@@ -1,0 +1,40 @@
+---
+status: active
+release: r05-release-audit
+number: 041
+size: L
+prd: PRD-001.R19, PRD-001.R47
+---
+
+# TASK-041 — Audit the paths no release review covered
+
+## Spec
+
+Audit the write paths, sign-in and sessions, the network listener and the
+resource limits, and fix what a failing test or a reproduction proves.
+
+- AC-1: every fix has a test that fails without it.
+- AC-2: a stop loses no audit record of a call that ran.
+- AC-3: one ordinary note or request cannot hold every caller past
+  `bounds.timeMs` or exhaust the heap.
+- AC-4: the operator documents state each behavior the audit found
+  undocumented.
+
+## Scope
+
+Expected: `src/http/`, `src/server.ts`, `src/cli.ts`, `src/mcp/`,
+`src/policy/facts.ts`, `src/view/`, `src/write/writer.ts`,
+`src/config/config.ts`, their tests, `README.md`, the deploy runbook and
+`CHANGELOG.md`.
+
+Negative scope: `src/upload/`, whose review is owed separately; what the audit
+could not prove, which joins the plan's backlog once 0.5.0 is out.
+
+## Plan
+
+One commit per defect. TASK-042 to TASK-044 hold the changes that needed a
+decision of their own.
+
+## Independent review
+
+Pending.
