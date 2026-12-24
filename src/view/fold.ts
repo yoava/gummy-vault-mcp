@@ -3,9 +3,35 @@ const MAX_FOLD_STEPS = 4;
 
 const IGNORABLE = /\p{Default_Ignorable_Code_Point}/gu;
 
+/** The first 128 marks of a run that long, tried only at a run's first mark, so finding none takes linear time. */
+const LONG_RUN = /\p{M}(?<!\p{M}\p{M})\p{M}{127}/gu;
+
+/**
+ * NFC, except that a run of 128 combining marks or more is composed and
+ * reordered at most 128 marks at a time: NFC reorders a run in quadratic
+ * time, so one 256 KiB note of marks stalled the server for over 10 s. No
+ * name holds such a run (128 marks take 256 bytes), so only file text is
+ * affected.
+ */
+function nfc(text: string): string {
+  let out = "";
+  let at = 0;
+  for (const { 0: first, index } of text.matchAll(LONG_RUN)) {
+    const piece = /\p{M}{1,128}/uy;
+    let end = index + first.length;
+    do {
+      out += text.slice(at, end).normalize("NFC");
+      at = end;
+      piece.lastIndex = at;
+      end += piece.exec(text)?.[0].length ?? 0;
+    } while (end > at);
+  }
+  return at === 0 ? text.normalize("NFC") : out + text.slice(at).normalize("NFC");
+}
+
 /** One folding step: NFC without U+FE0F, upper then lower case, every final sigma to sigma. */
 function foldStep(text: string): string {
-  return text.normalize("NFC").replaceAll("\uFE0F", "").toUpperCase().toLowerCase().replaceAll("ς", "σ");
+  return nfc(text).replaceAll("\uFE0F", "").toUpperCase().toLowerCase().replaceAll("ς", "σ");
 }
 
 /**

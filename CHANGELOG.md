@@ -149,6 +149,18 @@ described in their
   properties and tags are unknown, so every limit or deny over them matches
   the note. Parsing 64 KiB of crafted YAML blocked every request for up to a
   second. Migration: shorten the frontmatter.
+  both.
+- Limits name callers exactly. A limit keeps actions only for a caller an
+  entry names by subject or exact email; an entry naming another
+  principal whose email only folds to the caller's (`straße` and
+  `strasse`) no longer keeps that principal's actions for the caller.
+  Denies still match the folded email.
+- Frontmatter bound. Frontmatter over 8 KiB (was 64 KiB) is not parsed;
+  its properties and tags are unknown, so every limit or deny over them
+  matches the note. Parsing 64 KiB of crafted YAML blocked every request
+  for up to a second.
+- A note holding a long run of combining marks no longer stalls the
+  server: searching a 256 KiB one blocked every request for over 10 s.
 
 ### Changed (breaking)
 

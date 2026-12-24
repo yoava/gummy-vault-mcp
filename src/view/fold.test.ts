@@ -17,6 +17,33 @@ const MARKS = Array.from({ length: 0x70 }, (_, i) => String.fromCodePoint(0x300 
 /** Whole-Unicode sweeps take a second or two alone and longer beside other test files. */
 const SWEEP_MS = 60_000;
 
+describe("TASK-041: folding long runs of combining marks", () => {
+  // U+0301 (class 230) before U+0316 (class 220): NFC moves every second mark past every first one.
+  const outOfOrder = (marks: number): string => `a${"\u0301".repeat(marks / 2)}${"\u0316".repeat(marks / 2)}`;
+
+  it("PRD-001.R52: 256 KiB of out-of-order marks folds in well under a second", () => {
+    const start = performance.now();
+    fold(outOfOrder(128 * 1024));
+    // Plain NFC takes over ten seconds here; this takes tens of milliseconds.
+    expect(performance.now() - start).toBeLessThan(2000);
+  }, SWEEP_MS);
+
+  it("PRD-001.R46: a run no name can exceed is still folded as NFC orders it", () => {
+    for (const marks of [2, 64, 126]) {
+      const text = outOfOrder(marks);
+      expect(fold(text)).toBe(text.normalize("NFC").toUpperCase().toLowerCase());
+      expect(fold(text)).toBe(fold(text.normalize("NFD")));
+    }
+  });
+
+  it("PRD-001.R46: text around a long run folds as it does alone", () => {
+    const folded = fold(`STRAẞE E\u0301\n${outOfOrder(1000)}\nSTRAẞE E\u0301`);
+    expect(folded.startsWith("strasse \u00E9\n")).toBe(true);
+    expect(folded.endsWith("\nstrasse \u00E9")).toBe(true);
+    expect(folded.split("\n")).toHaveLength(3);
+  });
+});
+
 describe("TASK-027 AC-1: folding as a Linux casefold folder compares names", () => {
   it("TASK-027 AC-1 (PRD-001.R62): fold is a fixpoint for every code point", () => {
     const unstable = [...codePoints()].filter((c) => fold(fold(c)) !== fold(c));
