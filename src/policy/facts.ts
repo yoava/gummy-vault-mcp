@@ -64,7 +64,7 @@ export interface FactStoreOptions {
   readonly maxContentBytes: number;
   /** Bound on cached paths; the default matches the default `bounds.searchFiles`, so one full search pass stays cached. */
   readonly maxEntries?: number;
-  /** Bound on the summed size of the files whose content facts are cached, which bounds the facts' size. */
+  /** Bound on the cached content facts: the summed size of their files plus an estimate of the facts themselves. */
   readonly maxCachedBytes?: number;
   /** The git executable. */
   readonly git?: string;
@@ -314,6 +314,30 @@ interface CachedContent {
   readonly stat: FileStat;
   readonly markdown: boolean;
   readonly facts: ContentFacts;
+  /** The bytes it may hold in memory: the note's text, which its strings may be slices of, and its facts. */
+  readonly bytes: number;
+}
+
+/** Estimated bytes of one value in memory; an empty list, map or string measured 40 to 57. */
+const VALUE_BYTES = 64;
+
+/** Estimated bytes the facts take beside the note's text: every value, map key and tag, a value shared through an alias once. */
+function factsBytes({ properties, tags }: ContentFacts): number {
+  let values = tags === "unknown" ? 0 : tags.size;
+  const pending: unknown[] = properties === "unknown" ? [] : [...properties.values()];
+  if (properties !== "unknown") values += properties.size;
+  const seen = new Set<object>();
+  while (pending.length > 0) {
+    const value = pending.pop();
+    values += 1;
+    if (typeof value !== "object" || value === null || seen.has(value)) continue;
+    seen.add(value);
+    const children = Object.values(value);
+    // A map's keys; counting a list's too keeps the estimate on the high side.
+    values += children.length;
+    for (const child of children) pending.push(child);
+  }
+  return values * VALUE_BYTES;
 }
 
 function sameStat(a: FileStat, b: FileStat): boolean {
@@ -456,7 +480,7 @@ async function mentionsGitCrypt(path: string): Promise<boolean> {
  * path and dropped whenever an input check-attr reads changes: a
  * `.gitattributes` above a probed path, info/attributes, the config, the
  * index, or a configured core.attributesFile. Both caches are LRU bounded,
- * content facts also by the summed size of their files. "No repository" is
+ * content facts also by the size of their files and facts. "No repository" is
  * rechecked on each probe against `.git` and the .gitattributes it saw;
  * with no `.git` entry from the root up it is decided without running git.
  * Whether git ignores a path (TASK-022) is asked on each call.
@@ -490,7 +514,7 @@ export class FactStore {
     this.#now = options.now ?? (() => BigInt(Date.now()) * 1_000_000n);
     this.#content = new Lru(
       this.#maxEntries,
-      (cached) => Number(cached.stat.size),
+      (cached) => cached.bytes,
       options.maxCachedBytes ?? DEFAULT_MAX_CACHED_BYTES,
     );
     this.#coverage = new Lru(this.#maxEntries);
@@ -540,7 +564,7 @@ export class FactStore {
     if (bytes !== undefined && BigInt(bytes.length) !== entry.stat.size) return partialFacts(bytes, entry.markdown);
     const facts = contentFacts(bytes, entry.markdown, this.#maxContentBytes);
     if (bytes !== undefined && !isRacy(entry.stat, now)) {
-      this.#content.set(path, { stat: entry.stat, markdown: entry.markdown, facts });
+      this.#content.set(path, { stat: entry.stat, markdown: entry.markdown, facts, bytes: bytes.length + factsBytes(facts) });
     }
     return facts;
   }

@@ -801,6 +801,26 @@ describe("ADR-003 codex fixes: the fact store", () => {
     await store.facts([entry(4, 26)]);
     expect(store.size.content).toBe(2);
   });
+
+  it.each([
+    ["an empty list", `a: [${"[],".repeat(2000)}]`],
+    ["an empty map", `a: [${"{},".repeat(2000)}]`],
+    ["a key without a value", Array.from({ length: 1200 }, (_, i) => `k${i.toString(36)}:`).join("\n")],
+  ])("TASK-041 (PRD-001.R52): cached facts count what they hold in memory, not only their file: %s per few bytes", async (_name, yaml) => {
+    const text = `---\n${yaml}\n---\n`;
+    // Ten files fit by size alone; their facts take about ten times as much.
+    const store = new FactStore({ root: await freshDir("facts-budget"), maxContentBytes: 64 * 1024, maxCachedBytes: 10 * text.length, git: scratch.git, now: later });
+    const entries = Array.from({ length: 10 }, (_, i): FactsEntry => ({
+      kind: "file",
+      rel: `${String(i)}.md`,
+      stat: stat({ size: BigInt(text.length), ino: BigInt(i) }),
+      markdown: true,
+      read: () => Promise.resolve(utf8(text)),
+    }));
+    const { facts } = await store.facts(entries);
+    expect(facts[0]?.properties).not.toBe("unknown");
+    expect(store.size.content).toBeLessThanOrEqual(2);
+  });
 });
 
 describe("TASK-020: the risk of writing at a git-crypt path", () => {

@@ -169,6 +169,9 @@ described in their
 - A note near 8 MiB that is one unbroken `#tag` has unknown tags, so every
   limit or deny over tags matches it; before, every `list` and `search`
   that needed its tags failed with "internal error".
+- The cache of tags and properties counts the memory they take, not only
+  the size of the notes. About 9,000 notes of 8 KiB of crafted frontmatter
+  filled a 1 GiB heap and ended the server.
 - `bounds.timeMs` also stops a `list` or `search` busy with a batch of
   notes, and other requests run meanwhile. Before, the time was checked
   only between batches: with a 1 s limit, notes with crafted frontmatter
