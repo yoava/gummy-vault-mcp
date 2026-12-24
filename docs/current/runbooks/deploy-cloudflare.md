@@ -398,6 +398,7 @@ the new ack and restart.
 | 401 from the origin | `bad-issuer` | `cloudflare.teamDomain` must be exactly `https://<team>.cloudflareaccess.com` |
 | 401 from the origin | `missing-assertion` | the request bypassed Access; check the tunnel hostname and policy |
 | 401 from the origin | `keys-unavailable` | the host cannot reach the team's certs URL |
+| 401 from the origin | `not-yet-valid` | the host's clock is behind; synchronize it (NTP) |
 | 403 | `bad-origin` | the client sent an `Origin` header; add it to `http.origins` if trusted |
 | 404 | `unknown-path` | point the client at a path in `http.paths` |
 | 405 | `bad-method` | the server serves only POST |
