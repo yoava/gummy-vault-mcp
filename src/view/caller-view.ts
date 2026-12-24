@@ -16,6 +16,7 @@ import { isCiphertext, type FileAccess, type Judged } from "./access.js";
 import { decodeCursor, encodeCursor } from "./cursor.js";
 import { beforeDeadline, LimitError, untilDeadline } from "./deadline.js";
 import { fold } from "./fold.js";
+import { collectHits, nameMatcher } from "./match.js";
 import { InOrder } from "./ahead.js";
 import { FACTS_BATCH, HeldBatch } from "./held.js";
 import { revisionOf } from "../write/revision.js";
@@ -28,7 +29,6 @@ export const INVALID = "invalid arguments";
 const DEFAULT_SEARCH_LIMIT = 50;
 const MAX_SEARCH_LIMIT = 1000;
 const MAX_QUERY_CHARS = 1000;
-const SNIPPET_CHARS = 200;
 
 /** What the audit record needs; `hidden` and `toHidden` are paths that must be hashed, never written. */
 export interface Trail {
@@ -229,10 +229,11 @@ export class CallerView {
     if (folder === undefined) return unavailable({ reason: "invalid-path" });
 
     const needle = fold(query);
+    const nameMatches = nameMatcher(needle);
     // A file that cannot hold text is still found by name (R56), so only one whose name matches is opened.
     const rels: string[] = [];
     for await (const rel of untilDeadline(this.#vault.candidates(), signal)) {
-      if (within(folder, rel) && (this.#searchable(rel) || nameMatches(rel, needle))) rels.push(rel);
+      if (within(folder, rel) && (this.#searchable(rel) || nameMatches(rel))) rels.push(rel);
     }
     rels.sort(comparePaths);
 
@@ -263,7 +264,7 @@ export class CallerView {
           // Content is searched only in text the caller may read; any other file is found by name.
           if (allowed.read && file.text !== undefined && !isCiphertext(file.bytes)) {
             collectHits(rel, file.text, needle, hits, limit);
-          } else if (nameMatches(rel, needle)) {
+          } else if (nameMatches(rel)) {
             hits.push({ path: rel, line: 0, snippet: "" });
           }
         }
@@ -370,35 +371,6 @@ function allFinal(judged: Judgments): boolean {
 /** The not-found answer to an access-rule denial, audited with the deciding rule ids (AC-14). */
 export function refusedBy<T>(rel: string, decision: AccessDecision): Handled<T> {
   return unavailable({ hidden: rel, rules: decision.rules, reason: decision.reason ?? "denied" });
-}
-
-/** True when the file's name, case-folded, holds the folded query. */
-function nameMatches(rel: string, needle: string): boolean {
-  return fold(rel.slice(rel.lastIndexOf("/") + 1)).includes(needle);
-}
-
-function collectHits(
-  rel: string,
-  text: string,
-  needle: string,
-  hits: SearchHit[],
-  limit: number,
-): void {
-  const lines = text.split("\n");
-  for (let index = 0; index < lines.length && hits.length < limit; index++) {
-    const raw = lines[index] ?? "";
-    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-    if (fold(line).includes(needle)) {
-      hits.push({ path: rel, line: index + 1, snippet: snippet(line) });
-    }
-  }
-}
-
-/** The trimmed line, cut to SNIPPET_CHARS code points. */
-function snippet(line: string): string {
-  return Array.from(line.trim().slice(0, SNIPPET_CHARS * 2))
-    .slice(0, SNIPPET_CHARS)
-    .join("");
 }
 
 /** A list or search folder: the root (""), or a path every segment of which the resolver could open (R2); undefined otherwise, before any walk. */

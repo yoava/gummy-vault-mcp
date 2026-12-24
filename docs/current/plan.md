@@ -82,10 +82,9 @@ Highest first. An item leaves in the commit that does it.
    `path:`/`name:` selectors, each matcher capped on its own (N2); a
    shared budget would bound the total. Plan drafted on branch
    `r04-limits` (TASK-010) with owner questions open.
-7. Full-scan search speed (owner: optimize later): fold each path once
-   per request; check the whole text before line-by-line matching; skip
-   the EOF read when the post-read stat matches; a file found only by
-   name with every decision final by path is read whole just for the
+7. Full-scan search speed (owner: optimize later): skip the EOF read
+   when the post-read stat matches; a file found only by name with every
+   decision final by path is read whole just for the
    vault's size, link and path checks, which a stat-only probe could do.
    Target 1 s at 10k notes may need an index (ADR). A hidden subtree
    slows a refusal and can turn an empty search into a time-limit answer,
