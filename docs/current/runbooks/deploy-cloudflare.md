@@ -203,7 +203,10 @@ journalctl --user -u gummy-vault-mcp -f
 ```
 
 `ExecStart` names the absolute path of the Node 26.15.0 binary (`command -v
-node`); change `/usr/bin/node` if it lives elsewhere.
+node`); change `/usr/bin/node` if it lives elsewhere. With mise, use the
+`global` link, which survives upgrades, not a versioned install path:
+`%h/.local/share/mise/installs/node/global/bin/node`. It follows the global
+Node version, so keep that at 26.15.0 and restart the unit after changing it.
 
 Keep the audit log and key file under `~/.local/state/gummy-vault-mcp/`,
 outside the vault root.
