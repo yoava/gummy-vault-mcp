@@ -126,6 +126,9 @@ describe.skipIf(!linux)("writer on Linux", () => {
   const temps = async (rel: string): Promise<string[]> =>
     (await readdir(join(root, rel))).filter((name) => name.startsWith(".gvm-"));
 
+  /** What this process holds open at or under the root. */
+  const heldInRoot = async (): Promise<string[]> => (await heldPaths()).filter((path) => path === root || path.startsWith(`${root}/`)).sort();
+
   /** The vault as path -> content (folders end in "/"); symlinks as "-> target". */
   async function tree(dir = root, prefix = ""): Promise<Record<string, string>> {
     const out: Record<string, string> = {};
@@ -626,6 +629,49 @@ describe.skipIf(!linux)("writer on Linux", () => {
     const w = await make({ mv: [lying] });
     await expect(w.move("notes/a.md", "m.md", allow)).rejects.toThrow("mv failed");
     expect(await read("notes/a.md")).toBe("alpha");
+  });
+
+  it("ADR-002: a write that fails halfway leaves the vault as it was and no folder open", async () => {
+    const failing = join(base, "mv-failing");
+    await writeFile(
+      failing,
+      `#!/bin/sh\ncase "$*" in *--version*) exec /usr/bin/mv "$@";; esac\necho "mv: cannot move 'a' to 'b': No space left on device" >&2\nexit 1\n`,
+    );
+    await chmod(failing, 0o755);
+    const full = (): Promise<void> => Promise.reject(Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" }));
+    const w = await make({ mv: [failing], hooks: { tempWritten: full } });
+    const before = await tree();
+    const held = await heldInRoot();
+    for (const [name, write, message] of [
+      ["create", () => w.create("notes/n.md", bytes("n")), "ENOSPC"],
+      ["create in new folders", () => w.create("new/deep/n.md", bytes("n")), "ENOSPC"],
+      ["update", () => w.update("notes/a.md", sha("alpha"), 100, () => bytes("x")), "ENOSPC"],
+      ["move into new folders", () => w.move("notes/a.md", "new/deep/a.md", allow), "mv failed"],
+      ["trash of a file", () => w.trash("notes/a.md", allow), "mv failed"],
+      ["trash of a folder", () => w.trash("notes", allow), "mv failed"],
+    ] as const) {
+      await expect(write(), name).rejects.toThrow(message);
+      expect(await tree(), name).toEqual(before);
+      expect(await heldInRoot(), name).toEqual(held);
+    }
+  });
+
+  it("ADR-002: a refused move or delete of a folder leaves none of it open", async () => {
+    const w = await make();
+    await symlink("a.md", join(root, "notes", "sub", "link.md"));
+    const before = await tree();
+    const held = await heldInRoot();
+    const deny: Approve = () => Promise.resolve("outside-grant");
+    for (const write of [
+      () => w.move("notes", "moved", allow),
+      () => w.trash("notes", allow),
+      () => w.move("notes/a.md", "new/a.md", deny),
+      () => w.trash("notes/a.md", deny),
+    ]) {
+      expect(await write()).toMatchObject({ ok: false });
+      expect(await tree()).toEqual(before);
+      expect(await heldInRoot()).toEqual(held);
+    }
   });
 
   it("TASK-026 AC-3: every path a write makes or moves keeps root, path, a delete's 33-byte trash prefix and /.gitattributes within 4095 bytes", async () => {
