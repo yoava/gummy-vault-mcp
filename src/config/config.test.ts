@@ -481,6 +481,17 @@ describe("ADR-003 codex F2: the configuration file lies outside the vault", () =
     expect((await loadConfig(join(base, "config.yaml"))).root).toBe(vault);
   });
 
+  it("TASK-039 (PRD-001.R47): refuses a configuration file with a second hard link, which the placement check never saw", async () => {
+    const vault = join(base, "vault");
+    const text = rulesMinimal.replace("/srv/vault", vault);
+    const path = join(base, "config.yaml");
+    await writePrivate(path, text);
+    await link(path, join(vault, "copy.yaml"));
+    await expect(loadConfig(path)).rejects.toThrow(`${path} has more than one link; remove the other names for the file`);
+    await unlink(join(vault, "copy.yaml"));
+    expect((await loadConfig(path)).root).toBe(vault);
+  });
+
   it("ADR-003 codex final recheck A2 (PRD-001.R47, PRD-001.R64): the placement check judges the file that was read", async () => {
     const vault = join(base, "vault");
     const text = rulesMinimal.replace("/srv/vault", vault);
@@ -1176,21 +1187,23 @@ describe("TASK-016 AC-4 (PRD-001.R9, R47): the configuration, audit log, key and
     expect(await problems()).toEqual(["audit.keyFile: must differ from audit.file"]);
   });
 
-  it("TASK-016 AC-4: a hard link of the configuration as audit.file or audit.keyFile is refused at load, before any key exists", async () => {
+  it("TASK-016 AC-4, TASK-039: a hard link of the configuration as audit.file or audit.keyFile is refused at load, before any key exists", async () => {
     await write({});
     await link(path, join(base, "linked.log"));
+    // The configuration now has two links, so its read refuses before the audit paths are compared.
+    const twoLinks = [`${path} has more than one link; remove the other names for the file`];
     await write({ file: join(base, "linked.log") });
-    expect(await problems()).toEqual(["audit.file: must differ from the configuration file"]);
+    expect(await problems()).toEqual(twoLinks);
     await write({ keyFile: join(base, "linked.log") });
-    expect(await problems()).toEqual(["audit.keyFile: must differ from the configuration file"]);
+    expect(await problems()).toEqual(twoLinks);
     expect(await access(join(base, "audit.key")).then(() => true, () => false)).toBe(false);
   });
 
-  it("TASK-016 AC-4: a hard link of the configuration as the accepted state file is refused", async () => {
+  it("TASK-016 AC-4, TASK-039: a hard link of the configuration as the accepted state file is refused", async () => {
     const state = join(base, "state");
     await write({ stateDir: state });
     await link(path, join(state, "accepted-rules.json"));
-    expect(await problems()).toEqual(["stateDir's accepted-rules.json: must differ from the configuration file"]);
+    expect(await problems()).toEqual([`${path} has more than one link; remove the other names for the file`]);
   });
 
   it("TASK-016 AC-4: audit.keyFile hard-linked to audit.file is refused", async () => {

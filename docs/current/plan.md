@@ -28,9 +28,7 @@ Linux and WSL 2 (owner W92 B), installed from the GitHub release source;
 Highest first. An item leaves in the commit that does it.
 
 1. Platform follow-ups (ADR-004; Linux and WSL 2 landed in 0.3.0, TASK-005
-   and TASK-006, folder walk TASK-015): a one-link check on the
-   configuration and accepted-state reads (TASK-005 AC-5's boundary); an
-   ADR-004 revision for the native addon (M2, W2) and CI on all three; a
+   and TASK-006, folder walk TASK-015): an ADR-004 revision for the native addon (M2, W2) and CI on all three; a
    stateDir or key path spelled in another case or Unicode form than on
    disk is refused, where it could compare by file identity; Windows
    parity of a leading space before a device name (` NUL.md`, which

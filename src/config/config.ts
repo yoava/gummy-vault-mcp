@@ -523,6 +523,8 @@ async function readOpened(handle: FileHandle, path: string, owned: DescriptorSta
       throw new ConfigError([`${path}: must be a regular file of at most ${String(MAX_CONFIG_BYTES)} bytes`]);
     }
     if (owned !== false) {
+      // Another hard link is another name for the file, which the placement check (outside the root) never saw.
+      if (info.nlink > 1n) throw new ConfigError([`${path} has more than one link; remove the other names for the file`]);
       const owner = await owned(handle);
       ownerCheck(() => {
         requireOwner(owner, path, GROUP_OTHER_WRITE, "writable by group or other; set mode 0600");

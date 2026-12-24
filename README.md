@@ -594,7 +594,8 @@ with that reason, never the content.
 One YAML file outside the root, read once at start; any problem refuses
 the start and lists every problem found. The server's user must own it,
 and group and other must not be able to write it (`chmod 600`). The path
-must name the file itself, not a symbolic link. Every folder on the way
+must name the file itself, not a symbolic link, and the file must have
+no other link (no hard link elsewhere). Every folder on the way
 to it, from `/` to the file's real folder and each folder holding a
 symbolic link on the path, must be owned by that user or root and not
 writable by group or other; a folder above the file's own may be
@@ -649,11 +650,11 @@ parent of the link's target), and the audit log, key and `stateDir` are
 then used at the resolved place. A dangling or looping symlink on the
 way, a resolved name that is not UTF-8, or a link that opens another
 place than it reads as (`/proc/<pid>/root`) refuses the start. The audit
-log and key are never followed through a symlink at their last name, and
+log and key are never followed through a symlink at their last name.
+They, the configuration, `--prev-config` and the accepted state file
 refuse a file with more than one link. This check runs once at start: it
 misses a folder or file inside the root reached through an outside bind
-mount, a configuration or accepted state file hard-linked to an outside
-name, and a change after the start. [examples/config.example.yaml](examples/config.example.yaml)
+mount, and a change after the start. [examples/config.example.yaml](examples/config.example.yaml)
 documents every option. Access is set by rules
 ([ADR-003](docs/current/adr/ADR-003-access-rules.md)):
 

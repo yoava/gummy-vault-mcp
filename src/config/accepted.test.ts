@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { lstat, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -54,6 +54,15 @@ describe("ADR-003 review2: the accepted state", () => {
     mkdirSync(state, { mode: 0o700 });
     symlinkSync(join(elsewhere, ACCEPTED_FILE), join(state, ACCEPTED_FILE));
     await expect(readAccepted(state)).rejects.toThrow(/accepted-rules\.json is a symlink$/u);
+  });
+
+  it("TASK-039 (PRD-001.R64): refuses an accepted file with a second hard link", async () => {
+    const state = join(dir, "state");
+    await writeAccepted(state, accepted);
+    linkSync(join(state, ACCEPTED_FILE), join(dir, "other-name.json"));
+    await expect(readAccepted(state)).rejects.toThrow(/accepted-rules\.json has more than one link; remove the other names for the file$/u);
+    rmSync(join(dir, "other-name.json"));
+    expect(await readAccepted(state)).toBeDefined();
   });
 
   it("ADR-003 review2 F5 (PRD-001.R64): refuses an accepted file group or other can write", async () => {
