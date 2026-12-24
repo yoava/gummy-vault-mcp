@@ -730,8 +730,8 @@ describe.skipIf(!linux)("PRD-001.R33-R38, R57-R60: writes through the caller vie
     expect(await writes.delete(alice, { path: "private/deep/p.md" })).toEqual(NOT_FOUND);
     expect(await writes.move(alice, { path: ".obsidian", to: "obsidian" })).toEqual(NOT_FOUND);
     expect(approved).toEqual([]);
-    // Each call checks the deadline once, before opening the source, and reads nothing beneath it.
-    expect(checkpoints).toBe(4);
+    // Each call that reaches the writer checks the deadline once, before opening the source, and reads nothing beneath it; the dot folder is refused before the writer (TASK-026).
+    expect(checkpoints).toBe(3);
     expect(reasons(audit)).toEqual([
       ["move", "unavailable", "limit", ["private"]],
       ["delete", "unavailable", "limit", ["private"]],

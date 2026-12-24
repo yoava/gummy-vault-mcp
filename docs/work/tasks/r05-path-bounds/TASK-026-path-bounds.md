@@ -108,6 +108,9 @@ timing signals (backlog item 6).
   create-then-delete at depth 32 and at the byte bound, and the resolver
   fixture are Linux-only; the NFC bound, trash stamp and mv message tests
   run on macOS. Not done: N3's descriptor-release test and N5.
+- The first Linux run failed two tests: the PATH_MAX chain, as dash's
+  logical `cd` fails past PATH_MAX (now `cd -P`), and a checkpoint count
+  that still counted the dot-folder move refused before the writer.
 
 ## Independent review
 
