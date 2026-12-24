@@ -1,4 +1,10 @@
-const MAX_CURSOR_CHARS = 16384;
+import { MAX_PATH_BYTES } from "./path.js";
+
+/**
+ * Longest cursor `encodeCursor` makes, in characters: base64url of a JSON
+ * pair of paths of MAX_PATH_BYTES, each byte escaped (a quote) at worst.
+ */
+export const MAX_CURSOR_CHARS = Math.ceil(((2 * 2 * MAX_PATH_BYTES + '["",""]'.length) * 4) / 3);
 
 /** Opaque list cursor: the folder and the last entry the caller saw (R51). */
 export function encodeCursor(folder: string, after: string): string {

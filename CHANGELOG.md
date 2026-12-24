@@ -41,6 +41,8 @@ described in their
 - An `edit` that leaves a note holding only the word `absent` or `several`
   is written, instead of answering that the old text was not found or
   occurs more than once.
+- `list` accepts every cursor it returned. In a folder whose path passes
+  about 1,500 bytes the next page was refused as "invalid arguments".
 - A failed `close()` no longer replaces the refusal of a configuration file.
 - A configuration path with a missing folder reports an unsafe folder above
   it instead of `cannot open`.

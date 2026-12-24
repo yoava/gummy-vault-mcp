@@ -1,6 +1,7 @@
 import { skeleton } from "./fold.js";
 
-const MAX_PATH_BYTES = 4096;
+/** Longest vault path, in UTF-8 bytes of its NFC form. */
+export const MAX_PATH_BYTES = 4096;
 /** Most segments a vault path holds: bounds the descriptors a walk holds and the folders one write makes (TASK-026). */
 export const MAX_DEPTH = 32;
 // Control characters and backslash never name a vault path.

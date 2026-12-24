@@ -2,6 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
 import type { Identity, Tools, WriteTools } from "../contracts.js";
+import { decodeCursor, encodeCursor } from "../view/cursor.js";
 import { createMcpServer } from "./tools.js";
 
 const caller: Identity = { issuer: "https://example.cloudflareaccess.com", subject: "user-1" };
@@ -64,6 +65,15 @@ describe("PRD-001.R10 MCP tool mapping", () => {
       ["list", caller, { path: "notes", cursor: "c" }],
       ["search", caller, { query: "x", limit: 5 }],
     ]);
+  });
+
+  it.each(["n", "\""])("TASK-041 (PRD-001.R51): the longest cursor list returns for names of %j is accepted back", async (letter) => {
+    const { calls, tools } = recording();
+    const folder = Array.from({ length: 15 }, () => letter.repeat(255)).join("/");
+    const cursor = encodeCursor(folder, `${folder}/${letter.repeat(255)}`);
+    expect(decodeCursor(cursor, folder)).toBe(`${folder}/${letter.repeat(255)}`);
+    await (await connect(tools)).callTool({ name: "list", arguments: { path: folder, cursor } });
+    expect(calls).toEqual([["list", caller, { path: folder, cursor }]]);
   });
 
   it("returns tool failures as errors with the view's message only", async () => {

@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { Identity, ToolName, ToolResult, Tools, WriteTools, WriteValue } from "../contracts.js";
+import { MAX_CURSOR_CHARS } from "../view/cursor.js";
 import { WRITE_TOOLS } from "../view/tools.js";
 import { packageVersion } from "../version.js";
 
@@ -44,7 +45,7 @@ export function createMcpServer(
       description:
         "List the files and folders you may read under a folder (default: the vault root). " +
         "Pass the returned cursor to get the next page.",
-      inputSchema: { path: PATH.optional(), cursor: z.string().max(4096).optional() },
+      inputSchema: { path: PATH.optional(), cursor: z.string().max(MAX_CURSOR_CHARS).optional() },
       annotations: READ_ONLY,
     },
     guarded(log, "list", async ({ path, cursor }) =>
