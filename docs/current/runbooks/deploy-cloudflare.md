@@ -163,6 +163,9 @@ file too:
 6. A socket that does not get `http.socketMode` (only `serve` checks this):
    remove the default ACL on the socket folder (`setfacl -k <folder>`), or
    put the socket on a local file system.
+7. A rule's `path` glob with more than three `**` segments: write fewer, or
+   name the folders, then set the `ack` `dry-run` prints.
+8. `bounds.timeMs` over 2147483647: write a smaller value.
 
 Refused at request time, with no start error:
 
