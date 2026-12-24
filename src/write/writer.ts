@@ -781,7 +781,7 @@ export function tempName(name: string): string {
  * Writes `bytes` to a new temporary file `name` in `parent` and syncs it.
  * The file is private (0600) until its content is written, then gets `mode`.
  */
-async function writeTemp(
+export async function writeTemp(
   parent: FileHandle,
   name: string,
   bytes: Uint8Array,
@@ -794,12 +794,12 @@ async function writeTemp(
     await written?.(procPath(parent, name));
     await handle.chmod(mode);
     await handle.sync();
+    await handle.close();
   } catch (error) {
     await closeQuietly(handle);
     await unlinkQuietly(procPath(parent, name));
     throw error;
   }
-  await handle.close();
 }
 
 async function unlinkQuietly(path: string): Promise<void> {
