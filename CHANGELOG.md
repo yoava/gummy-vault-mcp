@@ -45,6 +45,16 @@ described in their
   earlier release could load content from outside it when opened in
   Office. A field whose code was edited with tracking on is now refused
   until the changes are accepted.
+- **Breaking.** A `create` or `edit` of a note git-crypt covers is refused
+  unless the same filter covers the hidden temporary file the content is
+  first written to, or git ignores that file. Before, the file was named
+  `.gvm-<random>` with no extension, so under a pattern such as `*.md` a
+  commit during the write, or after a crash left the file behind, stored
+  the note in clear text. The file now keeps the note's extension, which
+  folder and extension patterns cover. Migration: when a pattern names
+  single files, add `.gvm-*` to the vault's `.gitignore`. After upgrading,
+  delete any `.gvm-*` file left in the vault, and look for committed ones
+  with `git log --all --name-only -- ':(glob)**/.gvm-*'`.
 - svg, html and other markup that declares an encoding other than UTF-8
   (a `<meta>` or `<link>` charset, or an XML declaration's `encoding`) is
   refused as active content: a browser would read other text than the

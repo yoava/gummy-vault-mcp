@@ -219,6 +219,14 @@ missing or failing `git` there refuses every write.
   Reads and paths git-crypt does not cover are unaffected; the refusal
   tells a caller that the path is covered only once it may otherwise
   write there.
+- Security feature: a `create` or `edit` first writes the content to a
+  hidden temporary file beside the note (`.gvm-<random>` with the note's
+  extension). When git-crypt covers the note, the write is refused unless
+  the same filter covers that file or git ignores it: a commit during the
+  write, or after a crash left the file behind, would otherwise store the
+  content in clear text. Folder and extension patterns (`secret/**`,
+  `*.md`) cover it; for a pattern that names single files, add `.gvm-*`
+  to `.gitignore`.
 - Security feature: a `move` or `delete` never takes a note out of
   git-crypt coverage. A `move` is refused when a file it moves (the
   file, or any file in a moved folder) is covered where it lies and not

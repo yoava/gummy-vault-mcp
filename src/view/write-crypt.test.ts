@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FakeAudit } from "../audit/testing.js";
 import { DEFAULT_BOUNDS, DEFAULT_TYPES } from "../config/config.js";
@@ -11,9 +11,9 @@ import { fakeCrypt, rulesFromGrants } from "../policy/testing.js";
 import { isTextPath, mediaTypeOf, TypeVault } from "../policy/vault.js";
 import type { OpenStatus, StatusResolver } from "../resolver/resolver.js";
 import { revisionOf } from "../write/revision.js";
-import type { Approve, ApproveFolders, Inspection, Judgment, Writer, Written } from "../write/writer.js";
+import { tempName, type Approve, type ApproveFolders, type ApproveTemp, type Inspection, type Judgment, type Writer, type Written } from "../write/writer.js";
 import { createTools } from "./tools.js";
-import { CRYPT_MOVE_OUT, CRYPT_REKEY, CRYPT_TRASH, CRYPT_UNKNOWN, CRYPT_UNREADABLE, CRYPT_UNREQUIRED, STALE, type CryptGuard } from "./write-view.js";
+import { CRYPT_MOVE_OUT, CRYPT_REKEY, CRYPT_TEMP, CRYPT_TRASH, CRYPT_UNKNOWN, CRYPT_UNREADABLE, CRYPT_UNREQUIRED, STALE, type CryptGuard } from "./write-view.js";
 
 const ISSUER = "https://example.cloudflareaccess.com";
 const alice: Identity = { issuer: ISSUER, subject: "alice", email: "alice@example.com" };
@@ -39,6 +39,8 @@ function git(cwd: string, ...args: string[]): void {
 /** The writer's contract over files held in memory, so the view's decisions run on any platform. */
 class MemoryWriter implements Writer {
   readonly files: Map<string, Uint8Array>;
+  /** Each temporary path a create or update asked its policy about. */
+  readonly temps: string[] = [];
 
   constructor(files: Record<string, string>) {
     this.files = new Map(Object.entries(files).map(([rel, text]) => [rel, utf8(text)]));
@@ -49,29 +51,39 @@ class MemoryWriter implements Writer {
   }
 
   async create(rel: string, bytes: Uint8Array, approve: ApproveFolders = () => Promise.resolve(undefined)): Promise<Written<{ revision: string }>> {
-    const refusal = await approve([]);
+    const refusal = await approve([], this.#temp(rel));
     if (refusal !== undefined) return { ok: false, reason: "refused", refusal };
     if (this.files.has(rel)) return { ok: false, reason: "exists" };
     this.files.set(rel, bytes);
     return { ok: true, revision: revisionOf(bytes) };
   }
 
-  update(
+  /** The path the writer would first write content bound for `rel` at. */
+  #temp(rel: string): string {
+    const temp = join(dirname(rel), tempName(basename(rel)));
+    this.temps.push(temp);
+    return temp;
+  }
+
+  async update(
     rel: string,
     revision: string,
     _maxBytes: number,
     change: (current: Uint8Array) => Uint8Array | string,
     judge: (current: Uint8Array) => string | undefined = () => undefined,
+    approve: ApproveTemp = () => Promise.resolve(undefined),
   ): Promise<Written<{ revision: string }>> {
     const current = this.files.get(rel);
-    if (current === undefined) return Promise.resolve({ ok: false, reason: "missing" });
+    if (current === undefined) return { ok: false, reason: "missing" };
     const refusal = judge(current);
-    if (refusal !== undefined) return Promise.resolve({ ok: false, reason: "refused", refusal });
-    if (revisionOf(current) !== revision) return Promise.resolve({ ok: false, reason: "conflict" });
+    if (refusal !== undefined) return { ok: false, reason: "refused", refusal };
+    if (revisionOf(current) !== revision) return { ok: false, reason: "conflict" };
     const next = change(current);
-    if (typeof next === "string") return Promise.resolve({ ok: false, reason: "refused", refusal: next });
+    if (typeof next === "string") return { ok: false, reason: "refused", refusal: next };
+    const barred = await approve(this.#temp(rel));
+    if (barred !== undefined) return { ok: false, reason: "refused", refusal: barred };
     this.files.set(rel, next);
-    return Promise.resolve({ ok: true, revision: revisionOf(next) });
+    return { ok: true, revision: revisionOf(next) };
   }
 
   move(from: string, to: string, approve: Approve, inspection: Inspection = {}): Promise<Written<object>> {
@@ -361,6 +373,57 @@ describe("TASK-020: writes at git-crypt paths need the filter's required setting
       bounds: DEFAULT_BOUNDS,
     });
     expect(off.writes).toBeUndefined();
+  });
+
+  it.each<[string, string, string, boolean]>([
+    ["a folder pattern", "secret/** filter=git-crypt\n", "", true],
+    ["an extension pattern", "*.md filter=git-crypt\n", "", true],
+    ["an exact name", "secret/new.md filter=git-crypt\nsecret/s.md filter=git-crypt\n", "", false],
+    ["a name prefix", "secret/new* filter=git-crypt\nsecret/s* filter=git-crypt\n", "", false],
+    ["a pattern that leaves dot files out", "secret/** filter=git-crypt\n.gvm-* !filter\n", "", false],
+    ["another key for dot files", "secret/** filter=git-crypt\n.* filter=git-crypt-other\n", "", false],
+    ["an exact name, the temporary name ignored", "secret/new.md filter=git-crypt\nsecret/s.md filter=git-crypt\n", ".gvm-*\n", true],
+    ["another key for dot files, the temporary name ignored", "secret/** filter=git-crypt\n.* filter=git-crypt-other\n", ".gvm-*\n", true],
+  ])("TASK-034 AC-2: with coverage by %s, a create and an edit go through only when their temporary file is as safe", async (_name, attributes, ignore, allowed) => {
+    await writeFile(join(top, ".gitattributes"), attributes);
+    await writeFile(join(top, ".gitignore"), ignore);
+    git(top, "config", "filter.git-crypt.required", "true");
+    git(top, "config", "filter.git-crypt-other.required", "true");
+    const { writes, writer, audit } = setup();
+    const answers = [
+      await writes.create(alice, { path: "secret/new.md", content: "new" }),
+      await writes.edit(alice, { path: "secret/s.md", revision: sha("sigma"), append: "!" }),
+    ];
+    expect(writer.temps).toHaveLength(2);
+    if (allowed) {
+      for (const answer of answers) expect(answer).toMatchObject({ ok: true });
+      return;
+    }
+    const refused = { ok: false, outcome: "forbidden", message: CRYPT_TEMP };
+    expect(answers).toEqual([refused, refused]);
+    expect(writer.paths).toEqual(Object.keys(FILES).sort());
+    expect(new TextDecoder().decode(writer.files.get("secret/s.md"))).toBe("sigma");
+    expect(audit.records.map(({ reason, rule, path }) => [reason, rule, path])).toEqual([
+      ["git-crypt-temporary", "git-crypt", undefined],
+      ["git-crypt-temporary", "git-crypt", undefined],
+    ]);
+  });
+
+  it("TASK-034 AC-2: a note git-crypt does not cover is written whatever covers its temporary file", async () => {
+    await writeFile(join(top, ".gitattributes"), "*.md filter=git-crypt\nnotes/a.md !filter\n");
+    const { writes } = setup();
+    expect(await writes.edit(alice, { path: "notes/a.md", revision: sha("alpha"), append: "!" })).toMatchObject({ ok: true });
+  });
+
+  it("TASK-034 AC-3: a caller learns of the temporary file's coverage only after every other check", async () => {
+    await writeFile(join(top, ".gitattributes"), "secret/s.md filter=git-crypt\n");
+    git(top, "config", "filter.git-crypt.required", "true");
+    const { writes, writer } = setup();
+    expect(await writes.edit(alice, { path: "secret/s.md", revision: sha("stale"), append: "!" })).toMatchObject({ message: STALE });
+    expect(await writes.edit(alice, { path: "secret/s.md", revision: sha("sigma"), old: "absent", new: "x" })).toMatchObject({ outcome: "invalid" });
+    const outside = setup({ grants: [{ issuer: ISSUER, subject: "alice", tools: ["*"], paths: ["notes/**"] }] });
+    expect(await outside.writes.edit(alice, { path: "secret/s.md", revision: sha("sigma"), append: "!" })).toEqual(NOT_FOUND);
+    expect([...writer.temps, ...outside.writer.temps]).toEqual([]);
   });
 });
 

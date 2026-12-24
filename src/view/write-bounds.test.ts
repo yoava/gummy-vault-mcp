@@ -44,7 +44,7 @@ class ProbingWriter implements Writer {
 
   async create(rel: string, _bytes: Uint8Array, approve: ApproveFolders): Promise<Written<{ revision: string }>> {
     if (this.after === undefined) return this.#open(rel);
-    if ((await approve([])) === undefined) throw this.after;
+    if ((await approve([], "notes/.gvm-0.md")) === undefined) throw this.after;
     return { ok: false, reason: "missing" };
   }
 

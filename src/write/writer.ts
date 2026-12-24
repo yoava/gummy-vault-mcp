@@ -1,6 +1,7 @@
 import { spawn, execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { link, lstat, mkdir, open, readFile, readlink, rename, rmdir, unlink, type FileHandle } from "node:fs/promises";
+import { extname } from "node:path";
 import { promisify } from "node:util";
 import {
   closeQuietly,
@@ -79,8 +80,14 @@ export type Writer = Pick<LinuxWriter, "create" | "update" | "move" | "trash">;
 /** Policy decision on what a move or delete touches: undefined allows, a string refuses with that code. */
 export type Approve = (touched: Touched) => Promise<string | undefined>;
 
-/** Policy decision on the folders a create would make (relative to the root, outermost first). */
-export type ApproveFolders = (made: readonly string[]) => Promise<string | undefined>;
+/**
+ * Policy decision on the folders a create would make (relative to the root,
+ * outermost first) and on `temp`, the path its content is first written at.
+ */
+export type ApproveFolders = (made: readonly string[], temp: string) => Promise<string | undefined>;
+
+/** Policy decision on the path an update's new content is first written at. */
+export type ApproveTemp = (temp: string) => Promise<string | undefined>;
 
 /** Test-only interleaving and injection points. */
 export interface WriterHooks {
@@ -121,7 +128,7 @@ const TRASH_PREFIX_BYTES = 33;
 /** Never replace, never fall back to copying across file systems, the target is never a folder to move into. */
 const MV_FLAGS = ["--update=none-fail", "--no-copy", "-T"];
 const run = promisify(execFile);
-const allowAll: ApproveFolders = () => Promise.resolve(undefined);
+const allowAll = (): Promise<undefined> => Promise.resolve(undefined);
 
 /** A mount other than the root's at some segment or target. */
 class OtherMount extends Error {
@@ -216,13 +223,15 @@ export class LinuxWriter {
       const { folders, name } = split(rel);
       this.#bounded([rel]);
       const from = await this.#firstMissing(this.rootHandle, folders);
-      const refusal = await approve(prefixes(folders, from));
+      // Named before the policy decides, so it judges every path the content is written at (TASK-034).
+      const temp = tempName(name);
+      const refusal = await approve(prefixes(folders, from), [...folders, temp].join("/"));
       if (refusal !== undefined) return { ok: false, reason: "refused", refusal };
       const made: Made[] = [];
       try {
         const parent = await this.#openFolders(this.rootHandle, folders, from, made);
         try {
-          const temp = await writeTemp(parent, bytes, this.newMode, this.hooks.tempWritten);
+          await writeTemp(parent, temp, bytes, this.newMode, this.hooks.tempWritten);
           let linked = false;
           try {
             await this.hooks.beforeCommit?.();
@@ -258,7 +267,8 @@ export class LinuxWriter {
    * `revision`, re-checked immediately before the rename; a string from
    * `judge` or `change` refuses with that code. `judge` sees the current
    * bytes before the revision is compared, so a file it refuses answers
-   * the same whatever revision is given.
+   * the same whatever revision is given. `approve` decides last, on the
+   * temporary path the new bytes are about to be written at.
    */
   async update(
     rel: string,
@@ -266,6 +276,7 @@ export class LinuxWriter {
     maxBytes: number,
     change: (current: Uint8Array) => Uint8Array | string,
     judge: (current: Uint8Array) => string | undefined = () => undefined,
+    approve: ApproveTemp = allowAll,
   ): Promise<Written<{ revision: string }>> {
     return this.#attempt<{ revision: string }>(async () => {
       const { folders, name } = split(rel);
@@ -278,7 +289,10 @@ export class LinuxWriter {
         const next = change(current.bytes);
         if (typeof next === "string") return { ok: false, reason: "refused", refusal: next };
         if (next.length > maxBytes) throw new Refusal("too-large");
-        const temp = await writeTemp(parent, next, current.mode, this.hooks.tempWritten);
+        const temp = tempName(name);
+        const barred = await approve([...folders, temp].join("/"));
+        if (barred !== undefined) return { ok: false, reason: "refused", refusal: barred };
+        await writeTemp(parent, temp, next, current.mode, this.hooks.tempWritten);
         let renamed = false;
         try {
           await this.hooks.beforeRecheck?.();
@@ -755,17 +769,25 @@ function failureOf(error: unknown): WriteFailure | undefined {
 }
 
 /**
- * Writes `bytes` to a new hidden temporary file in `parent` and syncs it;
- * returns its name. The file is private (0600) until its content is written,
- * then gets `mode`.
+ * A new hidden temporary name for content bound for `name`, with its
+ * extension, so a `*.md`-style git attribute covering the target covers it
+ * too (TASK-034).
+ */
+export function tempName(name: string): string {
+  return `.gvm-${randomBytes(8).toString("hex")}${extname(name)}`;
+}
+
+/**
+ * Writes `bytes` to a new temporary file `name` in `parent` and syncs it.
+ * The file is private (0600) until its content is written, then gets `mode`.
  */
 async function writeTemp(
   parent: FileHandle,
+  name: string,
   bytes: Uint8Array,
   mode: number,
   written?: (path: string) => Promise<void>,
-): Promise<string> {
-  const name = `.gvm-${randomBytes(8).toString("hex")}`;
+): Promise<void> {
   const handle = await open(procPath(parent, name), createFlags(), 0o600);
   try {
     await handle.writeFile(bytes);
@@ -778,7 +800,6 @@ async function writeTemp(
     throw error;
   }
   await handle.close();
-  return name;
 }
 
 async function unlinkQuietly(path: string): Promise<void> {

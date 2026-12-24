@@ -30,6 +30,8 @@ export const CRYPT_TRASH =
   "refused: git-crypt covers this note and not .trash/, where delete moves it, so a later commit would store it in clear text; to allow the delete, cover .trash/ with git-crypt in .gitattributes or ignore it in .gitignore, or change .gitattributes so the note is no longer covered, or delete it outside this server, with an editor or git";
 export const CRYPT_REKEY =
   "refused: a different git-crypt key covers the destination, so a later commit would encrypt this note for other readers; to allow it, change .gitattributes so both paths are under the same key or the note is no longer covered, or move or delete it outside this server, with an editor or git";
+export const CRYPT_TEMP =
+  "refused: git-crypt covers this path and not the temporary file a write makes beside it, so a commit that picked that file up would store the note in clear text; to allow the write, add `.gvm-*` to .gitignore in the vault's repository";
 export const CRYPT_UNKNOWN = "refused: whether git-crypt covers this path could not be determined";
 
 /** An upload check may inflate this many times the largest upload. */
@@ -50,6 +52,8 @@ const UNKNOWN_COVERAGE = "git-crypt-unknown";
 const DECRYPTS = "git-crypt-decrypts";
 /** The writer refusal code, and audit reason, of a move or delete taking a git-crypt-covered file to a path another git-crypt filter covers (TASK-022). */
 const REKEYS = "git-crypt-rekeys";
+/** The writer refusal code, and audit reason, of a create or edit of a git-crypt-covered file whose temporary file git-crypt does not cover (TASK-034). */
+const BARE_TEMP = "git-crypt-temporary";
 /** The audit reason of a write refused because it would shed a restriction (R63). */
 const SHEDS = "sheds-restriction";
 /** The audit reason of a move refused because it would give its caller an action it lacked at the source (G7). */
@@ -104,7 +108,8 @@ export interface WriteViewOptions {
  * no move may give its caller an action on a file it lacked at the source.
  * No create, edit or move puts content at a path git-crypt covers unless
  * the covering filter is required, or at one whose coverage is unknown
- * (TASK-020), and no move or delete takes a file git-crypt covers to a
+ * (TASK-020), nor through a temporary file the same filter does not cover
+ * unless git ignores it (TASK-034), and no move or delete takes a file git-crypt covers to a
  * path it does not cover, a delete's `.trash/` path included unless git
  * ignores it (TASK-022); a caller learns of either only once every other
  * check passed.
@@ -159,9 +164,9 @@ export class WriteView {
       let allowed = false;
       const written = await guarded(
         () =>
-          this.#writer.create(rel, bytes, async (made) => {
+          this.#writer.create(rel, bytes, async (made, temp) => {
             denial = await this.#approveFolders(caller, rel, made);
-            const refusal = denial === undefined ? await this.#cryptRefusal([rel]) : DENIED;
+            const refusal = denial === undefined ? await this.#contentCryptRefusal(rel, temp) : DENIED;
             allowed = refusal === undefined;
             return refusal;
           }),
@@ -221,14 +226,12 @@ export class WriteView {
       }
       // Content facts of the bytes before and after are judged inside the
       // writer's synchronous callbacks, on the bytes it holds; coverage, a
-      // path fact, is probed first, since the callbacks may not await. The
+      // path fact, is probed first, since those callbacks may not await. The
       // bytes before are judged ahead of the revision check, so a file the
       // caller may not see answers as a missing one whatever revision is given.
       const content = this.#access.rules.needsContent;
       const covered = content ? (await this.#access.coverage([rel])).get(rel) : undefined;
       const mediaType = this.#mediaType(rel);
-      // Probed here for the same reason; told only after every other check of the edit.
-      const crypt = await this.#cryptRefusal([rel]);
       let denial: Handled<WriteValue> | undefined;
       // Set by the callbacks, which TypeScript does not follow.
       const state: { judged: boolean; before?: FileFacts; size: number } = { judged: false, size: 0 };
@@ -288,11 +291,12 @@ export class WriteView {
                   return DENIED;
                 }
               }
-              if (crypt !== undefined) return crypt;
               state.size = bytes.length;
               return bytes;
             },
             judge,
+            // Asked last, so it is told only after every other check of the edit.
+            (temp) => this.#contentCryptRefusal(rel, temp),
           ),
         () => state.judged,
       );
@@ -646,6 +650,23 @@ export class WriteView {
     return rels.some((rel) => risk(rel) === "unrequired") ? UNREQUIRED : undefined;
   }
 
+  /**
+   * The refusal code of a create or edit of `rel` that writes its content
+   * at `temp` first: as `#cryptRefusal`, and refused when git-crypt covers
+   * `rel` and neither the same filter covers `temp` nor git ignores it, as
+   * a commit during the write, or after a crash left `temp` behind, would
+   * store the content in clear text or under another key (TASK-034).
+   */
+  async #contentCryptRefusal(rel: string, temp: string): Promise<string | undefined> {
+    const refusal = await this.#cryptRefusal([rel]);
+    if (refusal !== undefined) return refusal;
+    const filters = await this.#crypt.filterOf([rel, temp]);
+    const filter = filters.get(rel);
+    if (filter === undefined) return UNKNOWN_COVERAGE;
+    if (filter === "" || filters.get(temp) === filter) return undefined;
+    return (await this.#crypt.ignored([temp])).has(temp) ? undefined : BARE_TEMP;
+  }
+
   /** Runs writes one at a time, so no two of this server's writes interleave. */
   #serial<T>(write: () => Promise<T>): Promise<T> {
     const result = this.#queue.then(write);
@@ -789,6 +810,7 @@ function refused(written: Exclude<Written<object>, { ok: true }>, rel: string, t
       if (written.refusal === DECRYPTS) {
         return { ok: false, outcome: "forbidden", message: to === undefined ? CRYPT_TRASH : CRYPT_MOVE_OUT, trail: { ...trail(DECRYPTS), rule: "git-crypt" } };
       }
+      if (written.refusal === BARE_TEMP) return { ok: false, outcome: "forbidden", message: CRYPT_TEMP, trail: { ...trail(BARE_TEMP), rule: "git-crypt" } };
       if (written.refusal === UNKNOWN_COVERAGE) return { ok: false, outcome: "forbidden", message: CRYPT_UNKNOWN, trail: { ...trail(UNKNOWN_COVERAGE), rule: "git-crypt" } };
       return unavailable(trail(written.refusal));
     default:

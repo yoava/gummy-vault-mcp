@@ -36,7 +36,9 @@ base64, as `read` already returns attachments (src/mcp/tools.ts:88-118).
   names targets as `/proc/self/fd/<dirfd>/<name>`; every opened folder's
   `mnt_id` (from `/proc/self/fdinfo`) must equal the root's, so a bind
   mount inside the vault is refused.
-- Create and update write a hidden temporary file (`.gvm-<random>`) with
+- Create and update write a hidden temporary file (`.gvm-<random>` and the
+  target's extension, named before the policy decides, so git-crypt
+  coverage is judged for it too) with
   `O_CREAT|O_EXCL|O_NOFOLLOW` in the target folder, `fsync` it, then
   publish: create with `link` (fails if the name exists) and unlink the
   temporary name; update re-reads the target's revision through the

@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mountId, procPath } from "../resolver/fd.js";
 import { LinuxResolver } from "../resolver/resolver.js";
-import { LinuxWriter, mvFailure, trashStamp, type Approve, type Touched, type WriterOptions } from "./writer.js";
+import { LinuxWriter, mvFailure, tempName, trashStamp, type Approve, type Touched, type WriterOptions } from "./writer.js";
 import { EXT4, heldPaths, V9FS, wsl2RootType } from "../fs/testing.js";
 
 const linux = process.platform === "linux";
@@ -73,6 +73,15 @@ describe("TASK-026 AC-3: the trash stamp", () => {
       expect(Buffer.byteLength(stamp)).toBe(25);
       expect(Buffer.byteLength(`.trash/${stamp}/`)).toBe(33);
     }
+  });
+});
+
+describe("TASK-034 AC-1: the temporary name", () => {
+  it("TASK-034 AC-1: it is hidden, unguessable and ends in the target's extension as spelled", () => {
+    for (const [name, extension] of [["note.md", ".md"], ["a.b.MD", ".MD"], ["it's a note.canvas", ".canvas"], ["none", ""]] as const) {
+      expect(tempName(name)).toMatch(new RegExp(`^\\.gvm-[0-9a-f]{16}${extension.replace(".", "\\.")}$`, "u"));
+    }
+    expect(tempName("note.md")).not.toBe(tempName("note.md"));
   });
 });
 
@@ -131,6 +140,39 @@ describe.skipIf(!linux)("writer on Linux", () => {
     }
     return out;
   }
+
+  it("TASK-034 AC-1: create and update write their content only at the temporary path the policy judged", async () => {
+    const judged: string[] = [];
+    const written: string[] = [];
+    const w = await make({
+      hooks: {
+        tempWritten: async (path) => {
+          written.push(await readlink(path.slice(0, path.lastIndexOf("/"))), path.slice(path.lastIndexOf("/") + 1));
+        },
+      },
+    });
+    const approve = (temp: string): Promise<undefined> => {
+      judged.push(join(root, temp));
+      return Promise.resolve(undefined);
+    };
+    expect(await w.create("new/deep/n.md", bytes("one"), (_made, temp) => approve(temp))).toMatchObject({ ok: true });
+    expect(await w.update("notes/a.md", sha("alpha"), 100, () => bytes("two"), () => undefined, approve)).toMatchObject({ ok: true });
+    expect(judged).toHaveLength(2);
+    expect([join(written[0] ?? "", written[1] ?? ""), join(written[2] ?? "", written[3] ?? "")]).toEqual(judged);
+    for (const path of judged) expect(path).toMatch(/\/\.gvm-[0-9a-f]{16}\.md$/u);
+  });
+
+  it("TASK-034 AC-2: a refused temporary path writes nothing at all", async () => {
+    const written: string[] = [];
+    const w = await make({ hooks: { tempWritten: (path) => Promise.resolve(void written.push(path)) } });
+    const before = await tree();
+    const refuse = (): Promise<string> => Promise.resolve("no");
+    const refused = { ok: false, reason: "refused", refusal: "no" };
+    expect(await w.create("new/n.md", bytes("one"), refuse)).toEqual(refused);
+    expect(await w.update("notes/a.md", sha("alpha"), 100, () => bytes("two"), () => undefined, refuse)).toEqual(refused);
+    expect(written).toEqual([]);
+    expect(await tree()).toEqual(before);
+  });
 
   it("PRD-001.R34: create writes a new file atomically, makes missing folders and returns its revision", async () => {
     const w = await make();
