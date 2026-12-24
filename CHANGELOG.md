@@ -88,6 +88,8 @@ described in their
   413 before `100 Continue`.
 - A request whose client goes away before its body is complete is dropped
   at once.
+- A request with an `Expect` header other than `100-continue` is signed in,
+  audited and served like any other; it got 417 with no audit record.
 - A request pipelined behind a refusal that closes the connection no longer
   runs.
 - The lockfile takes hono 4.13.28 (GHSA-mw99-gmf7-9h45, high, and two

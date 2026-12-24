@@ -292,6 +292,15 @@ describe("PRD-001.R22 walking skeleton over a Unix socket", () => {
     ]);
   });
 
+  it("TASK-041 (PRD-001.R19, R25): an Expect header other than 100-continue skips neither sign-in nor the audit", async () => {
+    const before = audit.length;
+    const ping = { jsonrpc: "2.0", id: 1, method: "ping" };
+    const reply = await send(socket, { headers: [...MCP_HEADERS, ["expect", "x-unknown"]], body: JSON.stringify(ping) });
+    expect(reply.status).toBe(401);
+    expect(audit.slice(before)).toMatchObject([{ event: "auth", outcome: "unauthenticated", reason: "missing-assertion" }]);
+    expect((await rpc(ping, [["expect", "x-unknown"]])).status).toBe(200);
+  });
+
   it("PRD-001.R25: answers 401 to two assertion headers", async () => {
     const token = await mint(key);
     const reply = await send(socket, {

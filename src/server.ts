@@ -56,6 +56,8 @@ export async function startServer(config: Config, options: ServeOptions): Promis
   server.maxHeadersCount = 0;
   // Send 100 Continue only after the Origin, authentication and size checks.
   server.on("checkContinue", handler);
+  // Node answers any other Expect value itself, with an unaudited 417.
+  server.on("checkExpectation", handler);
   server.headersTimeout = 10_000;
   server.requestTimeout = Math.max(timeMs * 2, 10_000);
   await listen(server, target);
