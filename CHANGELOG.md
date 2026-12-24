@@ -56,6 +56,8 @@ described in their
   at once.
 - A request pipelined behind a refusal that closes the connection no longer
   runs.
+- The lockfile takes hono 4.13.28 (GHSA-mw99-gmf7-9h45, high, and two
+  moderate advisories). The server loads none of the affected code.
 - **Breaking.** Path limits. Every tool refuses a path segment over 255
   UTF-8 bytes, a path over 4096 bytes (both measured in NFC) and a path
   over 32 segments as "not found"; `list` and `search` skip a folder
