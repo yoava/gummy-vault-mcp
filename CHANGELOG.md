@@ -46,6 +46,9 @@ described in their
   folder could not be listed at all.
 - `list` accepts every cursor it returned. In a folder whose path passes
   about 1,500 bytes the next page was refused as "invalid arguments".
+- A start refuses a `bounds.timeMs` over 2147483647 (about 24 days), which
+  no timer can hold: such a limit ended requests after 1 ms or failed every
+  call with "internal error". Migration: use a smaller value.
 - A failed `close()` no longer replaces the refusal of a configuration file.
 - A configuration path with a missing folder reports an unsafe folder above
   it instead of `cannot open`.
