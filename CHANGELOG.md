@@ -22,11 +22,22 @@ described in their
   accepted state file that do not exist yet and differ only in letter case
   or Unicode form (`straße.log` and `STRASSE.log` count as one). Migration:
   give them different names.
+- **Breaking.** A start refuses a configuration file, `--prev-config` file or
+  accepted state file with more than one hard link. Migration: remove the
+  other names (`find -xdev -samefile` lists them).
+- **Breaking.** `serve` reads the socket's mode back after the bind and
+  refuses one that is not `http.socketMode`. Migration: remove the default
+  ACL on the socket folder, or put the socket on a local file system.
+- `search` matches faster.
+- `npm run build` deletes `dist/` first.
 - The refusals of an out-of-range `http.socketMode` and of a missing
   `stateDir` written with a trailing slash name the fix.
 
 ### Fixed
 
+- A file that grows while it is read is read again, not refused as too
+  large.
+- A symbolic link as `audit.file` or `audit.keyFile` is refused by name.
 - A failed `close()` no longer replaces the refusal of a configuration file.
 - A configuration path with a missing folder reports an unsafe folder above
   it instead of `cannot open`.
@@ -55,12 +66,12 @@ described in their
   single files, add `.gvm-*` to the vault's `.gitignore`. After upgrading,
   delete any `.gvm-*` file left in the vault, and look for committed ones
   with `git log --all --name-only -- ':(glob)**/.gvm-*'`.
-- svg, html and other markup that declares an encoding other than UTF-8
+- **Breaking.** svg, html and other markup that declares an encoding other than UTF-8
   (a `<meta>` or `<link>` charset, or an XML declaration's `encoding`) is
   refused as active content: a browser would read other text than the
   server checked. Save the file as UTF-8 and declare `utf-8`, or remove
   the declaration.
-- A css file that opens with an `@charset` other than UTF-8 is refused the
+- **Breaking.** A css file that opens with an `@charset` other than UTF-8 is refused the
   same way. Save it as UTF-8 and declare `utf-8`, or remove the `@charset`.
 - The audit log records every refusal of an authenticated request that no
   tool handles, with the event `request` and no text the caller sent:
@@ -106,7 +117,7 @@ described in their
   "not found".
 - The audit record of a call that failed with an error carries the hash
   of each path it named.
-- Casefold spellings. A limit, a deny and the built-in dot-folder rule
+- **Breaking.** Casefold spellings. A limit, a deny and the built-in dot-folder rule
   now match the spellings a Linux casefold folder (ext4 or f2fs
   `chattr +F`) opens as the same file: case folding is repeated until
   stable (`ẞ` matched neither `ss` nor `SS` before), and invisible
@@ -120,30 +131,33 @@ described in their
   and one a `not` selector exempts because it is decided on the spelling
   asked (`not: { path: [/shared/] }` lets `shared/x.md` reach a folder
   named `Shared`); refusing a casefold vault at start is planned to close
-  both.
-- Limits name callers exactly. A limit keeps actions only for a caller an
-  entry names by subject or exact email; an entry naming another
-  principal whose email only folds to the caller's (`straße` and
-  `strasse`) no longer keeps that principal's actions for the caller.
-  Denies still match the folded email.
-- Frontmatter bound. Frontmatter over 8 KiB (was 64 KiB) is not parsed;
-  its properties and tags are unknown, so every limit or deny over them
-  matches the note. Parsing 64 KiB of crafted YAML blocked every request
-  for up to a second.
+  both. Migration: rename a file a rule now matches, or change the rule.
+- **Breaking.** Limits name callers exactly. A limit keeps actions only for a
+  caller an entry names by subject or exact email; an email that only folds
+  to the caller's (another case, `straße` for `strasse`) no longer keeps
+  them. Denies still match the folded email. Migration: write the email as the
+  token carries it, or name the subject.
+- **Breaking.** Frontmatter over 8 KiB (was 64 KiB) is not parsed; its
+  properties and tags are unknown, so every limit or deny over them matches
+  the note. Parsing 64 KiB of crafted YAML blocked every request for up to a
+  second. Migration: shorten the frontmatter.
 
 ### Changed (breaking)
 
-- `?` in restrictions. A limit or deny using `?` in a `path` or `name`
-  glob, directly or through a named selector, refuses the start: `?`
-  matched one UTF-16 code unit, so `draft-?.md` missed `draft-😀.md`. A
-  0.1 `!` exclusion using `?` no longer converts. Migration: write `*`.
+- `?` in restrictions. A limit or deny using `?` in a `path` or `name` glob,
+  directly or through a named selector, refuses the start: `?` matched one
+  UTF-16 code unit, so `draft-?.md` missed `draft-😀.md`. A 0.1 `!` exclusion
+  using `?` no longer converts. A state 0.4 recorded with such a `?` is
+  refused as not valid. Migration, before upgrading: write `*` (under `not`
+  it restricts less) or `\?` for a literal one, and restart 0.4 with its
+  `ack`; after upgrading, also move `accepted-rules.json` out of `stateDir`.
+- A `path` or `name` glob that is empty, starts with `!` or `#`, or has a `.`
+  or `..` segment once its default-ignorable characters drop refuses the
+  start. Migration: remove those characters.
 - A file or folder whose name starts with `.` once its default-ignorable
-  characters are dropped (`\u200B.obsidian`), or whose name is empty,
-  `.`, `..` or a refused name once they are, is no longer served on any
+  characters are dropped (`\u200B.obsidian`), or whose name is empty, `.`,
+  `..` or a refused name once they are, is no longer served on any
   filesystem. Migration: rename it.
-- Frontmatter between 8 and 64 KiB now has unknown properties and tags,
-  so every limit or deny over them matches the note. Migration: shorten
-  the frontmatter.
 
 ## 0.4.0
 

@@ -106,6 +106,92 @@ read --path <file>` shows which rules decide one call.
    must be on ext4, btrfs or xfs, not `/mnt/c`.
 6. Downgrading to 0.2: remove `http.paths`, which 0.2 refuses as unknown.
 
+### Upgrade from 0.4
+
+0.5 adds start and request refusals; each change is in the 0.5.0 section of
+[CHANGELOG.md](../../../CHANGELOG.md).
+
+First, while 0.4 still runs: in every `limit` and `deny`, named selectors
+included, replace `?` in `path` and `name` globs with `*`, or `\?` for a
+literal question mark. Under `not`, `*` restricts less, so check those
+rules. A 0.1 `!` exclusion using `?` counts too. Then set the `ack` that 0.4
+`dry-run` prints and restart 0.4. 0.5 cannot read a recorded state that
+holds such a `?`: every start fails with `accepted-rules.json: not a valid
+accepted configuration`, whatever the configuration says. If that happens,
+fix the globs, move `<stateDir>/accepted-rules.json` aside, then review and
+ack as for a first start.
+
+Check before restarting: build 0.5 beside the running 0.4 and run its
+`dry-run`, which writes nothing and does not bind the socket:
+
+```sh
+git clone --branch v0.5.0 https://github.com/yoava/gummy-vault-mcp.git ~/gummy-vault-mcp-0.5
+cd ~/gummy-vault-mcp-0.5 && npm ci && npm run build
+node ~/gummy-vault-mcp-0.5/dist/cli.js dry-run --config ~/.config/gummy-vault-mcp/config.yaml
+```
+
+To see which files stop being served, `diff` (the shell command) the output
+of `dry-run`, and of `audit --config <file> --as <principal> --list` for each
+principal, between the two builds.
+
+The configuration 0.4 accepted needs no new `ack`: `dry-run` prints `start
+would accept the access rules`. An edit that widens access needs the `ack`
+it prints, such as removing an origin's slash (step 2). To see what an edit
+widens, `gummy-vault-mcp diff --config <old> <new>`; take the `ack` from
+`dry-run`.
+
+Start refusals; the glob and `socketMode` ones apply to a `--prev-config`
+file too:
+
+1. `http.socketMode` written with a leading zero (`0660`, `0400`): write
+   `0o660`. A `%YAML 1.1` document may keep octal `0660`.
+2. `http.origins` entry with a trailing slash: remove the slash. With
+   `stateDir` or `--prev-config`, then set the `ack` `dry-run` prints.
+3. A second hard link to the configuration, the `--prev-config` file or
+   `<stateDir>/accepted-rules.json`: `find <file> -links +1` prints a file
+   that has one. `find <mount point> -xdev -samefile <file>` lists its
+   names; remove the others.
+4. `audit.file`, `audit.keyFile` and the accepted state file, not created
+   yet, with names that differ only in letter case or Unicode form: rename
+   one.
+5. A `path` or `name` glob that, without its invisible characters (such as
+   U+200B), is empty, starts with `!` or `#`, or has a `.` or `..` segment:
+   remove those characters.
+6. A socket that does not get `http.socketMode` (only `serve` checks this):
+   remove the default ACL on the socket folder (`setfacl -k <folder>`), or
+   put the socket on a local file system.
+
+Refused at request time, with no start error:
+
+1. A path over 32 segments or 4096 bytes, or a segment over 255 bytes,
+   answers "not found"; `list` and `search` skip deeper folders, and a folder
+   holding one is not moved or deleted. From the vault root,
+   `find . -mindepth 33 -not -path '*/.*'` lists what is too deep. Move it up
+   or shorten the names outside the server.
+2. A write is refused when the absolute path plus `/.gitattributes` would
+   exceed 4095 bytes (`create` and `move`: 4062). Use a shorter path.
+3. A name that starts with `.` or is a refused name once its invisible
+   characters are dropped is not served: rename it.
+4. A `limit` or `deny` now matches more spellings of a name (`ẞ` and `ss`,
+   invisible characters): rename the file, or change the rule.
+5. A `limit` keeps actions only for a caller it names by `subject` or by the
+   exact email in the token: write the principal's `email` as the audit log
+   shows it, or name the `subject`. `audit --as <principal>` does not show
+   this.
+6. Frontmatter over 8 KiB is unknown, so every limit or deny over properties
+   or tags matches the note: shorten it.
+7. `create`, `edit` and a `move` to another extension refuse svg, html and
+   other markup, or css, that declares an encoding other than UTF-8: save it
+   as UTF-8 and declare `utf-8`, or remove the declaration.
+8. Office uploads are checked more strictly (CHANGELOG "Office uploads"). If
+   a field whose code was edited with tracking on is refused, accept the
+   changes and upload again.
+9. A request pipelined behind a refusal that closes the connection does not
+   run: send it again.
+
+Downgrading to 0.4: no change is needed; 0.4 reads the configuration and the
+recorded state.
+
 ### Upgrade from 0.3
 
 0.4 adds start and write refusals; each migration is in the 0.4.0 section
@@ -134,6 +220,8 @@ of [CHANGELOG.md](../../../CHANGELOG.md):
    than one git-crypt key).
 7. Downgrading to 0.3: 0.3 refuses `http.socketGroup` as an unknown key, so
    remove it first.
+
+Then continue with "Upgrade from 0.4".
 
 ### Upgrade from 0.1
 
