@@ -269,7 +269,7 @@ export class WriteView {
                 return "unparseable";
               }
               const next = change(text);
-              if (next === "absent" || next === "several") return next;
+              if (typeof next !== "string") return next.refused;
               // The caller's own edit: the reason reveals nothing it did not send.
               const active = activeContent(this.#extension(rel), next, mediaType);
               if (active !== undefined) {
@@ -739,13 +739,18 @@ function undecided(needed: readonly Needed[]): boolean {
   return needed.some(({ judged }) => !judged.final);
 }
 
+/** Why a passage edit found no single place to change; an object, so no text a note may hold reads as a refusal. */
+interface PassageRefusal {
+  readonly refused: "absent" | "several";
+}
+
 /** The text change an edit asks for, or undefined unless exactly one mode is given. */
 function editOf(args: {
   readonly content?: unknown;
   readonly old?: unknown;
   readonly new?: unknown;
   readonly append?: unknown;
-}): ((text: string) => string) | undefined {
+}): ((text: string) => string | PassageRefusal) | undefined {
   const { content, old, append } = args;
   const replacement = args.new;
   const modes = [content !== undefined, old !== undefined || replacement !== undefined, append !== undefined];
@@ -755,8 +760,8 @@ function editOf(args: {
   if (typeof old === "string" && old !== "" && typeof replacement === "string") {
     return (text) => {
       const at = text.indexOf(old);
-      if (at === -1) return "absent";
-      if (text.indexOf(old, at + 1) !== -1) return "several";
+      if (at === -1) return { refused: "absent" };
+      if (text.indexOf(old, at + 1) !== -1) return { refused: "several" };
       return text.slice(0, at) + replacement + text.slice(at + old.length);
     };
   }

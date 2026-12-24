@@ -38,6 +38,9 @@ described in their
 - A file that grows while it is read is read again, not refused as too
   large.
 - A symbolic link as `audit.file` or `audit.keyFile` is refused by name.
+- An `edit` that leaves a note holding only the word `absent` or `several`
+  is written, instead of answering that the old text was not found or
+  occurs more than once.
 - A failed `close()` no longer replaces the refusal of a configuration file.
 - A configuration path with a missing folder reports an unsafe folder above
   it instead of `cannot open`.
