@@ -230,10 +230,12 @@ describe("TASK-006 AC-1 (PRD-001.R9): a platform without an open flag", () => {
     "TASK-006 AC-1: without O_NOCTTY, which only file reads need, dry-run stops naming the flag before reading the vault",
     async () => {
       writeFileSync(join(dir, "vault", "a.md"), "a");
-      const { "dry-run": dryRun } = await commands(["O_NOCTTY"], [["dry-run", "--config", rules]]);
+      const prev = join(dir, "prev.yaml");
+      writeFileSync(prev, readFileSync(rules), { mode: 0o600 });
+      const { "dry-run": dryRun } = await commands(["O_NOCTTY"], [["dry-run", "--config", rules, "--prev-config", prev]]);
       expect(dryRun?.code).toBe(1);
       expect(dryRun?.err.at(-1)).toBe("dry-run: open flag O_NOCTTY is missing on this platform");
-      expect(dryRun?.opens).toEqual([`open ${rules}`]);
+      expect(dryRun?.opens).toEqual([`open ${rules}`, `open ${prev}`]);
     },
   );
 });

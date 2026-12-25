@@ -113,9 +113,12 @@ describe.skipIf(process.platform !== "linux")("TASK-005 AC-3 (PRD-001.R9): the W
     const file = join(base, "config.yaml");
     // Private: a load refuses a group-writable configuration, which the umask may leave (TASK-006 AC-4).
     await writeFile(file, validYaml(root, base, writes), { mode: 0o600 });
+    // Something to compare with: a start with neither stateDir nor --prev-config stops before the vault opens (TASK-043).
+    const prev = join(base, "prev.yaml");
+    await writeFile(prev, validYaml(root, base, writes), { mode: 0o600 });
     const { rootType, calls } = wsl2RootType(types);
     const err: string[] = [];
-    const code = await run(["serve", "--config", file], { out: () => undefined, err: (l) => err.push(l) }, {
+    const code = await run(["serve", "--config", file, "--prev-config", prev], { out: () => undefined, err: (l) => err.push(l) }, {
       wiring: wiringWith(rootType),
       untilStopped: () => Promise.resolve(),
       host: { platform: "linux", wsl: "wsl2" },

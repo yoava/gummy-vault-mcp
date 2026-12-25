@@ -34,4 +34,6 @@ empty case.
 Interim (Claude, fresh context; does not replace Codex): no start without a
 comparison found. One Medium, `examples/uploads.example.yaml` set no
 `stateDir` and so no longer started, and one Low, the upgrade steps promised
-no new `ack`; both fixed. Linux-only suites not run.
+no new `ack`; both fixed. The first Linux run then showed
+three Linux-only tests that still started with neither; they now pass
+`--prev-config`.
