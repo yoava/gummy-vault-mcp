@@ -10,7 +10,7 @@ size: S
 ## Spec
 
 D-03 requires a `files` allowlist and an installed-tarball smoke test
-before any publish; ADR-005 (proposed) decides their form. No publish.
+before any publish; ADR-005 decides their form. No publish.
 
 - AC-1: `package.json` has the `files` allowlist from ADR-005 and a
   `build` that deletes `dist/` first; `private` stays.

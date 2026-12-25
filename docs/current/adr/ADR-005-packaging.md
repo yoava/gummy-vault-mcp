@@ -1,6 +1,6 @@
 # ADR-005 — npm package contents and the tarball smoke test
 
-**Status:** proposed
+**Status:** accepted (2026-12-25)
 
 ## Context
 
