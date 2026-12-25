@@ -30,9 +30,9 @@ license and maintainer as before and no new package or install script.
 
 | Package | Version | Maturity | Security | Risk | License | Lockfile reviewed by |
 | --- | --- | --- | --- | --- | --- | --- |
-| hono (runtime, through the MCP SDK) | 4.13.28 | stable, 2026-12-22, under 7 days: fixes advisories | fixes GHSA-mw99-gmf7-9h45 (high), GHSA-fp85-3h2p-83r3 and GHSA-c3fr-c59r-vjqg (moderate); whole diff read: three files changed in each build, no new network, file, credential or execution reach | see below | MIT | owed: owner |
-| minimatch (dev, through eslint) | 11.0.14 | stable, 2026-12-17, fixes an advisory | fixes GHSA-x3pc-7mcg-p4r2 (moderate); diff searched for new reach, none | lint only, see below | BlueOak-1.0.0 | owed: owner |
-| @isaacs/nonrecursive-glob-match (dev, through minimatch) | 1.1.4 | stable, 2026-12-17, fixes an advisory | fixes GHSA-5r2g-5pfx-4x5m (moderate); diff searched for new reach, none | lint only, see below | BlueOak-1.0.0 | owed: owner |
+| hono (runtime, through the MCP SDK) | 4.13.28 | stable, 2026-12-22, under 7 days: fixes advisories | fixes GHSA-mw99-gmf7-9h45 (high), GHSA-fp85-3h2p-83r3 and GHSA-c3fr-c59r-vjqg (moderate); whole diff read: three files changed in each build, no new network, file, credential or execution reach | see below | MIT | Claude (interim); accepted by the owner 2026-12-25 |
+| minimatch (dev, through eslint) | 11.0.14 | stable, 2026-12-17, fixes an advisory | fixes GHSA-x3pc-7mcg-p4r2 (moderate); diff searched for new reach, none | lint only, see below | BlueOak-1.0.0 | Claude (interim); accepted by the owner 2026-12-25 |
+| @isaacs/nonrecursive-glob-match (dev, through minimatch) | 1.1.4 | stable, 2026-12-17, fixes an advisory | fixes GHSA-5r2g-5pfx-4x5m (moderate); diff searched for new reach, none | lint only, see below | BlueOak-1.0.0 | Claude (interim); accepted by the owner 2026-12-25 |
 
 Reach: loading the MCP SDK's HTTP transport loads one hono file, the
 WebSocket helper. The affected files (`hono-base`, `validator`, `jsx/dom`)
