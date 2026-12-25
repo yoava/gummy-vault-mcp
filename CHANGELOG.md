@@ -65,7 +65,7 @@ are marked, each with its migration; the
 
 ### Security
 
-- Office uploads are checked as Office reads them. A Word field must lie
+- **Breaking.** Office uploads are checked as Office reads them. A Word field must lie
   within one scope (any element Word may drop, keep whole or refill)
   and one tracked change or none, its code text alone in
   WordprocessingML; a formula holds text or elements, not both; a formula naming another workbook
@@ -73,8 +73,9 @@ are marked, each with its migration; the
   refuses; and an XML part
   must be one root element whose elements nest. A file that passed an
   earlier release could load content from outside it when opened in
-  Office. A field whose code was edited with tracking on is now refused
-  until the changes are accepted.
+  Office. Migration: accept the tracked changes of a field whose code was
+  edited with tracking on, and remove links to other workbooks and mail
+  merge data, then upload again.
 - **Breaking.** A `create` or `edit` of a note git-crypt covers is refused
   unless the same filter covers the hidden temporary file the content is
   first written to, or git ignores that file. Before, the file was named

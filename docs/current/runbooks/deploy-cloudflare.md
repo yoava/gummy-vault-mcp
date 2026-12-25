@@ -197,10 +197,22 @@ Refused at request time, with no start error:
 9. A request pipelined behind a refusal that closes the connection does not
    run: send it again.
 
-Before the upgrade, copy the configuration and
-`<stateDir>/accepted-rules.json`. To go back to 0.4, stop the server and
-restore both: an old configuration alone needs an `ack` wherever it is wider
-than what 0.5 recorded.
+Then switch. Several servers that share the installed folder switch
+together, so run the checks above on each configuration first:
+
+```sh
+cp -p ~/.config/gummy-vault-mcp/config.yaml ~/.config/gummy-vault-mcp/config.yaml.0.4
+cp -p <stateDir>/accepted-rules.json <stateDir>/accepted-rules.json.0.4
+systemctl --user stop gummy-vault-mcp
+mv ~/gummy-vault-mcp ~/gummy-vault-mcp-0.4
+mv ~/gummy-vault-mcp-0.5 ~/gummy-vault-mcp
+systemctl --user start gummy-vault-mcp
+systemctl --user status gummy-vault-mcp
+```
+
+To go back to 0.4, stop the server, swap the two folders back, restore both
+copied files and start it: an old configuration alone needs an `ack`
+wherever it is wider than what 0.5 recorded.
 
 ### Upgrade from 0.3
 
