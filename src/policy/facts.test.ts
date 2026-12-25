@@ -1170,32 +1170,59 @@ describe("TASK-022: both ends of a move or delete, as git sees them", () => {
 
 describe("TASK-026 AC-3: the git-crypt mention scan past PATH_MAX", () => {
   /**
-   * Makes `depth` nested folders named `segment` under `dir` by relative steps, so no absolute path is ever named; `inner` runs in the deepest.
-   * `cd -P` changes directory by the relative name: dash's logical `cd` names the whole path and fails past PATH_MAX.
+   * Runs `script` in one Node process standing in `dir`, with `s` the folder name and `n` the depth. Past PATH_MAX a shell's `cd`
+   * finds its place by reading every parent, the temporary folder included: over 100,000 entries there took a chain past 10 s.
+   * `process.chdir` with a relative name asks for no place.
    */
-  const chain = (dir: string, segment: string, depth: number, inner: string): void => {
-    const steps = Array.from({ length: depth }, () => `mkdir ${segment} && cd -P ${segment}`).join(" && ");
-    execFileSync("/bin/sh", ["-c", `cd "$1" && ${steps} && ${inner}`, "sh", dir]);
+  const relatively = (dir: string, segment: string, depth: number, script: string): void => {
+    const setup = `const fs = require("node:fs"); const [s, d] = process.argv.slice(1); const n = Number(d);`;
+    execFileSync(process.execPath, ["-e", `${setup} ${script}`, "--", segment, String(depth)], { cwd: dir });
   };
-  /** Removes a chain made by `chain`, one level at a time from the top, through relative paths only. */
-  const unchain = (dir: string, segment: string): void => {
-    const s = segment;
-    execFileSync("/bin/sh", ["-c", `cd "$1" && while [ -d ${s} ]; do if [ -d ${s}/${s} ]; then mv ${s}/${s} t && rm -f ${s}/.gitattributes && rmdir ${s} && mv t ${s}; else rm -f ${s}/.gitattributes && rmdir ${s}; fi; done`, "sh", dir]);
+  /** Makes `depth` nested folders named `segment` under `dir`, so no absolute path is ever named; `inner` runs in the deepest. */
+  const chain = (dir: string, segment: string, depth: number, inner: string): void => {
+    relatively(dir, segment, depth, `for (let i = 0; i < n; i += 1) { fs.mkdirSync(s); process.chdir(s); } ${inner}`);
+  };
+  /** Removes a chain made by `chain`, however much of it exists, from the deepest folder up. */
+  const unchain = (dir: string, segment: string, depth: number): void => {
+    relatively(
+      dir,
+      segment,
+      depth,
+      `let at = 0; while (at < n && fs.existsSync(s)) { process.chdir(s); at += 1; }
+       for (; at > 0; at -= 1) { fs.rmSync(".gitattributes", { force: true }); process.chdir(".."); fs.rmdirSync(s); }`,
+    );
   };
 
-  it("TASK-026 AC-3: a folder too long to open by name is skipped, as the resolver serves nothing there", async () => {
-    const dir = await freshDir("past-path-max");
-    const segment = "c".repeat(203);
-    // 20 segments: a path parseRel accepts (4079 bytes), whose absolute form passes PATH_MAX on Linux and macOS.
-    try {
-      chain(dir, segment, 20, "printf '* filter=git-crypt\\n' > .gitattributes");
+  const SEGMENT = "c".repeat(203);
+  /**
+   * A vault for the enclosing describe with a chain of 20 segments: a path parseRel accepts (4079 bytes), whose absolute form
+   * passes PATH_MAX on Linux and macOS. Returns a getter for its path.
+   */
+  const deepVault = (name: string, inner: string): (() => string) => {
+    let dir: string | undefined;
+    beforeAll(async () => {
+      dir = await freshDir(name);
+      chain(dir, SEGMENT, 20, inner);
+    });
+    afterAll(() => {
+      if (dir !== undefined) unchain(dir, SEGMENT, 20);
+    });
+    return () => {
+      if (dir === undefined) throw new Error("the vault is not built yet");
+      return dir;
+    };
+  };
+
+  describe("with a .gitattributes past PATH_MAX", () => {
+    const vault = deepVault("past-path-max", `fs.writeFileSync(".gitattributes", "* filter=git-crypt\\n");`);
+
+    it("TASK-026 AC-3: a folder too long to open by name is skipped, as the resolver serves nothing there", async () => {
+      const dir = vault();
       expect(Buffer.byteLength(dir) + 1 + 20 * 204 - 1).toBeGreaterThan(4095);
       const store = new FactStore({ root: dir, maxContentBytes: BOUND, git: scratch.git, now: later });
       expect(await store.coverage(["a.md"])).toEqual({ covered: new Map([["a.md", false]]), probeError: undefined });
       expect(await store.probe()).toBeUndefined();
-    } finally {
-      unchain(dir, segment);
-    }
+    });
   });
 
   /** The longest absolute path the kernel stats by name: PATH_MAX less its NUL. */
@@ -1247,18 +1274,15 @@ describe("TASK-026 AC-3: the git-crypt mention scan past PATH_MAX", () => {
     }
   });
 
-  it("TASK-031: in a vault outside git, a path whose folders are too long to open by name is answered with the rest", async () => {
-    const dir = await freshDir("past-path-max-batch");
-    const segment = "c".repeat(203);
-    const deep = `${Array.from({ length: 20 }, () => segment).join("/")}/a.md`;
-    try {
-      chain(dir, segment, 20, "true");
-      const store = new FactStore({ root: dir, maxContentBytes: BOUND, git: scratch.git, now: later });
+  describe("with empty folders past PATH_MAX", () => {
+    const vault = deepVault("past-path-max-batch", "");
+
+    it("TASK-031: in a vault outside git, a path whose folders are too long to open by name is answered with the rest", async () => {
+      const deep = `${Array.from({ length: 20 }, () => SEGMENT).join("/")}/a.md`;
+      const store = new FactStore({ root: vault(), maxContentBytes: BOUND, git: scratch.git, now: later });
       expect(await store.coverage(["a.md"])).toEqual({ covered: new Map([["a.md", false]]), probeError: undefined });
       // The scan skips a .gitattributes there, so the freshness check treats it as absent too, rather than failing the batch.
       expect(await store.coverage(["a.md", deep])).toEqual({ covered: new Map([["a.md", false], [deep, false]]), probeError: undefined });
-    } finally {
-      unchain(dir, segment);
-    }
+    });
   });
 });
