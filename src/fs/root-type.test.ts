@@ -45,6 +45,16 @@ describe("TASK-005 AC-3 (PRD-001.R9): the WSL root allowlist", () => {
     }
   });
 
+  it("TASK-047 AC-2: under WSL a root whose filesystem type cannot be read is never allowed", async () => {
+    for (const wsl of ["wsl2", "unknown"] as const) {
+      const rootType = rootTypeCheck(
+        () => ({ platform: "linux", wsl }),
+        () => Promise.reject(new Error("EIO: i/o error, statfs")),
+      );
+      await expect(rootType("/vault")).rejects.toThrow("EIO");
+    }
+  });
+
   it("TASK-005 AC-3: native Linux is unchanged: no statfs, any type", async () => {
     const { rootType, calls } = check("none", V9FS);
     expect(await rootType("/vault")).toBeUndefined();

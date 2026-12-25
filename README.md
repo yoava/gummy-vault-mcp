@@ -108,7 +108,7 @@ The server has one mode, HTTP, and no optional modules.
 - **Reads:** its YAML configuration file; the audit HMAC key file; files
   under the configured root, only through its path resolver, and only those
   of a configured type outside dot folders; the last accepted configuration
-  in `stateDir`. It never follows a symlink. On every platform it refuses a
+  in `stateDir`. It never follows a symlink inside the root. On every platform it refuses a
   path segment that starts with `..` (a macOS resource fork), holds `:`,
   ends in a dot or space, is a Windows device name with or without an
   extension, spaces before its dot included (`CON`, `NUL.md`, `NUL .md`,
@@ -658,12 +658,14 @@ Fix the others with `chmod go-w` on that folder, or make it sticky. Fix a
 configuration that others could write by replacing it, not by `chmod`
 alone: write a new file with mode 600, then `mv` it over the old one. A
 write handle opened before the `chmod` stays open and still writes.
-The configuration, `--prev-config`, `audit.file`, `audit.keyFile` and the
-accepted state file under `stateDir` must be five distinct files; a start
-given two that coincide, by their real location or their device and inode (a
-hard link, another spelling on a case-insensitive volume), exits 1 naming
-both. Files that do not exist yet are refused when their names differ only
-in letter case or Unicode form below the nearest existing folder. The
+Those of the configuration, `--prev-config`, `audit.file`, `audit.keyFile`
+and the accepted state file under `stateDir` that a start uses must be
+distinct files; two that coincide, by their real location or their device
+and inode (another spelling on a case-insensitive volume, the log and key
+hard-linked), exit 1 naming both. A second hard link to the configuration
+or `--prev-config` is refused first, naming that file. Files that do not
+exist yet are refused when their names differ only in letter case or
+Unicode form below the nearest existing folder. The
 check runs at start; a change between it and the open is not covered. A
 path in the configuration must be absolute, and `..` after a folder that
 does not exist is refused; the configuration's own filename on the command
@@ -757,8 +759,8 @@ documents every option. Access is set by rules
   with `grpid` or `bsdgroups` always gives the folder's, and the start then
   refuses after the bind). ACLs on the socket folder are not checked and
   must not be set: a default ACL can give another group access to the
-  socket while its group and mode look right. A start refuses, naming both groups,
-  when that is not the configured group, when the name does not resolve,
+  socket while its group and mode look right. A start refuses when the
+  socket would get another group, naming both, when the name does not resolve,
   and when the key is set with `host` and `port`; it checks again after
   the bind, where the path must still be a socket with that group, and
   removes a socket that got another. `dry-run`,

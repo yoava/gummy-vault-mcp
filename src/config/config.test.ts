@@ -244,6 +244,9 @@ describe("configuration file", () => {
     await expect(access(join(base, "audit.jsonl"))).rejects.toThrow();
     await expect(access(join(base, "audit.key"))).rejects.toThrow();
     expect((await loadConfig(path, statIdentity, wsl2RootType([EXT4]).rootType)).root).toBe(vault);
+    // TASK-047 AC-2: a lookup that fails refuses the load too.
+    const unreadable = (): Promise<never> => Promise.reject(new Error("EIO: i/o error, statfs"));
+    await expect(loadConfig(path, statIdentity, unreadable)).rejects.toThrow("EIO");
   });
 
   it("PRD-001.R9: refuses a missing root, a missing file and invalid UTF-8", async () => {
@@ -1295,6 +1298,15 @@ describe("TASK-017 AC-1, AC-2 (PRD-001.R22, PRD-001.R9): the socket's folder is 
   it("TASK-017 AC-1: a setgid folder that is not group writable passes", async () => {
     const dir = await folder("run", 0o2750);
     expect(await load(join(dir, "mcp.sock"))).toEqual([]);
+  });
+
+  it("TASK-047 AC-1: a socket inside the vault root is refused, directly, in a folder of it and through a link", async () => {
+    const vault = join(base, "vault");
+    await mkdir(join(vault, "run"), { mode: 0o700 });
+    await symlink(join(vault, "run"), join(base, "link"));
+    for (const dir of [vault, join(vault, "run"), join(base, "link")]) {
+      expect(await load(join(dir, "mcp.sock")), dir).toEqual(["http.socket: must be outside root"]);
+    }
   });
 
   it("TASK-017 AC-1: a missing socket folder is refused at load, even under a sticky folder", async () => {

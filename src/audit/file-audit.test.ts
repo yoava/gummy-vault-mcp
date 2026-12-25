@@ -315,6 +315,8 @@ describe("TASK-015 (PRD-001.R9, R47): every folder on the audit key's path is ju
     const missing = join(base, "absent");
     const log = join(missing, "audit.jsonl");
     await expect(openFileAudit({ file: log, keyFile, root: ROOT })).rejects.toThrow(`audit log ${log}: folder ${missing} does not exist; create it`);
+    const key = join(missing, "audit.key");
+    await expect(openFileAudit({ file: join(base, "audit.jsonl"), keyFile: key, root: ROOT })).rejects.toThrow(`audit key ${key}: folder ${missing} does not exist; create it`);
   });
 
   it("TASK-015 AC-2: the key is created and read in the real folder that was judged, not the path resolved again", async () => {
