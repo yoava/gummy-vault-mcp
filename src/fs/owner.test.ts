@@ -33,4 +33,17 @@ describe("requireOwner", () => {
       requireOwner(stats(0, 0o040755), "d", 0o022, "writable", "user or root");
     }).not.toThrow();
   });
+
+  it("TASK-050 AC-1: names the namespace, not a chown, for a folder whose owner a user namespace without root hides", () => {
+    const unit = `${String(me)} ${String(me)} 1\n`;
+    const judge = (uid: number, owners: "user" | "user or root", map: string | undefined) => () => {
+      requireOwner(stats(uid, 0o040755), "d", 0o022, "writable", owners, () => map);
+    };
+    expect(judge(65534, "user or root", unit)).toThrow(/^d has an owner this process cannot see, .*user namespace does not map root; .*PrivateTmp.*do not chown the folder$/);
+    const chown = "d is not owned by the server's user or root; chown it to that user";
+    expect(judge(65534, "user or root", "0 0 4294967295\n")).toThrow(chown);
+    expect(judge(65534, "user or root", undefined)).toThrow(chown);
+    expect(judge(65534, "user", unit)).toThrow("d is not owned by the server's user; chown it to that user");
+    expect(judge(me, "user or root", unit)).not.toThrow();
+  });
 });

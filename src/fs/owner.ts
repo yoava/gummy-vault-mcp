@@ -1,5 +1,7 @@
 import type { Stats } from "node:fs";
 
+import { mapsUid, readUidMap } from "./user-namespace.js";
+
 /** Mode bits that let group or other change a file the server trusts. */
 export const GROUP_OTHER_WRITE = 0o022;
 
@@ -14,9 +16,17 @@ export type Owners = "user" | "user or root";
 /**
  * Refuses a file or folder not owned by one of `owners`, or with any of
  * `bits` set in its mode; `problem` names what those bits allow and the fix.
+ * In a user namespace without root (`uidMap`), root's folder is refused too:
+ * it looks the same as a stranger's.
  */
-export function requireOwner(stat: Stats, what: string, bits: number, problem: string, owners: Owners = "user"): void {
+export function requireOwner(stat: Stats, what: string, bits: number, problem: string, owners: Owners = "user", uidMap: () => string | undefined = readUidMap): void {
   if (stat.uid !== process.getuid?.() && !(owners === "user or root" && stat.uid === 0)) {
+    const map = owners === "user or root" ? uidMap() : undefined;
+    if (!mapsUid(map, 0) && !mapsUid(map, stat.uid)) {
+      throw new Error(
+        `${what} has an owner this process cannot see, because its user namespace does not map root; in a systemd user unit, remove PrivateTmp, ProtectSystem, ProtectHome, ReadOnlyPaths and other options that set one up, and do not chown the folder`,
+      );
+    }
     throw new Error(`${what} is not owned by the server's ${owners}; chown it to that user`);
   }
   if ((stat.mode & bits) !== 0) {
