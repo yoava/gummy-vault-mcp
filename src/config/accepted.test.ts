@@ -246,9 +246,9 @@ describe("TASK-015 (PRD-001.R9, R47): every folder above stateDir is judged", ()
       (at: string): FolderStat =>
       async (path) =>
         Object.assign(await lstat(path), path === at ? { uid: other } : {});
-    await expect(readAccepted(link, ownedBy(sticky))).rejects.toThrow(`${link}: folder ${sticky} on its path is not owned by the server's user or root; chown it to that user`);
-    await expect(writeAccepted(link, accepted, ownedBy(sticky))).rejects.toThrow(`${link}: folder ${sticky} on its path is not owned by the server's user or root; chown it to that user`);
-    await expect(readAccepted(link, ownedBy(link))).rejects.toThrow(`${link}: symbolic link ${link} on its path is not owned by the server's user or root; chown it to that user`);
+    await expect(readAccepted(link, ownedBy(sticky))).rejects.toThrow(`${link}: folder ${sticky} on its path is not owned by the server's user or root; chown it to that user, but never a system folder such as /home`);
+    await expect(writeAccepted(link, accepted, ownedBy(sticky))).rejects.toThrow(`${link}: folder ${sticky} on its path is not owned by the server's user or root; chown it to that user, but never a system folder such as /home`);
+    await expect(readAccepted(link, ownedBy(link))).rejects.toThrow(`${link}: symbolic link ${link} on its path is not owned by the server's user or root; chown it to that user, but never a system folder such as /home`);
     await expect(readAccepted(link, ownedBy(real))).rejects.toThrow(`${link} is not owned by the server's user; chown it to that user`);
   });
 

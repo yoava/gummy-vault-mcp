@@ -804,7 +804,7 @@ describe("TASK-006 AC-4 (PRD-001.R9, R47): the configuration file's owner and mo
       async (folder) =>
         Object.assign(await lstat(folder), { uid });
     const load = (uid: number) => problemsOfLoad(loadConfig(path, statIdentity, hostRootType, descriptorStat, folderOwnedBy(uid)));
-    expect(await load(me === 0 ? 1 : me + 1)).toEqual([`${path}: its folder ${base} is not owned by the server's user or root; chown it to that user`]);
+    expect(await load(me === 0 ? 1 : me + 1)).toEqual([`${path}: its folder ${base} is not owned by the server's user or root; chown it to that user, but never a system folder such as /home`]);
     expect(await load(me)).toBe("loaded");
     expect(await load(0)).toBe("loaded");
   });
@@ -889,7 +889,7 @@ describe("TASK-006 AC-4 (PRD-001.R9, R47): the configuration file's owner and mo
     const me = process.getuid?.() ?? 0;
     const stickyOwnedBy: FolderStat = async (path) => Object.assign(await lstat(path), path === sticky ? { uid: me === 0 ? 1 : me + 1 } : {});
     expect(await problemsOfLoad(loadConfig(file, statIdentity, hostRootType, descriptorStat, stickyOwnedBy))).toEqual([
-      `${file}: folder ${sticky} on its path is not owned by the server's user or root; chown it to that user`,
+      `${file}: folder ${sticky} on its path is not owned by the server's user or root; chown it to that user, but never a system folder such as /home`,
     ]);
   });
 
@@ -904,7 +904,7 @@ describe("TASK-006 AC-4 (PRD-001.R9, R47): the configuration file's owner and mo
     const me = process.getuid?.() ?? 0;
     const linkOwnedBy: FolderStat = async (path) => Object.assign(await lstat(path), path === link ? { uid: me === 0 ? 1 : me + 1 } : {});
     expect(await problemsOfLoad(loadConfig(file, statIdentity, hostRootType, descriptorStat, linkOwnedBy))).toEqual([
-      `${file}: symbolic link ${link} on its path is not owned by the server's user or root; chown it to that user`,
+      `${file}: symbolic link ${link} on its path is not owned by the server's user or root; chown it to that user, but never a system folder such as /home`,
     ]);
   });
 

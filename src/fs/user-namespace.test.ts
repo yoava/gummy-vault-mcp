@@ -17,8 +17,8 @@ describe("mapsUid", () => {
     expect([0, 1, 65534, 65536, 65537].map((uid) => mapsUid(ROOTLESS_CONTAINER, uid))).toEqual([true, true, true, true, false]);
   });
 
-  it("TASK-050 AC-1: takes a platform without a map as one without namespaces", () => {
-    expect(mapsUid(undefined, 0)).toBe(true);
+  it("TASK-050 AC-1: sees no namespace without a map, or in one it cannot read whole", () => {
+    for (const map of [undefined, "", "\n", "garbage\n", "1000 1000\n", "-1 0 5\n", `${USER_UNIT}garbage\n`]) expect(mapsUid(map, 0)).toBe(true);
   });
 });
 
@@ -26,6 +26,7 @@ describe("the runbook's user unit", () => {
   it("TASK-050 AC-3: sets no option beyond those a start under systemd was checked with", () => {
     const runbook = readFileSync("docs/current/runbooks/deploy-cloudflare.md", "utf8");
     const service = /^\[Service\]\n([^[]*)/m.exec(runbook)?.[1] ?? "";
-    expect(service.split("\n").flatMap((line) => /^(\w+)=/.exec(line)?.[1] ?? [])).toEqual(["ExecStart", "Restart", "NoNewPrivileges", "UMask"]);
+    const options = service.split("\n").flatMap((line) => /^\s*(\w+)\s*=/.exec(line)?.[1] ?? []);
+    expect(new Set(options)).toEqual(new Set(["ExecStart", "Restart", "NoNewPrivileges", "UMask"]));
   });
 });

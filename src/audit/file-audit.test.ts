@@ -293,7 +293,7 @@ describe("TASK-015 (PRD-001.R9, R47): every folder on the audit key's path is ju
       async (path) =>
         Object.assign(await lstat(path), path === keys ? { uid } : {});
     await expect(openFileAudit({ file, keyFile: key, root: ROOT, folderStat: ownedBy(me === 0 ? 1 : me + 1) })).rejects.toThrow(
-      `audit key ${key}: its folder ${keys} is not owned by the server's user or root; chown it to that user`,
+      `audit key ${key}: its folder ${keys} is not owned by the server's user or root; chown it to that user, but never a system folder such as /home`,
     );
     const audit = await openFileAudit({ file, keyFile: key, root: ROOT, folderStat: ownedBy(0) });
     await audit.close();
@@ -381,7 +381,7 @@ describe("TASK-016 AC-2 (PRD-001.R9, R47): every folder on the audit log's path 
       async (path) =>
         Object.assign(await lstat(path), path === logs ? { uid } : {});
     await expect(openFileAudit({ file: log, keyFile, root: ROOT, folderStat: ownedBy(me === 0 ? 1 : me + 1) })).rejects.toThrow(
-      `audit log ${log}: its folder ${logs} is not owned by the server's user or root; chown it to that user`,
+      `audit log ${log}: its folder ${logs} is not owned by the server's user or root; chown it to that user, but never a system folder such as /home`,
     );
     const audit = await openFileAudit({ file: log, keyFile, root: ROOT, folderStat: ownedBy(0) });
     await audit.close();

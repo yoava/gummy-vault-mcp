@@ -12,12 +12,15 @@ export function readUidMap(): string | undefined {
 /**
  * Whether the namespace `uidMap` describes knows `uid`. Every owner it does
  * not know, root or a stranger, shows as the same overflow id (nobody), so
- * the two cannot be told apart. No map means no namespace.
+ * the two cannot be told apart. Without a map, or with one that does not read
+ * as one, nothing shows a namespace, so every id counts as known.
  */
 export function mapsUid(uidMap: string | undefined, uid: number): boolean {
-  if (uidMap === undefined) return true;
-  return uidMap.split("\n").some((line) => {
-    const [first, , count] = line.trim().split(/\s+/).map(Number);
-    return first !== undefined && count !== undefined && uid >= first && uid < first + count;
+  const lines = (uidMap ?? "").split("\n").filter((line) => line.trim() !== "");
+  const ranges = lines.flatMap((line) => {
+    const [, first, count] = /^\s*(\d+)\s+\d+\s+(\d+)\s*$/.exec(line) ?? [];
+    return first === undefined || count === undefined ? [] : [{ first: Number(first), count: Number(count) }];
   });
+  if (ranges.length === 0 || ranges.length < lines.length) return true;
+  return ranges.some(({ first, count }) => uid >= first && uid < first + count);
 }

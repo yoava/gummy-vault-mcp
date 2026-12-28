@@ -321,11 +321,12 @@ Node version, so keep that at 26.15.0 and restart the unit after changing it.
 Keep the audit log and key file under `~/.local/state/gummy-vault-mcp/`,
 outside the vault root.
 
-Add no sandbox option such as `PrivateTmp`, `PrivateUsers`, `ProtectSystem`,
-`ProtectHome`, `ProtectKernelTunables` or `ReadOnlyPaths` to this user unit.
-There systemd sets up a user namespace that maps only your own user, so
-`/home` shows as owned by `nobody` and the server refuses to start: it
-cannot tell root's folder from a stranger's. Do not `chown` `/home`.
+Do not add `PrivateTmp`, `PrivateUsers`, `ProtectSystem`, `ProtectHome`,
+`ProtectKernelTunables` or `ReadOnlyPaths` to this user unit. For these,
+systemd gives a user unit of anyone but root a user namespace that maps only
+that user, so `/home` shows as owned by `nobody` and the server refuses to
+start: it cannot tell root's folder from a stranger's. Options that need no
+such namespace, like `NoNewPrivileges`, are fine. Do not `chown` `/home`.
 
 ## 4. Tunnel
 
@@ -422,7 +423,7 @@ the new ack and restart.
 
 | Symptom | Audit `reason` | Fix |
 | --- | --- | --- |
-| no start: "has an owner this process cannot see", or before 0.5 "folder /home on its path is not owned by the server's user or root" under systemd | none | remove the sandbox options section 3 names from the user unit |
+| no start: "has an owner this process cannot see", or "folder /home on its path is not owned by the server's user or root", under systemd | none | remove the options section 3 names from the user unit |
 | 401 from the origin | `bad-audience` | `cloudflare.audience` must equal the application's AUD tag |
 | 401 from the origin | `bad-issuer` | `cloudflare.teamDomain` must be exactly `https://<team>.cloudflareaccess.com` |
 | 401 from the origin | `missing-assertion` | the request bypassed Access; check the tunnel hostname and policy |

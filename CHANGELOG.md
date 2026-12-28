@@ -36,9 +36,11 @@ are marked, each with its migration; the
 - `npm run build` deletes `dist/` first.
 - The refusals of an out-of-range `http.socketMode` and of a missing
   `stateDir` written with a trailing slash name the fix.
-- A start under a systemd user unit with a sandbox option such as
-  `PrivateTmp` or `ProtectSystem` is still refused, but names those options
-  instead of advising a `chown` of `/home`. The runbook warns of them.
+- A start under a non-root user's systemd user unit with an option that sets
+  up a user namespace, such as `PrivateTmp` or `ProtectSystem`, is still
+  refused, but names those options instead of advising a `chown` of `/home`.
+  The runbook warns of them. Where a folder may be root's, the advice to
+  `chown` it now excepts system folders.
 
 ### Fixed
 

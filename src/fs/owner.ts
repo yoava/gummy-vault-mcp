@@ -24,10 +24,12 @@ export function requireOwner(stat: Stats, what: string, bits: number, problem: s
     const map = owners === "user or root" ? uidMap() : undefined;
     if (!mapsUid(map, 0) && !mapsUid(map, stat.uid)) {
       throw new Error(
-        `${what} has an owner this process cannot see, because its user namespace does not map root; in a systemd user unit, remove PrivateTmp, ProtectSystem, ProtectHome, ReadOnlyPaths and other options that set one up, and do not chown the folder`,
+        `${what} has an owner this process cannot see, because its user namespace maps neither root nor that owner; if this is a systemd user unit, remove PrivateTmp, ProtectSystem, ProtectHome, ReadOnlyPaths and other options that set one up; never chown a system folder such as /home`,
       );
     }
-    throw new Error(`${what} is not owned by the server's ${owners}; chown it to that user`);
+    // The map can be unreadable, and a container's can hide the host's root, so this advice too spares system folders.
+    const spare = owners === "user or root" ? ", but never a system folder such as /home" : "";
+    throw new Error(`${what} is not owned by the server's ${owners}; chown it to that user${spare}`);
   }
   if ((stat.mode & bits) !== 0) {
     throw new Error(`${what} is ${problem}`);
