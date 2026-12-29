@@ -483,8 +483,8 @@ function typeOf(value: unknown): string {
  * Every listed frontmatter key must hold the listed value. A listed key
  * names every frontmatter key that folds as it does, so no spelling escapes
  * a restriction; any of them holding the value is true. Values compare
- * typed, strings in their exact form (R62): an absent key is false, a value
- * of another type is unknown.
+ * typed: an absent key is false; a value of another type, or text that
+ * differs only in its spelling (R62), is unknown.
  */
 function propertySelector(value: unknown, where: string, problems: string[]): Selector | undefined {
   if (!isRecord(value) || Object.keys(value).length === 0) {
@@ -515,7 +515,7 @@ function propertySelector(value: unknown, where: string, problems: string[]): Se
           or(
             [...properties]
               .filter(([actualKey]) => fold(actualKey) === key)
-              .map(([, actual]): Tri => (typeOf(actual) === typeOf(expected) ? comparable(actual) === comparable(expected) : undefined)),
+              .map(([, actual]): Tri => (sameValue(actual, expected))),
           ),
         ),
       );
@@ -527,9 +527,21 @@ function propertySelector(value: unknown, where: string, problems: string[]): Se
   };
 }
 
-/** A property value as it is compared: a string in its exact form, anything else as it is. */
-function comparable(value: unknown): unknown {
-  return typeof value === "string" ? exactForm(value) : value;
+/**
+ * Text equal but for Unicode form or an emoji variation selector is unknown,
+ * not true: a restriction then applies whether it names the value or, under
+ * `not`, spares it, so neither spelling escapes and none loosens a rule.
+ */
+function sameValue(actual: unknown, expected: Scalar): Tri {
+  if (typeOf(actual) !== typeOf(expected)) return undefined;
+  if (actual === expected) return true;
+  if (typeof actual !== "string" || typeof expected !== "string") return false;
+  return spelled(actual) === spelled(expected) ? undefined : false;
+}
+
+/** Text without variation selectors, then in NFC: a selector between a letter and its accent would stop them composing. */
+function spelled(text: string): string {
+  return text.replace(/[\uFE0E\uFE0F]/gu, "").normalize("NFC");
 }
 
 /**
