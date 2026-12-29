@@ -483,7 +483,8 @@ function typeOf(value: unknown): string {
  * Every listed frontmatter key must hold the listed value. A listed key
  * names every frontmatter key that folds as it does, so no spelling escapes
  * a restriction; any of them holding the value is true. Values compare
- * typed: an absent key is false, a value of another type is unknown.
+ * typed, strings in their exact form (R62): an absent key is false, a value
+ * of another type is unknown.
  */
 function propertySelector(value: unknown, where: string, problems: string[]): Selector | undefined {
   if (!isRecord(value) || Object.keys(value).length === 0) {
@@ -514,7 +515,7 @@ function propertySelector(value: unknown, where: string, problems: string[]): Se
           or(
             [...properties]
               .filter(([actualKey]) => fold(actualKey) === key)
-              .map(([, actual]): Tri => (typeOf(actual) === typeOf(expected) ? actual === expected : undefined)),
+              .map(([, actual]): Tri => (typeOf(actual) === typeOf(expected) ? comparable(actual) === comparable(expected) : undefined)),
           ),
         ),
       );
@@ -524,6 +525,11 @@ function propertySelector(value: unknown, where: string, problems: string[]): Se
     uses: new Set(["property"]),
     properties: new Set(wanted.map(([key]) => key)),
   };
+}
+
+/** A property value as it is compared: a string in its exact form, anything else as it is. */
+function comparable(value: unknown): unknown {
+  return typeof value === "string" ? exactForm(value) : value;
 }
 
 /**

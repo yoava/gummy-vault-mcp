@@ -99,6 +99,14 @@ describe("PRD-001.R62: path and name selectors", () => {
     expect(both({ name: ["*❤*"] }, facts("a/❤️.md"))).toEqual([true, true]);
   });
 
+  it("TASK-051 AC-2 (PRD-001.R62): a property value matches with or without a variation selector and in either Unicode form", () => {
+    for (const [rule, note] of [["❤\uFE0F", "❤"], ["❤", "❤\uFE0F"], ["caf\u00E9", "cafe\u0301"], ["cafe\u0301", "caf\u00E9"]] as const) {
+      expect(both({ property: { mood: rule } }, facts("a.md", { properties: props({ mood: note }) })), rule).toEqual([true, true]);
+    }
+    expect(both({ property: { mood: "❤" } }, facts("a.md", { properties: props({ mood: "☺" }) }))).toEqual([false, false]);
+    expect(both({ property: { mood: "Low" } }, facts("a.md", { properties: props({ mood: "low" }) }))).toEqual([false, false]);
+  });
+
   it("PRD-001.R5: a name selector tests only the final segment", () => {
     expect(both({ name: ["*sensitive*"] }, facts("sensitive/x.md"))).toEqual([false, false]);
     expect(both({ name: ["*sensitive*"] }, facts("sensitive/"))).toEqual([true, true]);
