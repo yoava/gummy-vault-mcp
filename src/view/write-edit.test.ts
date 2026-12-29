@@ -63,3 +63,31 @@ describe("PRD-001.R36: an edit's result is text, whatever it reads", () => {
     expect(note()).toBe("one two two");
   });
 });
+
+describe("TASK-051 AC-1 (PRD-001.R34, PRD-001.R57): text UTF-8 cannot hold is refused, never stored damaged", () => {
+  const [high, low] = ["\uD83D", "\uDE00"];
+
+  it.each([
+    { content: `x${high}` },
+    { append: low },
+    { old: "x", new: high },
+    { old: high, new: "" },
+  ])("an edit with a lone surrogate is refused and audited: %j", async (change) => {
+    const { writes, audit, revision, note } = setup(`x${high}${low}`);
+    expect(await writes.edit(alice, { path: "a.md", revision, ...change })).toEqual({ ok: false, outcome: "invalid", message: "invalid arguments" });
+    expect(note()).toBe(`x${high}${low}`);
+    expect(audit.records).toMatchObject([{ outcome: "invalid", reason: "invalid-edit" }]);
+  });
+
+  it("a create with a lone surrogate is refused before the writer", async () => {
+    const { writes, audit } = setup("");
+    expect(await writes.create(alice, { path: "b.md", content: `x${low}` })).toEqual({ ok: false, outcome: "invalid", message: "invalid arguments" });
+    expect(audit.records).toMatchObject([{ outcome: "invalid", reason: "invalid-content" }]);
+  });
+
+  it("a whole emoji is written", async () => {
+    const { writes, revision, note } = setup("x");
+    expect(await writes.edit(alice, { path: "a.md", revision, append: `${high}${low}` })).toMatchObject({ ok: true });
+    expect(note()).toBe(`x${high}${low}`);
+  });
+});

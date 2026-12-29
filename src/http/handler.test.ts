@@ -61,7 +61,7 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function post(body: string): Promise<{ status: number; body: string }> {
+function post(body: string | Buffer): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const req = request(
       {
@@ -137,6 +137,13 @@ describe("TASK-025 AC-1 (PRD-001.R19): a call no tool handles is audited", () =>
     expect((await post("{not json")).status).toBe(400);
     expect((await post(JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "ping" }]))).status).toBe(400);
     expect(audit.records).toStrictEqual([refusal("bad-request"), refusal("bad-request")]);
+  });
+
+  it("TASK-051 AC-1: a body that is not valid UTF-8 is refused and audited", async () => {
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "no-such-tool", arguments: { a: "caf\u00E9" } } });
+    expect((await post(Buffer.from(body, "latin1"))).status).toBe(400);
+    expect(audit.records).toStrictEqual([refusal("bad-request")]);
+    expect((await post(Buffer.from(body, "utf8"))).status).toBe(200);
   });
 
   it("TASK-025 AC-1: the error is still sent when the record cannot be written", async () => {

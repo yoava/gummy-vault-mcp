@@ -184,7 +184,7 @@ export class WriteView {
 
   /** A text create's bytes: `content` alone, as UTF-8, within the file bound. */
   #encoded(rel: string, args: { readonly content?: unknown; readonly bytes?: unknown }): Uint8Array | Handled<WriteValue> {
-    if (typeof args.content !== "string") return invalid({ hidden: rel, reason: "invalid-content" });
+    if (typeof args.content !== "string" || !args.content.isWellFormed()) return invalid({ hidden: rel, reason: "invalid-content" });
     const bytes = Buffer.from(args.content, "utf8");
     return bytes.length > this.#bounds.fileBytes ? limit(rel) : bytes;
   }
@@ -755,6 +755,8 @@ function editOf(args: {
   const replacement = args.new;
   const modes = [content !== undefined, old !== undefined || replacement !== undefined, append !== undefined];
   if (modes.filter(Boolean).length !== 1) return undefined;
+  // UTF-8 cannot hold a lone surrogate: it would be stored as U+FFFD, or cut half of an emoji out of the note.
+  if ([content, old, replacement, append].some((part) => typeof part === "string" && !part.isWellFormed())) return undefined;
   if (typeof content === "string") return () => content;
   if (typeof append === "string") return (text) => text + append;
   if (typeof old === "string" && old !== "" && typeof replacement === "string") {

@@ -145,7 +145,8 @@ async function admit(options: HandlerOptions, req: IncomingMessage, res: ServerR
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(body.toString("utf8"));
+    // Strict, so bytes that are not UTF-8 are refused, not stored as U+FFFD; a BOM still fails the parse.
+    parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body));
   } catch {
     await refused("bad-request");
     sendJson(res, 400, {

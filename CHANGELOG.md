@@ -63,6 +63,9 @@ are marked, each with its migration; the
   it instead of `cannot open`.
 - `--prev-config` is compared with the configuration file that was read,
   even if its path names another file by then.
+- `create` and `edit` refuse text with half of a surrogate pair, and a
+  request body that is not valid UTF-8 is refused. The damaged characters
+  were stored as `U+FFFD` and the write reported as done.
 - A stop (`SIGTERM`, `SIGINT`) waits for the calls still running, so a write
   that commits meanwhile is in the audit log; it was missing before. A
   write still queued is refused and recorded with the reason `stopping`. A
