@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { caseVariants, codePoints, ignorables } from "../policy/testing.js";
-import { fold, skeleton } from "./fold.js";
+import { fold, looseFold, skeleton } from "./fold.js";
 
 const IGNORABLES = ignorables();
 /** Spellings ending in U+0345 or a letter holding it, with the kernel's folded form. */
@@ -26,6 +26,13 @@ describe("TASK-041: folding long runs of combining marks", () => {
     fold(outOfOrder(128 * 1024));
     // Plain NFC takes over ten seconds here; this takes tens of milliseconds.
     expect(performance.now() - start).toBeLessThan(2000);
+  }, SWEEP_MS);
+
+  it("TASK-053 (PRD-001.R52): marks that only NFKC makes of other characters fold as fast", () => {
+    const start = performance.now();
+    looseFold(`a${"\uFF9E\u0334".repeat(64 * 1024)}`);
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(looseFold("\uFF76\uFF9E")).toBe("\u30AC");
   }, SWEEP_MS);
 
   it("PRD-001.R46: a run no name can exceed is still folded as NFC orders it", () => {

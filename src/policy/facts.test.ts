@@ -90,6 +90,15 @@ describe("ADR-003 AC-16: content facts", () => {
     expect(facts.properties).toEqual(new Map());
   });
 
+  it("TASK-053 (PRD-001.R52): tags whose seen forms are too many or would take more memory than the note give unknown tags", () => {
+    for (const body of ["#a\u2014b ".repeat(60_000), `#${"a".repeat(5000)}\u0001b`, `#${"\uFDFA".repeat(5000)}`, `#${"\uFDFA".repeat(1000)} `.repeat(200)]) {
+      expect(contentFacts(utf8(body), true, 8 * 1024 * 1024).tags).toBe("unknown");
+    }
+    for (const body of ["#\uFDFA", `#${"\u6F22".repeat(4000)}`, `#${"a".repeat(5000)} \u6F22`]) {
+      expect(contentFacts(utf8(body), true, 8 * 1024 * 1024).tags).not.toBe("unknown");
+    }
+  });
+
   it("ADR-003 AC-5: invalid UTF-8 or unread bytes give unknown", () => {
     expect(contentFacts(new Uint8Array([0x2d, 0xff, 0xfe]), true, BOUND).properties).toBe("unknown");
     expect(contentFacts(undefined, true, BOUND)).toEqual({ properties: "unknown", tags: "unknown", encrypted: undefined });
@@ -107,6 +116,25 @@ describe("ADR-003 AC-16: content facts", () => {
     expect(tags("---\ntags: Alpha, beta gamma\n---\n")).toEqual(["alpha", "beta", "gamma"]);
     expect(tags("---\ntags: ['#Work/Project', x]\n---\n")).toEqual(["work/project", "x"]);
     expect(tags("---\ntags:\n---\n")).toEqual([]);
+  });
+
+  it("TASK-053 AC-2 (PRD-001.R62): a key that only looks like tags makes tags unknown", () => {
+    for (const key of ["tags\uFE0E", "Tag\uFE0E", "ta\u200Bgs", " tags", "\uFF54ags"]) expect(tags(`---\n"${key}": secret\n---\n`)).toBe("unknown");
+    expect(tags('---\n"tags\uFE0F": secret\n---\n')).toEqual(["secret"]);
+  });
+
+  it("TASK-053 AC-1 (PRD-001.R62): tags written with an invisible character are kept as a reader sees them, with their parts", () => {
+    const facts = note("---\ntags: ['sec\u200Bret', 'a\uFEFFb']\n---\n#pri\u00ADvate #plain #❤\uFE0F\n");
+    expect(facts.tags).toEqual(new Set(["sec\u200Bret", "plain", "❤"]));
+    expect(facts.seenTags).toEqual(new Set(["secret", "ab", "a", "b", "private", "pri"]));
+    expect(note("#plain\n")).not.toHaveProperty("seenTags");
+  });
+
+  it("TASK-053 AC-3 (PRD-001.R62): a line end only some readers know, in the frontmatter, makes properties and tags unknown", () => {
+    for (const text of ["---\rsecret: true\r---\r", "---\na: 1\rsecret: true\n---\n", "---\na: 1\n---\rx\n---\n", "---\na: 1 # b\u0085secret: true\n---\n", "---\u2028a: 1\n---\n"]) {
+      expect(note(text), JSON.stringify(text)).toMatchObject({ properties: "unknown", tags: "unknown" });
+    }
+    expect(note("---\r\na: 1\r\n---\r\nx\ry").properties).toEqual(new Map([["a", 1]]));
   });
 
   it("ADR-003 AC-5: a frontmatter tags value that is not text makes tags unknown, properties stay known", () => {
@@ -805,15 +833,17 @@ describe("ADR-003 codex fixes: the fact store", () => {
   it.each([
     ["an empty list", `a: [${"[],".repeat(2000)}]`],
     ["an empty map", `a: [${"{},".repeat(2000)}]`],
+    ["a tag its seen form makes 18 times as long", `tags: ${"\uFDFA".repeat(1300)}`],
     ["a key without a value", Array.from({ length: 1200 }, (_, i) => `k${i.toString(36)}:`).join("\n")],
   ])("TASK-041 (PRD-001.R52): cached facts count what they hold in memory, not only their file: %s per few bytes", async (_name, yaml) => {
     const text = `---\n${yaml}\n---\n`;
+    const size = utf8(text).length;
     // Ten files fit by size alone; their facts take about ten times as much.
-    const store = new FactStore({ root: await freshDir("facts-budget"), maxContentBytes: 64 * 1024, maxCachedBytes: 10 * text.length, git: scratch.git, now: later });
+    const store = new FactStore({ root: await freshDir("facts-budget"), maxContentBytes: 64 * 1024, maxCachedBytes: 10 * size, git: scratch.git, now: later });
     const entries = Array.from({ length: 10 }, (_, i): FactsEntry => ({
       kind: "file",
       rel: `${String(i)}.md`,
-      stat: stat({ size: BigInt(text.length), ino: BigInt(i) }),
+      stat: stat({ size: BigInt(size), ino: BigInt(i) }),
       markdown: true,
       read: () => Promise.resolve(utf8(text)),
     }));

@@ -332,6 +332,12 @@ export interface FileFacts {
   readonly properties: ReadonlyMap<string, unknown> | "unknown";
   /** Frontmatter `tags` and inline #tags, without "#", case-folded. */
   readonly tags: ReadonlySet<string> | "unknown";
+  /**
+   * Other forms in which a reader may see the tags, as `looseFold` gives
+   * them, and parts of tags cut at an invisible character: a restriction
+   * naming one matches as unknown. Absent when there are none.
+   */
+  readonly seenTags?: ReadonlySet<string>;
   /** A filter=git-crypt or filter=git-crypt-<key> attribute covers the path. */
   readonly gitCryptCovered: Tri;
   /** The content starts with the git-crypt header (ciphertext on disk). */

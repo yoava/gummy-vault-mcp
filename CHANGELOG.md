@@ -73,10 +73,17 @@ are marked, each with its migration; the
 
 ### Security
 
-- A limit or deny on a `property` value now also applies to a note whose
-  value differs only by an emoji variation selector or Unicode form. One
-  on `❤️` missed a note holding `❤`. Under `not`, such a note stays
-  restricted, so the upgrade opens no note.
+- A limit or deny on a `property` or a `tag` now also applies to a note that
+  spells the name, value or tag another way that looks the same: in another
+  Unicode form or full-width letters, with an invisible or control character
+  (a zero-width space, a soft hyphen, an emoji variation selector), another
+  kind of space or hyphen, spaces at either end or, for a value, other
+  letter case. One on `❤️` missed a note holding `❤`. Under `not`, such a
+  note stays restricted, so the upgrade opens no note. The README lists what
+  such a rule still does not match.
+- Frontmatter holding a line end that only some readers know, such as a
+  carriage return without a line feed, has unknown properties and tags, so
+  every limit or deny over them applies.
 - **Breaking.** Office uploads are checked as Office reads them. A Word field must lie
   within one scope (any element Word may drop, keep whole or refill)
   and one tracked change or none, its code text alone in

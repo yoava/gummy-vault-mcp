@@ -2,7 +2,7 @@ import ignore, { type Ignore } from "ignore";
 
 import type { FileFacts, Tri } from "../contracts.js";
 import { patternProblem } from "../view/grants.js";
-import { fold, skeleton } from "../view/fold.js";
+import { fold, looseFold, skeleton } from "../view/fold.js";
 import { isTagBody } from "./tags.js";
 import { spelledExtension } from "./vault.js";
 
@@ -483,15 +483,15 @@ function typeOf(value: unknown): string {
  * Every listed frontmatter key must hold the listed value. A listed key
  * names every frontmatter key that folds as it does, so no spelling escapes
  * a restriction; any of them holding the value is true. Values compare
- * typed: an absent key is false; a value of another type, or text that
- * differs only in its spelling (R62), is unknown.
+ * typed: an absent key is false; a value of another type, or a key or text
+ * that only looks the same (`looseFold`), is unknown.
  */
 function propertySelector(value: unknown, where: string, problems: string[]): Selector | undefined {
   if (!isRecord(value) || Object.keys(value).length === 0) {
     problems.push(`${where}: must be a non-empty mapping of frontmatter keys to values`);
     return undefined;
   }
-  const wanted: [string, Scalar][] = [];
+  const wanted: { readonly key: string; readonly loose: string; readonly expected: Scalar }[] = [];
   const before = problems.length;
   for (const [key, expected] of Object.entries(value)) {
     if (!["string", "number", "boolean", "null"].includes(typeOf(expected))) {
@@ -503,7 +503,7 @@ function propertySelector(value: unknown, where: string, problems: string[]): Se
       problems.push(`${at(where, key)}: must be a finite number`);
       continue;
     }
-    wanted.push([fold(key), expected as Scalar]);
+    wanted.push({ key: fold(key), loose: looseFold(key), expected: expected as Scalar });
   }
   if (problems.length > before) return undefined;
   return {
@@ -511,11 +511,13 @@ function propertySelector(value: unknown, where: string, problems: string[]): Se
       const properties = facts.properties;
       if (properties === "unknown") return undefined;
       return and(
-        wanted.map(([key, expected]): Tri =>
+        wanted.map(({ key, loose, expected }): Tri =>
           or(
-            [...properties]
-              .filter(([actualKey]) => fold(actualKey) === key)
-              .map(([, actual]): Tri => (sameValue(actual, expected))),
+            [...properties].map(([actualKey, actual]): Tri => {
+              if (fold(actualKey) === key) return sameValue(actual, expected);
+              if (looseFold(actualKey) !== loose) return false;
+              return sameValue(actual, expected) === false ? false : undefined;
+            }),
           ),
         ),
       );
@@ -523,36 +525,34 @@ function propertySelector(value: unknown, where: string, problems: string[]): Se
     depth: 1,
     size: 1,
     uses: new Set(["property"]),
-    properties: new Set(wanted.map(([key]) => key)),
+    properties: new Set(wanted.map(({ key }) => key)),
   };
 }
 
 /**
- * Text equal but for Unicode form or an emoji variation selector is unknown,
- * not true: a restriction then applies whether it names the value or, under
+ * Text equal only as `looseFold` compares it is unknown, not true: a restriction then applies whether it names the value or, under
  * `not`, spares it, so neither spelling escapes and none loosens a rule.
  */
 function sameValue(actual: unknown, expected: Scalar): Tri {
   if (typeOf(actual) !== typeOf(expected)) return undefined;
   if (actual === expected) return true;
   if (typeof actual !== "string" || typeof expected !== "string") return false;
-  return spelled(actual) === spelled(expected) ? undefined : false;
-}
-
-/** Text without variation selectors, then in NFC: a selector between a letter and its accent would stop them composing. */
-function spelled(text: string): string {
-  return text.replace(/[\uFE0E\uFE0F]/gu, "").normalize("NFC");
+  // `looseFold` orders a run of over 128 marks only in part, so such a value also compares in NFC.
+  const composed = (text: string): string => text.replace(/[\uFE0E\uFE0F]/gu, "").normalize("NFC");
+  return looseFold(actual) === looseFold(expected) || composed(actual) === composed(expected) ? undefined : false;
 }
 
 /**
  * Any listed tag, or a tag nested under one ("private" matches
  * "private/finance"); written with or without one "#", compared case-folded.
+ * A tag that only looks the same (`looseFold`) is unknown.
  * An item the facts could never hold (one they would strip or split) is refused.
  */
 function tagSelector(value: unknown, where: string, problems: string[]): Selector | undefined {
   const items = strings(value, where, problems);
   if (items === undefined) return undefined;
   const wanted = new Set<string>();
+  const seen = new Set<string>();
   const before = problems.length;
   items.forEach((item, index) => {
     const bare = item.startsWith("#") ? item.slice(1) : item;
@@ -562,14 +562,23 @@ function tagSelector(value: unknown, where: string, problems: string[]): Selecto
       );
     }
     wanted.add(fold(bare));
+    seen.add(looseFold(bare));
   });
   if (problems.length > before) return undefined;
-  const parents = [...wanted].map((want) => `${want}/`);
+  const under = (wants: ReadonlySet<string>): ((tag: string) => boolean) => {
+    const parents = [...wants].map((want) => `${want}/`);
+    return (tag) => wants.has(tag) || parents.some((parent) => tag.startsWith(parent));
+  };
+  const named = under(wanted);
+  const nearly = under(seen);
+  // The facts hold every form of the note's tag; the rule may hold another form of its own.
+  const unusual = [...seen].some((tag) => !wanted.has(tag));
   return {
     match: (facts) => {
       const tags = facts.tags;
       if (tags === "unknown") return undefined;
-      return [...tags].some((tag) => wanted.has(tag) || parents.some((parent) => tag.startsWith(parent)));
+      if ([...tags].some(named)) return true;
+      return [...(facts.seenTags ?? [])].some((tag) => nearly(tag) || named(tag)) || (unusual && [...tags].some(nearly)) ? undefined : false;
     },
     depth: 1,
     size: 1,

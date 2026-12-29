@@ -3,6 +3,18 @@ const MAX_FOLD_STEPS = 4;
 
 const IGNORABLE = /\p{Default_Ignorable_Code_Point}/gu;
 
+/** Characters that show nothing: IGNORABLE, and controls other than the tab and line ends, which show as space. */
+const HIDDEN = /[\p{Default_Ignorable_Code_Point}\uFFF9-\uFFFB]|(?![\t-\r\u0085])\p{Cc}/gu;
+
+/** Every kind of white space, the Braille blank included. */
+const SPACES = /[\s\u0085\u2800]+/gu;
+
+/** Text that every step but lowercasing leaves as it is. */
+const WORD = /^[!-~]*$/u;
+
+/** Every kind of hyphen, dash and minus. */
+const HYPHENS = /[\p{Pd}\u2212]/gu;
+
 /** The first 128 marks of a run that long, tried only at a run's first mark, so finding none takes linear time. */
 const LONG_RUN = /\p{M}(?<!\p{M}\p{M})\p{M}{127}/gu;
 
@@ -29,6 +41,11 @@ function nfc(text: string): string {
   return at === 0 ? text.normalize("NFC") : out + text.slice(at).normalize("NFC");
 }
 
+/** NFKC, one character at a time first: some, such as U+FF9E, turn into a mark, so only then are the long runs `nfc` cuts all there. */
+function nfkc(text: string): string {
+  return nfc(text.replace(/\P{ASCII}/gu, (character) => character.normalize("NFKC")));
+}
+
 /** One folding step: NFC without U+FE0F, upper then lower case, every final sigma to sigma. */
 function foldStep(text: string): string {
   return nfc(text).replaceAll("\uFE0F", "").toUpperCase().toLowerCase().replaceAll("ς", "σ");
@@ -48,6 +65,23 @@ export function fold(text: string): string {
     current = next;
   }
   return current;
+}
+
+/**
+ * One form for every way to write a word that looks the same or nearly so:
+ * hidden characters dropped, compatibility forms (full-width, ligatures)
+ * replaced, white space and hyphens made plain, then `fold`, with the
+ * Turkish dotted capital I as "i". Letters of another script that look alike
+ * stay apart. A restriction takes two texts equal only in this form as an
+ * unknown match, never a true one: under `not`, a true match would lift the
+ * restriction. It takes the text as written: folding first composes a letter
+ * with one accent or another, depending on what stood between them.
+ */
+export function looseFold(text: string): string {
+  const seen = text.replace(HIDDEN, "");
+  if (WORD.test(seen)) return seen.toLowerCase();
+  const plain = nfkc(seen).replace(SPACES, " ").trim().replace(HYPHENS, "-");
+  return fold(plain).replaceAll("i\u0307", "i");
 }
 
 /**

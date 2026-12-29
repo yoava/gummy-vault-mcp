@@ -219,7 +219,14 @@ rules:
   frontmatter over 8 KiB of UTF-8 or a note over
   the size bound make property and tag facts unknown; notes without
   frontmatter and non-Markdown files have known-empty properties.
-  Values compare typed (`true` is not `"true"`); a mismatch is unknown.
+  Values compare typed (`true` is not `"true"`); a mismatch is unknown, and
+  so is a property name, value or tag that only looks the same as the
+  rule's: `looseFold` drops what shows nothing, applies NFKC, makes spaces
+  and hyphens plain and folds case. Other characters that look alike stay apart.
+  A line end only some YAML readers know (a carriage return alone, VT, FF,
+  NEL, LS, PS) in the frontmatter makes property and tag facts unknown; a
+  tag of over 4,096 characters or 16 possible ends, not all plain ASCII, and
+  over 100,000 such forms in a note make its tags unknown.
   Unknown matches a limit, never an allow; `not unknown` is unknown.
 - `allow` selectors may use only `path`, `name` and `extension`, without
   `not`; content selectors and negation are a load error there. An edit

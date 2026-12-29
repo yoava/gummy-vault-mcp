@@ -9,16 +9,16 @@ import type { FileFacts, Tri } from "../contracts.js";
 import { closeQuietly, errorCode, segmentsOf, validSegment } from "../resolver/fd.js";
 import { fileFlags } from "../fs/flags.js";
 import { Pace } from "../view/deadline.js";
-import { fold } from "../view/fold.js";
+import { fold, looseFold } from "../view/fold.js";
 import { isDotName, parsePath, parseRel } from "../view/path.js";
-import { INLINE_TAG, normalizeTag } from "./tags.js";
+import { cutTag, INLINE_TAG, inlineForms, MAX_SEEN_TAG, normalizeTag, SEEN_TAG, seenForm, seenForms } from "./tags.js";
 import { extensionOf } from "./vault.js";
 
 /** The stat fields that must all match for cached content facts to be reused (ADR-003 cache). */
 export type FileStat = Pick<BigIntStats, "dev" | "ino" | "size" | "mtimeNs" | "ctimeNs">;
 
 /** Facts derived from a file's bytes. */
-export type ContentFacts = Pick<FileFacts, "properties" | "tags" | "encrypted">;
+export type ContentFacts = Pick<FileFacts, "properties" | "tags" | "seenTags" | "encrypted">;
 
 /** One path to compute facts for; a file's bytes are read through `read` only on a cache miss. */
 export type FactsEntry =
@@ -110,11 +110,11 @@ export function pathFacts(rel: string, kind: "file" | "folder"): Pick<FileFacts,
  * writer's callback). `markdown` is the caller's answer to whether the
  * file's configured media type is text/markdown. Non-Markdown files and
  * notes without frontmatter have known-empty properties; unreadable bytes,
- * ciphertext, invalid UTF-8, unparseable frontmatter, a duplicate or
- * non-string top-level key, a YAML merge key (`<<`) anywhere, frontmatter
+ * ciphertext, invalid UTF-8, unparseable frontmatter, frontmatter with a line
+ * end only some readers know, a duplicate or non-string top-level key, a YAML merge key (`<<`) anywhere, frontmatter
  * over MAX_FRONTMATTER_BYTES, and notes over `maxBytes` make properties and
  * tags unknown (ADR-003); an inline tag of millions of characters makes
- * the tags unknown.
+ * the tags unknown, as does a key that only looks like "tags".
  */
 export function contentFacts(bytes: Uint8Array | undefined, markdown: boolean, maxBytes: number): ContentFacts {
   const encrypted = bytes === undefined ? undefined : startsWith(bytes, GITCRYPT_HEADER);
@@ -135,7 +135,8 @@ export function contentFacts(bytes: Uint8Array | undefined, markdown: boolean, m
   const declared = declaredTags(properties);
   const inline = inlineTags(body);
   if (declared === undefined || inline === undefined) return { properties, tags: "unknown", encrypted };
-  return { properties, tags: new Set([...declared, ...inline]), encrypted };
+  const seen = [...declared.seen, ...inline.seen];
+  return { properties, tags: new Set([...declared.tags, ...inline.tags]), ...(seen.length === 0 ? {} : { seenTags: new Set(seen) }), encrypted };
 }
 
 /** True when the bytes start with the git-crypt header: ciphertext on disk. */
@@ -147,13 +148,22 @@ function startsWith(bytes: Uint8Array, prefix: Uint8Array): boolean {
   return bytes.length >= prefix.length && prefix.every((byte, i) => bytes[i] === byte);
 }
 
-/** Frontmatter is a first line "---" up to the next line "---"; undefined when it is never closed. */
+/**
+ * Frontmatter is a first line "---" up to the next line "---"; undefined when
+ * it is never closed, or holds a line end only some readers know: a carriage
+ * return alone, a vertical tab, a form feed, or a Unicode NEL, LS or PS.
+ */
+const ODD_LINE_END = String.raw`(?:\r(?!\n)|[\v\f\u0085\u2028\u2029])`;
+const ODD_OPENING = new RegExp(String.raw`^---[ \t]*${ODD_LINE_END}`, "u");
+const HAS_ODD_LINE_END = new RegExp(ODD_LINE_END, "u");
+
 function splitFrontmatter(text: string): { readonly yaml: string | undefined; readonly body: string } | undefined {
+  if (ODD_OPENING.test(text)) return undefined;
   const open = /^---[ \t]*\r?\n/u.exec(text);
   if (open === null) return { yaml: undefined, body: text };
   const rest = text.slice(open[0].length);
   const close = /(?:^|\r?\n)---[ \t]*(?:\r?\n|$)/u.exec(rest);
-  if (close === null) return undefined;
+  if (close === null || HAS_ODD_LINE_END.test(rest.slice(0, close.index + close[0].length))) return undefined;
   return { yaml: rest.slice(0, close.index), body: rest.slice(close.index + close[0].length) };
 }
 
@@ -192,48 +202,96 @@ function hasAmbiguousKey(doc: Document): boolean {
   return found;
 }
 
+/** The tags of a text, and the other forms in which a reader may see them (`FileFacts.seenTags`). */
+interface FoundTags {
+  readonly tags: string[];
+  readonly seen: string[];
+}
+
 /**
  * Tags from every frontmatter key that folds to `tags` or the legacy `tag`,
  * united, so no spelling of the key hides a tag from a restriction.
+ * Undefined, so every tag rule matches, when a key only looks like one of them.
  */
-function declaredTags(properties: ReadonlyMap<string, unknown>): string[] | undefined {
+function declaredTags(properties: ReadonlyMap<string, unknown>): FoundTags | undefined {
   const tags: string[] = [];
+  const seen: string[] = [];
   for (const [key, value] of properties) {
     const folded = fold(key);
-    if (folded !== "tags" && folded !== "tag") continue;
+    if (folded !== "tags" && folded !== "tag") {
+      if (["tags", "tag"].includes(looseFold(key))) return undefined;
+      continue;
+    }
     const found = frontmatterTags(value);
     if (found === undefined) return undefined;
-    tags.push(...found);
+    tags.push(...found.tags);
+    seen.push(...found.seen);
   }
-  return tags;
+  return { tags, seen };
 }
 
 /** Frontmatter `tags`: a string (split on commas and spaces) or a list of strings; anything else is undefined. */
-function frontmatterTags(value: unknown): string[] | undefined {
-  if (value === undefined || value === null) return [];
+function frontmatterTags(value: unknown): FoundTags | undefined {
+  if (value === undefined || value === null) return { tags: [], seen: [] };
   const items: unknown[] = Array.isArray(value) ? value : [value];
   if (!items.every((item) => typeof item === "string")) return undefined;
-  return items.flatMap((item) => item.split(/[\s,]+/u)).flatMap(normalizeTag);
+  // \s holds the invisible U+FEFF: a reader sees no end there, so what it cuts is only a part of a tag.
+  const words = items.flatMap((item) => item.split(/(?:(?!\uFEFF)\s|,)+/u));
+  const tags: string[] = [];
+  const seen = words.flatMap(seenForms);
+  for (const word of words) {
+    const [first = "", ...rest] = word.replace(/^\uFEFF+/u, "").split("\uFEFF");
+    const cut = cutTag(first, rest.join(""));
+    tags.push(...cut.tags);
+    seen.push(...cut.seen, ...rest.flatMap(normalizeTag));
+  }
+  return { tags, seen };
 }
+
+/** Most seen forms worked out for one note, far more than a note people write needs; each costs time. */
+const MAX_SEEN_FORMS = 100_000;
 
 /**
  * Inline #tags anywhere in the body, code included, so no rendering choice
- * hides one; all-digit tags are not tags. Undefined when one tag is too long
- * to match: the engine throws a RangeError after about four million
+ * hides one; all-digit tags are not tags. Undefined when the seen forms are
+ * too many or would take more memory than the note, and when one tag is too
+ * long to match: the engine throws a RangeError after about four million
  * characters, which would fail every request that reads the note.
  */
-function inlineTags(body: string): string[] | undefined {
+function inlineTags(body: string): FoundTags | undefined {
   const tags: string[] = [];
+  const seen: string[] = [];
   try {
-    for (const match of body.matchAll(INLINE_TAG)) {
-      const tag = match[1] ?? "";
-      if (!/^\p{N}+$/u.test(tag)) tags.push(...normalizeTag(tag));
+    // Where a tag ends for a reader; one the facts cut shorter is only a part of it.
+    const ends = new Map<number, number>();
+    let room = body.length + 18 * MAX_SEEN_TAG;
+    const keep = (forms: readonly string[]): boolean => {
+      seen.push(...forms);
+      for (const form of forms) room -= form.length;
+      return room >= 0 && seen.length <= MAX_SEEN_FORMS;
+    };
+    if (/[^\t\n\r\x20-\x7e]/u.test(body)) {
+      for (const { 0: { length }, 1: raw = "", index } of body.matchAll(SEEN_TAG)) {
+        ends.set(index, index + length);
+        const forms = inlineForms(raw);
+        if (forms === undefined || !keep(forms)) return undefined;
+      }
     }
+    for (const { 0: { length }, 1: tag = "", index } of body.matchAll(INLINE_TAG)) {
+      const end = ends.get(index);
+      ends.delete(index);
+      if (/^\p{N}+$/u.test(tag)) continue;
+      const cut = cutTag(tag, end === undefined ? "" : body.slice(index + length, end));
+      tags.push(...cut.tags);
+      seen.push(...cut.seen);
+    }
+    // Left are the tags behind an invisible letter, which are none to the facts.
+    for (const [start, end] of ends) if (!keep([seenForm(body.slice(start + 1, end))])) return undefined;
   } catch (error) {
     if (error instanceof RangeError) return undefined;
     throw error;
   }
-  return tags;
+  return { tags, seen };
 }
 
 /** A Map in least-recently-used order, bounded to `max` entries and to `maxWeight` summed over `weigh`. */
@@ -322,8 +380,8 @@ interface CachedContent {
 const VALUE_BYTES = 64;
 
 /** Estimated bytes the facts take beside the note's text: every value, map key and tag, a value shared through an alias once. */
-function factsBytes({ properties, tags }: ContentFacts): number {
-  let values = tags === "unknown" ? 0 : tags.size;
+function factsBytes({ properties, tags, seenTags }: ContentFacts): number {
+  let values = (tags === "unknown" ? 0 : tags.size) + (seenTags?.size ?? 0);
   const pending: unknown[] = properties === "unknown" ? [] : [...properties.values()];
   if (properties !== "unknown") values += properties.size;
   const seen = new Set<object>();
@@ -337,7 +395,10 @@ function factsBytes({ properties, tags }: ContentFacts): number {
     values += children.length;
     for (const child of children) pending.push(child);
   }
-  return values * VALUE_BYTES;
+  // A seen form is a string of its own, up to 18 times as long as its tag, not a slice of the note.
+  let own = 0;
+  for (const tag of seenTags ?? []) own += 2 * tag.length;
+  return values * VALUE_BYTES + own;
 }
 
 function sameStat(a: FileStat, b: FileStat): boolean {

@@ -720,8 +720,24 @@ documents every option. Access is set by rules
   same way. A limit or deny may not
   use `?` in a glob, since it matches one UTF-16 code unit, half of an
   emoji; write `*`. A `path` glob may hold at most three `**` segments.
-- A note whose frontmatter exceeds 8 KiB has unknown properties and tags:
-  every limit or deny over them matches it.
+- A limit or deny on a `property` or a `tag` also matches a note that
+  spells the name, value or tag another way that looks the same: in other
+  letter case, another Unicode form or full-width letters, with an invisible
+  or control character, another kind of space or hyphen, or spaces at
+  either end. Under `not`, such a note stays restricted. It does not match
+  other characters that look alike (Cyrillic `а` for Latin `a`, a curly
+  apostrophe for a straight one, another sign for `#`, `/` or a comma), ones
+  Unicode does not count as invisible, a property inside another property, a
+  value with more text around it (such as a link), a date written another
+  way, a tag with markup or an entity inside it or text right before its `#`,
+  or frontmatter whose first line is not exactly `---`. A person who can
+  write notes can use these, so put notes that must stay private in a
+  restricted folder.
+- A note whose frontmatter exceeds 8 KiB, or holds a line end that only some
+  readers know (such as U+2028), has unknown properties and tags:
+  every limit or deny over them matches it. So has unknown tags a note with
+  one of over 4,096 characters or over 16 places it may end, not all plain
+  ASCII, or with over 100,000 other forms of its tags.
 - `search` needs `search` and `list` on a file; it matches the content of
   a text file the caller may also `read`, and the name of any other file
   (no `read`, git-crypt ciphertext, an image or PDF).

@@ -8,7 +8,7 @@
  */
 import type { AccessDecision, Config, FileFacts, Identity, RulesDocument, ToolName, Vault } from "../contracts.js";
 import { isCiphertext, type FileAccess, type Opened } from "../view/access.js";
-import { fold } from "../view/fold.js";
+import { looseFold } from "../view/fold.js";
 import { segmentsOf } from "../resolver/resolver.js";
 import { parseRel } from "../view/path.js";
 import { NEEDS as WRITE_NEEDS } from "../view/write-view.js";
@@ -264,15 +264,16 @@ function formatFacts(facts: FileFacts, propertyKeys: ReadonlySet<string>): strin
   for (const key of [...propertyKeys].sort()) lines.push(`property ${key}: ${propertyValue(facts, key)}`);
   const { tags } = facts;
   lines.push(`tags: ${tags === "unknown" ? "unknown" : list([...tags].sort())}`);
+  if (facts.seenTags !== undefined) lines.push(`tags that look the same, or parts of one: ${list([...facts.seenTags].sort())}`);
   lines.push(`gitCrypt coverage: ${tri(facts.gitCryptCovered)}`);
   lines.push(`gitCrypt header: ${tri(facts.encrypted)}`);
   return lines;
 }
 
-/** The values of every frontmatter key folding to `key`, as a property selector compares them. */
+/** The values of every frontmatter key a property selector on `key` reads. */
 function propertyValue(facts: FileFacts, key: string): string {
   if (facts.properties === "unknown") return "unknown";
-  const values = [...facts.properties].filter(([actual]) => fold(actual) === key).map(([, value]) => JSON.stringify(value));
+  const values = [...facts.properties].filter(([actual]) => looseFold(actual) === looseFold(key)).map(([, value]) => JSON.stringify(value));
   return values.length === 0 ? "absent" : values.join(", ");
 }
 

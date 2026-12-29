@@ -114,7 +114,42 @@ describe("PRD-001.R62: path and name selectors", () => {
     }
     expect(both({ property: { mood: "❤" } }, facts("a.md", { properties: props({ mood: "❤" }) }))).toEqual([true, true]);
     expect(both({ property: { mood: "❤" } }, facts("a.md", { properties: props({ mood: "☺" }) }))).toEqual([false, false]);
-    expect(both({ property: { mood: "Low" } }, facts("a.md", { properties: props({ mood: "low" }) }))).toEqual([false, false]);
+    expect(both({ property: { mood: "Low" } }, facts("a.md", { properties: props({ mood: "low" }) }))).toEqual([undefined, undefined]);
+    const marks = ["\u0301", "\u0316"].map((mark) => mark.repeat(70));
+    const reversed = `a${marks.toReversed().join("")}`;
+    for (const mood of [reversed, `${reversed}\uFE0E`, `${reversed}\uFE0F`]) {
+      expect(both({ property: { mood: `a${marks.join("")}` } }, facts("a.md", { properties: props({ mood }) })), JSON.stringify(mood.slice(-1))).toEqual([undefined, undefined]);
+    }
+  });
+
+  it("TASK-053 AC-1 (PRD-001.R62): a property name or tag in another spelling is unknown, also under not, so a restriction applies", () => {
+    for (const [rule, note] of [
+      ["❤", "❤\uFE0E"],
+      ["❤\uFE0E", "❤"],
+      ["❤\uFE0F", "❤\uFE0E"],
+      ["caf\u00E9", "cafe\uFE0E\u0301"],
+      ["secret", "secret\u200B"],
+      ["secret", "sec\u00ADret"],
+      ["Secret", "\u2060SECRET\uFE00"],
+      ["α\u0345\u0301", "α\u0345\uFE0E\u0301"],
+    ] as const) {
+      // Through the facts a note gives, so nothing is lost between them.
+      const read = (text: string): FileFacts => ({ ...facts("a.md"), ...contentFacts(new TextEncoder().encode(text), true, 1 << 20) });
+      const held = read(`---\n${JSON.stringify(note)}: true\ntags: [${JSON.stringify(note)}]\n---\n`);
+      const nested = read(`---\ntags: [${JSON.stringify(`${note}/x`)}]\n---\n`);
+      for (const [selector, file] of [
+        [{ property: { [rule]: true } }, held],
+        [{ tag: [rule] }, held],
+        [{ tag: [rule] }, nested],
+      ] as const) {
+        expect(both(selector, file), JSON.stringify([selector, note])).toEqual([undefined, undefined]);
+        expect(both({ not: selector }, file), JSON.stringify([selector, note])).toEqual([undefined, undefined]);
+      }
+    }
+    const exact = facts("a.md", { properties: props({ "❤": true }), tags: new Set(["❤"]) });
+    expect(both({ all: [{ property: { "❤": true } }, { tag: ["❤"] }] }, exact)).toEqual([true, true]);
+    expect(both({ property: { "❤": false } }, facts("a.md", { properties: props({ "❤\uFE0E": true }) }))).toEqual([false, false]);
+    expect(both({ any: [{ property: { "☺": true } }, { tag: ["☺"] }] }, exact)).toEqual([false, false]);
   });
 
   it("PRD-001.R5: a name selector tests only the final segment", () => {
