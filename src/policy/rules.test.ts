@@ -27,6 +27,18 @@ function problems(input: unknown): readonly string[] {
 const alice = byEmail("alice@example.com");
 const bot = bySubject("bot-1");
 
+describe("TASK-051 AC-2 (PRD-001.R62, PRD-001.R63): a restriction on a property value", () => {
+  it.each([{ property: { mood: "❤\uFE0F" } }, { not: { property: { mood: "❤\uFE0F" } } }])("holds for the other spelling: %j", (files) => {
+    const rules = load([
+      { id: "all", files: { path: ["**"] }, allow: { alice: ["*"] } },
+      { id: "mood", files, limit: { alice: ["list"] } },
+    ]);
+    const other = facts("a.md", { properties: new Map([["mood", "❤"]]) });
+    expect(rules.decide(alice, "read", other).allowed).toBe(false);
+    expect(rules.restrictions(other)).toEqual(["mood"]);
+  });
+});
+
 describe("PRD-001.R61: decisions", () => {
   it("PRD-001.R61: allows add up and name every granting rule", () => {
     const rules = load([

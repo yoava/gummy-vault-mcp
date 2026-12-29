@@ -76,7 +76,7 @@ are marked, each with its migration; the
 - A limit or deny on a `property` value now also applies to a note whose
   value differs only by an emoji variation selector or Unicode form. One
   on `❤️` missed a note holding `❤`. Under `not`, such a note stays
-  restricted, so no rule allows more than before.
+  restricted, so the upgrade opens no note.
 - **Breaking.** Office uploads are checked as Office reads them. A Word field must lie
   within one scope (any element Word may drop, keep whole or refill)
   and one tracked change or none, its code text alone in

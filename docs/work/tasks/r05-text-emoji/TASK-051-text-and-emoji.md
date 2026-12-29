@@ -17,8 +17,8 @@ Two findings of a full Codex review, reproduced on `0cce039`.
   were stored as `U+FFFD` and reported as written.
 - AC-2: a limit or deny on a `property` value applies to a note whose value
   differs only by a variation selector or Unicode form (R62), and so does one
-  under `not`: the match is unknown, never true, so an upgrade loosens no
-  rule. Case still counts.
+  under `not`: the match is unknown, never true, so an upgrade opens no
+  note. Case still counts.
 
 ## Scope
 
@@ -35,7 +35,9 @@ Codex (medium effort) reviewed `0cce039..54c9fdf`.
   `not` on upgrade, without an ack; normalizing before removing the selector
   missed some spellings; U+FE0E was left out.
 - Not taken: `diff` reports a rule edit from one spelling to the other as a
-  widening. It asks for an ack too many, never one too few.
+  widening. Under `not` it can be one, so the ack stays.
+- Accepted: an edit from one spelling to the other keeps the restriction, so
+  it is now allowed where it was refused for shedding it (R63).
 
 ## Outcome
 
